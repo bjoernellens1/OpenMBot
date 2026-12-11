@@ -30,6 +30,17 @@ python -m unittest discover -s tests -v
 
 The example connects to the simulated robot, reads a modeled range, moves for a finite simulated interval and stops. It is not a physics model or a hardware test.
 
+## Check the open-firmware USB console
+
+On the idle CyberPi bench, keep the wheels clear and close other serial clients. Install the optional bench dependency and pass the robot's USB port explicitly:
+
+```sh
+python -m pip install pyserial==3.5
+python scripts/native_usb_bench.py /dev/ttyUSB0 --chassis-power off
+```
+
+The Linux bench tool resets the installed firmware, opens its MicroPython maintenance prompt at 115200 baud and checks 100 tagged replies across each of three cycles. It then resets back to normal boot. Its JSON report records startup bytes, exact replies, errors and round-trip timing. The exit status reports the result of the console check. Normal startup evidence is reported separately. Use the chassis switch position you can observe, or omit `--chassis-power` to report it as unknown. Follow [issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7) for physical sensor and watchdog acceptance.
+
 ## Develop together
 
 Start with the [roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE.md) and [contribution rules](CONTRIBUTING.md). See the [founding contributor discussion](https://github.com/bjoernellens1/OpenMBot/issues/9) and [good first issues](https://github.com/bjoernellens1/OpenMBot/labels/good%20first%20issue). Existing projects are welcome to propose shared tests and integration points.
