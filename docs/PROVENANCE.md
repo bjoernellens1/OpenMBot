@@ -1,0 +1,26 @@
+# Donor provenance and reuse
+
+Proposed decision for [G0 issue #2](https://github.com/bjoernellens1/OpenMBot/issues/2).
+
+Use a small OpenMBot USB adapter and independently produced F3 fixtures for the stock slice. Use the existing open firmware installation for the bounded native bench, with local backups and observed hardware behavior as evidence. Collect mBuild fixtures independently of F3. Keep the current deterministic Python simulator and develop any required portable robotics code in OpenMBot with independently sourced tests.
+
+## Public upstream review
+
+| Source and reviewed revision | Declared repository license | Decision |
+| --- | --- | --- |
+| [openbricks](https://github.com/1e0ng/openbricks/tree/915f7aadc7db0b70005b9b1ddc0597b11bfdbdea) | MIT | Compare its ESP32 MicroPython runtime and driver boundaries during native feasibility. CyberPi-specific peripheral I/O and safety need separate physical evidence. |
+| [Rocky CyberPi](https://github.com/zakandrewking/rocky/tree/7e7625298251d1e874437ff5e12157eb4f9fd50d/apps/cyberpi) | Apache-2.0 | Compare native board setup and recovery procedures. Keep boot, partition, and recovery evidence specific to the tested build and board. |
+| [CyberPi Uploader protocol](https://github.com/weare2plus3/cyberpi-uploader/blob/f6855079de758873bfe7311655e9547541140830/src/protocol.ts) | MIT | Reference USB F3 framing and its protocol tests. The observed traffic is for upload mode. Verify live sensor semantics and command expiry independently. |
+| [mbot2 RuVector protocol](https://github.com/Hulupeep/mbot_ruvector/blob/c90bb7f6d304484a1bb03e43304bd8765fd42470/crates/mbot-companion/src/protocol.rs) | Unreported | Compare Live Mode framing. File-level permission and derivation need clearance before reuse. |
+| [mbot_python protocol](https://github.com/DrorSh/mbot_python/blob/cb914401509ff6bdc90e6e5c50ea78a8f3797698/mbot2/protocol.py) | MIT | Compare Python Live Mode semantics. Its host backend uses Bluetooth and its framing credits another implementation. Confirm USB behavior and resolve derivation before adopting code. |
+| [mbuild](https://github.com/ChokunPlayZ/mbuild/tree/8e63d7a741db0a0b0094cc39614ff0f51e8f3d49) | Unreported | Reference peripheral investigations. Build fixtures from authorized captures or documented commands with independent expected results. |
+
+## Migration manifest
+
+This decision approves zero imports. The reviewed public references and private bench observations can inform independent work. Record the source, exact revision and files, license, authorization, and required notices before approving any import.
+
+- Firmware and hardware prototypes inform the USB recovery and read-only peripheral tests. Private runtime code, lab-specific scripts, and vendor firmware stay outside the migration.
+- Core and autonomy prototypes inform contract and regression-test design. Redistribution permission for the reviewed internal material is unresolved.
+- Model and lab assets are outside the first slice. Ownership and permissions must be established before including any later asset.
+
+Keep raw hardware captures private when they contain device identifiers, credentials, or vendor artifacts. Public fixtures need documented provenance, a protocol version, and reproducible expected results. Track the first independently produced fixture in [issue #4](https://github.com/bjoernellens1/OpenMBot/issues/4).
