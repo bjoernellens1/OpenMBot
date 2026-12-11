@@ -1,0 +1,22 @@
+# Native CyberPi bench decision
+
+Decision for [issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7). Continue read-only work with the installed MicroPython firmware. Keep managed motion disabled until the physical acceptance checks pass. Use the existing ESP-IDF/MicroPython path for the first native witness. A minimal C module is a feasible fallback if the runtime needs a native integration.
+
+## Evidence on the tested robot
+
+| Check | Result and scope |
+| --- | --- |
+| Boot and recovery | The live 8 MiB backup matched the device digest before the temporary stock boot. Both images booted. The open image and filesystem matched the baseline after stock boot, and the original selector was restored and verified. Full-image restoration remains untested. |
+| Installed resources | ESP32-D0WD silicon revision 1.0, MicroPython 1.28.0 and ESP-IDF 5.4.2. The open image leaves 56,736 bytes in its 2 MiB slot. The idle maintenance console reported 252,695 bytes of free internal heap. Control-load headroom and the exact installed source revision remain open. |
+| USB maintenance | At 115200 baud, six reset trials returned 600 of 600 tagged replies across the two chassis power states. The repository bench tool then returned 300 of 300 across three resets with chassis power unrecorded. Some startup captures contained garbled bytes. A clean cable-reconnect series remains open. |
+| Read-only mBuild | The powered shield returned battery and both encoder readings. Two address sweeps returned zero valid ultrasonic samples. A response at address 0 decoded as a generic protocol frame. |
+| Expiry path | The deployed drive route uses the finite-duration adapter. On the board, the adapter and encoder produced bounded wheel frames through a recording transport. The real shield's expiry and stopping behavior remain unverified. |
+| C linkage | The upstream C example linked into an Xtensa ESP32 MicroPython 1.28.0 build with ESP-IDF 5.4.2. ELF symbols confirmed registration and linked code. The build used the generic SPIRAM board configuration and stayed off the robot. |
+
+## Physical acceptance still open
+
+- Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
+- Repeat the USB maintenance check after physical disconnect and reconnect. Record startup output quality and exact reply counts.
+- With physical supervision, verify bounded motion and independent stopping after expiry, host stall, disconnect and reconnect. Record actual wheel-stop timing and return to normal open firmware.
+
+Keep raw logs and recovery images local. The [bench issue](https://github.com/bjoernellens1/OpenMBot/issues/7#issuecomment-7625931328) contains the sanitized evidence and limitations.

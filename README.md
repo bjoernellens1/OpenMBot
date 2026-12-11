@@ -39,7 +39,7 @@ python -m pip install pyserial==3.5
 python scripts/native_usb_bench.py /dev/ttyUSB0 --chassis-power off
 ```
 
-The Linux bench tool resets the installed firmware, opens its MicroPython maintenance prompt at 115200 baud and checks 100 tagged replies across each of three cycles. It then resets back to normal boot. Its JSON report records startup bytes, exact replies, errors and round-trip timing. The exit status reports the result of the console check. Normal startup evidence is reported separately. Use the chassis switch position you can observe, or omit `--chassis-power` to report it as unknown. Follow [issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7) for physical sensor and watchdog acceptance.
+The Linux bench tool resets the installed firmware, opens its MicroPython maintenance prompt at 115200 baud and checks 100 tagged replies across each of three cycles. It then resets back to normal boot. Its JSON report records startup bytes, exact replies, errors and round-trip timing. The exit status reports the result of the console check. Normal startup evidence is reported separately. Use the chassis switch position you can observe, or omit `--chassis-power` to report it as unknown. See the [native bench decision](docs/NATIVE-FEASIBILITY.md) for the physical sensor and watchdog checks.
 
 ## Develop together
 
