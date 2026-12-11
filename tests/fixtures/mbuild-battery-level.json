@@ -1,0 +1,10 @@
+{
+  "request_hex": "f00167077968f7",
+  "reply_hex": "f0016707793018f7",
+  "expected": {
+    "block": 1,
+    "device_type": 26375,
+    "command": 121,
+    "battery_percent": 48
+  }
+}

@@ -23,4 +23,8 @@ This decision approves zero imports. The reviewed public references and private 
 - Core and autonomy prototypes inform contract and regression-test design. Redistribution permission for the reviewed internal material is unresolved.
 - Model and lab assets are outside the first slice. Ownership and permissions must be established before including any later asset.
 
-Keep raw hardware captures private when they contain device identifiers, credentials, or vendor artifacts. Public fixtures need documented provenance, a protocol version, and reproducible expected results. Track the first independently produced fixture in [issue #4](https://github.com/bjoernellens1/OpenMBot/issues/4).
+Keep raw hardware captures private when they contain device identifiers, credentials, or vendor artifacts. Public fixtures need documented provenance, a protocol version, and reproducible expected results.
+
+## Independent protocol evidence
+
+The [mBuild battery-level fixture](../tests/fixtures/mbuild-battery-level.json) records one read-only request and its reply from the powered starter shield on the OpenMBot CyberPi bench. It was captured from the open-firmware MicroPython 1.28.0 console on December 11, 2026. The capture contains the block address, device type, command and 48 percent returned by the shield. The packets use the mBuild Neuron UART envelope with a seven-bit checksum and carry no version field. The [Makeblock Neuron checksum implementation](https://github.com/Makeblock-official/neuron-engine/blob/87517ccb79b9dc39d544f6a9b34024418c6d49e0/lib/driver/checksum.js) is a public MIT-licensed reference for the envelope. The host test independently verifies the captured data and checksum and rejects malformed variants. See [issue #4](https://github.com/bjoernellens1/OpenMBot/issues/4).
