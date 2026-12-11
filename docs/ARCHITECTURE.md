@@ -64,4 +64,4 @@ The Python example models an ideal planar differential-drive robot and one wall.
 
 ## Donor boundaries
 
-Internal prototypes provide firmware/protocol knowledge, sensing, safety, odometry, mapping, calibration, exploration and simulation evidence. University-owned code and vendor artifacts are not assumed redistributable. Keep exact approved revisions, files and rights in a provenance record; private source details stay private. Use independent tests and permitted code. Research autonomy and large CAD assets remain outside the required production runtime.
+Internal prototypes provide firmware/protocol knowledge, sensing, safety, odometry, mapping, calibration, exploration and simulation evidence. University-owned code and vendor artifacts are not assumed redistributable. Keep exact approved revisions, files and rights in the [provenance record](PROVENANCE.md). Keep private source details private. Use independent tests and permitted code. Research autonomy and large CAD assets remain outside the required production runtime.
