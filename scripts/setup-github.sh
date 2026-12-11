@@ -49,9 +49,7 @@ todo=$(gh project field-list "$project" --owner "$owner" --format json --jq '.fi
 progress=$(gh project field-list "$project" --owner "$owner" --format json --jq '.fields[] | select(.name=="Status") | .options[] | select(.name=="In Progress") | .id')
 if [[ -n "$project_id" && -n "$status_field" && -n "$todo" && -n "$progress" ]]; then
   items=$(gh project item-list "$project" --owner "$owner" --limit 100 --format json --jq '.items[] | select(.content.type=="Issue") | [.id, .content.url, (.status // "unset")] | @tsv')
-  while IFS= https://github.com/users/$owner/projects/$project"
-echo "Configure main ruleset after CI passes; see docs/PROJECT.md."
-\t' read -r item url status; do
+  while IFS=$'\t' read -r item url status; do
     [[ "$url" == "https://github.com/$repo/issues/"* ]] || continue
     option="$todo"
     if [[ "$created" == true && "$url" == "https://github.com/$repo/issues/1" ]]; then
