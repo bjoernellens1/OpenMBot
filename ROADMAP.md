@@ -20,6 +20,8 @@ One robot model (mBot2), one minimal Python API, stock USB first, lightweight de
 
 Run a maximum three-engineering-day native spike in parallel with G1–G2: prove Rust/ESP-IDF/MicroPython linkage, actual peripheral I/O and memory headroom on the exact CyberPi revision. If blocked, record evidence, choose a narrow C integration or existing MicroPython path, and continue. Compare upstream openbricks/Rocky before duplicating runtime. No unqualified dual boot.
 
+For the native bench (#7), establish stable USB serial and read-only telemetry before enabling motion. Verify repeatable normal boot and serial recovery after resets and USB reconnects. Record valid replies, corrupt replies and timeouts with chassis power off and on. Compare a lower baud rate only when both endpoints support it. Confirm ultrasonic readings at two measured distances on the powered chassis before attempting the attended watchdog tests.
+
 ## Release gate
 
 - Passing automated checks; no known critical safety or data-loss defects.
