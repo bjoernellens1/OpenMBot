@@ -2,8 +2,38 @@
 
 **A shared, community-maintained foundation for open mBot robotics.**
 
-OpenMBot starts with Makeblock mBot2 and CyberPi. Its goal is to make existing robots programmable, interoperable and maintainable without requiring proprietary desktop software. The project is independent of Makeblock and is at the foundation stage; no working hardware support is claimed yet.
+OpenMBot starts with Makeblock mBot2 and CyberPi. Our aim is to make existing robots programmable without proprietary desktop software, with reliable hardware access, approachable Python programming and research interoperability.
 
-The first release focuses on a small, reliable Python SDK, stock-firmware connectivity, a reproducible mapping demonstration, an optional open-firmware path and ROS 2 interoperability. We prefer collaboration and upstream contributions over duplicating existing projects.
+This is an independent project, not affiliated with Makeblock. We want existing projects to consume shared drivers, protocol tests and tooling, not abandon their own applications.
 
-Follow the [issues](https://github.com/bjoernellens1/OpenMBot/issues) for development and collaboration.
+## Status
+
+Early foundation. The executable example below is an idealized simulation only. No physical backend, open firmware, ROS bridge or mapping functionality is qualified in this repository yet.
+
+| Capability | Status |
+| --- | --- |
+| Minimal Python simulation | Implemented; host tests |
+| Stock CyberPi USB | Planned first physical slice |
+| Autonomous sonar mapping | Planned |
+| Open firmware / MicroPython | Feasibility gate |
+| ROS 2 | Host adapter planned |
+| Blockly / micro-ROS | Unscheduled |
+
+## Try the first slice
+
+Python 3.10+; no runtime dependencies. From a clone:
+
+```sh
+python -m openmbot
+python -m unittest discover -s tests -v
+```
+
+The example connects to the simulated robot, reads a modeled range, moves for a finite simulated interval and stops. It is not a physics model or a hardware test.
+
+## Develop together
+
+Start with the [roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE.md) and [contribution rules](CONTRIBUTING.md). See the [founding contributor discussion](https://github.com/bjoernellens1/OpenMBot/issues/9) and [good first issues](https://github.com/bjoernellens1/OpenMBot/labels/good%20first%20issue). Existing projects are welcome to propose shared tests and integration points.
+
+[Community and upstream collaboration](docs/COMMUNITY.md) · [Security](SECURITY.md) · [GitHub project setup](docs/PROJECT.md)
+
+New OpenMBot code is MIT-licensed. Third-party contributions and donor material require separate provenance and compatible permission; no vendor firmware is distributed.
