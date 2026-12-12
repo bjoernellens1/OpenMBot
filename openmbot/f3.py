@@ -1,5 +1,6 @@
 """Internal F3 framing and request/reply transport for the stock USB adapter."""
 
+from collections.abc import Callable
 import math
 from threading import Lock
 from time import monotonic
@@ -69,13 +70,14 @@ class F3Session:
     transmits only a new request.
     """
 
-    def __init__(self, port, *, timeout_s: float = 1.0):
+    def __init__(self, port, *, timeout_s: float = 1.0, clock: Callable[[], float] = monotonic):
         if not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("F3 timeout must be finite and positive")
         port.timeout = min(0.05, timeout_s)
         port.write_timeout = timeout_s
         self._port = port
         self._timeout = timeout_s
+        self._clock = clock
         self._lock = Lock()
 
     def _close(self):
@@ -102,14 +104,14 @@ class F3Session:
             port = self._port
             if port is None:
                 raise ConnectionError("F3 session is closed")
-            deadline = monotonic() + self._timeout
+            deadline = self._clock() + self._timeout
             if port.write(frame) != len(frame):
                 raise OSError("Incomplete F3 request write")
 
             decoder = _FrameDecoder(max_body_bytes=max_reply_body_bytes)
-            while monotonic() < deadline:
+            while self._clock() < deadline:
                 chunk = port.read(min(256, port.in_waiting) or 1)
-                if monotonic() >= deadline:
+                if self._clock() >= deadline:
                     break
                 for reply in decoder.feed(chunk):
                     if reply.startswith(reply_prefix):
