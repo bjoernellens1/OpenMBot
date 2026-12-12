@@ -60,7 +60,22 @@ On November QEMU 9.2.2, the standalone module ran in a fresh 1,528,704-byte gene
 
 The QEMU-only guest records an active command generation in memory. An ESP-IDF one-shot clears it while the MicroPython scheduler is held. The fixture uses the existing Link frame and session checks. Its test payloads live in the fixture, and the normal Link application stays read-only.
 
-Build the [public USB-only QEMU image](https://github.com/bjoernellens1/OpenMBot/pull/42) with a fresh build directory. Mount this OpenMBot checkout at `/openmbot` in the build container and pass `USER_C_MODULES=/openmbot/firmware/feasibility/esp_timer_latch/micropython.cmake` to the final MicroPython `make` command. The measured ESP32 application is 623,344 bytes. Stage the fixture on the FAT volume of a disposable image:
+Keep this watchdog checkout and the public Core build checkout separate. Prepare the MicroPython source from the Core revision using its patch and partition table. Keep the recipe's `work` and `idf_image` variables in the same shell and replace its Podman build command with the block below. [Public USB-only Core build recipe](https://github.com/bjoernellens1/OpenMBot/blob/32be9106115482f0d265f13e71df4d1ad037c3c0/docs/PUBLIC-QEMU-IMAGE.md)
+
+```sh
+timer_checkout=/absolute/path/to/OpenMBot-watchdog
+git -C "$timer_checkout" archive HEAD firmware/feasibility/esp_timer_latch |
+  tar -xf - -C "$work"
+podman run --rm --userns=keep-id --volume "$work:/work:Z" \
+  --workdir /work/source/ports/esp32 "$idf_image" sh -ec '
+    make -C ../../mpy-cross -j 6
+    make BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM submodules
+    make -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
+      USER_C_MODULES=/work/firmware/feasibility/esp_timer_latch/micropython.cmake
+  '
+```
+
+Pack the image using the public Core recipe. The measured ESP32 application was 623,344 bytes. From the watchdog checkout, stage the fixture on the FAT volume of a disposable copy.
 
 ```sh
 scratch=$(mktemp -d /tmp/openmbot-deadline.XXXXXX)
