@@ -73,12 +73,20 @@ class F3Session:
     def __init__(self, port, *, timeout_s: float = 1.0, clock: Callable[[], float] = monotonic):
         if not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("F3 timeout must be finite and positive")
-        port.timeout = min(0.05, timeout_s)
-        port.write_timeout = timeout_s
         self._port = port
         self._timeout = timeout_s
+        self._poll_timeout = min(0.05, timeout_s)
         self._clock = clock
         self._lock = Lock()
+        try:
+            port.timeout = self._poll_timeout
+            port.write_timeout = timeout_s
+        except BaseException:
+            try:
+                self._close()
+            except OSError:
+                pass
+            raise
 
     def _close(self):
         port, self._port = self._port, None
@@ -117,7 +125,14 @@ class F3Session:
 
             decoder = _FrameDecoder(max_body_bytes=max_reply_body_bytes)
             while self._clock() < deadline:
-                chunk = port.read(min(256, port.in_waiting) or 1)
+                read_size = min(256, port.in_waiting) or 1
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    break
+                read_timeout = min(self._poll_timeout, remaining)
+                if port.timeout != read_timeout:
+                    port.timeout = read_timeout
+                chunk = port.read(read_size)
                 if self._clock() >= deadline:
                     break
                 for reply in decoder.feed(chunk):
