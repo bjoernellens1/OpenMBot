@@ -77,6 +77,8 @@ python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
 
 The runner stages Link on a disposable flash copy and serves the initial UART2 requests. To pass, it must read 48% battery, both encoders at 0 radians and 1.50 m range, complete 10,000 correlated pings and 20 UART0 reconnects, and restore Ctrl-C in maintenance. Use `--link-soak 64` for a shorter ping run with all 20 reconnects. The JSON report includes the initial samples, traffic and reconnect results, and firmware GC heap snapshots.
 
+On November QEMU 9.2.2, the USB-only build passed 10,000 pings and 20 reconnects. Ping RTT p50/p95/p99 was 10.00/10.71/10.99 ms. Median reconnect recovery was 21.25 ms.
+
 A previous November QEMU run using the CONTROL provider checked 1,001 virtual encoder snapshots. Both wheels were valid in 991 snapshots and only the right wheel was unavailable in the ten trials with an injected right-reply checksum fault. Median time from host query to reply was 9.99 ms and p95 was 10.94 ms for that build.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.
@@ -129,3 +131,5 @@ python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
 Halfway through the workload the host detaches and opens a fresh session on the same guest. An old-session `READ_STATE` must leave both UARTs quiet. The report includes total replies, fault counts and wall-clock latency per cycle. The test returns to maintenance and checks Ctrl-C after the run. Use `--telemetry-samples 64` for a short run that exercises all three faults.
 
 November QEMU 9.2.2 ran 3,334 cycles on the public USB-only image. The guest returned 10,002 Link sensor replies across 13,336 UART2 reads. Each of the 52 corrupt encoder, 52 truncated battery and 52 missing range replies produced the expected unavailable value. The next valid sample recovered every time. The workload took 113.04 s with cycle RTT p50/p95/p99 of 29.96/31.67/110.23 ms. The high percentile includes cases that wait for a peripheral timeout. [QEMU build](https://github.com/espressif/qemu/releases/tag/esp-develop-9.2.2-20261109)
+
+A matched run used read-only QEMU memory snapshots and the exact application ELF to scan the FreeRTOS stack-fill pattern for MicroPython's `mp_task`. Out of 16,384 stack bytes, 13,076 remained untouched before the workload and 13,028 after it, including the initial task context in the written extent. At both snapshots, the internal 8-bit heap reported 277,167 free bytes and a 114,688-byte largest free block. The five regions' individual lifetime minima summed to 275,167 bytes. A separate boot matched the heap calculation against MicroPython's `esp32.idf_heap_info()`. These measurements cover the emulated telemetry workload.
