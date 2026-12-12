@@ -35,7 +35,7 @@ For range reads, validity 1 carries 30–2,999 mm. Validity 0 carries a zero pla
 
 ## Emulated application boot
 
-Use a private, locally built 8 MiB CONTROL flash image with the prepared FAT volume at offset `0x610000`. From the checkout, use `mcopy` to place the codec and startup application in a disposable copy.
+Use a private, locally built 8 MiB CONTROL flash image with the prepared FAT volume at offset `0x610000`. From a checkout or extracted source archive, use `mcopy` to place the codec and startup application in a disposable copy.
 
 ```sh
 probe_dir=$(mktemp -d /tmp/openmbot-link.XXXXXX)
@@ -67,3 +67,22 @@ The same witness reported 1.50 m and 0.90 m at two modeled poses. Out-of-range s
 A separate November QEMU run loaded the same read-only Link firmware with the virtual shield and checked 1,001 encoder snapshots. Both wheels were valid in 991 snapshots and only the right wheel was unavailable in the ten trials with an injected right-reply checksum fault. Median time from host query to reply was 9.99 ms and p95 was 10.94 ms. These timings apply to the emulated serial path.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.
+
+## Read from the Python SDK
+
+With QEMU serving Link on its virtual UART0 socket and a peer serving its virtual UART2, open the UART0 socket and pass it to `NativeRobot`:
+
+```python
+import socket
+from openmbot import NativeRobot
+
+with socket.socket(socket.AF_UNIX) as wire:
+    wire.settimeout(10)
+    wire.connect("/path/to/uart.sock")
+    with NativeRobot.connect(wire, wait_for_startup=True) as robot:
+        print(robot.read_sensors())
+```
+
+Use `wait_for_startup=True` for a fresh guest boot. Omit it when attaching to a running Link service. The adapter owns the stream and closes it on exit or on transport and reply errors. `read_sensors()` returns the same `SensorSample` as the stock and simulator adapters. The encoder pair and range arrive in separate exchanges. The timestamp records host receipt after the last exchange, and an unavailable channel is `None`. The adapter uses the capability byte to select requests. Native motion and physical USB remain deferred.
+
+A November QEMU 9.2.2 run used this public SDK from cold boot. It returned 1.50 m at rest and 0.90 m after a simulated move. A checksum fault on the right wheel and a missing range reply left the left encoder available. Closing the host socket and connecting to the running guest restored all fields on the next sample.
