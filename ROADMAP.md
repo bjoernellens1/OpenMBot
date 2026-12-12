@@ -46,9 +46,33 @@ Start with the smallest read-only MicroPython implementation if it can own the U
 
 Start with `HELLO` for protocol and firmware versions, capabilities and session setup, `PING` for link health, `READ_STATE` for timestamped samples and validity, and `STATUS` for battery, runtime and safety state. Expose bounded `DRIVE` and `STOP` through the existing runtime supervisor after physical expiry checks. Keep robot algorithms and ROS outside the protocol. Defer generic RPC, routing, compression, MAVLink and micro-ROS until there is demonstrated demand.
 
-Keep the standard MicroPython REPL and raw-paste tools for maintenance, deployment and recovery. First verify byte-transparent I/O on the exact build, including NUL, Ctrl-C, CR, LF and high bytes. A MicroPython prototype needs bounded, polled binary I/O and a maintenance transition that restores the keyboard interrupt. Route runtime logs away from application frames and recover framing after startup console output. Normal operation should leave the runtime running through link loss and recovery. [ESP32 UART receive path](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/uart.c) · [MicroPython REPL](https://docs.micropython.org/en/v1.28.0/reference/repl.html) · [ESP-IDF log routing](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/log.html)
+Keep the standard MicroPython REPL and raw-paste tools for maintenance, deployment and recovery. The installed build echoed all 256 byte values in a temporary maintenance test and restored Ctrl-C. Repeat byte-transparency testing during normal runtime with bounded, polled binary I/O and a maintenance transition that restores the keyboard interrupt. Route runtime logs away from application frames and recover framing after startup console output. Normal operation should leave the runtime running through link loss and recovery. [Native evidence](docs/NATIVE-FEASIBILITY.md) · [MicroPython REPL](https://docs.micropython.org/en/v1.28.0/reference/repl.html) · [ESP-IDF log routing](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/log.html)
 
 Proposed acceptance is 10,000 read-only exchanges without accepting invalid or stale replies, 20 physical cable disconnect/reconnect cycles, recovery after malformed or truncated input, and stable operation with measured memory use and latency. The tested open image leaves 56,736 bytes in its 2 MiB slot. Preserve the 32 KiB reserve, which leaves about 23 KiB of image growth on that build. Stay within the existing native timebox and fallback. Consider C or Rust for framing, buffering or scheduling only if integration constraints or measurements require it. [Bench resource evidence](https://github.com/bjoernellens1/OpenMBot/issues/7#issuecomment-7625931328)
+
+## Native firmware size
+
+Under [#7](https://github.com/bjoernellens1/OpenMBot/issues/7), target an initial open application of **at most 1.50 MiB** in the existing 2 MiB slot on 8 MiB flash. The installed image uses 2,040,416 bytes. It has 55.4 KiB free in the slot, 23.4 KiB of growth after the 32 KiB reserve, and 246.8 KiB of free internal heap at the idle maintenance console. Preserve ESP32 revision 1.0 compatibility and the stock firmware, filesystems, and recovery layout. A dedicated two-slot open installation is separate future work that requires verified stock restoration first. [Native evidence](docs/NATIVE-FEASIBILITY.md)
+
+### Controlled builds
+
+Record the installed configuration if it can be recovered. Otherwise pin the closest reproducible baseline and state the mismatch. First reproduce the historical CONTROL build with Bluetooth and LVGL disabled, previously about **1.41 MiB**. Treat that build as a reference and measure current results before estimating savings. Keep existing size optimizations and the application budget gate. Compare subsequent changes one at a time.
+
+| Build | Change to evaluate |
+| --- | --- |
+| B0 | Pin the baseline source, toolchain, board and features. |
+| B1 | Reproduce CONTROL with Bluetooth and LVGL disabled. Keep the existing simple LCD path. |
+| B2 | Use an explicit frozen-module allowlist. Freeze stable drivers, runtime and safety code. Test installation of optional `.mpy` applications and accessories from the filesystem. |
+| B3 | Use size attribution to remove unused native modules such as `btree`, ESP-NOW, Ethernet, PPP, ULP or WebREPL. Keep I²S when audio requires it. |
+| B4 | Build USB-only Core. Remove Wi-Fi, lwIP, TLS and web services where dependency checks permit. |
+| B5 | Evaluate log levels and Newlib Nano in separate builds. Check the SPIRAM configuration and test timestamp and diagnostic formatting, including 64-bit values. |
+| B6 | Move nonessential web, visualization, logging and ROS functions to the host. Connect OpenMBot Link to the shared onboard runtime and safety supervisor. |
+
+For each comparison record flashed `.bin` bytes and `idf.py size`, `size-components` and `size-files`. Retain the ELF, linker map, effective `sdkconfig`, frozen manifest and build metadata locally. Measure internal heap, largest free block, PSRAM, boot behavior, sensor functionality and control latency on matched trials. Keep the compiler, filesystem, native emitters, board drivers, timers and watchdog. Reject changes that regress required features or safety. Archive compression and upload compression affect transfer size. Moving optional modules to the filesystem changes slot usage and needs its own total-flash and RAM measurements. [ESP-IDF size guide](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-guides/performance/size.html) · [MicroPython SPIRAM configuration](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/boards/sdkconfig.spiram)
+
+Keep one runtime with two planned profiles. **Core** is USB-only and retains standalone MicroPython programming, simple LCD output, hardware access and independent motor safety. **Connected** extends Core with Wi-Fi and only the required network transports and TLS. Keep LVGL and Bluetooth as optional experiments outside both profiles. Use provisional budgets of **1.25 MiB for Core** and **1.50 MiB for Connected** after the initial target is demonstrated. Treat 1.75 MiB as a future planning ceiling. Every build keeps the 32 KiB reserve.
+
+For mBuild, derive compact embedded command tables and host documentation from one independently documented specification for qualified mBot2 hardware. Resolve provenance before any registry reuse. Measure frozen application bytes and runtime RAM before adopting generated tables. Stock delivery remains first, and scope and timebox decisions for native work stay in #7.
 
 ## Release gate
 
