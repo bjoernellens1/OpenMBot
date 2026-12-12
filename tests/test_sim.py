@@ -1,11 +1,22 @@
 import math
 import unittest
 
-from openmbot import Robot
+from openmbot import Robot, SensorSample
 from openmbot.sim import Room
 
 
 class RobotTests(unittest.TestCase):
+    def test_shared_sensor_sample_uses_simulation_clock(self):
+        robot = Robot.connect()
+        robot.drive(0.12, 0.0, duration_s=0.25)
+        snapshot = robot.read()
+        self.assertEqual(robot.read_sensors(), SensorSample(
+            snapshot.left_encoder_rad, snapshot.right_encoder_rad,
+            snapshot.range_m, 0.25, "simulation",
+        ))
+        robot.drive(0.0, math.pi, duration_s=1.0)
+        self.assertIsNone(robot.read_sensors().range_m)
+
     def test_move_read_stop(self):
         with Robot.connect("sim") as robot:
             self.assertEqual(robot.read().range_m, 2.0)
