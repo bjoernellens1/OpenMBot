@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from openmbot.f3 import F3Session, _FrameDecoder, _encode
 from openmbot.virtual_serial import VirtualSerial
@@ -73,6 +73,26 @@ class SessionTests(unittest.TestCase):
             request, reply_prefix=request, max_reply_body_bytes=max_reply_body_bytes
         )
 
+    def test_partial_timeout_configuration_failure_closes_port(self):
+        port, requests = scripted_port()
+        with patch.object(VirtualSerial, "write_timeout", new_callable=PropertyMock, create=True) as setting:
+            setting.side_effect = OSError("timeout configuration failed")
+            with patch.object(port, "close", wraps=port.close) as close:
+                with self.assertRaisesRegex(OSError, "timeout configuration failed"):
+                    F3Session(port, timeout_s=0.1)
+                close.assert_called_once_with()
+        self.assertAlmostEqual(port.timeout, 0.05)
+        self.assertFalse(port.is_open)
+        self.assertEqual(requests, [])
+
+    def test_invalid_configuration_leaves_port_with_caller(self):
+        port, requests = scripted_port()
+        with self.assertRaisesRegex(ValueError, "F3 timeout"):
+            F3Session(port, timeout_s=0)
+        self.assertTrue(port.is_open)
+        self.assertEqual((port.timeout, port.write_timeout), (0.0, 0.0))
+        self.assertEqual(requests, [])
+
     def test_fragmented_reply_and_unrelated_frames(self):
         fragments = ((i / 1000, bytes([value])) for i, value in enumerate(REPLY_FRAME, 1))
         port, requests = scripted_port((0, b"noise" + _encode(b"\x42\x16")), *fragments)
@@ -129,6 +149,77 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.exchange(session)
         self.assertAlmostEqual(port.monotonic(), 0.1)
+        self.assertFalse(port.is_open)
+        self.assertEqual(requests, [REQUEST_FRAME])
+
+    def test_silent_probe_retains_port_with_one_deadline_for_both_writes(self):
+        preamble = _encode(b"online")
+        writes = []
+
+        def peer(data, port):
+            writes.append((data, port.write_timeout))
+            if data == preamble:
+                # Advance the clock during the first write.
+                port.queue_rx(b"x", delay_s=0.02)
+                port.read(1)
+            if len(writes) == 3:
+                port.queue_rx(REPLY_FRAME)
+
+        port = VirtualSerial(peer)
+        session = F3Session(port, timeout_s=0.1, clock=port.monotonic)
+        reply = session._probe(
+            REQUEST, preamble=preamble, reply_prefix=REQUEST,
+            max_reply_body_bytes=16, deadline=0.04,
+        )
+        self.assertIsNone(reply)
+        self.assertTrue(port.is_open)
+        self.assertAlmostEqual(port.monotonic(), 0.04)
+        self.assertEqual(self.exchange(session), REPLY)
+        self.assertEqual([frame for frame, _ in writes], [preamble, REQUEST_FRAME, REQUEST_FRAME])
+        for (_, timeout), expected in zip(writes, (0.04, 0.02, 0.1)):
+            self.assertAlmostEqual(timeout, expected)
+
+    def test_probe_retires_on_disconnect_or_oversized_reply(self):
+        preamble = _encode(b"online")
+        for chunk, error in ((None, OSError), (bytes.fromhex("f3 f1 ff ff"), ValueError)):
+            with self.subTest(chunk=chunk):
+                def peer(data, port):
+                    if data == REQUEST_FRAME:
+                        if chunk is None:
+                            port.disconnect(delay_s=0.01)
+                        else:
+                            port.queue_rx(chunk)
+
+                port = VirtualSerial(peer)
+                session = F3Session(port, clock=port.monotonic)
+                with self.assertRaises(error):
+                    session._probe(
+                        REQUEST, preamble=preamble, reply_prefix=REQUEST,
+                        max_reply_body_bytes=16, deadline=0.05,
+                    )
+                self.assertFalse(port.is_open)
+                with self.assertRaises(ConnectionError):
+                    self.exchange(session)
+
+    def test_probe_short_write_retires_before_sending_request(self):
+        port, _ = scripted_port()
+        session = F3Session(port, clock=port.monotonic)
+        preamble = _encode(b"online")
+        with patch.object(port, "write", return_value=len(preamble) - 1) as write:
+            with self.assertRaisesRegex(OSError, "Incomplete F3 request write"):
+                session._probe(
+                    REQUEST, preamble=preamble, reply_prefix=REQUEST,
+                    max_reply_body_bytes=16, deadline=0.05,
+                )
+            write.assert_called_once_with(preamble)
+        self.assertFalse(port.is_open)
+
+    def test_timeout_budget_bounds_poll_after_late_fragment(self):
+        port, requests = scripted_port((0.049, REPLY_FRAME[:4]))
+        session = F3Session(port, timeout_s=0.053, clock=port.monotonic)
+        with self.assertRaises(TimeoutError):
+            self.exchange(session)
+        self.assertAlmostEqual(port.monotonic(), 0.053)
         self.assertFalse(port.is_open)
         self.assertEqual(requests, [REQUEST_FRAME])
 
