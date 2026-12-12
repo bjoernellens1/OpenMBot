@@ -62,7 +62,7 @@ Record the installed configuration if it can be recovered. Otherwise pin the clo
 | --- | --- |
 | B0 | Pin the baseline source, toolchain, board and features. |
 | B1 | Reproduce CONTROL with Bluetooth and LVGL disabled. Keep the existing simple LCD path. |
-| B2 | Use an explicit frozen-module allowlist. Freeze stable drivers, runtime and safety code. Test installation of optional `.mpy` applications and accessories from the filesystem. |
+| B2 | Use an explicit frozen-module allowlist. Freeze stable drivers, runtime and safety code. Test installation of optional `.mpy` applications and accessories from the filesystem. [Link bytecode witness](docs/NATIVE-FEASIBILITY.md#filesystem-bytecode-witness) |
 | B3 | Use size attribution to remove unused native modules such as `btree`, ESP-NOW, Ethernet, PPP, ULP or WebREPL. Keep I²S when audio requires it. |
 | B4 | Build USB-only Core. Remove Wi-Fi, lwIP, TLS and web services where dependency checks permit. |
 | B5 | Evaluate log levels and Newlib Nano in separate builds. Check the SPIRAM configuration and test timestamp and diagnostic formatting, including 64-bit values. |

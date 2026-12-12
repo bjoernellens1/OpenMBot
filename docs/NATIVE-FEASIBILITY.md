@@ -33,6 +33,22 @@ An isolated CyberPi CONTROL build with MicroPython 1.28.0 and ESP-IDF 5.4.2 repr
 
 The compiled variants preserve the partition layout and the configured compatibility with the bench ESP32 revision. Build inputs, ELF files, maps and ESP-IDF size reports stay local. The binaries stayed off the robot. Before adopting the reductions, check boot and maintenance access, the required module imports, runtime RAM and timing, and 64-bit timestamp and diagnostic formatting with Nano. Wi-Fi is still a dependency of this CONTROL runtime, so the USB-only build needs a boot and application path that omits that dependency. [ESP-IDF size guide](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-guides/performance/size.html)
 
+### Filesystem bytecode witness
+
+The pinned MicroPython 1.28.0 `mpy-cross` emitted three portable v6.3 modules for the read-only Link witness. The standard `mpremote fs cp` command installed them and an 18-byte `main.py` launcher through the virtual UART. Fresh boots of both dedicated application builds loaded the bytecode from FAT. Each passed ten battery cases through UART2, returned 48% again after 20 UART0 reconnects, and restored Ctrl-C in the maintenance console. The running slot was identified independently through the MicroPython partition API. [Link source](https://github.com/bjoernellens1/OpenMBot/pull/25) · [MicroPython bytecode compatibility](https://docs.micropython.org/en/v1.28.0/reference/mpyfiles.html) · [mpremote filesystem commands](https://docs.micropython.org/en/v1.28.0/reference/mpremote.html#fs)
+
+| Files on FAT | Source install | Bytecode install |
+| --- | ---: | ---: |
+| Link codec | 4,139 bytes | 1,607 bytes |
+| Startup application | 1,266 bytes | 620 bytes |
+| Battery provider | 940 bytes | 512 bytes |
+| Launcher | Included in startup application | 18 bytes |
+| Total logical file size | 6,345 bytes | 2,757 bytes |
+
+Both installations used 16,384 bytes of allocated data clusters on the test FAT volume. The bytecode install reduced the logical file size. Peak heap and application binary size were outside this comparison.
+
+A separate boot with an incompatible `link.mpy` version reached the standard maintenance console and could still read the fixture file. Replacing just that module over the virtual UART with `mpremote` restored Link at the next boot and preserved the file.
+
 ## Dedicated layout validation
 
 The original factory archive and the later dual-boot backup are distinct 8 MiB images with matching recorded SHA-256 checksums. The factory archive documents two identical reads. Its recorded device identity agrees with four later bench records. ESP-IDF decoded the two different partition tables. Esptool confirmed valid checksums and embedded digests for the archived factory bootloader and both application images. Image data, identifiers and checksums stay private. A supervised stock restore and a second independent private copy of the current dual-boot image remain pending.
@@ -42,6 +58,10 @@ ESP-IDF 5.4.2 `gen_esp32part.py --flash-size 8MB` accepted and decoded the propo
 MicroPython 1.28.0 selects `vfs` by name and formats a blank partition with that label as LittleFS even when the table type is FAT. A private **1,984 KiB FAT12** image with **4 KiB sectors** passed host consistency checking and file readback. The proposed installation needs explicit FAT provisioning on first install while preserving the shared filesystem during updates. [MicroPython filesystem initialization](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/modules/inisetup.py) · [Proposed layout and recovery gate](../ROADMAP.md#dedicated-openmbot-installation)
 
 Espressif QEMU 9.0.0 from the ESP-IDF 5.4.2 tool catalog booted two distinct dedicated MicroPython builds to the console from the proposed flash layout. Slot A mounted the preformatted shared FAT and wrote a test file. Slot B booted pending verification, read the file and wrote a second file. With B left unconfirmed, a fresh emulator start booted slot A, marked B aborted and retained both files. On a subsequent trial, confirming B with the standard MicroPython OTA API kept it selected after a restart. Independent host `fsck.fat` and readback passed on the final virtual volume. The test staged both applications in a virtual flash file and exercised slot selection, shared storage, confirmation and rollback. OTA transfer, startup health policy, physical mounting and rollback, and stock restoration remain unverified. [Espressif QEMU](https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/esp32/README.md)
+
+### Interrupted inactive-slot write
+
+Starting from a confirmed A slot and erased B slot, the guest read a candidate staged on the disposable FAT volume. A SHA-256 mismatch left the B slot and both OTA metadata sectors byte-for-byte unchanged. Stopping after three 4 KiB writes left only the matching candidate prefix in B and preserved the selector. A fresh emulator boot returned to A and read its user file. The guest used the standard MicroPython partition API. A separate serial test transferred and verified the first 64 KiB of the candidate into virtual FAT. Complete image transfer over UART remains open. [MicroPython partition API](https://docs.micropython.org/en/v1.28.0/library/esp32.html#flash-partitions)
 
 ## Firmware emulator UART2 spike
 
