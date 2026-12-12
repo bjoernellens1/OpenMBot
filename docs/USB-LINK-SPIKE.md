@@ -107,3 +107,16 @@ with NativeRobot.connect_usb("/dev/pts/3") as robot:
 ```
 
 The port uses 115200 baud and 8N1. The default opens a new Link session on a running peer. Pass `wait_for_startup=True` when the port opens before the startup marker. The Linux pseudoterminal test verifies startup noise handling, closure after a read timeout and rejection of an old reply on reconnect.
+
+## Sustained telemetry in QEMU
+
+Run the workload against the [public Core image](PUBLIC-QEMU-IMAGE.md). Each cycle reads battery, both encoders and range. The virtual peer changes the battery value and steps the robot in a one-dimensional path that reverses every 500 steps. The test checks exact samples and advancing guest receipt ticks. A repeating schedule injects a corrupt right encoder reply, a truncated battery reply and a missing range reply. Each fault must affect only its own field, and the following cycle must recover.
+
+```sh
+python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash /path/to/emulated-flash.bin --telemetry-samples 3334
+```
+
+Halfway through the workload the host detaches and opens a fresh session on the same guest. An old-session `READ_STATE` must leave both UARTs quiet. The report includes total replies, fault counts and wall-clock latency per cycle. The test returns to maintenance and checks Ctrl-C after the run. Use `--telemetry-samples 64` for a short run that exercises all three faults.
+
+November QEMU 9.2.2 ran 3,334 cycles on the public USB-only image. The guest returned 10,002 Link sensor replies across 13,336 UART2 reads. Each of the 52 corrupt encoder, 52 truncated battery and 52 missing range replies produced the expected unavailable value. The next valid sample recovered every time. The workload took 113.04 s with cycle RTT p50/p95/p99 of 29.96/31.67/110.23 ms. The high percentile includes cases that wait for a peripheral timeout. [QEMU build](https://github.com/espressif/qemu/releases/tag/esp-develop-9.2.2-20261109)

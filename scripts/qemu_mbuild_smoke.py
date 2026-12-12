@@ -25,6 +25,7 @@ _FLASH_SIZE = 8 * 1024 * 1024
 _TIMEOUT_S = 8
 _QUIET_S = 0.1
 _CONSOLE_LIMIT = 65536
+_MAX_TELEMETRY_SAMPLES = 4000
 _BATTERY_REQUEST = bytes.fromhex("f00167077968f7")
 _ENCODER_REQUESTS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
 _RANGE_REQUEST = bytes.fromhex("f001630f0174f7")
@@ -298,7 +299,8 @@ def _probe_telemetry_stream(console, bus, reopen_console, report, sample_count):
                 _require_quiet("stale session telemetry request", UART0=probe.wire, UART2=bus)
                 report["readonly_reconnect"]["stale_request_was_quiet"] = True
 
-            robot.drive(0.1, 0.0, 0.01)
+            speed = -0.1 if index // 500 % 2 else 0.1
+            robot.drive(speed, 0.0, 0.01)
             pose = robot.read()
             battery_percent = index % 101
             checksum_fault = index % 64 == 16
@@ -458,10 +460,10 @@ def main():
     modes.add_argument("--link", action="store_true", help="boot Link on UART0 and sample the shield on UART2")
     modes.add_argument("--sdk", action="store_true", help="sample and reconnect through the native Python SDK")
     modes.add_argument("--telemetry-samples", type=int,
-                       help="verify 64 to 1000 successive Link telemetry samples with fault injection")
+                       help=f"verify 64 to {_MAX_TELEMETRY_SAMPLES} Link telemetry samples with fault injection")
     args = parser.parse_args()
-    if args.telemetry_samples is not None and not 64 <= args.telemetry_samples <= 1000:
-        parser.error("--telemetry-samples must be between 64 and 1000")
+    if args.telemetry_samples is not None and not 64 <= args.telemetry_samples <= _MAX_TELEMETRY_SAMPLES:
+        parser.error(f"--telemetry-samples must be between 64 and {_MAX_TELEMETRY_SAMPLES}")
     report = {"passed": False, "exchanges": []}
     try:
         if not args.flash.is_file():
