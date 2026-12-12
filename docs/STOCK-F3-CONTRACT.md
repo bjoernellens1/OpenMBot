@@ -24,6 +24,8 @@ OpenMBot's synthetic serial fixtures verify startup order, reply correlation, fr
 
 `StockRobot` owns the supplied serial session after connection. Use a fresh readiness request ID when reconnecting and keep the port for exclusive use by the adapter. Every subsequent exchange uses a distinct ID. Exhaustion closes the session before an ID can be reused. A transport failure also closes the session. Reconnect with a newly opened port. The stock adapter provides read-only operations. Its context manager closes the port on exit.
 
+The shared SDK fixture reads a common simulated state through the simulator, a synthetic stock F3 peer and a synthetic native Link peer. It verifies radians, metres, missing range and timestamp domains through the public `read_sensors()` method. Run it with `python -m unittest discover -s tests -p test_native_robot.py`.
+
 ## Motion evidence
 
 The upstream stock USB bench observed wheel control and an explicit stop. OpenMBot's [simulated F3 fixtures](https://github.com/bjoernellens1/OpenMBot/pull/31) exercise expiry, stop and disarmed reconnect with a fixture-side policy. A stock motion backend needs an independently expiring device-side command and separate stopping evidence. An uploaded CyberPi program using Upload Mode Broadcast is a candidate. Its first verification would be a read-only echo with stock firmware. [Makeblock Upload Mode guide](https://support.makeblock.com/hc/en-us/articles/13068969262359-Program-CyberPi-with-mBlock-5)

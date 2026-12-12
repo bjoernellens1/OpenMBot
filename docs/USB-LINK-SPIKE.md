@@ -60,6 +60,8 @@ python -m scripts.qemu_mbuild_smoke --link --qemu /path/to/qemu-system-xtensa --
 
 The witness stages `firmware/usb_link/link_shield.py` on a disposable FAT volume alongside the Link codec and startup application. The provider owns UART2 and uses the mBuild driver APIs already in the CONTROL image. The test checks battery, wheel angles and range at different simulated poses, then corrupts sensor replies and checks recovery. The sonar test uses the query observed from the emulated CONTROL driver for subtype `0x630F` at fixture-selected block 1. Physical subtype, module discovery and addressing remain open.
 
+Before telemetry, the witness observes four 100 ms UART2 windows during host idle, an unsupported Link request with a valid CRC, UART0 detachment and a fresh `HELLO` on the same guest. It requires a quiet UART2, no reply to the unsupported request, unchanged virtual pose and encoders, and continued guest ticks after reconnect. The telemetry and maintenance checks then run on the reopened connection.
+
 On November QEMU 9.2.2 with MicroPython 1.28.0, the witness read 48% battery, then wheel angles of 0°/0° and −60°/+60° on the virtual shield. Corrupting the right reply yielded −60°/unavailable, followed by −60°/+60° on the next sample. The guest returned to the maintenance console and accepted Ctrl-C.
 
 The same witness reported 1.50 m and 0.90 m at two modeled poses. Out-of-range saturation, a corrupt checksum and UART2 silence each returned an unavailable reading. A fresh reply restored 0.90 m. An earlier battery and encoder provider still worked with the updated Link startup application.
@@ -85,4 +87,10 @@ with socket.socket(socket.AF_UNIX) as wire:
 
 Use `wait_for_startup=True` for a fresh guest boot. Omit it when attaching to a running Link service. The adapter owns the stream and closes it on exit or on transport and reply errors. `read_sensors()` returns the same `SensorSample` as the stock and simulator adapters. The encoder pair and range arrive in separate exchanges. The timestamp records host receipt after the last exchange, and an unavailable channel is `None`. The adapter uses the capability byte to select requests. Native motion and physical USB remain deferred.
 
-A November QEMU 9.2.2 run used this public SDK from cold boot. It returned 1.50 m at rest and 0.90 m after a simulated move. A checksum fault on the right wheel and a missing range reply left the left encoder available. Closing the host socket and connecting to the running guest restored all fields on the next sample.
+Run the public SDK witness with the same locally built image used by `--link`:
+
+```sh
+python -m scripts.qemu_mbuild_smoke --sdk --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
+```
+
+The witness checks 1.50 m at rest and 0.90 m after a simulated move. A checksum fault on the right wheel and a missing range reply leave the left encoder available. It then verifies that closing the host socket and connecting to the same guest restores all fields on the next valid sample.
