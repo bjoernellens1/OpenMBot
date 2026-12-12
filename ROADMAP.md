@@ -12,7 +12,7 @@ Six-week planning budget from kickoff, not an effort promise. First stock previe
 | G3 | Weeks 3–4 | Qualified native path, sensor and bounded motion through same API; ROS bridge on native if supported | #7, #8 |
 | G4 | Weeks 5–6 | Independent clean installation, qualified stock/native/sim demo, supported hardware and recovery documentation | #10 |
 
-Current gate: **G0**. Community outreach (#9) runs alongside the current gate. The open issues are the task queue. Do not start a later gate unless it is required to remove a documented blocker.
+Current gate: **G1**. Community outreach (#9) runs alongside the current gate. The open issues are the task queue. Do not start a later gate unless it is required to remove a documented blocker.
 
 ## Fixed scope
 
