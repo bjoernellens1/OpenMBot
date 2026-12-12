@@ -113,7 +113,7 @@ Validate the build with the pinned ESP-IDF partition generator. Provision FAT ex
 | 3. Prove stock restoration | Verify full readback before boot, then confirm non-actuating mBlock operation. |
 | 4. Build the dedicated image | Use the standard bootloader, validated table and measured flash budget. |
 | 5. Qualify installation | Verify first boot, filesystem, USB and peripheral communication on the dedicated image. |
-| 6. Qualify rollback | Recover the previous application and readable user data after a failed update. |
+| 6. Qualify rollback | Recover the previous application and readable user data after a failed update on hardware. The emulated rollback and confirmed update have passed. [Evidence](docs/NATIVE-FEASIBILITY.md#dedicated-layout-validation) |
 | 7. Qualify OpenMBot Link | Verify stable normal-operation communication under the USB criteria above. |
 | 8. Qualify the compatibility shim | Demonstrate mBlock connection and basic compatible programs. |
 
@@ -127,6 +127,30 @@ Use an explicitly enabled adapter for mBlock communication and thin `cyberpi`, `
 | P1 | LEDs and display, qualified bounded motion, mBlock Live Mode and program upload. |
 | P2 | Broader Blockly-generated programs after coverage is demonstrated. |
 | P3 | Bluetooth after a separate compatibility and release review. |
+
+## Virtual mBot2
+
+Keep the fast simulator as the default development target. Use one deterministic robot and room model for software-in-the-loop tests and for the virtual devices attached to emulated firmware. Exercise the same SDK behavior and fixtures wherever the backends support the same capabilities. Keep hardware-in-the-loop trials for USB line behavior, electrical interference, real sensor behavior and measured stopping distances.
+
+| Environment | Use |
+| --- | --- |
+| Software-in-the-loop | Fast SDK, mapping, navigation and replay tests. |
+| Firmware emulation | Boot the actual ESP32 image and ESP-IDF bootloader with disposable 8 MiB flash, a virtual USB serial stream and protocol-level mBuild devices. Test MicroPython, persistent data and A/B updates. |
+| Hardware-in-the-loop | Verify electrical behavior, physical sensors, control timing, disconnect recovery and independent motion safety. |
+
+Evaluate pinned Espressif ESP Emulator v1.5.0 on the original dual-core ESP32. Its published command-line UART bridges cover UART0 and UART1. Prove a round trip through **UART2** and the actual mBuild driver before choosing it for peripheral co-simulation. Verify the executable's terms and source availability. The public helper repository's Apache-2.0 license covers those sources. Keep external emulator downloads opt-in while executable terms are unresolved. Espressif QEMU already booted the dedicated build and passed the shared filesystem and OTA rollback test. Use it for supported firmware checks, and use mocked mBuild transport if neither emulator can expose the required bus. Use the MicroPython Unix port for portable application tests where useful. PICSimLab remains an alternative to evaluate if the first paths fail. [ESP Emulator release](https://github.com/espressif/esp-emulator/releases/tag/v1.5.0) · [UART bridge options](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/CLI.md) · [QEMU evidence](docs/NATIVE-FEASIBILITY.md#dedicated-layout-validation)
+
+| Phase | Deliverable and acceptance |
+| --- | --- |
+| E1 | Extend the existing simulator with wheel state, encoders, IMU, finite-beam sonar with missing echoes, and a 2D room with differential-drive motion and collisions. Start with the shared G1 SDK behavior. Use the room and replay in the G2 mapping demonstrator. |
+| E2 | Add a virtual serial endpoint and common SDK contract tests for fragmented, delayed and dropped messages, disconnect and stale commands. Keep emulator setup optional for regular host tests. |
+| E3 | Spend at most one engineering day within the existing native timebox. Boot the actual firmware headlessly in ESP Emulator and verify UART2 mBuild traffic and tool terms. Record the failure and continue with the fast simulator and mocked transport if the spike misses acceptance. |
+| E4 | Attach virtual mBuild devices to the shared environment after E3. Model the motor shield and simulated expiry, encoders, IMU, sonar, quad RGB, battery, LEDs, buttons and joystick, and the 128 × 128 display as their tests need them. |
+| E5 | Run headless firmware behavior, protocol, shared-storage and recovery tests. Add ROS 2 bridge checks under #6 and qualified Makeblock exchanges under #8 as those interfaces become available. |
+| E6 | After headless testing works, expose a simple 2D browser view of the robot, its display, sensor state and virtual controls. |
+| E7 | Keep browser firmware execution, audio, detailed traction and battery models, and a richer MuJoCo twin as future options. |
+
+Headless runs use deterministic stepping, reproducible seeds, optional acceleration and machine-readable results with firmware and emulator versions. Compare virtual sensor reads with known values, map replay with known room geometry, and wheel responses with requested commands. Include firmware readiness, persistent files, rollback, disconnect and simulated expiry in the fixture suite. Record details through [SDK issue #3](https://github.com/bjoernellens1/OpenMBot/issues/3), [mapping issue #5](https://github.com/bjoernellens1/OpenMBot/issues/5) and [native feasibility issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7). Stock delivery and supervised physical qualification remain the release gates.
 
 ## Release gate
 

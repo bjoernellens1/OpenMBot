@@ -65,6 +65,18 @@ SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from hos
 
 The Python example models an ideal planar differential-drive robot and one wall. It performs finite simulated commands with no actual I/O. It is not a hardware safety implementation, physics model or final public API. The next interface change must be justified by the physical stock slice.
 
+The virtual robot target shares one world model between the fast SDK simulator and firmware peripherals. The emulator runs the actual bootloader and firmware, while the virtual peripheral bridge converts UART traffic to the same wheel and sensor state used in direct simulation. The [virtual mBot2 roadmap](../ROADMAP.md#virtual-mbot2) defines the UART2 gate and the order for adding devices and interactive views.
+
+```mermaid
+flowchart LR
+  Tests[SDK contracts and fixtures] --> Fast[Fast simulator]
+  Tests --> Serial[Virtual serial]
+  Serial --> ESP[ESP32 emulator and firmware]
+  ESP --> Devices[Virtual mBuild and board devices]
+  Devices --> World[Shared robot and room model]
+  Fast --> World
+```
+
 ## Donor boundaries
 
 Internal prototypes provide firmware/protocol knowledge, sensing, safety, odometry, mapping, calibration, exploration and simulation evidence. University-owned code and vendor artifacts are not assumed redistributable. Keep exact approved revisions, files and rights in the [provenance record](PROVENANCE.md). Keep private source details private. Use independent tests and permitted code. Research autonomy and large CAD assets remain outside the required production runtime.
