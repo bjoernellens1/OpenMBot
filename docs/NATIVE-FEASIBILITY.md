@@ -52,6 +52,8 @@ Using the Core bootloader with the prior CONTROL application in slot A, `scripts
 
 Three paired QEMU boots sampled both encoders and range 64 times per build per boot. All 192 samples per variant passed. The medians of the per-boot p50/p95/p99 SDK read times were 19.97/21.21/23.88 ms for B3 and 20.00/20.96/24.34 ms for Core. These measurements cover the same modeled geometry and virtual UART workload.
 
+A separate public-source profile builds a 621,840-byte USB-only app from upstream MicroPython and ESP-IDF with an OpenMBot UART2 provider. It passed the read-only Link and SDK tests and the update and rollback witness in QEMU. The measurements above use the CONTROL-derived application and its fixture driver. Use the public profile to reproduce the emulator tests without a private firmware checkout. [Public QEMU build and evidence](https://github.com/bjoernellens1/OpenMBot/pull/42)
+
 ### Filesystem bytecode witness
 
 The pinned MicroPython 1.28.0 `mpy-cross` emitted three portable v6.3 modules for the read-only Link witness. The standard `mpremote fs cp` command installed them and an 18-byte `main.py` launcher through the virtual UART. Fresh boots of both dedicated application builds loaded the bytecode from FAT. Each passed ten battery cases through UART2, returned 48% again after 20 UART0 reconnects, and restored Ctrl-C in the maintenance console. The running slot was identified independently through the MicroPython partition API. [Link source](https://github.com/bjoernellens1/OpenMBot/pull/25) · [MicroPython bytecode compatibility](https://docs.micropython.org/en/v1.28.0/reference/mpyfiles.html) · [mpremote filesystem commands](https://docs.micropython.org/en/v1.28.0/reference/mpremote.html#fs)
