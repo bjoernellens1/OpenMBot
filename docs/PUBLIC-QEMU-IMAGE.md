@@ -74,3 +74,7 @@ python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
 python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
   --flash "$work/flash.bin" --sdk
 ```
+
+## Emulated update and rollback
+
+The [OTA witness](https://github.com/bjoernellens1/OpenMBot/pull/27) updated the generic public application to the 621,840-byte USB-only application on a disposable image. The test selected and confirmed the generic application in slot A, then staged the USB-only build's `micropython.bin` on the shared FAT and installed it from the guest. The witness rejected a bad digest, recovered after three written blocks, verified the completed write and rolled back the unconfirmed slot B boot. Confirming B kept it selected after a restart. Files written by both applications survived, and FAT consistency passed.
