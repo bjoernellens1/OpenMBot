@@ -30,4 +30,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p test_mbuild_fixture.py -v
-      - run: python -m unittest discover -s tests -p test_f3.py -v
+      - run: python -m unittest discover -s tests -p "test_f3*.py" -v
