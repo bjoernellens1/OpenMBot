@@ -105,6 +105,41 @@ class F3Session:
         max_reply_body_bytes: int,
         reply_matches: Callable[[bytes], bool] | None = None,
     ) -> bytes:
+        reply = self._exchange(
+            request, reply_prefix=reply_prefix, max_reply_body_bytes=max_reply_body_bytes,
+            reply_matches=reply_matches, preamble=None, deadline=None,
+        )
+        assert reply is not None
+        return reply
+
+    def _probe(
+        self,
+        request: bytes,
+        *,
+        preamble: bytes,
+        reply_prefix: bytes,
+        max_reply_body_bytes: int,
+        reply_matches: Callable[[bytes], bool] | None = None,
+        deadline: float,
+    ) -> bytes | None:
+        """Send a startup preamble and request, retaining the port on silence."""
+        if not math.isfinite(deadline):
+            raise ValueError("F3 probe deadline must be finite")
+        return self._exchange(
+            request, reply_prefix=reply_prefix, max_reply_body_bytes=max_reply_body_bytes,
+            reply_matches=reply_matches, preamble=preamble, deadline=deadline,
+        )
+
+    def _exchange(
+        self,
+        request: bytes,
+        *,
+        reply_prefix: bytes,
+        max_reply_body_bytes: int,
+        reply_matches: Callable[[bytes], bool] | None,
+        preamble: bytes | None,
+        deadline: float | None,
+    ) -> bytes | None:
         if not reply_prefix:
             raise ValueError("F3 reply prefix must not be empty")
         if type(max_reply_body_bytes) is not int or not (
@@ -119,9 +154,20 @@ class F3Session:
             port = self._port
             if port is None:
                 raise ConnectionError("F3 session is closed")
-            deadline = self._clock() + self._timeout
-            if port.write(frame) != len(frame):
-                raise OSError("Incomplete F3 request write")
+            allow_silence = deadline is not None
+            if deadline is None:
+                deadline = self._clock() + self._timeout
+
+            frames = (frame,) if preamble is None else (preamble, frame)
+            for outgoing in frames:
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    break
+                write_timeout = min(self._timeout, remaining)
+                if port.write_timeout != write_timeout:
+                    port.write_timeout = write_timeout
+                if port.write(outgoing) != len(outgoing):
+                    raise OSError("Incomplete F3 request write")
 
             decoder = _FrameDecoder(max_body_bytes=max_reply_body_bytes)
             while self._clock() < deadline:
@@ -138,6 +184,8 @@ class F3Session:
                 for reply in decoder.feed(chunk):
                     if reply.startswith(reply_prefix) and (reply_matches is None or reply_matches(reply)):
                         return reply
+            if allow_silence:
+                return None
             raise TimeoutError("No matching F3 reply before the deadline")
         except BaseException:
             try:

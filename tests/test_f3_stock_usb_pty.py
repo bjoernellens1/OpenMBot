@@ -26,6 +26,12 @@ def reply(index, literal):
 @unittest.skipUnless(os.name == "posix", "requires a POSIX pseudoterminal")
 class StockUsbPtyTests(unittest.TestCase):
     def test_cli_reads_version_and_sensors_through_pyserial(self):
+        self._read_version_and_sensors()
+
+    def test_cli_retries_readiness_after_an_unanswered_probe(self):
+        self._read_version_and_sensors(retry_startup=True)
+
+    def _read_version_and_sensors(self, *, retry_startup=False):
         if importlib.util.find_spec("serial") is None:
             self.skipTest("optional pySerial package is unavailable")
         try:
@@ -58,6 +64,8 @@ class StockUsbPtyTests(unittest.TestCase):
             return index
 
         command = [sys.executable, "-m", "openmbot", "--stock-port", os.ttyname(slave), "--boot-wait", "0.01"]
+        if retry_startup:
+            command.extend(["--timeout", "0.20", "--startup-timeout", "1.5"])
         with subprocess.Popen(
             command, cwd=Path(__file__).resolve().parents[1],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -66,7 +74,15 @@ class StockUsbPtyTests(unittest.TestCase):
             try:
                 self.assertEqual(receive(len(ONLINE)), ONLINE)
                 ready_index = request(b"1")
-                os.write(master, reply(ready_index, b"1"))
+                indices = [ready_index]
+                if retry_startup:
+                    self.assertEqual(receive(len(ONLINE)), ONLINE)
+                    retry_index = request(b"1")
+                    os.write(master, reply(ready_index, b"0") + reply(retry_index, b"1"))
+                    indices.append(retry_index)
+                    ready_index = retry_index
+                else:
+                    os.write(master, reply(ready_index, b"1"))
 
                 version_index = request(VERSION_SCRIPT)
                 version_reply = reply(version_index, b"'44.01.011'")
@@ -76,7 +92,8 @@ class StockUsbPtyTests(unittest.TestCase):
                 os.write(master, version_reply[10:])
 
                 sensor_index = request(SENSOR_SCRIPT)
-                self.assertEqual(len({ready_index, version_index, sensor_index}), 3)
+                indices.extend((version_index, sensor_index))
+                self.assertEqual(len(indices), len(set(indices)))
                 os.write(master, reply(sensor_index, b"(90, -180, 42.5)"))
 
                 stdout, stderr = process.communicate(timeout=max(0.0, deadline - monotonic()))
