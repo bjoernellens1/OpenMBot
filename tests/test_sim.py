@@ -155,6 +155,33 @@ class RobotTests(unittest.TestCase):
         self.assertEqual(contact.y_m, 0.25)
         self.assertEqual((contact.left_wheel_rad_s, contact.right_wheel_rad_s), (0.0, 0.0))
 
+    def test_tangential_arc_contact_stops_at_step_boundary_and_within_step(self):
+        for steps, duration in ((1, math.pi / 2), (16, math.pi / 2), (1, math.pi)):
+            with self.subTest(steps=steps, duration=duration):
+                robot = Robot.connect(room=Room(max_x_m=0.33))
+                robot.command_velocity(0.25, 1.0, 10.0)
+                for _ in range(steps):
+                    robot.advance(duration / steps)
+                contact = robot.read()
+                self.assertTrue(contact.collided)
+                self.assertAlmostEqual(contact.x_m, 0.25)
+                self.assertAlmostEqual(contact.y_m, 0.25)
+                self.assertAlmostEqual(contact.yaw_rad, math.pi / 2)
+                self.assertAlmostEqual(contact.left_encoder_rad, 19.0 / 3.0 * math.pi / 2)
+                self.assertAlmostEqual(contact.right_encoder_rad, 31.0 / 3.0 * math.pi / 2)
+                self.assertEqual((contact.left_wheel_rad_s, contact.right_wheel_rad_s), (0.0, 0.0))
+
+                robot.drive(0.0, 1.0, 0.25)
+                rotated = robot.read()
+                self.assertFalse(rotated.collided)
+                self.assertEqual((rotated.x_m, rotated.y_m), (contact.x_m, contact.y_m))
+                self.assertAlmostEqual(rotated.yaw_rad, contact.yaw_rad + 0.25)
+
+                robot.drive(0.25, 1.0, 0.5)
+                clear = robot.read()
+                self.assertFalse(clear.collided)
+                self.assertLess(clear.x_m, contact.x_m)
+
     def test_invalid_steps_and_rooms_fail_without_changing_active_command(self):
         for kwargs in ({"min_x_m": 0}, {"max_y_m": math.inf}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):

@@ -8,6 +8,7 @@ import math
 _WHEEL_TRACK_M = 0.12
 _WHEEL_RADIUS_M = 0.03
 _BODY_RADIUS_M = 0.08
+_WALL_CONTACT_TOLERANCE_M = 1e-12
 _SONAR_RANGE_M = 3.0
 _SONAR_OFFSETS_RAD = tuple(map(math.radians, (-15, -7.5, 0, 7.5, 15)))
 
@@ -31,6 +32,16 @@ class Room:
             self.min_x_m + _BODY_RADIUS_M <= x <= self.max_x_m - _BODY_RADIUS_M
             and self.min_y_m + _BODY_RADIUS_M <= y <= self.max_y_m - _BODY_RADIUS_M
         )
+
+    def _reaches_wall(self, start, end):
+        # A segmented arc can round a tangency slightly inside the room.
+        bounds = ((self.min_x_m, self.max_x_m), (self.min_y_m, self.max_y_m))
+        for before, after, (lower, upper) in zip(start, end, bounds):
+            if before < after and upper - _BODY_RADIUS_M - after <= _WALL_CONTACT_TOLERANCE_M:
+                return True
+            if before > after and after - (lower + _BODY_RADIUS_M) <= _WALL_CONTACT_TOLERANCE_M:
+                return True
+        return False
 
     def _wall_hits(self, x, y, dx, dy, *, inset_m=0.0):
         wall_x = self.max_x_m - inset_m if dx > 0 else self.min_x_m + inset_m
@@ -148,24 +159,31 @@ class Robot:
         y = wall_y if traveled == hit_y else self._y + vy * traveled
         return traveled, hit_wall, (x, y)
 
-    def _arc_travel_time(self, seconds):
+    def _arc_step(self, seconds):
+        previous_position = (self._x, self._y)
         if not self._v:
-            return seconds
+            return seconds, False, previous_position
         # A circle repeats after one turn. Between quadrant cuts both coordinates are monotonic.
         limit = min(seconds, math.tau / abs(self._w))
         previous = 0.0
         for candidate in chain(self._arc_cuts(limit), (limit,)):
-            if self._room._fits(*self._position_after(candidate)):
+            position = self._position_after(candidate)
+            if self._room._fits(*position):
+                if self._room._reaches_wall(previous_position, position):
+                    return candidate, True, position
                 previous = candidate
+                previous_position = position
                 continue
             for _ in range(48):
                 midpoint = previous + (candidate - previous) / 2
-                if self._room._fits(*self._position_after(midpoint)):
+                position = self._position_after(midpoint)
+                if self._room._fits(*position):
                     previous = midpoint
+                    previous_position = position
                 else:
                     candidate = midpoint
-            return previous
-        return seconds
+            return previous, True, previous_position
+        return seconds, False, self._position_after(seconds)
 
     def advance(self, duration_s: float):
         """Advance simulated time. Contact with a wall stops both wheels."""
@@ -175,9 +193,7 @@ class Robot:
             if self._v and not self._w:
                 traveled, self._collided, position = self._straight_step(motion)
             else:
-                traveled = self._arc_travel_time(motion)
-                self._collided = traveled < motion
-                position = self._position_after(traveled)
+                traveled, self._collided, position = self._arc_step(motion)
             left, right = self._wheel_rates(self._v, self._w)
             self._x, self._y = position
             end_yaw = self._yaw + self._w * traveled
