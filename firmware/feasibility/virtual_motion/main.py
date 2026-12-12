@@ -51,7 +51,7 @@ def serve():
                         if payload[:1] == b"D" and armed:
                             arm(sequence, duration_ms)
                         elif payload[:1] == b"H":
-                            snapshot = struct.pack("<QQII", *hold(duration_ms))
+                            snapshot = struct.pack("<QQIIII", *hold(duration_ms))
                             reply = encode(PING | REPLY, session, sequence, snapshot)
 
             sink.write(reply)
