@@ -13,6 +13,7 @@ MAINTENANCE = 4
 READ_STATE = 5
 BATTERY_STATE = 0x01
 ENCODER_STATE = 0x02
+RANGE_STATE = 0x04
 REPLY = 0x80
 NO_SESSION = bytes(8)
 MAX_PAYLOAD = 32
@@ -23,6 +24,7 @@ _HEADER_SIZE = struct.calcsize(_HEADER)
 _CRC_SIZE = 4
 _MAX_ENCODED = _HEADER_SIZE + MAX_PAYLOAD + _CRC_SIZE + 1
 _ENCODER_SELECTOR = bytes((ENCODER_STATE,))
+_RANGE_SELECTOR = bytes((RANGE_STATE,))
 
 
 def _valid_angle(angle):
@@ -86,11 +88,12 @@ class Decoder:
 class Device:
     """Serve one session of read-only operations without keeping a request queue."""
 
-    def __init__(self, firmware_version, read_status, read_battery=None, read_encoders=None):
+    def __init__(self, firmware_version, read_status, read_battery=None, read_encoders=None, read_range=None):
         self._firmware_version = bytes(firmware_version)
         self._read_status = read_status
         self._read_battery = read_battery
         self._read_encoders = read_encoders
+        self._read_range = read_range
         self._session = NO_SESSION
         self._sequence = 0
 
@@ -109,6 +112,8 @@ class Device:
                 capabilities |= BATTERY_STATE
             if self._read_encoders is not None:
                 capabilities |= ENCODER_STATE
+            if self._read_range is not None:
+                capabilities |= RANGE_STATE
             if capabilities:
                 body += bytes((capabilities,))
             return encode(HELLO | REPLY, self._session, sequence, body)
@@ -128,6 +133,10 @@ class Device:
             left_valid, right_valid = _valid_angle(left), _valid_angle(right)
             mask = left_valid | (right_valid << 1)
             body = struct.pack("<IBii", ticks, mask, left if left_valid else 0, right if right_valid else 0)
+        elif operation == READ_STATE and payload == _RANGE_SELECTOR and self._read_range is not None:
+            ticks, range_mm = self._read_range()
+            valid = type(range_mm) is int and 30 <= range_mm < 3000
+            body = struct.pack("<IBH", ticks, valid, range_mm if valid else 0)
         elif operation == MAINTENANCE and not payload:
             body = b""
             self._session = NO_SESSION

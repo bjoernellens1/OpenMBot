@@ -1,6 +1,7 @@
-"""Read-only mBuild starter-shield peer for firmware emulation."""
+"""Read-only mBuild peers for firmware emulation."""
 
 import math
+import struct
 
 from .sim import Robot
 
@@ -10,7 +11,12 @@ _END = 0xF7
 _SHIELD_ADDRESS = b"\x01\x67\x07"
 _BATTERY_LEVEL = 0x79
 _ENCODER_POSITION = 0x1A
+_SONAR_DISTANCE = b"\x01\x63\x0f\x01"
 _MAX_REQUEST_BODY = 6  # Address, command, optional port and checksum.
+
+
+def _pack_7bit_u32(value: int) -> bytes:
+    return bytes((value >> shift) & 0x7F for shift in range(0, 32, 7))
 
 
 class StarterShield:
@@ -31,7 +37,7 @@ class StarterShield:
                 self._request = bytearray()
             elif self._request is not None:
                 if value == _END:
-                    replies.extend(self._reply(self._request))
+                    replies.extend(self._reply(bytes(self._request)))
                     self._request = None
                 elif value & 0x80 or len(self._request) >= _MAX_REQUEST_BODY:
                     self._request = None
@@ -39,24 +45,37 @@ class StarterShield:
                     self._request.append(value)
         return bytes(replies)
 
-    def _reply(self, body: bytearray) -> bytes:
+    def _reply(self, body: bytes) -> bytes:
         if len(body) < 5 or body[-1] != (sum(body[:-1]) & 0x7F):
             return b""
-        if body[:3] != _SHIELD_ADDRESS:
+        payload = self._reply_payload(body[:4], body[4:-1])
+        if not payload:
             return b""
+        return bytes((_START, *payload, sum(payload) & 0x7F, _END))
 
-        header, arguments = body[:4], body[4:-1]
+    def _reply_payload(self, header: bytes, arguments: bytes) -> bytes:
+        if header[:3] != _SHIELD_ADDRESS:
+            return b""
         command = header[-1]
         if command == _BATTERY_LEVEL and not arguments:
-            payload = header + bytes((self._battery_percent,))
-        elif command == _ENCODER_POSITION and arguments in (b"\x01", b"\x02"):
+            return header + bytes((self._battery_percent,))
+        if command == _ENCODER_POSITION and arguments in (b"\x01", b"\x02"):
             index = arguments[0] - 1
             state = self._robot.read()
             angle = (state.left_encoder_rad, state.right_encoder_rad)[index]
             wheel_degrees = round(math.degrees(angle)) & 0xFFFFFFFF
-            position = bytes((wheel_degrees >> shift) & 0x7F for shift in range(0, 32, 7))
-            payload = header + bytes((index,)) + position
-        else:
-            return b""
+            return header + bytes((index,)) + _pack_7bit_u32(wheel_degrees)
+        return b""
 
-        return bytes((_START, *payload, sum(payload) & 0x7F, _END))
+
+class Mbot2Peer(StarterShield):
+    """Model the starter shield and the fixture-addressed ultrasonic sensor."""
+
+    def _reply_payload(self, header: bytes, arguments: bytes) -> bytes:
+        if header == _SONAR_DISTANCE and not arguments:
+            distance_m = self._robot.read().range_m
+            # The sensor's reported 300 cm limit also represents no in-range echo.
+            centimeters = 300.0 if distance_m is None or distance_m >= 3.0 else distance_m * 100
+            bits = int.from_bytes(struct.pack("<f", centimeters), "little")
+            return header + _pack_7bit_u32(bits)
+        return super()._reply_payload(header, arguments)

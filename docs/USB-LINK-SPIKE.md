@@ -15,12 +15,13 @@ Each frame is a zero delimiter, a COBS block, and another zero delimiter. The de
 
 | Request | Operation | Payload | Reply payload |
 | --- | --- | --- | --- |
-| `HELLO` | 1 | Empty, using an all-zero session | Three MicroPython version bytes. When present, a fourth byte advertises battery support in bit 0 and encoder support in bit 1. |
+| `HELLO` | 1 | Empty, using an all-zero session | Three MicroPython version bytes. When present, a fourth byte advertises battery support in bit 0, encoder support in bit 1 and range support in bit 2. |
 | `PING` | 2 | Up to 32 bytes | Same bytes |
 | `STATUS` | 3 | Empty | 32-bit MicroPython ticks in milliseconds and 32-bit free MicroPython GC heap in bytes, both little-endian |
 | `MAINTENANCE` | 4 | Empty | Empty, followed by the friendly REPL |
 | `READ_STATE` | 5 | Empty | 32-bit little-endian receipt ticks, validity byte, battery percent byte. Available when `HELLO` advertises battery support. |
 | `READ_STATE` | 5 | One byte, `0x02` | 32-bit receipt ticks, a validity byte and two signed 32-bit encoder positions in degrees, all little-endian. Available when `HELLO` advertises encoder support. |
+| `READ_STATE` | 5 | One byte, `0x04` | 32-bit receipt ticks, a validity byte and a 16-bit range in millimetres, all little-endian. Available when `HELLO` advertises range support. |
 
 `HELLO` makes a new session and echoes the sequence chosen by the client. A client starts with an unused hello sequence and checks the reply operation and sequence. Later replies must also match the current session. Requests within each session use increasing nonzero sequences. Negotiate a fresh session before sequence wrap or after reconnect. The device discards malformed frames, unsupported operations, and requests from stale sessions or sequences. Send requests one at a time. Tick values wrap at the MicroPython port's tick period.
 
@@ -29,6 +30,8 @@ The token correlates requests and CRC-32 detects accidental wire corruption. Nei
 For battery reads, validity 1 means a matching mBuild response with a percentage from 0 to 100. Validity 0 carries a zero placeholder and the probe reports `null`. That keeps an unavailable sample distinct from a measured 0%. Receipt ticks use the firmware clock. The mBuild reply carries neither a sensor timestamp nor a request sequence.
 
 For encoder reads, validity bits 0 and 1 mark the left and right positions. An invalid position carries a zero placeholder. The host converts valid signed angles to radians and reports `null` for invalid positions. The firmware records receipt time after both sequential reads. The fixture's directions follow its simulated wheels. Physical mBuild direction and scaling still need bench verification.
+
+For range reads, validity 1 carries 30–2,999 mm. Validity 0 carries a zero placeholder and the host reports `null`. The virtual peer converts the shared robot's range to a synthetic centimetre reply. It models no echo with the documented 300 cm saturation value. The guest treats saturation, a missing reply or a corrupt frame as unavailable and records the time the read attempt finished. [Makeblock Sensor 2](https://support.makeblock.com/hc/en-us/articles/12403842075543-About-Ultrasonic-Sensor-2) · [Makeblock Python input API](https://support.makeblock.com/hc/en-us/articles/20072497351063-Input-modules)
 
 ## Emulated application boot
 
@@ -55,8 +58,12 @@ Run the end-to-end starter-shield witness with the same prepared image:
 python -m scripts.qemu_mbuild_smoke --link --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
 ```
 
-The witness stages `firmware/usb_link/link_shield.py` on a disposable FAT volume alongside the Link codec and startup application. The provider owns UART2 and uses the mBuild driver APIs already in the CONTROL image. The test checks battery, stationary wheel angles and angles after a simulated turn. It then corrupts one encoder reply and checks that the other wheel stays valid before a fresh sample recovers.
+The witness stages `firmware/usb_link/link_shield.py` on a disposable FAT volume alongside the Link codec and startup application. The provider owns UART2 and uses the mBuild driver APIs already in the CONTROL image. The test checks battery, wheel angles and range at different simulated poses, then corrupts sensor replies and checks recovery. The sonar test uses the query observed from the emulated CONTROL driver for subtype `0x630F` at fixture-selected block 1. Physical subtype, module discovery and addressing remain open.
 
 On November QEMU 9.2.2 with MicroPython 1.28.0, the witness read 48% battery, then wheel angles of 0°/0° and −60°/+60° on the virtual shield. Corrupting the right reply yielded −60°/unavailable, followed by −60°/+60° on the next sample. The guest returned to the maintenance console and accepted Ctrl-C.
+
+The same witness reported 1.50 m and 0.90 m at two modeled poses. Out-of-range saturation, a corrupt checksum and UART2 silence each returned an unavailable reading. A fresh reply restored 0.90 m. An earlier battery and encoder provider still worked with the updated Link startup application.
+
+A separate November QEMU run loaded the same read-only Link firmware with the virtual shield and checked 1,001 encoder snapshots. Both wheels were valid in 991 snapshots and only the right wheel was unavailable in the ten trials with an injected right-reply checksum fault. Median time from host query to reply was 9.99 ms and p95 was 10.94 ms. These timings apply to the emulated serial path.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.
