@@ -62,6 +62,7 @@ class LinkDeviceTests(unittest.TestCase):
         self.assertIsNone(device.reply((link.STATUS, second, 2, b"")))
         read_status.assert_called_once_with()
         self.assertIsNone(device.reply((127, first, 2, b"")))
+        self.assertIsNone(device.reply((link.READ_STATE, first, 2, b"")))
 
         device.reply((link.HELLO, link.NO_SESSION, 18, b""))
         self.assertIsNone(device.reply((link.PING, first, 2, b"old")))
@@ -70,6 +71,23 @@ class LinkDeviceTests(unittest.TestCase):
         maintenance = device.reply((link.MAINTENANCE, second, 2, b""))
         self.assertEqual(frames(decoder, maintenance), [(link.MAINTENANCE | link.REPLY, second, 2, b"")])
         self.assertIsNone(device.reply((link.PING, second, 3, b"old")))
+
+    @patch.object(link.os, "urandom", return_value=b"session1")
+    def test_battery_capability_distinguishes_valid_zero_from_no_sample(self, _random):
+        samples = Mock(side_effect=[(100, 48), (200, 0), (300, None), (400, 101)])
+        device = link.Device((1, 28, 0), Mock(), samples)
+        decoder = link.Decoder()
+        hello = device.reply((link.HELLO, link.NO_SESSION, 17, b""))
+        _, session, _, info = frames(decoder, hello)[0]
+        self.assertEqual(info, bytes((1, 28, 0, link.BATTERY_STATE)))
+        self.assertIsNone(device.reply((link.READ_STATE, b"session2", 1, b"")))
+        self.assertIsNone(device.reply((link.READ_STATE, session, 1, b"unexpected payload")))
+        samples.assert_not_called()
+        for sequence, expected in enumerate(((100, 1, 48), (200, 1, 0), (300, 0, 0), (400, 0, 0)), 1):
+            response = device.reply((link.READ_STATE, session, sequence, b""))
+            self.assertEqual(frames(decoder, response), [
+                (link.READ_STATE | link.REPLY, session, sequence, struct.pack("<IBB", *expected)),
+            ])
 
 
 class LinkProbeTests(unittest.TestCase):
@@ -88,3 +106,17 @@ class LinkProbeTests(unittest.TestCase):
         self.assertEqual(probe.session, new_session)
         self.assertEqual(probe.discarded_before_hello, 2)
         wire.sendall.assert_called_once_with(link.encode(link.HELLO, link.NO_SESSION, 17))
+
+    def test_host_preserves_battery_validity(self):
+        wire = Mock()
+        probe = Probe(wire)
+        probe.session = b"session1"
+        wire.recv.side_effect = [
+            link.encode(link.READ_STATE | link.REPLY, probe.session, 1, struct.pack("<IBB", 50, 1, 0)),
+            link.encode(link.READ_STATE | link.REPLY, probe.session, 2, struct.pack("<IBB", 60, 0, 0)),
+            link.encode(link.READ_STATE | link.REPLY, probe.session, 3, struct.pack("<IBB", 70, 0, 48)),
+        ]
+        self.assertEqual(probe.battery_state(), {"ticks_ms": 50, "battery_percent": 0})
+        self.assertEqual(probe.battery_state(), {"ticks_ms": 60, "battery_percent": None})
+        with self.assertRaisesRegex(ValueError, "invalid battery state"):
+            probe.battery_state()

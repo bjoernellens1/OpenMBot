@@ -8,6 +8,11 @@ import time
 
 from link import Decoder, Device, MAINTENANCE, STARTUP_DELIMITERS
 
+try:
+    from link_battery import read_battery
+except ImportError:
+    read_battery = None
+
 
 def read_status():
     return time.ticks_ms(), gc.mem_free()
@@ -15,7 +20,7 @@ def read_status():
 
 def serve():
     decoder = Decoder()
-    device = Device(sys.implementation.version[:3], read_status)
+    device = Device(sys.implementation.version[:3], read_status, read_battery)
     source = sys.stdin.buffer
     sink = sys.stdout.buffer
     poller = select.poll()
