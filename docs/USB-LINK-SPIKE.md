@@ -44,3 +44,23 @@ In another terminal, pass the printed socket path to `python -m scripts.probe_li
 The probe also closes and reopens the UART0 socket 20 times, alternating between a partial request and a complete request with an unread reply. Each new connection sends a fresh `HELLO`, skips any unrelated responses, sends a request from the old session, and then checks that the current session returns status with advancing firmware ticks. The reported recovery time runs from closing the old connection through receipt of that status. Use `--reconnects 0` to skip this step.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.
+
+## Wire-format comparison
+
+The benchmark runs the same session handling code and read-only PING and STATUS workloads with different framing on fresh copies of the same CONTROL image. The test-only JSON codec sends a compact array with base64 session and payload fields, decimal numeric fields, a CRC-32 and a newline terminator. It bounds received lines to 96 bytes. The harness switches encoders and decoders for that trial and leaves the production codec and source image alone. [MicroPython JSON support](https://docs.micropython.org/en/v1.28.0/library/json.html)
+
+```sh
+python -m scripts.benchmark_link_wire --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
+```
+
+By default the harness alternates order over three pairs of fresh boots and uses 256 timed exchanges per workload and boot. Each boot checks rejection of a corrupted frame and a replay before timing. The JSON report records total wire bytes in each direction, emulated wall-clock RTT percentiles and two free-GC-heap snapshots. Use `--pairs 1 --samples 8` for a short smoke check. The heap snapshots reflect the loaded codecs and outstanding allocations. The same application binary is used in each trial.
+
+On Espressif QEMU 9.0.0 with MicroPython 1.28.0, all 4,608 timed exchanges passed. Wire sizes are the mean combined bytes of one request and its reply. The p99 values are medians of the three per-boot p99 measurements.
+
+| Workload | COBS bytes | JSON bytes | COBS p99 RTT | JSON p99 RTT |
+| --- | ---: | ---: | ---: | ---: |
+| PING with 4 bytes | 50.00 | 94.69 | 10.92 ms | 10.95 ms |
+| PING with 32 bytes | 106.00 | 167.53 | 11.63 ms | 11.57 ms |
+| STATUS | 50.00 | 91.49 | 10.96 ms | 11.18 ms |
+
+COBS used 37–47% fewer wire bytes. The emulated median RTT was about 10 ms for all workloads. These runs measure the QEMU UART path. Physical USB latency, baud-rate effects and peak heap use remain open.
