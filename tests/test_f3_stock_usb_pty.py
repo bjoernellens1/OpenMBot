@@ -33,6 +33,27 @@ class StockUsbPtyTests(unittest.TestCase):
     def test_cli_retries_readiness_after_an_unanswered_probe(self):
         self._read_version_and_sensors(retry_startup=True)
 
+    def test_cli_rejects_an_unexpected_readiness_value(self):
+        master, device = self._open_terminal()
+        with self._launch_cli(device) as process:
+            deadline = monotonic() + 4.0
+            try:
+                self.assertEqual(self._receive(master, len(ONLINE), deadline), ONLINE)
+                ready_index = self._request(master, b"1", deadline)
+                master.write(reply(ready_index, b"0"))
+
+                stdout, stderr = process.communicate(timeout=max(0.0, deadline - monotonic()))
+                self.assertEqual(process.returncode, 1, stderr)
+                self.assertEqual(stdout, "")
+                self.assertEqual(
+                    stderr, "Stock USB read failed: F3 readiness probe returned an unexpected value\n",
+                )
+                readable, _, _ = select.select([master], [], [], 0)
+                self.assertFalse(readable, "host sent an unexpected serial write after rejecting readiness")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+
     def test_sdk_pty_hangup_during_read_and_explicit_reconnect(self):
         first, first_device = self._open_terminal()
         second, second_device = self._open_terminal()
@@ -124,15 +145,19 @@ class StockUsbPtyTests(unittest.TestCase):
         self.assertEqual(header + tail, _encode(body))
         return index
 
-    def _read_version_and_sensors(self, *, retry_startup=False):
-        master, device = self._open_terminal()
-        command = [sys.executable, "-m", "openmbot", "--stock-port", device, "--boot-wait", "0.01"]
-        if retry_startup:
-            command.extend(["--timeout", "0.20", "--startup-timeout", "1.5"])
-        with subprocess.Popen(
+    def _launch_cli(self, device, *options):
+        command = [sys.executable, "-m", "openmbot", "--stock-port", device, *options]
+        return subprocess.Popen(
             command, cwd=Path(__file__).resolve().parents[1],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        ) as process:
+        )
+
+    def _read_version_and_sensors(self, *, retry_startup=False):
+        master, device = self._open_terminal()
+        options = ["--boot-wait", "0.01"]
+        if retry_startup:
+            options.extend(["--timeout", "0.20", "--startup-timeout", "1.5"])
+        with self._launch_cli(device, *options) as process:
             deadline = monotonic() + 4.0
             try:
                 self.assertEqual(self._receive(master, len(ONLINE), deadline), ONLINE)
