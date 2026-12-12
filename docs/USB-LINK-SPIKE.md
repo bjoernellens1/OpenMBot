@@ -35,7 +35,7 @@ For range reads, validity 1 carries 30–2,999 mm. Validity 0 carries a zero pla
 
 ## Emulated application boot
 
-Use a private, locally built 8 MiB CONTROL flash image with the prepared FAT volume at offset `0x610000`. From a checkout or extracted source archive, use `mcopy` to place the codec and startup application in a disposable copy.
+Build the [public QEMU flash image](PUBLIC-QEMU-IMAGE.md) from upstream MicroPython and ESP-IDF. From a checkout or extracted source archive, use `mcopy` to place the codec and startup application in a disposable copy with its FAT volume at `0x610000`.
 
 ```sh
 probe_dir=$(mktemp -d /tmp/openmbot-link.XXXXXX)
@@ -43,7 +43,7 @@ cp /path/to/emulated-flash.bin "$probe_dir/flash.bin"
 mcopy -i "$probe_dir/flash.bin@@0x610000" openmbot/link.py ::link.py
 mcopy -i "$probe_dir/flash.bin@@0x610000" firmware/usb_link/main.py ::main.py
 printf '%s\n' "$probe_dir/uart.sock"
-/path/to/qemu-system-xtensa -nographic -machine esp32 -m 4M -monitor none \
+/path/to/qemu-system-xtensa -nographic -machine esp32 -m 4M -monitor none -nic none \
   -serial "unix:$probe_dir/uart.sock,server=on,wait=on" -serial null \
   -drive "file=$probe_dir/flash.bin,if=mtd,format=raw"
 ```
@@ -58,15 +58,17 @@ Run the end-to-end starter-shield witness with the same prepared image:
 python -m scripts.qemu_mbuild_smoke --link --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
 ```
 
-The witness stages `firmware/usb_link/link_shield.py` on a disposable FAT volume alongside the Link codec and startup application. The provider owns UART2 and uses the mBuild driver APIs already in the CONTROL image. The test checks battery, wheel angles and range at different simulated poses, then corrupts sensor replies and checks recovery. The sonar test uses the query observed from the emulated CONTROL driver for subtype `0x630F` at fixture-selected block 1. Physical subtype, module discovery and addressing remain open.
+The witness stages `firmware/usb_link/link_shield.py` alongside the Link codec and startup application. The provider uses the upstream `machine.UART` API on the virtual UART2. It issues only the four fixture-backed read requests and bounds reply time and bytes consumed. The test checks battery, wheel angles and range at different simulated poses. It fragments one reply and injects corrupt and missing replies before checking recovery. The sonar test uses the query observed from the emulated CONTROL driver for subtype `0x630F` at fixture-selected block 1. Physical pin and baud settings, module discovery and physical telemetry remain open.
 
 Before telemetry, the witness observes four 100 ms UART2 windows during host idle, an unsupported Link request with a valid CRC, UART0 detachment and a fresh `HELLO` on the same guest. It requires a quiet UART2, no reply to the unsupported request, unchanged virtual pose and encoders, and continued guest ticks after reconnect. The telemetry and maintenance checks then run on the reopened connection.
 
 On November QEMU 9.2.2 with MicroPython 1.28.0, the witness read 48% battery, then wheel angles of 0°/0° and −60°/+60° on the virtual shield. Corrupting the right reply yielded −60°/unavailable, followed by −60°/+60° on the next sample. The guest returned to the maintenance console and accepted Ctrl-C.
 
-The same witness reported 1.50 m and 0.90 m at two modeled poses. Out-of-range saturation, a corrupt checksum and UART2 silence each returned an unavailable reading. A fresh reply restored 0.90 m. An earlier battery and encoder provider still worked with the updated Link startup application.
+The upstream-only MicroPython 1.28.0 image passed all twelve Link exchanges on November QEMU 9.2.2. The witness reported 1.50 m and 0.90 m at two modeled poses, with the 0.90 m reply fragmented. Out-of-range saturation, a corrupt checksum and UART2 silence each returned an unavailable reading. A fresh reply restored 0.90 m. The same image passed all four public SDK samples and reconnected to the running guest.
 
-A separate November QEMU run loaded the same read-only Link firmware with the virtual shield and checked 1,001 encoder snapshots. Both wheels were valid in 991 snapshots and only the right wheel was unavailable in the ten trials with an injected right-reply checksum fault. Median time from host query to reply was 9.99 ms and p95 was 10.94 ms. These timings apply to the emulated serial path.
+A run with the upstream generic image and the OpenMBot UART2 provider sampled the virtual battery, encoders and range before running the probe's traffic and reconnect sequence. All 10,000 pings, 256 payload byte values and 20 reconnects passed in November QEMU 9.2.2. Wall RTT p50/p95/p99 was 9.99/10.74/11.11 ms, and maintenance Ctrl-C worked after reconnect.
+
+A previous November QEMU run using the CONTROL provider checked 1,001 virtual encoder snapshots. Both wheels were valid in 991 snapshots and only the right wheel was unavailable in the ten trials with an injected right-reply checksum fault. Median time from host query to reply was 9.99 ms and p95 was 10.94 ms for that build.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.
 

@@ -1,0 +1,92 @@
+Build the OpenMBot network-free QEMU profile in a disposable MicroPython v1.28.0 checkout.
+
+Apply from the MicroPython source root with git apply. Use a fresh ESP32 build
+directory so the upstream frozen-module and QSTR caches match this profile.
+
+Upstream source and MIT license
+https://github.com/micropython/micropython/tree/v1.28.0
+https://github.com/micropython/micropython/blob/v1.28.0/LICENSE
+
+diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
+index ac60dc8..ec05161 100644
+--- a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
++++ b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
+@@ -1,4 +1,11 @@
+ set(SDKCONFIG_DEFAULTS
+     boards/sdkconfig.base
+-    boards/sdkconfig.ble
++)
++
++list(APPEND MICROPY_DEF_BOARD
++    MICROPY_PY_BLUETOOTH=0
++    MICROPY_PY_NETWORK=0
++    MICROPY_PY_NETWORK_WLAN=0
++    MICROPY_PY_NETWORK_LAN=0
++    MICROPY_PY_ESPNOW=0
+ )
+diff --git a/ports/esp32/boards/manifest.py b/ports/esp32/boards/manifest.py
+index 135e2c4..6fa9568 100644
+--- a/ports/esp32/boards/manifest.py
++++ b/ports/esp32/boards/manifest.py
+@@ -1,15 +1,9 @@
+-freeze("$(PORT_DIR)/modules")
++freeze("$(PORT_DIR)/modules", ("_boot.py", "apa106.py", "flashbdev.py", "inisetup.py", "machine.py"))
+ include("$(MPY_DIR)/extmod/asyncio")
+
+-# Useful networking-related packages.
+-require("bundle-networking")
+-
+ # Require some micropython-lib modules.
+-require("aioespnow")
+ require("dht")
+ require("ds18x20")
+ require("neopixel")
+ require("onewire")
+-require("umqtt.robust")
+-require("umqtt.simple")
+ require("upysh")
+diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
+index b71fc24..623877f 100644
+--- a/ports/esp32/esp32_common.cmake
++++ b/ports/esp32/esp32_common.cmake
+@@ -111,7 +111,6 @@ list(APPEND MICROPY_SOURCE_PORT
+     panichandler.c
+     adc.c
+     main.c
+-    ppp_set_auth.c
+     uart.c
+     usb.c
+     usb_serial_jtag.c
+@@ -125,13 +124,7 @@ list(APPEND MICROPY_SOURCE_PORT
+     machine_touchpad.c
+     machine_dac.c
+     machine_i2c.c
+-    network_common.c
+-    network_lan.c
+-    network_ppp.c
+-    network_wlan.c
+     mpnimbleport.c
+-    modsocket.c
+-    lwip_patch.c
+     modesp.c
+     esp32_nvs.c
+     esp32_partition.c
+@@ -144,7 +137,6 @@ list(APPEND MICROPY_SOURCE_PORT
+     mpthreadport.c
+     machine_rtc.c
+     machine_sdcard.c
+-    modespnow.c
+ )
+ list(TRANSFORM MICROPY_SOURCE_PORT PREPEND ${MICROPY_PORT_DIR}/)
+ list(APPEND MICROPY_SOURCE_PORT ${CMAKE_BINARY_DIR}/pins.c)
+@@ -298,10 +290,6 @@ target_link_libraries(${MICROPY_TARGET} usermod)
+ # (when wrap symbols are in standalone files, --undefined ensures
+ # the linker doesn't skip that file.)
+ target_link_options(${MICROPY_TARGET} PUBLIC
+-  # Patch LWIP memory pool allocators (see lwip_patch.c)
+-  -Wl,--undefined=memp_malloc
+-  -Wl,--wrap=memp_malloc
+-  -Wl,--wrap=memp_free
+
+   # Enable the panic handler wrapper
+   -Wl,--undefined=esp_panic_handler

@@ -3,3 +3,6 @@ include tests/fixtures/mbuild-battery-level.json
 include scripts/*.py
 include firmware/usb_link/main.py
 include firmware/usb_link/link_shield.py
+include firmware/usb_link/micropython-v1.28.0-qemu-network-free.patch
+include docs/PUBLIC-QEMU-IMAGE.md
+include docs/USB-LINK-SPIKE.md
