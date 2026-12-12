@@ -83,7 +83,7 @@ def _read_program(console, stage):
 
 
 def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False, silent=False,
-                  fragmented=False):
+                  fragmented=False, truncated=False):
     request = bytearray()
     reply = bytearray()
     while len(request) < len(expected_request):
@@ -102,7 +102,7 @@ def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False, sile
         bus.sendall(reply[:4])
         sleep(0.005)
         del reply[:4]
-    bus.sendall(reply)
+    bus.sendall(reply[:-1] if truncated else reply)
 
 
 def _exchange(console, bus, shield, expression, expected_request, expected_value,
@@ -191,6 +191,18 @@ def _check_readonly_reconnect(probe, bus, reopen_console, robot, report):
     return probe
 
 
+def _start_link_probe(console, report):
+    probe = Probe(console)
+    report["uart"] = 2
+    probe.wait_for(link.STARTUP_DELIMITERS)
+    report["micropython_version"] = probe.hello()
+    report["capabilities"] = probe.capabilities
+    required = link.BATTERY_STATE | link.ENCODER_STATE | link.RANGE_STATE
+    if (probe.capabilities & required) != required:
+        raise RuntimeError("guest Link service is missing an mBot2 telemetry capability")
+    return probe
+
+
 def _probe_link(console, bus, reopen_console, report):
     robot = Robot(room=Room(max_x_m=1.5))
     shield = Mbot2Peer(robot)
@@ -223,14 +235,7 @@ def _probe_link(console, bus, reopen_console, report):
                 fragmented=sample == "nearer",
             )
 
-    probe = Probe(console)
-    report["uart"] = 2
-    probe.wait_for(link.STARTUP_DELIMITERS)
-    report["micropython_version"] = probe.hello()
-    report["capabilities"] = probe.capabilities
-    required = link.BATTERY_STATE | link.ENCODER_STATE | link.RANGE_STATE
-    if (probe.capabilities & required) != required:
-        raise RuntimeError("guest Link service is missing an mBot2 telemetry capability")
+    probe = _start_link_probe(console, report)
     probe = _check_readonly_reconnect(probe, bus, reopen_console, robot, report)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -266,6 +271,84 @@ def _probe_link(console, bus, reopen_console, report):
             if not peer.done():
                 with suppress(OSError):
                     bus.shutdown(socket.SHUT_RDWR)
+    enter_maintenance(probe, report)
+
+
+def _probe_telemetry_stream(console, bus, reopen_console, report, sample_count):
+    robot = Robot(room=Room(max_x_m=2.0))
+    probe = _start_link_probe(console, report)
+    left_request, right_request = _ENCODER_REQUESTS
+    timings_ms = []
+    fault_counts = {"right_encoder_checksum": 0, "battery_truncated": 0, "range_missing": 0}
+    last_tick = -1
+
+    def serve_sample(shield, *, checksum_fault, truncated_battery, missing_range):
+        _reply_on_bus(bus, shield, _BATTERY_REQUEST, truncated=truncated_battery)
+        _reply_on_bus(bus, shield, left_request)
+        _reply_on_bus(bus, shield, right_request, corrupt_checksum=checksum_fault)
+        _reply_on_bus(bus, shield, _RANGE_REQUEST, silent=missing_range)
+
+    started = monotonic()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for index in range(sample_count):
+            if index == sample_count // 2:
+                token, sequence = probe.session, probe.sequence + 2
+                probe = _check_readonly_reconnect(probe, bus, reopen_console, robot, report)
+                probe.wire.sendall(link.encode(link.READ_STATE, token, sequence))
+                _require_quiet("stale session telemetry request", UART0=probe.wire, UART2=bus)
+                report["readonly_reconnect"]["stale_request_was_quiet"] = True
+
+            robot.drive(0.1, 0.0, 0.01)
+            pose = robot.read()
+            battery_percent = index % 101
+            checksum_fault = index % 64 == 16
+            truncated_battery = index % 64 == 32
+            missing_range = index % 64 == 48
+            peer = pool.submit(
+                serve_sample, Mbot2Peer(robot, battery_percent=battery_percent),
+                checksum_fault=checksum_fault, truncated_battery=truncated_battery,
+                missing_range=missing_range,
+            )
+            sample_start = monotonic()
+            try:
+                battery = probe.battery_state()
+                encoders = probe.encoder_state()
+                distance = probe.range_state()
+                timings_ms.append((monotonic() - sample_start) * 1000)
+                peer.result(timeout=_TIMEOUT_S)
+            finally:
+                if not peer.done():
+                    with suppress(OSError):
+                        bus.shutdown(socket.SHUT_RDWR)
+
+            left = math.radians(round(math.degrees(pose.left_encoder_rad)))
+            right = math.radians(round(math.degrees(pose.right_encoder_rad)))
+            expected = (None if truncated_battery else battery_percent, left,
+                        None if checksum_fault else right,
+                        None if missing_range else round(pose.range_m * 1000) / 1000)
+            actual = (battery["battery_percent"], encoders["left_encoder_rad"],
+                      encoders["right_encoder_rad"], distance["range_m"])
+            if actual != expected:
+                raise RuntimeError(f"unexpected telemetry sample {index + 1}: {actual}, expected {expected}")
+            ticks = battery["ticks_ms"], encoders["ticks_ms"], distance["ticks_ms"]
+            if not last_tick < ticks[0] < ticks[1] < ticks[2]:
+                raise RuntimeError(f"non-advancing receipt ticks at sample {index + 1}: {ticks}")
+            last_tick = ticks[2]
+            fault_counts["right_encoder_checksum"] += checksum_fault
+            fault_counts["battery_truncated"] += truncated_battery
+            fault_counts["range_missing"] += missing_range
+
+    timings_ms.sort()
+    report["telemetry_stream"] = {
+        "samples": sample_count,
+        "link_read_state_replies": sample_count * 3,
+        "uart2_requests": sample_count * 4,
+        "unavailable_samples": fault_counts,
+        "duration_s": monotonic() - started,
+        "sample_round_trip_ms": {
+            f"p{p}": timings_ms[math.ceil(sample_count * p / 100) - 1] for p in (50, 95, 99)
+        },
+    }
     enter_maintenance(probe, report)
 
 
@@ -331,7 +414,7 @@ def _stage_link(directory):
                        check=True, timeout=_TIMEOUT_S)
 
 
-def _run(qemu, directory, report, *, link_mode, sdk_mode):
+def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples):
     command = [
         qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none", "-nic", "none",
         "-serial", "unix:console.sock,server=on,wait=on",
@@ -347,13 +430,15 @@ def _run(qemu, directory, report, *, link_mode, sdk_mode):
                     return connections.enter_context(_connect_uart(directory / "console.sock", process))
 
                 console = connect_console()
-                if not (link_mode or sdk_mode):
+                if not (link_mode or sdk_mode or telemetry_samples):
                     _read_console(console, b">>> ", "normal boot")
                 with _connect_uart(directory / "mbuild.sock", process) as bus:
                     if sdk_mode:
                         _probe_sdk(console, bus, connect_console, report)
                     elif link_mode:
                         _probe_link(console, bus, connect_console, report)
+                    elif telemetry_samples:
+                        _probe_telemetry_stream(console, bus, connect_console, report, telemetry_samples)
                     else:
                         _probe(console, bus, report)
         finally:
@@ -372,7 +457,11 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--link", action="store_true", help="boot Link on UART0 and sample the shield on UART2")
     modes.add_argument("--sdk", action="store_true", help="sample and reconnect through the native Python SDK")
+    modes.add_argument("--telemetry-samples", type=int,
+                       help="verify 64 to 1000 successive Link telemetry samples with fault injection")
     args = parser.parse_args()
+    if args.telemetry_samples is not None and not 64 <= args.telemetry_samples <= 1000:
+        parser.error("--telemetry-samples must be between 64 and 1000")
     report = {"passed": False, "exchanges": []}
     try:
         if not args.flash.is_file():
@@ -392,9 +481,10 @@ def main():
         with TemporaryDirectory(prefix="mbot-qemu-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(image)
-            if args.link or args.sdk:
+            if args.link or args.sdk or args.telemetry_samples:
                 _stage_link(directory)
-            _run(qemu, directory, report, link_mode=args.link, sdk_mode=args.sdk)
+            _run(qemu, directory, report, link_mode=args.link, sdk_mode=args.sdk,
+                 telemetry_samples=args.telemetry_samples)
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report["error"] = str(error)
