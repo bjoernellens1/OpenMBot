@@ -65,7 +65,7 @@ Starting from a confirmed A slot and erased B slot, the guest read a candidate s
 
 The guest then wrote all 1,454,592 candidate bytes to B through the standard MicroPython partition API. It selected B after full readback matched the expected SHA-256. Independent host readback matched the candidate byte for byte and verified the original A slot was unchanged. B wrote a second FAT file before rebooting unconfirmed. The bootloader rolled back to A, which read both files. After selecting and confirming B again, the next boot retained B and both files. A read-only `fsck.fat` check passed. [MicroPython partition API](https://docs.micropython.org/en/v1.28.0/library/esp32.html#flash-partitions)
 
-A separate serial test transferred and verified the first 64 KiB of the candidate into virtual FAT. The complete update test used FAT staging by the host. Full-image UART delivery, interruption during a sector write and physical recovery remain open.
+A separate test transferred the complete 1,454,592-byte candidate over virtual UART into FAT in about 396 seconds. The guest verified SHA-256, independent host FAT readback matched the candidate byte for byte, and B was still erased. This wall time measures QEMU with the buffered receiver. The earlier complete update used host FAT staging. Interruption during a sector write and physical recovery remain open. [Repeatable QEMU witness](https://github.com/bjoernellens1/OpenMBot/pull/27)
 
 ## Firmware emulator UART2 spike
 
