@@ -16,6 +16,48 @@ def _reply(index, result):
 
 
 class StockRobotTests(unittest.TestCase):
+    def test_silent_boot_retries_with_fresh_ids_then_reads_on_the_same_port(self):
+        frames = []
+
+        def peer(request, port):
+            frames.append(request)
+            if request == _ONLINE:
+                return
+            index = int.from_bytes(request[6:8], "little")
+            if index == 0:
+                port.queue_rx(_reply(0xFFFF, b"0"))
+                port.queue_rx(_reply(index, b"1"), delay_s=0.01)
+            elif index == 1:
+                port.queue_rx(_reply(index, b"(1, -2, 25)"))
+
+        port = VirtualSerial(peer)
+        with StockRobot.connect(
+            port, request_id=0xFFFF, timeout_s=0.1, startup_timeout_s=0.25, clock=port.monotonic,
+        ) as robot:
+            self.assertAlmostEqual(port.monotonic(), 0.11)
+            self.assertEqual(robot.read_sensors().range_m, 0.25)
+            with self.assertRaises(TimeoutError):
+                robot.read_firmware_version()
+
+        self.assertEqual([i for i, frame in enumerate(frames) if frame == _ONLINE], [0, 2])
+        self.assertEqual(
+            [int.from_bytes(frame[6:8], "little") for frame in frames if frame != _ONLINE],
+            [0xFFFF, 0, 1, 2],
+        )
+        self.assertFalse(port.is_open)
+
+    def test_silent_port_closes_at_the_total_startup_deadline(self):
+        frames = []
+        port = VirtualSerial(lambda frame, _: frames.append(frame))
+        with self.assertRaisesRegex(TimeoutError, "startup deadline"):
+            StockRobot.connect(
+                port, request_id=1, timeout_s=0.1, startup_timeout_s=0.25, clock=port.monotonic,
+            )
+        self.assertAlmostEqual(port.monotonic(), 0.25)
+        self.assertFalse(port.is_open)
+        self.assertEqual(frames[::2], [_ONLINE] * 3)
+        self.assertEqual([int.from_bytes(frame[6:8], "little") for frame in frames[1::2]], [1, 2, 3])
+
     def test_reads_common_samples_across_id_wrap_and_ignores_stale_replies(self):
         seen = []
 
