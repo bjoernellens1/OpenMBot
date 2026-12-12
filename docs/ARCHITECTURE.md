@@ -36,6 +36,8 @@ flowchart TD
 
 Core must not depend on transports, specific boards, UI, ROS, Python or ML frameworks. F3 talks to stock CyberPiOS; mBuild talks to peripherals; do not conflate them. Start with Python and introduce portable Rust/native crates only for real reuse, resource/safety constraints or measured benefit. Keep ESP-IDF and MicroPython upstream; qualify Xtensa linkage on the original silicon. Prefer existing upstream runtime where it fits. C adapter fallback is permitted. No empty crates or binding packages.
 
+The [OpenMBot Link spike](USB-LINK-SPIKE.md) exercises the open-firmware UART with a standalone MicroPython startup script and read-only requests. The managed runtime remains the integration target.
+
 ## 3. Managed runtime (target)
 
 ```mermaid
