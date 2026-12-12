@@ -60,6 +60,8 @@ python -m scripts.qemu_mbuild_smoke --link --qemu /path/to/qemu-system-xtensa --
 
 The witness stages `firmware/usb_link/link_shield.py` on a disposable FAT volume alongside the Link codec and startup application. The provider owns UART2 and uses the mBuild driver APIs already in the CONTROL image. The test checks battery, wheel angles and range at different simulated poses, then corrupts sensor replies and checks recovery. The sonar test uses the query observed from the emulated CONTROL driver for subtype `0x630F` at fixture-selected block 1. Physical subtype, module discovery and addressing remain open.
 
+Before telemetry, the witness observes four 100 ms UART2 windows during host idle, an unsupported Link request with a valid CRC, UART0 detachment and a fresh `HELLO` on the same guest. It requires a quiet UART2, no reply to the unsupported request, unchanged virtual pose and encoders, and continued guest ticks after reconnect. The telemetry and maintenance checks then run on the reopened connection.
+
 On November QEMU 9.2.2 with MicroPython 1.28.0, the witness read 48% battery, then wheel angles of 0°/0° and −60°/+60° on the virtual shield. Corrupting the right reply yielded −60°/unavailable, followed by −60°/+60° on the next sample. The guest returned to the maintenance console and accepted Ctrl-C.
 
 The same witness reported 1.50 m and 0.90 m at two modeled poses. Out-of-range saturation, a corrupt checksum and UART2 silence each returned an unavailable reading. A fresh reply restored 0.90 m. An earlier battery and encoder provider still worked with the updated Link startup application.

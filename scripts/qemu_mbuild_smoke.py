@@ -2,11 +2,13 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import replace
 import hashlib
 import json
 import math
 from pathlib import Path
+from select import select
 import shutil
 import socket
 import subprocess
@@ -21,6 +23,7 @@ from scripts.probe_link_qemu import Probe, enter_maintenance
 
 _FLASH_SIZE = 8 * 1024 * 1024
 _TIMEOUT_S = 8
+_QUIET_S = 0.1
 _CONSOLE_LIMIT = 65536
 _BATTERY_REQUEST = bytes.fromhex("f00167077968f7")
 _ENCODER_REQUESTS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
@@ -138,7 +141,51 @@ print("%d.%d.%d" % sys.implementation.version[:3])
                               "port": port, "value": value[1]})
 
 
-def _probe_link(console, bus, report):
+def _require_quiet(stage, **streams):
+    readable, _, _ = select(tuple(streams.values()), (), (), _QUIET_S)
+    if readable:
+        names = ", ".join(name for name, stream in streams.items() if stream in readable)
+        raise RuntimeError(f"unexpected activity on {names} during {stage}")
+
+
+def _check_readonly_reconnect(probe, bus, reopen_console, robot, report):
+    initial = robot.read()
+    before = probe.status()["ticks_ms"]
+    if probe.pending:
+        raise RuntimeError("unexpected buffered UART0 traffic before host idle")
+    _require_quiet("host idle", UART0=probe.wire, UART2=bus)
+    probe.wire.sendall(link.encode(0x7F, probe.session, probe.sequence + 1))
+    _require_quiet("unsupported operation", UART0=probe.wire, UART2=bus)
+    probe.wire.close()
+    _require_quiet("host detached", UART2=bus)
+
+    capabilities, stale_session = probe.capabilities, probe.session
+    probe = Probe(reopen_console())
+    probe.session = stale_session
+    if probe.hello() != report["micropython_version"] or probe.capabilities != capabilities:
+        raise RuntimeError("guest Link version or capabilities changed after reconnect")
+    after = probe.status()["ticks_ms"]
+    if after <= before:
+        raise RuntimeError("guest Link ticks did not advance across reconnect")
+    if probe.pending:
+        raise RuntimeError("unexpected buffered UART0 traffic after reconnect")
+    _require_quiet("fresh HELLO", UART0=probe.wire, UART2=bus)
+
+    robot.advance(_QUIET_S * 4)
+    if replace(robot.read(), time_s=initial.time_s) != initial:
+        raise RuntimeError("virtual robot state changed during read-only reconnect")
+    report["readonly_reconnect"] = {
+        "quiet_window_s": _QUIET_S,
+        "uart2_quiet_during": ["host_idle", "unsupported_operation", "host_detached", "fresh_hello"],
+        "unsupported_operation_had_no_reply": True,
+        "previous_ticks_ms": before,
+        "new_ticks_ms": after,
+        "virtual_robot_stationary": True,
+    }
+    return probe
+
+
+def _probe_link(console, bus, reopen_console, report):
     robot = Robot(room=Room(max_x_m=1.5))
     shield = Mbot2Peer(robot)
     samples = (
@@ -177,6 +224,7 @@ def _probe_link(console, bus, report):
     required = link.BATTERY_STATE | link.ENCODER_STATE | link.RANGE_STATE
     if (probe.capabilities & required) != required:
         raise RuntimeError("guest Link service is missing an mBot2 telemetry capability")
+    probe = _check_readonly_reconnect(probe, bus, reopen_console, robot, report)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         peer = pool.submit(serve_shield)
@@ -232,12 +280,16 @@ def _run(qemu, directory, report, *, link_mode):
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         try:
-            with _connect_uart(directory / "console.sock", process) as console:
+            with ExitStack() as connections:
+                def connect_console():
+                    return connections.enter_context(_connect_uart(directory / "console.sock", process))
+
+                console = connect_console()
                 if not link_mode:
                     _read_console(console, b">>> ", "normal boot")
                 with _connect_uart(directory / "mbuild.sock", process) as bus:
                     if link_mode:
-                        _probe_link(console, bus, report)
+                        _probe_link(console, bus, connect_console, report)
                     else:
                         _probe(console, bus, report)
         finally:
