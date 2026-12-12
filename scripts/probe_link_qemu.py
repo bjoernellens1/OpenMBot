@@ -4,6 +4,7 @@ import argparse
 from contextlib import ExitStack, contextmanager
 import json
 import socket
+import struct
 from time import monotonic, perf_counter_ns, sleep
 
 from openmbot import link

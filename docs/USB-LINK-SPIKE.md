@@ -94,3 +94,14 @@ python -m scripts.qemu_mbuild_smoke --sdk --qemu /path/to/qemu-system-xtensa --f
 ```
 
 The witness checks 1.50 m at rest and 0.90 m after a simulated move. A checksum fault on the right wheel and a missing range reply leave the left encoder available. It then verifies that closing the host socket and connecting to the same guest restores all fields on the next valid sample.
+
+For a local serial endpoint serving OpenMBot Link, install the same pySerial extra used by the stock adapter with `python -m pip install '.[stock-usb]'`. The following example uses a virtual port. Pass the exact device path created by your emulator or test fixture.
+
+```python
+from openmbot import NativeRobot
+
+with NativeRobot.connect_usb("/dev/pts/3") as robot:
+    print(robot.read_sensors())
+```
+
+The port uses 115200 baud and 8N1. The default opens a new Link session on a running peer. Pass `wait_for_startup=True` when the port opens before the startup marker. The Linux pseudoterminal test verifies startup noise handling, closure after a read timeout and rejection of an old reply on reconnect.
