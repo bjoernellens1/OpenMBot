@@ -87,4 +87,10 @@ with socket.socket(socket.AF_UNIX) as wire:
 
 Use `wait_for_startup=True` for a fresh guest boot. Omit it when attaching to a running Link service. The adapter owns the stream and closes it on exit or on transport and reply errors. `read_sensors()` returns the same `SensorSample` as the stock and simulator adapters. The encoder pair and range arrive in separate exchanges. The timestamp records host receipt after the last exchange, and an unavailable channel is `None`. The adapter uses the capability byte to select requests. Native motion and physical USB remain deferred.
 
-A November QEMU 9.2.2 run used this public SDK from cold boot. It returned 1.50 m at rest and 0.90 m after a simulated move. A checksum fault on the right wheel and a missing range reply left the left encoder available. Closing the host socket and connecting to the running guest restored all fields on the next sample.
+Run the public SDK witness with the same locally built image used by `--link`:
+
+```sh
+python -m scripts.qemu_mbuild_smoke --sdk --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
+```
+
+The witness checks 1.50 m at rest and 0.90 m after a simulated move. A checksum fault on the right wheel and a missing range reply leave the left encoder available. It then verifies that closing the host socket and connecting to the same guest restores all fields on the next valid sample.

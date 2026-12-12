@@ -3,7 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import replace
+from dataclasses import asdict, replace
 import hashlib
 import json
 import math
@@ -15,7 +15,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
-from openmbot import link
+from openmbot import NativeRobot, link
 from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
 from scripts.probe_link_qemu import Probe, enter_maintenance
@@ -260,6 +260,59 @@ def _probe_link(console, bus, reopen_console, report):
     enter_maintenance(probe, report)
 
 
+def _probe_sdk(console, bus, reopen_console, report):
+    robot = Robot(room=Room(max_x_m=1.5))
+    shield = Mbot2Peer(robot)
+    report["uart"] = 2
+    exchanges = report["exchanges"]
+
+    def serve_sample(corrupt_right, missing_range):
+        left, right = _ENCODER_REQUESTS
+        _reply_on_bus(bus, shield, left)
+        _reply_on_bus(bus, shield, right, corrupt_checksum=corrupt_right)
+        _reply_on_bus(bus, shield, _RANGE_REQUEST, silent=missing_range)
+
+    def read_sample(pool, adapter, label, expected_range, *, corrupt_right=False, missing_range=False):
+        peer = pool.submit(serve_sample, corrupt_right, missing_range)
+        try:
+            before = monotonic()
+            sample = adapter.read_sensors()
+            after = monotonic()
+            peer.result(timeout=_TIMEOUT_S)
+        finally:
+            if not peer.done():
+                with suppress(OSError):
+                    bus.shutdown(socket.SHUT_RDWR)
+
+        pose = robot.read()
+        left = math.radians(round(math.degrees(pose.left_encoder_rad)))
+        right = None if corrupt_right else math.radians(round(math.degrees(pose.right_encoder_rad)))
+        if (sample.left_encoder_rad, sample.right_encoder_rad, sample.range_m) != (left, right, expected_range):
+            raise RuntimeError(f"unexpected SDK sensor sample {label}: {sample}")
+        if sample.clock_domain != "host_receipt" or not before <= sample.timestamp_s <= after:
+            raise RuntimeError(f"unexpected SDK timestamp {label}: {sample}")
+        if exchanges and sample.timestamp_s <= exchanges[-1]["timestamp_s"]:
+            raise RuntimeError(f"SDK timestamp did not advance for {label}")
+        exchanges.append({"sample": label, **asdict(sample)})
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with NativeRobot.connect(console, timeout_s=_TIMEOUT_S, wait_for_startup=True) as adapter:
+            read_sample(pool, adapter, "at_rest", 1.5)
+            robot.drive(0.2, 0.0, 3.0)
+            read_sample(pool, adapter, "nearer", 0.9)
+            read_sample(pool, adapter, "partial", None, corrupt_right=True, missing_range=True)
+        if console.fileno() != -1:
+            raise RuntimeError("SDK did not close the first UART0 socket")
+        _require_quiet("SDK host detached", UART2=bus)
+
+        reopened = reopen_console()
+        with NativeRobot.connect(reopened, timeout_s=_TIMEOUT_S) as adapter:
+            read_sample(pool, adapter, "recovered_after_reconnect", 0.9)
+        if reopened.fileno() != -1:
+            raise RuntimeError("SDK did not close the reopened UART0 socket")
+    report["sdk_reconnect"] = {"closed_both_sockets": True, "recovered_on_same_guest": True}
+
+
 def _stage_link(directory):
     root = Path(__file__).resolve().parents[1]
     volume = f"{directory / 'flash.bin'}@@0x610000"
@@ -269,7 +322,7 @@ def _stage_link(directory):
                        check=True, timeout=_TIMEOUT_S)
 
 
-def _run(qemu, directory, report, *, link_mode):
+def _run(qemu, directory, report, *, link_mode, sdk_mode):
     command = [
         qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none",
         "-serial", "unix:console.sock,server=on,wait=on",
@@ -285,10 +338,12 @@ def _run(qemu, directory, report, *, link_mode):
                     return connections.enter_context(_connect_uart(directory / "console.sock", process))
 
                 console = connect_console()
-                if not link_mode:
+                if not (link_mode or sdk_mode):
                     _read_console(console, b">>> ", "normal boot")
                 with _connect_uart(directory / "mbuild.sock", process) as bus:
-                    if link_mode:
+                    if sdk_mode:
+                        _probe_sdk(console, bus, connect_console, report)
+                    elif link_mode:
                         _probe_link(console, bus, connect_console, report)
                     else:
                         _probe(console, bus, report)
@@ -305,7 +360,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True, help="Espressif qemu-system-xtensa executable")
     parser.add_argument("--flash", required=True, type=Path, help="prepared 8 MiB emulated flash image")
-    parser.add_argument("--link", action="store_true", help="boot Link on UART0 and sample the shield on UART2")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--link", action="store_true", help="boot Link on UART0 and sample the shield on UART2")
+    modes.add_argument("--sdk", action="store_true", help="sample and reconnect through the native Python SDK")
     args = parser.parse_args()
     report = {"passed": False, "exchanges": []}
     try:
@@ -326,9 +383,9 @@ def main():
         with TemporaryDirectory(prefix="mbot-qemu-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(image)
-            if args.link:
+            if args.link or args.sdk:
                 _stage_link(directory)
-            _run(qemu, directory, report, link_mode=args.link)
+            _run(qemu, directory, report, link_mode=args.link, sdk_mode=args.sdk)
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report["error"] = str(error)
