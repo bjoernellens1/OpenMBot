@@ -169,3 +169,7 @@ Baseline fresh sensor rate, command latency median/p95/p99, control jitter/deadl
 ## Not in this release
 
 Production micro-ROS, full Blockly/browser IDE, Nav2 and ros2_control, advanced SLAM, learned policies, full MuJoCo twin, fleet management, broad accessory support, other robot families. Promote only after a release review and concrete demand.
+
+### Deferred educational companion: OpenMBot Arena
+
+Explore a separate [OpenMBot Arena](docs/ARENA.md) project for MakeCode Arcade-style programming challenges, simulated and physical robot racing, safe non-destructive competitions and community-created exercises. It consumes the shared SDK and simulator rather than duplicating drivers, firmware or physics. Revisit after the G2 SDK/simulator demonstration; physical events require qualified hardware and safety. Not a v0.1 deliverable, active milestone or additional workstream.
