@@ -32,14 +32,14 @@ The example connects to the simulated robot, reads a modeled range, moves for a 
 
 ## Read stock firmware over USB
 
-Use a CyberPi already running stock firmware. Close other serial clients and specify its port explicitly. The probe prints the firmware version and one sensor sample as JSON, then closes the port.
+Use a CyberPi running stock firmware with the mBot2 chassis switch on. Close other serial clients and specify its port explicitly. The probe prints the firmware version and one sensor sample as JSON, then closes the port.
 
 ```sh
 python -m pip install '.[stock-usb]'
 python -m openmbot --stock-port /dev/ttyUSB0
 ```
 
-Use the assigned `COM` port on Windows. The stock SDK provides the same `read_sensors()` method as the simulator. See the [F3 contract](docs/STOCK-F3-CONTRACT.md) for units, port settings and evidence.
+Use the assigned `COM` port on Windows. If opening the port restarts the board, pass a settling time with `--boot-wait SECONDS`. The stock SDK provides the same `read_sensors()` method as the simulator. See the [F3 contract](docs/STOCK-F3-CONTRACT.md) for units, port settings and evidence.
 
 ## Check the open-firmware USB console
 

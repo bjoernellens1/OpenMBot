@@ -6,7 +6,7 @@ from math import isfinite
 import os
 from secrets import randbits
 from threading import Lock
-from time import monotonic
+from time import monotonic, sleep
 
 from .f3 import F3Session
 from .sensors import SensorSample
@@ -35,12 +35,15 @@ class StockRobot:
     @classmethod
     def connect_usb(
         cls, device: str, *, request_id: int | None = None, timeout_s: float = 1.0,
+        boot_wait_s: float = 0.0,
     ) -> "StockRobot":
-        """Open an explicit local serial port and start stock Live Mode."""
+        """Open a local port, optionally let the board boot, then start Live Mode."""
         if not isinstance(device, str) or not device.strip() or "://" in device or "\0" in device:
             raise ValueError("Provide an explicit local serial port name")
         if not isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("F3 timeout must be finite and positive")
+        if not isfinite(boot_wait_s) or boot_wait_s < 0:
+            raise ValueError("Stock USB boot wait must be finite and nonnegative")
         if request_id is None:
             request_id = randbits(16)
         _request_index(request_id)
@@ -62,6 +65,8 @@ class StockRobot:
         port.dtr = False
         try:
             port.open()
+            if boot_wait_s:
+                sleep(boot_wait_s)
             return cls.connect(port, request_id=request_id, timeout_s=timeout_s)
         except BaseException:
             if port.is_open:

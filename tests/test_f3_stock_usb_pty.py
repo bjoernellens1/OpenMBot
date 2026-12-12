@@ -57,7 +57,7 @@ class StockUsbPtyTests(unittest.TestCase):
             self.assertEqual(header + tail, _encode(body))
             return index
 
-        command = [sys.executable, "-m", "openmbot", "--stock-port", os.ttyname(slave)]
+        command = [sys.executable, "-m", "openmbot", "--stock-port", os.ttyname(slave), "--boot-wait", "0.01"]
         with subprocess.Popen(
             command, cwd=Path(__file__).resolve().parents[1],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

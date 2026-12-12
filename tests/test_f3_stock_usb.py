@@ -88,6 +88,32 @@ class StockUSBTests(unittest.TestCase):
         self.assertFalse(port.is_open)
         self.assertEqual(port.close_calls, 1)
 
+    def test_waits_with_the_port_open_before_sending_the_first_frame(self):
+        frames = []
+        booted = False
+
+        def peer(request, port):
+            self.assertTrue(booted)
+            frames.append(request)
+            if len(frames) == 2:
+                port.queue_rx(_encode(b"\x28\x00\x01\x00\x00\x00{'ret': 1}"))
+
+        def finish_boot(seconds):
+            nonlocal booted
+            self.assertEqual(seconds, 9.0)
+            self.assertTrue(port.is_open)
+            self.assertEqual(frames, [])
+            booted = True
+
+        port = _USBPort(peer)
+        with patch.dict("sys.modules", {"serial": self.fake_serial(port)}), patch(
+            "openmbot.stock_robot.sleep", side_effect=finish_boot,
+        ) as wait:
+            with StockRobot.connect_usb("COM3", request_id=1, boot_wait_s=9.0):
+                self.assertEqual(len(frames), 2)
+        wait.assert_called_once_with(9.0)
+        self.assertEqual(port.close_calls, 1)
+
     def test_connect_closes_handle_acquired_before_failed_open(self):
         peer = Mock()
         port = _USBPort(peer, fail_open=True)
@@ -105,6 +131,7 @@ class StockUSBTests(unittest.TestCase):
                 ("", {}), ("socket://127.0.0.1:1234", {}), ("\0", {}),
                 ("/dev/ttyUSB0", {"request_id": -1}), ("COM3", {"request_id": True}),
                 ("/dev/ttyUSB0", {"timeout_s": math.inf}), ("COM3", {"timeout_s": 0.0}),
+                ("COM3", {"boot_wait_s": -1}), ("COM3", {"boot_wait_s": math.nan}),
             ):
                 with self.subTest(device=device, kwargs=kwargs), self.assertRaises(ValueError):
                     StockRobot.connect_usb(device, **kwargs)
