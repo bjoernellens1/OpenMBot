@@ -21,4 +21,4 @@ This is the first stock Live Mode witness for [G1, issue #3](https://github.com/
    ```
 
 3. If both reads succeed, record the firmware revision, the USB baud rate if observed, and the two results. When a host-side serial capture is available, retain the raw traffic privately. Record the readiness and mode-entry order, checksum validity and the reply correlation field. Remove device identifiers from anything added to the issue.
-4. Replay one independently verified request and reply through the OpenMBot fixture tests. Use the verified sequence to implement the standalone read-only version query. G1 physical acceptance still requires its separate stock sensor and command-expiry witness.
+4. Replay one independently verified request and reply through the OpenMBot fixture tests. Use the verified sequence to implement the standalone read-only version query and set its reply-body limit from the expected response format. G1 physical acceptance still requires its separate stock sensor and command-expiry witness.

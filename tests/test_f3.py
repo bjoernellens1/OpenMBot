@@ -69,16 +69,46 @@ class FrameTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
-    def exchange(self, port, session, request=REQUEST):
+    def exchange(self, port, session, request=REQUEST, *, max_reply_body_bytes=16):
         with patch("openmbot.f3.monotonic", side_effect=lambda: port.now):
-            return session.exchange(request, reply_prefix=request)
+            return session.exchange(
+                request, reply_prefix=request, max_reply_body_bytes=max_reply_body_bytes
+            )
 
     def test_fragmented_reply_and_unrelated_frames(self):
         port = FakeSerial(b"noise" + _encode(b"\x42\x16"), *(bytes([b]) for b in REPLY_FRAME))
         session = F3Session(port)
-        self.assertEqual(self.exchange(port, session), REPLY)
+        self.assertEqual(self.exchange(port, session, max_reply_body_bytes=len(REPLY)), REPLY)
         self.assertEqual(port.writes, [REQUEST_FRAME])
         self.assertFalse(port.closed)
+
+    def test_bad_reply_limits_fail_before_writing(self):
+        port = FakeSerial(REPLY_FRAME)
+        session = F3Session(port)
+        for limit in (True, 1, 5.0, 0x10000):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, "F3 reply limit"):
+                self.exchange(port, session, max_reply_body_bytes=limit)
+        self.assertEqual(port.writes, [])
+        self.assertEqual(self.exchange(port, session), REPLY)
+
+    def test_oversized_header_retires_session_before_reading_body(self):
+        # A valid-looking reply inside the oversized body is still part of that body.
+        oversized_header = bytes.fromhex("f3 f1 ff ff")
+        port = FakeSerial(oversized_header[:2], oversized_header[2:], REPLY_FRAME)
+        session = F3Session(port)
+        with self.assertRaisesRegex(ValueError, "declares 65535 body bytes, limit is 16"):
+            self.exchange(port, session)
+        self.assertTrue(port.closed)
+        self.assertEqual(list(port.reads), [REPLY_FRAME])
+        with self.assertRaises(ConnectionError):
+            self.exchange(port, session)
+        self.assertEqual(port.writes, [REQUEST_FRAME])
+
+    def test_bad_header_checksum_cannot_trigger_oversize_error(self):
+        bad_header = bytes.fromhex("f3 f0 ff ff")
+        port = FakeSerial(bad_header + REPLY_FRAME)
+        session = F3Session(port)
+        self.assertEqual(self.exchange(port, session), REPLY)
 
     def test_timeout_closes_session_and_blocks_retry(self):
         port = FakeSerial(REPLY_FRAME[:-1])
@@ -138,7 +168,7 @@ class SessionTests(unittest.TestCase):
 
         def write_with_overlap(data):
             with self.assertRaisesRegex(RuntimeError, "Another F3 exchange is active"):
-                session.exchange(b"second", reply_prefix=b"second")
+                session.exchange(b"second", reply_prefix=b"second", max_reply_body_bytes=16)
             return write(data)
 
         with patch.object(port, "write", side_effect=write_with_overlap):

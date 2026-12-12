@@ -62,7 +62,7 @@ SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from hos
 
 The Python example models an ideal planar differential-drive robot and one wall. It performs finite simulated commands with no actual I/O. It is not a hardware safety implementation, physics model or final public API. The next interface change must be justified by the physical stock slice.
 
-The stock F3 session owns one serial port and sends one request at a time. A caller supplies a reply prefix with a fresh correlation value. A write failure, read failure or missing reply retires the session. Reconnect starts a new session and sends only explicit new requests. A request that times out may have already reached the device. Host timeout and reconnect rules leave device-side command expiry to physical qualification. The frame and session tests use synthetic traffic. The [stock USB bench check](STOCK-USB-BENCH.md) describes the evidence needed to build the Live Mode adapter.
+The stock F3 session owns one serial port and sends one request at a time. A caller supplies a reply prefix with a fresh correlation value and a body size limit for the operation. A write failure, read failure, missing reply or oversized reply header retires the session. Reconnect starts a new session and sends only explicit new requests. A request that times out may have already reached the device. Host timeout and reconnect rules leave device-side command expiry to physical qualification. The frame and session tests use synthetic traffic. The [stock USB bench check](STOCK-USB-BENCH.md) describes the evidence needed to build the Live Mode adapter.
 
 ## Donor boundaries
 
