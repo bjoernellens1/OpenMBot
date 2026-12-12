@@ -77,6 +77,8 @@ In another terminal, pass the two socket paths to `python -m scripts.qemu_virtua
 
 Five fresh boots in November QEMU 9.2.2 passed all 19 state checks. Each C hold started with an active command and zero expirations and ended idle with one expiration before the scheduler resumed. The measured hold intervals spanned 428.194–428.977 ms. Each detached command added one more expiration. Explicit stop, session replacement and maintenance canceled their active commands without incrementing that count.
 
+The normal Link app on the same compiled image echoed the fixture payloads as ordinary pings. The latch remained idle with zero expirations, and UART2 stayed quiet.
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
