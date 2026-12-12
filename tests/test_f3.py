@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from openmbot.f3 import F3Session, _FrameDecoder, _encode
 from openmbot.virtual_serial import VirtualSerial
@@ -73,6 +73,26 @@ class SessionTests(unittest.TestCase):
             request, reply_prefix=request, max_reply_body_bytes=max_reply_body_bytes
         )
 
+    def test_partial_timeout_configuration_failure_closes_port(self):
+        port, requests = scripted_port()
+        with patch.object(VirtualSerial, "write_timeout", new_callable=PropertyMock, create=True) as setting:
+            setting.side_effect = OSError("timeout configuration failed")
+            with patch.object(port, "close", wraps=port.close) as close:
+                with self.assertRaisesRegex(OSError, "timeout configuration failed"):
+                    F3Session(port, timeout_s=0.1)
+                close.assert_called_once_with()
+        self.assertAlmostEqual(port.timeout, 0.05)
+        self.assertFalse(port.is_open)
+        self.assertEqual(requests, [])
+
+    def test_invalid_configuration_leaves_port_with_caller(self):
+        port, requests = scripted_port()
+        with self.assertRaisesRegex(ValueError, "F3 timeout"):
+            F3Session(port, timeout_s=0)
+        self.assertTrue(port.is_open)
+        self.assertEqual((port.timeout, port.write_timeout), (0.0, 0.0))
+        self.assertEqual(requests, [])
+
     def test_fragmented_reply_and_unrelated_frames(self):
         fragments = ((i / 1000, bytes([value])) for i, value in enumerate(REPLY_FRAME, 1))
         port, requests = scripted_port((0, b"noise" + _encode(b"\x42\x16")), *fragments)
@@ -129,6 +149,15 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.exchange(session)
         self.assertAlmostEqual(port.monotonic(), 0.1)
+        self.assertFalse(port.is_open)
+        self.assertEqual(requests, [REQUEST_FRAME])
+
+    def test_timeout_budget_bounds_poll_after_late_fragment(self):
+        port, requests = scripted_port((0.049, REPLY_FRAME[:4]))
+        session = F3Session(port, timeout_s=0.053, clock=port.monotonic)
+        with self.assertRaises(TimeoutError):
+            self.exchange(session)
+        self.assertAlmostEqual(port.monotonic(), 0.053)
         self.assertFalse(port.is_open)
         self.assertEqual(requests, [REQUEST_FRAME])
 
