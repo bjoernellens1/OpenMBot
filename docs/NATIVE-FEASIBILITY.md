@@ -98,6 +98,21 @@ Five fresh boots in November QEMU 9.2.2 passed all 19 state checks. Each C hold 
 
 The normal Link app on the same compiled image echoed the fixture payloads as ordinary pings. The latch remained idle with zero expirations, and UART2 stayed quiet.
 
+### Virtual wheel output from the native latch
+
+The host can observe the native latch through the local QEMU monitor and project it onto the existing `Robot` model. A nonzero generation drives both virtual wheels at a fixed forward speed. A zero generation stops them. The host samples the actual guest memory word independently of the Link console, so it can observe expiry while a C hold is in progress or after UART0 disconnects. The model's own command deadline is outside the observation window.
+
+Set the QEMU `-monitor` argument to `unix:$scratch/monitor.sock,server=on,wait=off`. Supply `readelf` and the unstripped `micropython.elf` from the exact image build.
+
+```sh
+python -m scripts.qemu_virtual_motion "$scratch/uart0.sock" "$scratch/uart2.sock" \
+  --monitor "$scratch/monitor.sock" --elf /path/to/micropython.elf
+```
+
+In three fresh QEMU runs the projected wheels advanced, then both stopped before the scheduler hold reply. They also stopped while UART0 was detached and stayed stopped through reconnect and an old-session request. Pose and both encoders held steady after each stop. The projected travel was 27.18–27.39 mm during the hold case and 29.11–29.28 mm during the disconnect case. These distances use the model's 0.1 m/s setting and host observation times. UART2 remained quiet.
+
+A separate clean public Core build with the same timer module passed all 19 checks on each of three more QEMU boots. The 300 ms lease expired during the 428.048–428.817 ms C holds while the MicroPython scheduler was still locked. Both projected wheels also stopped during detachment and stayed stopped through reconnect and a retired-session request.
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
