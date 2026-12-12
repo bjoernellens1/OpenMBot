@@ -1,14 +1,19 @@
 """Exercise the memory-only command latch over a disposable QEMU guest."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
+from pathlib import Path
 from select import select
 import struct
-from time import sleep
+import subprocess
+from time import monotonic, sleep
 
 from openmbot import link
 from scripts.probe_link_qemu import Probe, connect, enter_maintenance
+from scripts.qemu_latch_monitor import LatchMonitor
+from scripts.virtual_wheel_projection import WheelProjection
 
 
 def _read_state(probe, report, stage, active=0, expirations=0):
@@ -29,11 +34,69 @@ def _require_quiet(stage, *streams):
         raise RuntimeError(f"unexpected UART traffic during {stage}")
 
 
-def run(console_path, bus_path, report):
+def _latch_address(elf):
+    result = subprocess.run(
+        ["readelf", "-sW", elf.resolve()], capture_output=True, text=True, check=True, timeout=5,
+    )
+    symbols = [line.split() for line in result.stdout.splitlines()]
+    addresses = {
+        int(fields[1], 16) for fields in symbols
+        if len(fields) == 8 and fields[-1] == "active_generation"
+        and fields[2:4] == ["4", "OBJECT"] and fields[6] != "UND"
+    }
+    if len(addresses) != 1:
+        raise ValueError("the guest ELF must contain one 32-bit active_generation symbol")
+    return addresses.pop()
+
+
+def _hold_and_project(probe, request, command, monitor, address, report):
+    generation = monitor.read_generation(address)
+    if generation != command:
+        raise RuntimeError("the monitor did not observe the accepted generation")
+    projection = WheelProjection()
+    initial = projection.observe(generation, monotonic())
+    if min(initial.left_wheel_rad_s, initial.right_wheel_rad_s) <= 0:
+        raise RuntimeError("the active generation did not move the virtual wheels")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        held = pool.submit(probe.request, link.PING, request)
+        deadline = monotonic() + 1
+        while monotonic() < deadline:
+            generation = monitor.read_generation(address)
+            if held.done() or generation not in (0, command):
+                raise RuntimeError("the native latch did not stop the wheels during the hold")
+            stopped = projection.observe(generation, monotonic())
+            if generation == 0:
+                break
+            sleep(0.005)
+        else:
+            raise RuntimeError("the virtual wheels never observed expiry")
+        response = held.result(timeout=2)
+
+    later = projection.observe(monitor.read_generation(address), monotonic())
+    angles = stopped.left_encoder_rad, stopped.right_encoder_rad
+    if (stopped.x_m <= 0 or min(angles) <= 0
+            or (stopped.left_wheel_rad_s, stopped.right_wheel_rad_s) != (0, 0)
+            or later.x_m != stopped.x_m
+            or (later.left_encoder_rad, later.right_encoder_rad) != angles):
+        raise RuntimeError("virtual wheel motion did not stop at native expiry")
+    report["virtual_wheels"] = {
+        "stop_observed_before_hold_reply": True,
+        "distance_at_stop_m": stopped.x_m,
+        "encoder_angles_at_stop_rad": list(angles),
+        "wheel_rates_at_stop_rad_s": [stopped.left_wheel_rad_s, stopped.right_wheel_rad_s],
+        "stationary_after_hold": True,
+    }
+    return response
+
+
+def run(console_path, bus_path, report, *, monitor_path=None, elf=None):
+    address = _latch_address(elf) if elf is not None else None
     with ExitStack() as connections:
         uart0 = connections.enter_context(ExitStack())
         probe = Probe(uart0.enter_context(connect(console_path)))
         bus = connections.enter_context(connect(bus_path))
+        monitor = connections.enter_context(LatchMonitor(monitor_path)) if monitor_path is not None else None
         probe.wait_for(link.STARTUP_DELIMITERS)
         report["micropython_version"] = probe.hello()
         _read_state(probe, report, "cold boot")
@@ -56,9 +119,11 @@ def run(console_path, bus_path, report):
         probe.ping(_drive(500))
         _read_state(probe, report, "active command cannot be renewed", active=command)
         hold_request = b"H" + struct.pack("<H", 420)
-        start, end, active_before, count_before, active_after, count_after = struct.unpack(
-            "<QQIIII", probe.request(link.PING, hold_request),
-        )
+        if monitor is None:
+            response = probe.request(link.PING, hold_request)
+        else:
+            response = _hold_and_project(probe, hold_request, command, monitor, address, report)
+        start, end, active_before, count_before, active_after, count_after = struct.unpack("<QQIIII", response)
         state_changes = (active_before, count_before, active_after, count_after)
         if end - start < 420_000 or state_changes != (command, 0, 0, 1):
             raise RuntimeError("native latch did not expire while the MicroPython scheduler was held")
@@ -125,14 +190,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("uart0", help="Unix socket of the QEMU console with the fixture staged")
     parser.add_argument("uart2", help="Unix socket of the QEMU peripheral bus for quiet monitoring")
+    parser.add_argument("--monitor", help="QEMU HMP Unix socket for the virtual wheel projection")
+    parser.add_argument("--elf", type=Path, help="matching guest ELF with the native latch symbol")
     args = parser.parse_args()
     report = {"passed": False, "states": []}
     try:
-        if args.uart0 == args.uart2:
-            raise ValueError("UART0 and UART2 require distinct QEMU sockets")
-        run(args.uart0, args.uart2, report)
+        endpoints = {args.uart0, args.uart2, args.monitor}
+        if len(endpoints) != 3:
+            raise ValueError("UART0, UART2 and monitor require distinct QEMU sockets")
+        if (args.monitor is None) != (args.elf is None):
+            raise ValueError("--monitor and --elf must be provided together")
+        run(args.uart0, args.uart2, report, monitor_path=args.monitor, elf=args.elf)
         report["passed"] = True
-    except (OSError, RuntimeError, ValueError, struct.error) as error:
+    except (OSError, RuntimeError, ValueError, struct.error, subprocess.SubprocessError) as error:
         report["error"] = str(error)
     print(json.dumps(report, indent=2))
     return 0 if report["passed"] else 1
