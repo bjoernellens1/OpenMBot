@@ -110,11 +110,18 @@ def check_install(qemu, directory, stage, image, digest, limit, *, timeout_s=15)
     guest(qemu, directory, stage, settings + _INSTALL, timeout_s=timeout_s)
 
 
-def run(qemu, directory, base, candidate_path, candidate, report):
+def run(qemu, directory, base, candidate_path, candidate, report, *, candidate_on_fat=False):
     flash = directory / "flash.bin"
     flash.write_bytes(base)
-    subprocess.run(["mcopy", "-i", f"{flash}@@{_SLOT_B.stop}", candidate_path, "::update.bin"],
-                   check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    filesystem = f"{flash}@@{_SLOT_B.stop}"
+    if candidate_on_fat:
+        extracted = directory / "staged-update.bin"
+        subprocess.run(["mcopy", "-i", filesystem, "::update.bin", extracted],
+                       check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        require(extracted.read_bytes() == candidate, "FAT candidate differs from the reference image")
+    else:
+        subprocess.run(["mcopy", "-i", filesystem, candidate_path, "::update.bin"],
+                       check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     check_boot(qemu, directory, "start", "ota_0", """assert P(P.BOOT).info()[4]=="ota_0"
 assert "ota-a.txt" not in os.listdir("/") and "ota-b.txt" not in os.listdir("/")
 with open("/ota-a.txt","wb") as f:
@@ -182,6 +189,8 @@ def main():
     parser.add_argument("--qemu", required=True, help="Espressif qemu-system-xtensa executable")
     parser.add_argument("--flash", required=True, type=Path, help="prepared private 8 MiB emulated flash")
     parser.add_argument("--candidate", required=True, type=Path, help="second local application .bin")
+    parser.add_argument("--candidate-on-fat", action="store_true",
+                        help="verify and reuse /update.bin already present on the image's FAT volume")
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -200,8 +209,10 @@ def main():
         require(base[_SLOT_B] == b"\xff" * (_SLOT_B.stop - _SLOT_B.start),
                 "emulated slot B must start erased")
         report["candidate_bytes"] = len(candidate)
+        report["candidate_source"] = "existing_fat_file" if args.candidate_on_fat else "host_copy"
         with TemporaryDirectory(prefix="mbot-ota-") as scratch:
-            run(str(Path(qemu).resolve()), Path(scratch), base, args.candidate.resolve(), candidate, report)
+            run(str(Path(qemu).resolve()), Path(scratch), base, args.candidate.resolve(), candidate, report,
+                candidate_on_fat=args.candidate_on_fat)
         require(args.flash.read_bytes() == base, "source flash image changed")
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
