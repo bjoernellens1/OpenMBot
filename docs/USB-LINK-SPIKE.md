@@ -66,6 +66,8 @@ On November QEMU 9.2.2 with MicroPython 1.28.0, the witness read 48% battery, th
 
 The upstream-only MicroPython 1.28.0 image passed all twelve Link exchanges on November QEMU 9.2.2. The witness reported 1.50 m and 0.90 m at two modeled poses, with the 0.90 m reply fragmented. Out-of-range saturation, a corrupt checksum and UART2 silence each returned an unavailable reading. A fresh reply restored 0.90 m. The same image passed all four public SDK samples and reconnected to the running guest.
 
+A run with the upstream generic image and the OpenMBot UART2 provider sampled the virtual battery, encoders and range before running the probe's traffic and reconnect sequence. All 10,000 pings, 256 payload byte values and 20 reconnects passed in November QEMU 9.2.2. Wall RTT p50/p95/p99 was 9.99/10.74/11.11 ms, and maintenance Ctrl-C worked after reconnect.
+
 A previous November QEMU run using the CONTROL provider checked 1,001 virtual encoder snapshots. Both wheels were valid in 991 snapshots and only the right wheel was unavailable in the ten trials with an injected right-reply checksum fault. Median time from host query to reply was 9.99 ms and p95 was 10.94 ms for that build.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.

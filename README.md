@@ -15,7 +15,7 @@ Early foundation. The default executable example runs the simulator. The stock U
 | Minimal Python simulation | Implemented; host tests |
 | Stock CyberPi USB | Read-only SDK and command-line probe, verified with software fixtures |
 | Autonomous sonar mapping | Planned |
-| Open firmware / MicroPython | Feasibility gate |
+| Open firmware / MicroPython | Read-only Link and SDK verified in QEMU |
 | ROS 2 | Host adapter planned |
 | Blockly / micro-ROS | Unscheduled |
 
@@ -40,6 +40,10 @@ python -m openmbot --stock-port /dev/ttyUSB0
 ```
 
 Use the assigned `COM` port on Windows. The probe allows up to 12 seconds for stock Live Mode to respond after opening the port. Set `--startup-timeout SECONDS` to change this budget. Use `--boot-wait SECONDS` to wait before sending any bytes if the board needs a quiet boot interval. The stock SDK provides the same `read_sensors()` method as the simulator. See the [F3 contract](docs/STOCK-F3-CONTRACT.md) for units, port settings and evidence.
+
+## Run the open firmware in QEMU
+
+Build the [public-source QEMU image](docs/PUBLIC-QEMU-IMAGE.md) to read battery, encoders and range over virtual UART. The [Link guide](docs/USB-LINK-SPIKE.md) covers SDK reads, reconnect and the return to MicroPython maintenance.
 
 ## Check the open-firmware USB console
 

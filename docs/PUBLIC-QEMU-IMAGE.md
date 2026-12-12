@@ -1,15 +1,18 @@
 # Build a disposable QEMU image from public source
 
-This recipe builds the generic ESP32 SPIRAM variant of MicroPython 1.28.0 and adds a preformatted FAT volume. The QEMU witness uses standard MicroPython and OpenMBot source. The application is 1,528,304 bytes with the tested ESP-IDF build. The generated image is 8 MiB. [MicroPython ESP32 build guide](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/README.md) · [ESP-IDF 5.4.2 container](https://hub.docker.com/layers/espressif/idf/v5.4.2/images/sha256-4666cc8e769710b8f2346ba683b6ec1dd9550e2e4fe12fed5ca6e6591290f372)
+This recipe builds a USB-only QEMU profile from the ESP32 SPIRAM variant of MicroPython 1.28.0 and adds a preformatted FAT volume. The application is 621,840 bytes and the generated flash image is 8 MiB. The same recipe with the upstream generic profile produces a 1,528,304-byte app. Both passed the read-only UART2 and native SDK smoke tests. [MicroPython ESP32 build guide](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/README.md) · [ESP-IDF 5.4.2 container](https://hub.docker.com/layers/espressif/idf/v5.4.2/images/sha256-4666cc8e769710b8f2346ba683b6ec1dd9550e2e4fe12fed5ca6e6591290f372)
 
 From an OpenMBot checkout on a Linux host with Podman, Git, Python 3, `mkfs.fat`, `mcopy` and Espressif's Xtensa QEMU, build in a private temporary directory. The first build fetches public dependencies.
 
 ```bash
 umask 077
+openmbot_checkout=$(pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/openmbot-public-qemu.XXXXXX")
 idf_image=docker.io/espressif/idf@sha256:4666cc8e769710b8f2346ba683b6ec1dd9550e2e4fe12fed5ca6e6591290f372
 git clone --depth 1 --branch v1.28.0 https://github.com/micropython/micropython.git "$work/source"
 test "$(git -C "$work/source" rev-parse HEAD)" = e0e9fbb17ed6fd06bb76e266ae554784c9c80804
+git -C "$work/source" apply \
+  "$openmbot_checkout/firmware/usb_link/micropython-v1.28.0-qemu-network-free.patch"
 port="$work/source/ports/esp32"
 cat > "$port/partitions-openmbot-qemu.csv" <<'CSV'
 nvs, data, nvs, 0x9000, 0x4000
@@ -31,6 +34,8 @@ podman run --rm --userns=keep-id --volume "$work:/work:Z" \
     make -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM
   '
 ```
+
+Run the recipe with the patch step omitted to reproduce the upstream generic baseline. Keep a fresh build directory per profile to regenerate MicroPython's frozen modules. The USB-only profile retains full Newlib and hashing support. The linked binary has no Wi-Fi, lwIP, TLS or Bluetooth component contribution.
 
 Fill unallocated flash and slot B with `0xff`, then place the build artifacts and FAT12 volume at the partition offsets. The 4 KiB FAT sector size matches the MicroPython block device for `vfs`.
 
@@ -66,4 +71,6 @@ Pass the image to the read-only witness. It starts the generic ESP32 QEMU machin
 ```bash
 python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
   --flash "$work/flash.bin" --link
+python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash "$work/flash.bin" --sdk
 ```
