@@ -1,13 +1,16 @@
-"""Read-only robot adapter for a caller-supplied stock Live Mode port."""
+"""Read-only robot adapter for a stock Live Mode port."""
 
 from collections.abc import Callable
 from itertools import chain
+from math import isfinite
+import os
+from secrets import randbits
 from threading import Lock
 from time import monotonic
 
 from .f3 import F3Session
 from .sensors import SensorSample
-from .stock import open_live_session
+from .stock import _request_index, open_live_session, read_firmware_version
 from .stock_sensors import read_stock_sensors
 
 
@@ -29,6 +32,45 @@ class StockRobot:
         session = open_live_session(port, request_id=request_id, timeout_s=timeout_s, clock=clock)
         return cls(session, request_id=request_id, clock=clock)
 
+    @classmethod
+    def connect_usb(
+        cls, device: str, *, request_id: int | None = None, timeout_s: float = 1.0,
+    ) -> "StockRobot":
+        """Open an explicit local serial port and start stock Live Mode."""
+        if not isinstance(device, str) or not device.strip() or "://" in device or "\0" in device:
+            raise ValueError("Provide an explicit local serial port name")
+        if not isfinite(timeout_s) or timeout_s <= 0:
+            raise ValueError("F3 timeout must be finite and positive")
+        if request_id is None:
+            request_id = randbits(16)
+        _request_index(request_id)
+
+        try:
+            import serial
+        except ModuleNotFoundError as error:
+            if error.name != "serial":
+                raise
+            raise ImportError("USB support requires pySerial: python -m pip install '.[stock-usb]'") from error
+
+        port = serial.Serial(
+            port=None, baudrate=115200, bytesize=serial.EIGHTBITS, parity=serial.PARITY_NONE,
+            stopbits=serial.STOPBITS_ONE, timeout=min(0.05, timeout_s), write_timeout=timeout_s,
+            xonxoff=False, rtscts=False, dsrdtr=False, exclusive=True if os.name == "posix" else None,
+        )
+        port.port = device
+        port.rts = False
+        port.dtr = False
+        try:
+            port.open()
+            return cls.connect(port, request_id=request_id, timeout_s=timeout_s)
+        except BaseException:
+            if port.is_open:
+                try:
+                    port.close()
+                except OSError:
+                    pass
+            raise
+
     def __enter__(self) -> "StockRobot":
         return self
 
@@ -38,14 +80,24 @@ class StockRobot:
     def close(self):
         self._session.close()
 
+    def _next_request_id(self) -> int:
+        request_id = next(self._request_ids, None)
+        if request_id is None:
+            self.close()
+            raise ConnectionError("Stock F3 session exhausted its request IDs")
+        return request_id
+
+    def read_firmware_version(self) -> str:
+        """Read the stock firmware's reported version."""
+        with self._lock:
+            return read_firmware_version(self._session, request_id=self._next_request_id())
+
     def read_sensors(self) -> SensorSample:
         """Read fresh encoder angles and ultrasonic range via one F3 request."""
         with self._lock:
-            request_id = next(self._request_ids, None)
-            if request_id is None:
-                self.close()
-                raise ConnectionError("Stock F3 session exhausted its request IDs")
-            sample = read_stock_sensors(self._session, request_id=request_id, clock=self._clock)
+            sample = read_stock_sensors(
+                self._session, request_id=self._next_request_id(), clock=self._clock,
+            )
         return SensorSample(
             sample.left_encoder_rad, sample.right_encoder_rad, sample.range_m,
             sample.received_at_s, "host_receipt",
