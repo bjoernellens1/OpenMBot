@@ -416,7 +416,8 @@ def _stage_link(directory):
                        check=True, timeout=_TIMEOUT_S)
 
 
-def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples):
+@contextmanager
+def _boot_qemu(qemu, directory):
     command = [
         qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none", "-nic", "none",
         "-serial", "unix:console.sock,server=on,wait=on",
@@ -427,22 +428,7 @@ def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples):
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         try:
-            with ExitStack() as connections:
-                def connect_console():
-                    return connections.enter_context(_connect_uart(directory / "console.sock", process))
-
-                console = connect_console()
-                if not (link_mode or sdk_mode or telemetry_samples):
-                    _read_console(console, b">>> ", "normal boot")
-                with _connect_uart(directory / "mbuild.sock", process) as bus:
-                    if sdk_mode:
-                        _probe_sdk(console, bus, connect_console, report)
-                    elif link_mode:
-                        _probe_link(console, bus, connect_console, report)
-                    elif telemetry_samples:
-                        _probe_telemetry_stream(console, bus, connect_console, report, telemetry_samples)
-                    else:
-                        _probe(console, bus, report)
+            yield process
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -450,6 +436,25 @@ def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples):
                     process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     process.kill()
+
+
+def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples):
+    with _boot_qemu(qemu, directory) as process, ExitStack() as connections:
+        def connect_console():
+            return connections.enter_context(_connect_uart(directory / "console.sock", process))
+
+        console = connect_console()
+        if not (link_mode or sdk_mode or telemetry_samples):
+            _read_console(console, b">>> ", "normal boot")
+        with _connect_uart(directory / "mbuild.sock", process) as bus:
+            if sdk_mode:
+                _probe_sdk(console, bus, connect_console, report)
+            elif link_mode:
+                _probe_link(console, bus, connect_console, report)
+            elif telemetry_samples:
+                _probe_telemetry_stream(console, bus, connect_console, report, telemetry_samples)
+            else:
+                _probe(console, bus, report)
 
 
 def main():
