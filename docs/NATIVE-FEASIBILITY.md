@@ -19,15 +19,19 @@ In November QEMU 9.2.2, the installed-style CONTROL guest rejected omitted and z
 
 The inert C timer witness uses an ESP-IDF task-dispatched one-shot. It records a timestamp and callback count while the MicroPython scheduler is locked and the interpreter task is delayed in C. The timer task and interrupts continue running. This exercises scheduler independence with a memory latch. Physical wheel stopping and target scheduling latency remain separate checks. [ESP-IDF timer dispatch](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/esp_timer.html)
 
-Build the witness with the MicroPython v1.28.0 ESP32 port and ESP-IDF v5.4.2 activated. Set `OPENMBOT` and `MICROPYTHON` to the two checkout paths and `QEMU` to Espressif's Xtensa QEMU executable. The build and merge use a disposable directory. [MicroPython C module setup](https://docs.micropython.org/en/v1.28.0/develop/cmodules.html)
+Activate ESP-IDF v5.4.2 with esptool available. Set `OPENMBOT` to the absolute path of this checkout and `QEMU` to Espressif's Xtensa QEMU executable. Fetch and build MicroPython v1.28.0 in a disposable directory. [MicroPython C module setup](https://docs.micropython.org/en/v1.28.0/develop/cmodules.html)
 
 ```sh
 probe_dir=$(mktemp -d /tmp/openmbot-timer.XXXXXX)
-make -C "$MICROPYTHON/ports/esp32" BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
-  BUILD="$probe_dir/build" \
+git clone --depth 1 --branch v1.28.0 https://github.com/micropython/micropython.git "$probe_dir/source"
+test "$(git -C "$probe_dir/source" rev-parse HEAD)" = e0e9fbb17ed6fd06bb76e266ae554784c9c80804
+esp32="$probe_dir/source/ports/esp32"
+make -C "$probe_dir/source/mpy-cross" -j 6
+make -C "$esp32" BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM submodules
+make -C "$esp32" -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
   USER_C_MODULES="$OPENMBOT/firmware/feasibility/esp_timer_latch/micropython.cmake"
 (
-  cd "$probe_dir/build"
+  cd "$esp32/build-ESP32_GENERIC-SPIRAM"
   python -m esptool --chip esp32 merge_bin --fill-flash-size 4MB \
     -o "$probe_dir/flash.bin" @flash_args
 )
