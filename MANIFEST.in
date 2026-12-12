@@ -5,3 +5,5 @@ include firmware/usb_link/main.py
 include firmware/usb_link/link_shield.py
 include firmware/feasibility/esp_timer_latch/micropython.cmake
 include firmware/feasibility/esp_timer_latch/native_timer_latch.c
+include firmware/feasibility/virtual_motion/main.py
+include docs/NATIVE-FEASIBILITY.md
