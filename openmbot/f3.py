@@ -65,7 +65,7 @@ class F3Session:
     """Own one open serial port with pySerial-style reads and timeouts.
 
     Send one explicit request at a time. The caller supplies a reply prefix
-    containing a fresh correlation value and a body limit for the operation.
+    and body limit. Match a fresh correlation value in the prefix or predicate.
     A failed exchange closes the port. A reconnect starts a new session and
     transmits only a new request.
     """
@@ -89,9 +89,16 @@ class F3Session:
         with self._lock:
             self._close()
 
-    def exchange(self, request: bytes, *, reply_prefix: bytes, max_reply_body_bytes: int) -> bytes:
+    def exchange(
+        self,
+        request: bytes,
+        *,
+        reply_prefix: bytes,
+        max_reply_body_bytes: int,
+        reply_matches: Callable[[bytes], bool] | None = None,
+    ) -> bytes:
         if not reply_prefix:
-            raise ValueError("F3 reply prefix must include a correlation value")
+            raise ValueError("F3 reply prefix must not be empty")
         if type(max_reply_body_bytes) is not int or not (
             len(reply_prefix) <= max_reply_body_bytes <= _MAX_BODY_BYTES
         ):
@@ -114,7 +121,7 @@ class F3Session:
                 if self._clock() >= deadline:
                     break
                 for reply in decoder.feed(chunk):
-                    if reply.startswith(reply_prefix):
+                    if reply.startswith(reply_prefix) and (reply_matches is None or reply_matches(reply)):
                         return reply
             raise TimeoutError("No matching F3 reply before the deadline")
         except BaseException:
