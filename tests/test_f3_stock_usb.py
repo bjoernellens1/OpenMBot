@@ -132,6 +132,7 @@ class StockUSBTests(unittest.TestCase):
                 ("/dev/ttyUSB0", {"request_id": -1}), ("COM3", {"request_id": True}),
                 ("/dev/ttyUSB0", {"timeout_s": math.inf}), ("COM3", {"timeout_s": 0.0}),
                 ("COM3", {"boot_wait_s": -1}), ("COM3", {"boot_wait_s": math.nan}),
+                ("COM3", {"startup_timeout_s": 0}), ("COM3", {"startup_timeout_s": math.inf}),
             ):
                 with self.subTest(device=device, kwargs=kwargs), self.assertRaises(ValueError):
                     StockRobot.connect_usb(device, **kwargs)

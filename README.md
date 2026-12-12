@@ -39,7 +39,7 @@ python -m pip install '.[stock-usb]'
 python -m openmbot --stock-port /dev/ttyUSB0
 ```
 
-Use the assigned `COM` port on Windows. If opening the port restarts the board, pass a settling time with `--boot-wait SECONDS`. The stock SDK provides the same `read_sensors()` method as the simulator. See the [F3 contract](docs/STOCK-F3-CONTRACT.md) for units, port settings and evidence.
+Use the assigned `COM` port on Windows. The probe allows up to 12 seconds for stock Live Mode to respond after opening the port. Set `--startup-timeout SECONDS` to change this budget. Use `--boot-wait SECONDS` to wait before sending any bytes if the board needs a quiet boot interval. The stock SDK provides the same `read_sensors()` method as the simulator. See the [F3 contract](docs/STOCK-F3-CONTRACT.md) for units, port settings and evidence.
 
 ## Check the open-firmware USB console
 
