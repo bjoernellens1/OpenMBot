@@ -11,6 +11,7 @@ from pathlib import Path
 from select import select
 import shutil
 import socket
+import struct
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -18,7 +19,7 @@ from time import monotonic, sleep
 from openmbot import NativeRobot, link
 from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
-from scripts.probe_link_qemu import Probe, enter_maintenance
+from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_traffic
 
 
 _FLASH_SIZE = 8 * 1024 * 1024
@@ -26,6 +27,7 @@ _TIMEOUT_S = 8
 _QUIET_S = 0.1
 _CONSOLE_LIMIT = 65536
 _MAX_TELEMETRY_SAMPLES = 4000
+_MAX_SOAK_PINGS = 10_000
 _BATTERY_REQUEST = bytes.fromhex("f00167077968f7")
 _ENCODER_REQUESTS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
 _RANGE_REQUEST = bytes.fromhex("f001630f0174f7")
@@ -275,6 +277,35 @@ def _probe_link(console, bus, reopen_console, report):
     enter_maintenance(probe, report)
 
 
+def _probe_link_soak(console, bus, connections, console_path, report, rounds):
+    shield = Mbot2Peer(Robot(room=Room(max_x_m=1.5)))
+    report.update(uart=2, correlated_pings=0, socket_reconnections=[])
+    probe = Probe(console)
+
+    def serve_initial_telemetry():
+        for request in (_BATTERY_REQUEST, *_ENCODER_REQUESTS, _RANGE_REQUEST):
+            _reply_on_bus(bus, shield, request)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        peer = pool.submit(serve_initial_telemetry)
+        try:
+            run_traffic(probe, rounds, report)
+            peer.result(timeout=_TIMEOUT_S)
+        finally:
+            if not peer.done():
+                with suppress(OSError):
+                    bus.shutdown(socket.SHUT_RDWR)
+
+    encoders = report["encoder_state"]
+    values = (report["battery_state"]["battery_percent"], encoders["left_encoder_rad"],
+              encoders["right_encoder_rad"], report["range_state"]["range_m"])
+    if values != (48, 0.0, 0.0, 1.5):
+        raise RuntimeError(f"unexpected initial Link telemetry: {values}")
+    for attempt in range(20):
+        probe = reconnect(probe, connections, str(console_path), report, partial=attempt % 2 == 0)
+    enter_maintenance(probe, report)
+
+
 def _probe_telemetry_stream(console, bus, reopen_console, report, sample_count):
     robot = Robot(room=Room(max_x_m=2.0))
     probe = _start_link_probe(console, report)
@@ -416,7 +447,7 @@ def _stage_link(directory):
                        check=True, timeout=_TIMEOUT_S)
 
 
-def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples):
+def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings):
     command = [
         qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none", "-nic", "none",
         "-serial", "unix:console.sock,server=on,wait=on",
@@ -432,7 +463,7 @@ def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples):
                     return connections.enter_context(_connect_uart(directory / "console.sock", process))
 
                 console = connect_console()
-                if not (link_mode or sdk_mode or telemetry_samples):
+                if not (link_mode or sdk_mode or telemetry_samples or soak_pings):
                     _read_console(console, b">>> ", "normal boot")
                 with _connect_uart(directory / "mbuild.sock", process) as bus:
                     if sdk_mode:
@@ -441,6 +472,9 @@ def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples):
                         _probe_link(console, bus, connect_console, report)
                     elif telemetry_samples:
                         _probe_telemetry_stream(console, bus, connect_console, report, telemetry_samples)
+                    elif soak_pings:
+                        _probe_link_soak(console, bus, connections, directory / "console.sock",
+                                         report, soak_pings)
                     else:
                         _probe(console, bus, report)
         finally:
@@ -461,9 +495,13 @@ def main():
     modes.add_argument("--sdk", action="store_true", help="sample and reconnect through the native Python SDK")
     modes.add_argument("--telemetry-samples", type=int,
                        help=f"verify 64 to {_MAX_TELEMETRY_SAMPLES} Link telemetry samples with fault injection")
+    modes.add_argument("--link-soak", nargs="?", type=int, const=_MAX_SOAK_PINGS, metavar="PINGS",
+                       help=f"verify initial Link telemetry, {_MAX_SOAK_PINGS:,} pings by default and 20 reconnects")
     args = parser.parse_args()
     if args.telemetry_samples is not None and not 64 <= args.telemetry_samples <= _MAX_TELEMETRY_SAMPLES:
         parser.error(f"--telemetry-samples must be between 64 and {_MAX_TELEMETRY_SAMPLES}")
+    if args.link_soak is not None and not 1 <= args.link_soak <= _MAX_SOAK_PINGS:
+        parser.error(f"--link-soak PINGS must be between 1 and {_MAX_SOAK_PINGS}")
     report = {"passed": False, "exchanges": []}
     try:
         if not args.flash.is_file():
@@ -483,12 +521,12 @@ def main():
         with TemporaryDirectory(prefix="mbot-qemu-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(image)
-            if args.link or args.sdk or args.telemetry_samples:
+            if args.link or args.sdk or args.telemetry_samples or args.link_soak:
                 _stage_link(directory)
             _run(qemu, directory, report, link_mode=args.link, sdk_mode=args.sdk,
-                 telemetry_samples=args.telemetry_samples)
+                 telemetry_samples=args.telemetry_samples, soak_pings=args.link_soak)
         report["passed"] = True
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, RuntimeError, ValueError, struct.error, subprocess.SubprocessError) as error:
         report["error"] = str(error)
     print(json.dumps(report, indent=2))
     return 0 if report["passed"] else 1

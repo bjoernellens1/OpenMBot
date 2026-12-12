@@ -68,6 +68,15 @@ The upstream-only MicroPython 1.28.0 image passed all twelve Link exchanges on N
 
 A run with the upstream generic image and the OpenMBot UART2 provider sampled the virtual battery, encoders and range before running the probe's traffic and reconnect sequence. All 10,000 pings, 256 payload byte values and 20 reconnects passed in November QEMU 9.2.2. Wall RTT p50/p95/p99 was 9.99/10.74/11.11 ms, and maintenance Ctrl-C worked after reconnect.
 
+Run the same traffic and reconnect sequence on the [public USB-only Core image](PUBLIC-QEMU-IMAGE.md) with one command.
+
+```sh
+python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash /path/to/emulated-flash.bin --link-soak
+```
+
+The runner stages Link on a disposable flash copy and serves the initial UART2 requests. To pass, it must read 48% battery, both encoders at 0 radians and 1.50 m range, complete 10,000 correlated pings and 20 UART0 reconnects, and restore Ctrl-C in maintenance. Use `--link-soak 64` for a shorter ping run with all 20 reconnects. The JSON report includes the initial samples, traffic and reconnect results, and firmware GC heap snapshots.
+
 A previous November QEMU run using the CONTROL provider checked 1,001 virtual encoder snapshots. Both wheels were valid in 991 snapshots and only the right wheel was unavailable in the ten trials with an injected right-reply checksum fault. Median time from host query to reply was 9.99 ms and p95 was 10.94 ms for that build.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.
