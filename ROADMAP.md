@@ -1,24 +1,26 @@
 # Roadmap — v0.1
 
-**One active release, one source of truth.** GitHub issues track execution and evidence, not independent roadmaps. Start with a working stock-firmware slice; improve only measured bottlenecks or genuine portability, correctness and maintenance problems.
+**One active release, one source of truth.** GitHub issues track execution and evidence. Start with a working stock F3 software slice backed by upstream hardware evidence and reproducible OpenMBot tests. Improve measured bottlenecks and address portability, correctness and maintenance problems.
 
 Six-week planning budget from kickoff, not an effort promise. First stock preview by end of week two. Review weekly; do not extend the horizon automatically. Keep at most two substantive workstreams active: the current delivery gate and a bounded native feasibility spike.
 
 | Gate | Target | Output and acceptance | Issues |
 | --- | --- | --- | --- |
 | G0 | Days 1–2 | Charter, architecture, provenance decision, simulator smoke test, CI and GitHub tracking | #1, #2 |
-| G1 | Week 1 | Connect to physical stock mBot2 over USB, read sensors, drive/stop with proven expiry; same API on simulation | #3, #4 |
-| G2 | Week 2 | Controlled-room exploration, live occupancy map, recorded trajectory, deterministic replay, manual stop; thin ROS 2 bridge/RViz as soon as the API is ready | #5, #6 |
-| G3 | Weeks 3–4 | Qualified native path, sensor and bounded motion through same API; ROS bridge on native if supported | #7, #8 |
-| G4 | Weeks 5–6 | Independent clean installation, qualified stock/native/sim demo, supported hardware and recovery documentation | #10 |
+| G1 | Week 1 | Pin the upstream stock F3 command and control evidence. Verify OpenMBot connection, sensor-read, drive, stop and expiry contracts through emulation or reproducible fixtures, using the same API as the simulator. | #3, #4 |
+| G2 | Week 2 | Demonstrate controlled-room exploration, live occupancy map, recorded trajectory, deterministic replay and manual stop in simulation. Run the thin ROS 2 bridge and RViz as soon as the API is ready. | #5, #6 |
+| G3 | Weeks 3–4 | Exercise the native sensor and bounded motion contracts through the same API in emulation. Run the ROS bridge on the native path when supported. | #7, #8 |
+| G4 | Weeks 5–6 | Independently reproduce a clean install and the verified stock, native and simulator software demos. Document hardware evidence, limits and recovery. | #10 |
 
 Current gate: **G1**. Community outreach (#9) runs alongside the current gate. The open issues are the task queue. Do not start a later gate unless it is required to remove a documented blocker.
 
 ## Fixed scope
 
-One robot model (mBot2), one minimal Python API, stock USB first, lightweight deterministic sim, timestamped sensor/command semantics, calibration, fused odometry, sonar occupancy mapping, exploration/stuck recovery, recording/replay, simple visualization, host ROS 2 bridge, and one safe native open-firmware witness. Wi-Fi only after its command-expiry/security behavior is demonstrated. Keep standalone MicroPython programming and native reusable libraries as the direction, not a reason to block the first working slice.
+One robot model (mBot2), one minimal Python API, stock F3 over USB first, lightweight deterministic simulation, timestamped sensor and command semantics, calibration, fused odometry, sonar occupancy mapping, exploration and stuck recovery, recording and replay, simple visualization, a host ROS 2 bridge, and an emulated native open-firmware witness. Wi-Fi follows verified command expiry and security behavior. Keep standalone MicroPython programming and native reusable libraries as the direction.
 
-Run a maximum three-engineering-day native spike in parallel with G1–G2: prove Rust/ESP-IDF/MicroPython linkage, actual peripheral I/O and memory headroom on the exact CyberPi revision. If blocked, record evidence, choose a narrow C integration or existing MicroPython path, and continue. Compare upstream openbricks/Rocky before duplicating runtime. Preserve the current bench layout until the dedicated installation recovery gate is met.
+Run a maximum three-engineering-day native spike in parallel with G1–G2. Exercise Rust/ESP-IDF/MicroPython linkage, peripheral I/O and memory headroom on the emulated CyberPi build. If blocked, record the evidence and continue with a narrow C integration or the existing MicroPython path. Compare upstream openbricks/Rocky before duplicating runtime. Preserve the current bench layout until the dedicated installation recovery gate is met.
+
+Defer OpenMBot physical bench runs for v0.1. Use independently documented upstream robot observations to establish stock F3 command semantics. The upstream hardware record covers sensor reads and wheel control over CH340 USB at 115200 baud on stock firmware 44.01.013. The measured watchdog trial belongs to the upstream WLAN server. Retain the pinned upstream revision in the private evidence record, verify OpenMBot's implementation with emulation or reproducible fixtures, and publish the capabilities demonstrated in each tested environment.
 
 ## USB communication and native protocol
 
@@ -28,17 +30,17 @@ Keep 115200 baud as the comparison baseline. At 8N1 it provides a theoretical 11
 
 ### Order of work
 
-Stock delivery remains the first priority. Use the existing [stock issue #3](https://github.com/bjoernellens1/OpenMBot/issues/3) and [native issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7). When the bench is unavailable, advance fixtures and offline read-only work and leave the physical checks pending.
+Stock F3 software delivery remains the first priority. Use the existing [stock issue #3](https://github.com/bjoernellens1/OpenMBot/issues/3) and [native issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7). Use valid responses from stock firmware emulation where available. If factory firmware fails to boot or reach Live Mode, record the emulator blocker and continue with fixtures grounded in the upstream reference.
 
 | Step | Issue | Acceptance |
 | --- | --- | --- |
-| 1. Qualify stock F3 | #3 | Get a valid physical read-only Live Mode reply for [PR #18](https://github.com/bjoernellens1/OpenMBot/pull/18). Verify actual reply correlation and apply operation-specific frame limits before SDK integration. |
-| 2. Diagnose USB reconnect | #7 | Verify repeatable cold boot and powered USB reconnect. Recover without manual or unintended resets when device power is maintained. Record RTS/DTR activity on port open and exact, corrupt and missing replies with chassis power off and on. [pySerial port behavior](https://pyserial.readthedocs.io/en/latest/pyserial_api.html#serial.Serial.open) |
-| 3. Resolve ultrasonic | #7 | Check sensor power, cabling, enumeration and command compatibility. Record valid readings at two measured distances with chassis power on. |
-| 4. Spike OpenMBot Link | #7 | Read structured telemetry during normal open-firmware operation with no REPL interruption. |
-| 5. Compare protocols | #7 | Use identical hardware and read-only workload. Report valid, rejected and missing replies, p50/p95/p99 latency, recovery time, flash and heap/stack headroom. |
-| 6. Qualify motion | #3, #7 | Under physical supervision, verify independent device-side expiry and wheel stop after stale commands, host stall and disconnect. Verify reconnect never resumes motion. |
-| 7. Integrate SDK | #8 | Use one Python API across qualified stock, native and simulation backends, with explicit capabilities. |
+| 1. Verify stock F3 software | #3 | Check upstream-grounded Live Mode command and reply fixtures with [PR #18](https://github.com/bjoernellens1/OpenMBot/pull/18). Verify reply correlation and operation-specific frame limits before SDK integration. |
+| 2. Test serial recovery | #7 | Verify emulated cold boot and serial reconnect, and record exact, corrupt and missing replies. Physical USB resets and RTS/DTR behavior stay in the deferred bench work. [pySerial port behavior](https://pyserial.readthedocs.io/en/latest/pyserial_api.html#serial.Serial.open) |
+| 3. Exercise ultrasonic | #7 | Verify command and response handling with modelled distances and missing echoes. Physical power, cabling, enumeration and measured distance checks stay in the deferred bench work. |
+| 4. Spike OpenMBot Link | #7 | Read structured telemetry during normal open-firmware execution in emulation with no REPL interruption. |
+| 5. Compare protocols | #7 | Use a shared read-only workload and identify the test environment. Report valid, rejected and missing replies, p50/p95/p99 latency, recovery time, flash and heap/stack headroom. |
+| 6. Verify motion contracts | #3, #7 | Test bounded drive, stop and expiry through the emulator or contract fixtures after stale commands, host stall and disconnect. Verify reconnect never resumes simulated motion. |
+| 7. Integrate SDK | #8 | Use one Python API across stock, native and simulation paths, with explicit capabilities and evidence for each. |
 
 ### OpenMBot Link proposal
 
@@ -48,7 +50,7 @@ Start with `HELLO` for protocol and firmware versions, capabilities and session 
 
 Keep the standard MicroPython REPL and raw-paste tools for maintenance, deployment and recovery. The installed build echoed all 256 byte values in a temporary maintenance test and restored Ctrl-C. Repeat byte-transparency testing during normal runtime with bounded, polled binary I/O and a maintenance transition that restores the keyboard interrupt. Route runtime logs away from application frames and recover framing after startup console output. Normal operation should leave the runtime running through link loss and recovery. [Native evidence](docs/NATIVE-FEASIBILITY.md) · [MicroPython REPL](https://docs.micropython.org/en/v1.28.0/reference/repl.html) · [ESP-IDF log routing](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/log.html)
 
-Proposed acceptance is 10,000 read-only exchanges without accepting invalid or stale replies, 20 physical cable disconnect/reconnect cycles, recovery after malformed or truncated input, and stable operation with measured memory use and latency. The tested open image leaves 56,736 bytes in its 2 MiB slot. Preserve the 32 KiB reserve, which leaves about 23 KiB of image growth on that build. Stay within the existing native timebox and fallback. Consider C or Rust for framing, buffering or scheduling only if integration constraints or measurements require it. [Bench resource evidence](https://github.com/bjoernellens1/OpenMBot/issues/7#issuecomment-7625931328)
+Proposed software acceptance is 10,000 read-only exchanges without accepting invalid or stale replies, 20 emulated serial disconnect/reconnect cycles, recovery after malformed or truncated input, and stable operation with measured memory use and latency. Physical cable trials stay in the deferred bench work. The tested open image leaves 56,736 bytes in its 2 MiB slot. Preserve the 32 KiB reserve, which leaves about 23 KiB of image growth on that build. Stay within the existing native timebox and fallback. Consider C or Rust for framing, buffering or scheduling only if integration constraints or measurements require it. [Bench resource evidence](https://github.com/bjoernellens1/OpenMBot/issues/7#issuecomment-7625931328)
 
 ## Native firmware size
 
@@ -76,7 +78,7 @@ For mBuild, derive compact embedded command tables and host documentation from o
 
 ## Dedicated OpenMBot installation
 
-Use the full 8 MiB for one OpenMBot firmware with A/B updates, a shared filesystem and standard ESP-IDF boot recovery. The existing dual-boot setup stays available as a separate recovery image. Genuine CyberPiOS remains available through a verified private factory restore. Continue the stock USB SDK and offline read-only Link work independently of the installation gate. [Native issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7)
+Use the full 8 MiB for one OpenMBot firmware with A/B updates, a shared filesystem and standard ESP-IDF boot recovery. The existing dual-boot setup stays available as a separate recovery image. Restoring genuine CyberPiOS on hardware requires the recovery gate below. Continue the stock USB SDK and offline read-only Link work independently of the installation gate. [Native issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7)
 
 ### Recovery gate
 
@@ -110,10 +112,10 @@ Validate the build with the pinned ESP-IDF partition generator. Provision FAT ex
 | --- | --- |
 | 1. Verify factory backup | Match the exact device, original layout and digest. |
 | 2. Preserve the current installation | Keep a verified independent dual-boot backup. |
-| 3. Prove stock restoration | Verify full readback before boot, then confirm non-actuating mBlock operation. |
+| 3. Prove stock restoration | Deferred hardware gate. Verify full readback before boot, then confirm non-actuating mBlock operation. |
 | 4. Build the dedicated image | Use the standard bootloader, validated table and measured flash budget. |
-| 5. Qualify installation | Verify first boot, filesystem, USB and peripheral communication on the dedicated image. |
-| 6. Qualify rollback | Recover the previous application and readable user data after a failed update on hardware. The emulator passed virtual UART delivery, guest programming, rollback and confirmed boot. [Evidence](docs/NATIVE-FEASIBILITY.md#guest-written-update-and-rollback) |
+| 5. Qualify installation | Verify first boot, filesystem, virtual serial and peripheral communication in emulation. Hardware installation follows the recovery gate. |
+| 6. Qualify rollback | Recover the previous application and readable user data after a failed update in emulation. The emulator passed virtual UART delivery, guest programming, rollback and confirmed boot. Hardware rollback stays in the deferred bench work. [Evidence](docs/NATIVE-FEASIBILITY.md#guest-written-update-and-rollback) |
 | 7. Qualify OpenMBot Link | Verify stable normal-operation communication under the USB criteria above. |
 | 8. Qualify the compatibility shim | Demonstrate mBlock connection and basic compatible programs. |
 
@@ -150,17 +152,21 @@ Use Espressif QEMU for the headless firmware checks and the initial mBuild co-si
 | E6 | After headless testing works, expose a simple 2D browser view of the robot, its display, sensor state and virtual controls. |
 | E7 | Keep browser firmware execution, audio, detailed traction and battery models, and a richer MuJoCo twin as future options. |
 
-Headless runs use deterministic stepping, reproducible seeds, optional acceleration and machine-readable results with firmware and emulator versions. Compare virtual sensor reads with known values, map replay with known room geometry, and wheel responses with requested commands. Include firmware readiness, persistent files, rollback, disconnect and simulated expiry in the fixture suite. Record details through [SDK issue #3](https://github.com/bjoernellens1/OpenMBot/issues/3), [mapping issue #5](https://github.com/bjoernellens1/OpenMBot/issues/5) and [native feasibility issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7). Stock delivery and supervised physical qualification remain the release gates.
+Headless runs use deterministic stepping, reproducible seeds, optional acceleration and machine-readable results with firmware and emulator versions. Compare virtual sensor reads with known values, map replay with known room geometry, and wheel responses with requested commands. Include firmware readiness, persistent files, rollback, disconnect and simulated expiry in the fixture suite. Record details through [SDK issue #3](https://github.com/bjoernellens1/OpenMBot/issues/3), [mapping issue #5](https://github.com/bjoernellens1/OpenMBot/issues/5) and [native feasibility issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7).
 
 ## Release gate
 
 - Passing automated checks; no known critical safety or data-loss defects.
-- At least three documented end-to-end trials per claimed physical backend, with firmware/hardware revision, calibration and raw logs. Prove stop on disconnect, application stall, stale command and reconnect; justify bounds by measured stopping distance.
-- Simulator quick start and one independent reproduction of the real demo.
-- For downloadable firmware, verify flash/RAM margins, local stock backup and recovery. No proprietary image distribution.
-- Cleared provenance, supported hardware matrix, explicit limitations, changelog and tag.
+- Document the upstream stock F3 evidence and pass reproducible OpenMBot stock protocol and SDK tests.
+- Include a simulator quick start and one independent reproduction of the software demo.
+- For downloadable emulator artifacts, verify flash and RAM margins and emulated update recovery. Distribute only cleared OpenMBot artifacts.
+- Publish the tested backend and environment matrix, capability limits, changelog and tag.
 
-If native qualification misses the timebox, publish a clearly labeled stock preview, not a false full v0.1 claim. No legal or safety shortcuts.
+If native software qualification misses the timebox, publish a clearly labeled stock software preview.
+
+### Deferred hardware qualification
+
+Before claiming OpenMBot physical support, record at least three end-to-end trials per physical backend with firmware and hardware revisions, calibration and raw logs. Verify USB reconnect behavior, physical sensor readings, measured stopping distance, independent stop on disconnect, application stall and stale commands, and disarmed reconnect. Physical firmware installation also requires the dedicated recovery gate. Cite upstream real-robot observations with their original firmware, transport and scope.
 
 ## Measure before optimizing
 
