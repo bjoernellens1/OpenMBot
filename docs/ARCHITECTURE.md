@@ -1,6 +1,6 @@
 # Architecture
 
-Status: target design unless marked implemented. The first slice implements the Python simulator and a read-only virtual starter shield.
+Status: target design unless marked implemented. The Python SDK runs a simulator and a stock F3 reader verified with serial fixtures. OpenMBot Link reads virtual mBuild devices through MicroPython in QEMU.
 
 ## 1. System context
 
@@ -73,6 +73,10 @@ python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa --flash /
 ```
 
 The test boots a disposable copy over virtual UART0 and runs the firmware driver over UART2. It verifies the driver's fallback on a corrupt checksum, the valid battery reply immediately afterward, and both encoder readings before and after a simulated turn. The JSON report gives the versions, image SHA-256, observed results and pass status. A failed stage exits with status 1. Physical USB and sensor qualification require bench evidence.
+
+The stock F3 session owns one serial port and sends one request at a time. A caller supplies a reply prefix with a fresh correlation value and a body size limit for the operation. A write failure, read failure, missing reply or oversized reply header retires the session. Reconnect starts a new session and sends only explicit new requests. A request that times out may have already reached the device. Host timeout and reconnect rules leave device-side command expiry to physical qualification. The frame and session tests use synthetic traffic. The [stock USB bench check](STOCK-USB-BENCH.md) describes the evidence needed to build the Live Mode adapter.
+
+`openmbot.virtual_serial.VirtualSerial` provides a headless serial endpoint for protocol fixtures. A test peer schedules raw reply chunks and disconnects relative to each request. Reads advance the virtual clock shared with `F3Session(clock=port.monotonic)`. Deadline and stale-reply checks run without wall-clock sleeps. The F3 suite uses synthetic envelopes with no stock command meanings. The endpoint stays outside physical serial and motion qualification.
 
 ## Donor boundaries
 

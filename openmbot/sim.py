@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from itertools import chain
 import math
 
+from .sensors import SensorSample
+
 
 _WHEEL_TRACK_M = 0.12
 _WHEEL_RADIUS_M = 0.03
@@ -189,4 +191,12 @@ class Robot:
             distance if distance <= _SONAR_RANGE_M else None,
             self._v, self._w, self._left_encoder, self._right_encoder,
             left, right, self._v * self._w, self._collided,
+        )
+
+    def read_sensors(self) -> SensorSample:
+        """Sample the encoders and range on the current simulation clock."""
+        snapshot = self.read()
+        return SensorSample(
+            snapshot.left_encoder_rad, snapshot.right_encoder_rad,
+            snapshot.range_m, snapshot.time_s, "simulation",
         )
