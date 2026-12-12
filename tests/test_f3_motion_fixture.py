@@ -50,6 +50,7 @@ class MotionFixtureTests(unittest.TestCase):
         self.writes = []
         self.accepted_drives = []
         self.armed_port = None
+        self.latest_motion_id = -1
 
     def _peer(self, frame, port, *, reply_delay_s=0.0):
         self.writes.append(frame)
@@ -64,13 +65,16 @@ class MotionFixtureTests(unittest.TestCase):
             result = f"{self.robot.read().x_m:.3f}".encode("ascii")
         elif operation == STOP:
             self.robot.stop()
+            if port is self.armed_port:
+                self.latest_motion_id = max(self.latest_motion_id, request_id)
             result = b"ack"
         elif port is not self.armed_port:
             result = b"disarmed"
-        elif request_id in self.accepted_drives:
+        elif request_id <= self.latest_motion_id:
             result = b"stale"
         else:
             self.robot.command_velocity(*VELOCITY.unpack(payload))
+            self.latest_motion_id = request_id
             self.accepted_drives.append(request_id)
             result = b"ack"
         port.queue_rx(_encode(body[:HEADER.size] + result), delay_s=reply_delay_s)
@@ -137,6 +141,31 @@ class MotionFixtureTests(unittest.TestCase):
         self.assertEqual(port.monotonic(), host_time)
         self.assertEqual(self.writes, [original_write, original_write])
         self.assertEqual(self.accepted_drives, [1])
+
+    def test_unseen_older_drive_cannot_restart_expired_motion(self):
+        port, session, client = self._connect(first_id=2)
+        self.armed_port = port
+        client.command_velocity(0.2, 0.0, 0.25)
+        self.robot.advance(0.25)
+        expired = self.robot.read()
+        delayed = HEADER.pack(b"fixture:", 1, DRIVE) + VELOCITY.pack(0.1, 0.0, 0.25)
+        self.assertEqual(exchange(session, delayed), b"stale")
+        self.robot.advance(0.25)
+        self.assertEqual(self.robot.read(), replace(expired, time_s=0.5))
+
+    def test_unseen_older_drive_cannot_restart_after_stop(self):
+        port, session, client = self._connect(first_id=3)
+        self.armed_port = port
+        drive = HEADER.pack(b"fixture:", 1, DRIVE) + VELOCITY.pack(0.2, 0.0, 0.25)
+        self.assertEqual(exchange(session, drive), b"ack")
+        client.stop()
+        stopped = self.robot.read()
+        delayed = HEADER.pack(b"fixture:", 2, DRIVE) + VELOCITY.pack(0.1, 0.0, 0.25)
+        self.assertEqual(exchange(session, delayed), b"stale")
+        self.assertEqual(self.robot.read(), stopped)
+
+        client.command_velocity(0.2, 0.0, 0.25)
+        self.assertEqual(self.robot.read().linear_mps, 0.2)
 
     def test_motion_api_matches_direct_and_loopback(self):
         def exercise(sdk, model):
