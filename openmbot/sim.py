@@ -32,14 +32,16 @@ class Room:
             and self.min_y_m + _BODY_RADIUS_M <= y <= self.max_y_m - _BODY_RADIUS_M
         )
 
+    def _wall_hits(self, x, y, dx, dy, *, inset_m=0.0):
+        wall_x = self.max_x_m - inset_m if dx > 0 else self.min_x_m + inset_m
+        wall_y = self.max_y_m - inset_m if dy > 0 else self.min_y_m + inset_m
+        hit_x = (wall_x - x) / dx if dx else math.inf
+        hit_y = (wall_y - y) / dy if dy else math.inf
+        return (hit_x, wall_x), (hit_y, wall_y)
+
     def _ray_distance(self, x, y, angle):
-        dx, dy = math.cos(angle), math.sin(angle)
-        wall_x = self.max_x_m if dx > 0 else self.min_x_m
-        wall_y = self.max_y_m if dy > 0 else self.min_y_m
-        return min(
-            (wall_x - x) / dx if dx else math.inf,
-            (wall_y - y) / dy if dy else math.inf,
-        )
+        (hit_x, _), (hit_y, _) = self._wall_hits(x, y, math.cos(angle), math.sin(angle))
+        return min(hit_x, hit_y)
 
 
 @dataclass(frozen=True)
@@ -124,8 +126,6 @@ class Robot:
         return self._x + travel * math.cos(direction), self._y + travel * math.sin(direction)
 
     def _arc_cuts(self, limit_s):
-        if not self._w:
-            return
         quadrant = math.pi / 2
         index = self._yaw / quadrant
         if self._w > 0:
@@ -136,11 +136,23 @@ class Robot:
             yield cut
             edge += step
 
-    def _travel_time(self, seconds):
+    def _straight_step(self, seconds):
+        vx = self._v * math.cos(self._yaw)
+        vy = self._v * math.sin(self._yaw)
+        (hit_x, wall_x), (hit_y, wall_y) = self._room._wall_hits(
+            self._x, self._y, vx, vy, inset_m=_BODY_RADIUS_M,
+        )
+        traveled = min(seconds, hit_x, hit_y)
+        hit_wall = traveled == hit_x or traveled == hit_y
+        x = wall_x if traveled == hit_x else self._x + vx * traveled
+        y = wall_y if traveled == hit_y else self._y + vy * traveled
+        return traveled, hit_wall, (x, y)
+
+    def _arc_travel_time(self, seconds):
         if not self._v:
             return seconds
         # A circle repeats after one turn. Between quadrant cuts both coordinates are monotonic.
-        limit = min(seconds, math.tau / abs(self._w)) if self._w else seconds
+        limit = min(seconds, math.tau / abs(self._w))
         previous = 0.0
         for candidate in chain(self._arc_cuts(limit), (limit,)):
             if self._room._fits(*self._position_after(candidate)):
@@ -160,14 +172,18 @@ class Robot:
         end_time = self._end_time(duration_s)
         motion = min(end_time, self._expires) - self._time
         if motion > 0:
-            traveled = self._travel_time(motion)
+            if self._v and not self._w:
+                traveled, self._collided, position = self._straight_step(motion)
+            else:
+                traveled = self._arc_travel_time(motion)
+                self._collided = traveled < motion
+                position = self._position_after(traveled)
             left, right = self._wheel_rates(self._v, self._w)
-            self._x, self._y = self._position_after(traveled)
+            self._x, self._y = position
             end_yaw = self._yaw + self._w * traveled
             self._yaw = math.atan2(math.sin(end_yaw), math.cos(end_yaw))
             self._left_encoder += left * traveled
             self._right_encoder += right * traveled
-            self._collided = traveled < motion
         self._time = end_time
         if self._collided or self._time >= self._expires:
             self.stop()
