@@ -18,7 +18,7 @@ Current gate: **G1**. Community outreach (#9) runs alongside the current gate. T
 
 One robot model (mBot2), one minimal Python API, stock USB first, lightweight deterministic sim, timestamped sensor/command semantics, calibration, fused odometry, sonar occupancy mapping, exploration/stuck recovery, recording/replay, simple visualization, host ROS 2 bridge, and one safe native open-firmware witness. Wi-Fi only after its command-expiry/security behavior is demonstrated. Keep standalone MicroPython programming and native reusable libraries as the direction, not a reason to block the first working slice.
 
-Run a maximum three-engineering-day native spike in parallel with G1–G2: prove Rust/ESP-IDF/MicroPython linkage, actual peripheral I/O and memory headroom on the exact CyberPi revision. If blocked, record evidence, choose a narrow C integration or existing MicroPython path, and continue. Compare upstream openbricks/Rocky before duplicating runtime. No unqualified dual boot.
+Run a maximum three-engineering-day native spike in parallel with G1–G2: prove Rust/ESP-IDF/MicroPython linkage, actual peripheral I/O and memory headroom on the exact CyberPi revision. If blocked, record evidence, choose a narrow C integration or existing MicroPython path, and continue. Compare upstream openbricks/Rocky before duplicating runtime. Preserve the current bench layout until the dedicated installation recovery gate is met.
 
 ## USB communication and native protocol
 
@@ -52,11 +52,11 @@ Proposed acceptance is 10,000 read-only exchanges without accepting invalid or s
 
 ## Native firmware size
 
-Under [#7](https://github.com/bjoernellens1/OpenMBot/issues/7), target an initial open application of **at most 1.50 MiB** in the existing 2 MiB slot on 8 MiB flash. The installed image uses 2,040,416 bytes. It has 55.4 KiB free in the slot, 23.4 KiB of growth after the 32 KiB reserve, and 246.8 KiB of free internal heap at the idle maintenance console. Preserve ESP32 revision 1.0 compatibility and the stock firmware, filesystems, and recovery layout. A dedicated two-slot open installation is separate future work that requires verified stock restoration first. [Native evidence](docs/NATIVE-FEASIBILITY.md)
+Under [#7](https://github.com/bjoernellens1/OpenMBot/issues/7), target an initial open application of **at most 1.50 MiB**. The installed image uses 2,040,416 bytes in its 2 MiB slot. It has 55.4 KiB free in the slot, 23.4 KiB of growth after the 32 KiB reserve, and 246.8 KiB of free internal heap at the idle maintenance console. Preserve ESP32 revision 1.0 compatibility. Use the existing layout for the size comparisons and hold repartitioning behind the recovery checks below. [Native evidence](docs/NATIVE-FEASIBILITY.md)
 
 ### Controlled builds
 
-Record the installed configuration if it can be recovered. Otherwise pin the closest reproducible baseline and state the mismatch. First reproduce the historical CONTROL build with Bluetooth and LVGL disabled, previously about **1.41 MiB**. Treat that build as a reference and measure current results before estimating savings. Keep existing size optimizations and the application budget gate. Compare subsequent changes one at a time.
+Record the installed configuration if it can be recovered. Otherwise pin the closest reproducible baseline and state the mismatch. The historical CONTROL build with Bluetooth and LVGL disabled reproduced locally at **1,478,096 bytes**. Use it as the controlled baseline. Keep existing size optimizations and the application budget gate. Compare changes one at a time and qualify the resulting image before adopting it. [Build evidence](docs/NATIVE-FEASIBILITY.md#controlled-firmware-size-builds)
 
 | Build | Change to evaluate |
 | --- | --- |
@@ -73,6 +73,60 @@ For each comparison record flashed `.bin` bytes and `idf.py size`, `size-compone
 Keep one runtime with two planned profiles. **Core** is USB-only and retains standalone MicroPython programming, simple LCD output, hardware access and independent motor safety. **Connected** extends Core with Wi-Fi and only the required network transports and TLS. Keep LVGL and Bluetooth as optional experiments outside both profiles. Use provisional budgets of **1.25 MiB for Core** and **1.50 MiB for Connected** after the initial target is demonstrated. Treat 1.75 MiB as a future planning ceiling. Every build keeps the 32 KiB reserve.
 
 For mBuild, derive compact embedded command tables and host documentation from one independently documented specification for qualified mBot2 hardware. Resolve provenance before any registry reuse. Measure frozen application bytes and runtime RAM before adopting generated tables. Stock delivery remains first, and scope and timebox decisions for native work stay in #7.
+
+## Dedicated OpenMBot installation
+
+Use the full 8 MiB for one OpenMBot firmware with A/B updates, a shared filesystem and standard ESP-IDF boot recovery. The existing dual-boot setup stays available as a separate recovery image. Genuine CyberPiOS remains available through a verified private factory restore. Continue the stock USB SDK and offline read-only Link work independently of the installation gate. [Native issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7)
+
+### Recovery gate
+
+Keep factory and current full-flash images private and tied to the device. Retain the source revision, partition metadata, size and digest for built OpenMBot releases.
+
+| Artifact | Required evidence |
+| --- | --- |
+| Original factory flash | Match the archived 8 MiB image to the exact CyberPi, confirm the original partition layout and verify that the image predates the changes. Check both independent reads and their SHA-256 digests. |
+| Current dual-boot flash | Retain a separate 8 MiB backup that matches the current device readback and its SHA-256. Refresh the backup if flash changes before installation. |
+| OpenMBot releases | Keep versioned images, checksums and layout metadata for clean install and recovery. |
+
+Store verified stock and dual-boot backups in two independent private locations. Before repartitioning, perform a supervised genuine stock restoration on a spare with its own backup or on the approved target. Use standard esptool and verify readback before boot. Confirm CyberPiOS boots, mBlock detects it and a simple non-actuating program runs. A dual-boot backup or a boot from its existing stock slot leaves this gate open. [esptool readback and verification](https://docs.espressif.com/projects/esptool/en/latest/esp32/esptool/advanced-commands.html#verify-flash-data-verify-flash)
+
+### Proposed 8 MiB layout
+
+The first 64 KiB holds boot and configuration data. Each OpenMBot slot has 3 MiB and the shared FAT `vfs` has 1,984 KiB. Keep the 1.50 MiB lean firmware target. Budget 256 KiB for compatibility and future features, leaving 1,280 KiB of raw space per slot and 1,248 KiB after the 32 KiB reserve.
+
+```csv
+# Name, Type, SubType, Offset, Size
+nvs,      data, nvs,   0x9000, 0x4000
+otadata,  data, ota,   0xd000, 0x2000
+phy_init, data, phy,   0xf000, 0x1000
+ota_0,    app,  ota_0, 0x10000, 0x300000
+ota_1,    app,  ota_1, 0x310000, 0x300000
+vfs,      data, fat,   0x610000, 0x1F0000
+```
+
+Validate the build with the pinned ESP-IDF partition generator and verify that MicroPython mounts the intended filesystem. Update the inactive application slot, retain the previous known-good slot and enable bootloader rollback. Mark the new slot healthy after startup and data checks. Prove that a failed update returns to the previous firmware and its saved user data. Shared filesystem migrations must remain readable after rollback. [ESP-IDF partition tables](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-guides/partition-tables.html) · [ESP-IDF OTA rollback](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/ota.html)
+
+| Stage | Acceptance |
+| --- | --- |
+| 1. Verify factory backup | Match the exact device, original layout and digest. |
+| 2. Preserve the current installation | Keep a verified independent dual-boot backup. |
+| 3. Prove stock restoration | Verify full readback before boot, then confirm non-actuating mBlock operation. |
+| 4. Build the dedicated image | Use the standard bootloader, validated table and measured flash budget. |
+| 5. Qualify installation | Verify first boot, filesystem, USB and peripheral communication on the dedicated image. |
+| 6. Qualify rollback | Recover the previous application and readable user data after a failed update. |
+| 7. Qualify OpenMBot Link | Verify stable normal-operation communication under the USB criteria above. |
+| 8. Qualify the compatibility shim | Demonstrate mBlock connection and basic compatible programs. |
+
+### Optional Makeblock compatibility
+
+Use an explicitly enabled adapter for mBlock communication and thin `cyberpi`, `mbot2` and `mbuild` modules for existing Python programs. Both use the same hardware drivers and managed runtime. Maintain the same on-device command expiry and stop authority for all motor requests. Qualify mBlock Live Mode and uploaded programs separately. Route genuine vendor updates through a stock restore and disallow the Makeblock firmware updater on the dedicated layout. [SDK issue #8](https://github.com/bjoernellens1/OpenMBot/issues/8) · [Makeblock Live and Upload modes](https://support.makeblock.com/hc/en-us/articles/4411195519511-Python-Programming-on-mBlock-5)
+
+| Priority | Compatibility scope |
+| --- | --- |
+| P0 | USB discovery and connection, basic sensor reads and the three Python imports. |
+| P1 | LEDs and display, qualified bounded motion, mBlock Live Mode and program upload. |
+| P2 | Broader Blockly-generated programs after coverage is demonstrated. |
+| P3 | Bluetooth after a separate compatibility and release review. |
 
 ## Release gate
 

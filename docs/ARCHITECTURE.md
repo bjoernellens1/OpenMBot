@@ -14,6 +14,7 @@ flowchart TD
   API --> Sim[Simulator: initial slice]
   Stock --> Vendor[CyberPiOS]
   Native --> Runtime[Native runtime and safety]
+  Compatibility[Optional mBlock and Python compatibility] --> Runtime
   MP[MicroPython maintenance and development] --> Runtime
   Runtime --> Drivers[Hardware drivers]
   Drivers --> Robot[mBot2 and mBuild]
@@ -21,6 +22,8 @@ flowchart TD
 ```
 
 Host ROS 2 bridge first, no ROS dependency in the portable core. Use standard messages, REP-103/105 frames, a single publisher for each TF edge and the same motion safety path. Future micro-ROS is optional, assessed against host bridge for memory, jitter and value. Future Blockly generates SDK code or integrates upstream visual tools.
+
+The dedicated firmware uses ESP-IDF boot selection between two OpenMBot application slots with a shared rollback-compatible filesystem. OpenMBot Link and explicitly selected Makeblock compatibility use the same runtime and safety authority. The [roadmap recovery gate](../ROADMAP.md#recovery-gate) governs the change from the bench layout.
 
 ## 2. Allowed dependencies (target)
 

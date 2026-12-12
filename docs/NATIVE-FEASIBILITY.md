@@ -18,6 +18,25 @@ Decision for [issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7). Con
 
 Upstream MicroPython 1.28.0 routes bytes from the ESP32 REPL UART interrupt to its standard-input ring, with the configured interrupt byte handled first. Text standard I/O translates line endings. The optional binary buffers preserve byte values but reads wait for the requested byte count. A read-only MicroPython candidate can poll the binary stream and read only bytes known to be available, with Ctrl-C interception disabled during protocol ownership and restored on maintenance entry. The maintenance test above confirms binary buffers and interrupt restoration on the installed build. The next witness must keep logs and REPL traffic out of application frames while the normal runtime is active. [ESP32 UART source](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/uart.c) · [Standard I/O source](https://github.com/micropython/micropython/blob/v1.28.0/shared/runtime/sys_stdio_mphal.c) · [Keyboard interrupt control](https://docs.micropython.org/en/v1.28.0/library/micropython.html#micropython.kbd_intr)
 
+## Controlled firmware size builds
+
+An isolated CyberPi CONTROL build with MicroPython 1.28.0 and ESP-IDF 5.4.2 reproduced the historical no-Bluetooth, no-LVGL image at **1,478,096 bytes**. Its partition table matched the table from the verified device backup byte for byte. The build fits the initial 1.50 MiB target with 586,288 bytes of growth left after the 32 KiB reserve. The exact source and feature set of the installed image remain unverified, so the historical build is the comparison baseline for this series.
+
+| Build | Single change from the comparison build | Flashed `.bin` bytes | Bytes saved |
+| --- | --- | ---: | ---: |
+| B1 | Reproduce historical CONTROL | 1,478,096 | — |
+| B2 | Use a smaller frozen-module allowlist and retain the standard ESP32 modules, asyncio, networking and NeoPixel | 1,469,904 | 8,192 versus B1 |
+| B3 | Disable `btree` | 1,446,384 | 23,520 versus B2 |
+| B5 Nano | Enable Newlib Nano formatting | 1,411,984 | 34,400 versus B3 |
+| B5 runtime logging | Change default runtime logging from ERROR to WARN and retain the compile-time maximum of INFO | 1,446,384 | 0 versus B3 |
+| B5 compiled logging | Lower the compile-time maximum from INFO to WARN and retain the default of ERROR | 1,434,592 | 11,792 versus B3 |
+
+The compiled variants preserve the partition layout and the configured compatibility with the bench ESP32 revision. Build inputs, ELF files, maps and ESP-IDF size reports stay local. The binaries stayed off the robot. Before adopting the reductions, check boot and maintenance access, the required module imports, runtime RAM and timing, and 64-bit timestamp and diagnostic formatting with Nano. Wi-Fi is still a dependency of this CONTROL runtime, so the USB-only build needs a boot and application path that omits that dependency. [ESP-IDF size guide](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-guides/performance/size.html)
+
+## Dedicated layout validation
+
+ESP-IDF 5.4.2 `gen_esp32part.py --flash-size 8MB` accepted the proposed roadmap CSV and decoded the generated table back to the same six partitions. This validates the layout offline. MicroPython FAT mounting, stock restoration and application rollback remain unverified. The full-flash backup already checked against the device is the current dual-boot state. Confirm provenance and device identity for the original factory archive before using it for recovery. [Proposed layout and recovery gate](../ROADMAP.md#dedicated-openmbot-installation)
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
