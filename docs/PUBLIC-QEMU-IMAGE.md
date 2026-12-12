@@ -88,4 +88,29 @@ On November QEMU 9.2.2, the public USB-only image entered maintenance from Link 
 
 ## Emulated update and rollback
 
-The [OTA witness](https://github.com/bjoernellens1/OpenMBot/pull/27) updated the generic public application to the 621,840-byte USB-only application on a disposable image. The test selected and confirmed the generic application in slot A, then staged the USB-only build's `micropython.bin` on the shared FAT and installed it from the guest. The witness rejected a bad digest, recovered after three written blocks, verified the completed write and rolled back the unconfirmed slot B boot. Confirming B kept it selected after a restart. Files written by both applications survived, and FAT consistency passed.
+Build both profiles above in separate work directories. Use `flash.bin` from the generic build and `micropython.bin` from the USB-only build. The OTA runner requires slot A to be confirmed in its input image. Boot a disposable copy of the generic image once. With the erased OTA metadata and no factory partition in this layout, the ESP-IDF bootloader records slot A as valid on the first successful boot. [ESP-IDF bootloader source](https://github.com/espressif/esp-idf/blob/v5.4.2/components/bootloader_support/src/bootloader_utility.c)
+
+Run these commands from a checkout containing the OTA runner. Use absolute paths for QEMU and both build outputs. The runner also needs `fsck.fat`. [OTA witness](https://github.com/bjoernellens1/OpenMBot/pull/27)
+
+```bash
+qemu=/path/to/qemu-system-xtensa
+generic_flash=/path/to/generic-work/flash.bin
+core_app=/path/to/core-work/source/ports/esp32/build-ESP32_GENERIC-SPIRAM/micropython.bin
+ota_work=$(mktemp -d "${TMPDIR:-/tmp}/openmbot-public-ota.XXXXXX")
+cp "$generic_flash" "$ota_work/flash.bin"
+python3 - "$qemu" "$ota_work" <<'PY'
+from pathlib import Path
+import sys
+
+from scripts.qemu_console import boot_qemu, connect_uart, read_console
+
+qemu, work = sys.argv[1], Path(sys.argv[2])
+with boot_qemu(qemu, work) as process:
+    with connect_uart(work / "console.sock", process) as console:
+        read_console(console, b">>> ", "first boot of the generic application")
+PY
+python3 -m scripts.qemu_ota_smoke --qemu "$qemu" \
+  --flash "$ota_work/flash.bin" --candidate "$core_app"
+```
+
+The witness staged the 621,840-byte USB-only application on shared FAT and installed it from the guest. It rejected a bad digest, recovered after three written blocks, verified the completed write and rolled back the unconfirmed slot B boot. Confirming B kept it selected after a restart. Files written by both applications survived, and FAT consistency passed.
