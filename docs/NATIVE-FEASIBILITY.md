@@ -13,6 +13,10 @@ Decision for [issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7). Con
 | Expiry path | The deployed drive route uses the finite-duration adapter. On the board, the adapter and encoder produced bounded wheel frames through a recording transport. The real shield's expiry and stopping behavior remain unverified. |
 | C linkage | The upstream C example linked into an Xtensa ESP32 MicroPython 1.28.0 build with ESP-IDF 5.4.2. ELF symbols confirmed registration and linked code. The build used the generic SPIRAM board configuration and stayed off the robot. |
 
+## UART source findings
+
+Upstream MicroPython 1.28.0 routes bytes from the ESP32 REPL UART interrupt to its standard-input ring, with the configured interrupt byte handled first. Text standard I/O translates line endings. The optional binary buffers preserve byte values but reads wait for the requested byte count. A read-only MicroPython candidate can poll the binary stream and read only bytes known to be available, with Ctrl-C interception disabled during protocol ownership and restored on maintenance entry. Check on the installed build that those buffers are available, that control bytes round-trip, and that logs and REPL traffic stay out of application frames. These are source findings. The live UART and maintenance transition remain unverified. [ESP32 UART source](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/uart.c) · [Standard I/O source](https://github.com/micropython/micropython/blob/v1.28.0/shared/runtime/sys_stdio_mphal.c) · [Keyboard interrupt control](https://docs.micropython.org/en/v1.28.0/library/micropython.html#micropython.kbd_intr)
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
