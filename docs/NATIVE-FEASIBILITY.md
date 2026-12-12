@@ -79,7 +79,7 @@ podman run --rm --userns=keep-id --volume "$work:/work:Z" \
   '
 ```
 
-Pack the image using the public Core recipe. The measured ESP32 application was 623,344 bytes. From the watchdog checkout, stage the fixture on the FAT volume of a disposable copy.
+Pack the image using the public Core recipe. Fresh matched builds measured 621,840 bytes for Core and 623,344 bytes with the timer fixture, an increase of 1,504 bytes. The effective SDK configuration and partition binaries were byte-identical. From the watchdog checkout, stage the fixture on the FAT volume of a disposable copy.
 
 ```sh
 scratch=$(mktemp -d /tmp/openmbot-deadline.XXXXXX)
