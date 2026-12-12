@@ -13,6 +13,49 @@ Decision for [issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7). Con
 | Expiry path | The deployed drive route uses the finite-duration adapter. On the board, the adapter and encoder produced bounded wheel frames through a recording transport. The real shield's expiry and stopping behavior remain unverified. |
 | C linkage | The upstream C example linked into an Xtensa ESP32 MicroPython 1.28.0 build with ESP-IDF 5.4.2. ELF symbols confirmed registration and linked code. The build used the generic SPIRAM board configuration and stayed off the robot. |
 
+## Emulated motion and timer evidence
+
+In November QEMU 9.2.2, the installed-style CONTROL guest rejected omitted and zero lifetimes and emitted one timed two-wheel request per valid command. The virtual UART2 observer decoded 8 and 12 RPM with 50 ms and 150 ms lifetimes. No follow-up frame arrived during guest waits beyond either deadline. An explicit stop produced a separate frame. The simulator used the decoded lifetime to stop its virtual wheels. The physical starter shield's deadline enforcement remains open.
+
+The inert C timer witness uses an ESP-IDF task-dispatched one-shot. It records a timestamp and callback count while the MicroPython scheduler is locked and the interpreter task is delayed in C. The timer task and interrupts continue running. This exercises scheduler independence with a memory latch. Physical wheel stopping and target scheduling latency remain separate checks. [ESP-IDF timer dispatch](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/esp_timer.html)
+
+Build the witness with the MicroPython v1.28.0 ESP32 port and ESP-IDF v5.4.2 activated. Set `OPENMBOT` and `MICROPYTHON` to the two checkout paths and `QEMU` to Espressif's Xtensa QEMU executable. The build and merge use a disposable directory. [MicroPython C module setup](https://docs.micropython.org/en/v1.28.0/develop/cmodules.html)
+
+```sh
+probe_dir=$(mktemp -d /tmp/openmbot-timer.XXXXXX)
+make -C "$MICROPYTHON/ports/esp32" BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
+  BUILD="$probe_dir/build" \
+  USER_C_MODULES="$OPENMBOT/firmware/feasibility/esp_timer_latch/micropython.cmake"
+(
+  cd "$probe_dir/build"
+  python -m esptool --chip esp32 merge_bin --fill-flash-size 4MB \
+    -o "$probe_dir/flash.bin" @flash_args
+)
+"$QEMU" -nographic -machine esp32 -m 4M -monitor none -serial stdio \
+  -drive "file=$probe_dir/flash.bin,if=mtd,format=raw"
+```
+
+In the emulated MicroPython console, run:
+
+```python
+from native_timer_latch import probe
+
+for deadline_ms, hold_ms in ((20, 120), (50, 150), (80, 180)):
+    start, fired, resume, count = probe(deadline_ms, hold_ms)
+    assert count == 1 and start + deadline_ms * 1000 <= fired < resume
+    print(deadline_ms, fired - start, resume - fired)
+```
+
+The last two columns are microseconds from timer start to expiry and from expiry to the end of the C hold. The timer module belongs only to the feasibility build.
+
+On November QEMU 9.2.2, the standalone module ran in a fresh 1,528,704-byte generic ESP32 SPIRAM build. Each timer fired once while the MicroPython scheduler was locked.
+
+| Deadline | Callback after start | Callback before end of C hold |
+| ---: | ---: | ---: |
+| 20 ms | 20.888 ms | 102.852 ms |
+| 50 ms | 50.151 ms | 109.155 ms |
+| 80 ms | 80.157 ms | 108.707 ms |
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
