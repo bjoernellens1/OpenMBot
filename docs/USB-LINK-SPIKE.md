@@ -46,6 +46,8 @@ In another terminal, pass the printed socket path to `python -m scripts.probe_li
 
 The probe also closes and reopens the UART0 socket 20 times, alternating between a partial request and a complete request with an unread reply. Each new connection sends a fresh `HELLO`, skips any unrelated responses, sends a request from the old session, and then checks that the current session returns status with advancing firmware ticks. The reported recovery time runs from closing the old connection through receipt of that status. Use `--reconnects 0` to skip this step.
 
+The November 2026 QEMU 9.2.2 build reproduced the run with MicroPython 1.28.0 at 4 MiB PSRAM. All 10,000 pings and 20 UART0 reconnects passed. Ping RTT p50/p95/p99 was 10.00/10.71/11.03 ms. Median reconnect recovery was 21.39 ms. Free MicroPython GC heap was 4,168,752 bytes before traffic and 4,139,968 bytes afterward. [QEMU build](https://github.com/espressif/qemu/releases/tag/esp-develop-9.2.2-20261109)
+
 To enable the battery check, copy `firmware/usb_link/link_battery.py` to `::link_battery.py` on the same virtual FAT volume before startup. The provider calls the mBuild driver APIs already in the locally built CONTROL image. Add `-serial "unix:$probe_dir/mbuild.sock,server=on,wait=off"` after `-serial null`. Start the UART2 peer with connection retries and run the host probe. QEMU opens the UART2 socket after the host connects to UART0. The host checks the capability and includes the resulting battery sample in its JSON output. The provider owns UART2 for this standalone witness.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.
