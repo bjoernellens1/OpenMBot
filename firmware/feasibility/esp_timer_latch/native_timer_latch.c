@@ -161,22 +161,28 @@ static mp_obj_t timer_latch_hold(mp_obj_t hold_obj) {
     }
 
     mp_sched_lock();
+    portENTER_CRITICAL(&latch_lock);
     int64_t start_us = esp_timer_get_time();
+    mp_int_t generation_at_start = active_generation;
+    unsigned count_at_start = lease_expirations;
+    portEXIT_CRITICAL(&latch_lock);
     vTaskDelay(pdMS_TO_TICKS(hold_ms) + 1);
     portENTER_CRITICAL(&latch_lock);
     int64_t end_us = esp_timer_get_time();
-    mp_int_t generation = active_generation;
-    unsigned count = lease_expirations;
+    mp_int_t generation_at_end = active_generation;
+    unsigned count_at_end = lease_expirations;
     portEXIT_CRITICAL(&latch_lock);
     mp_sched_unlock();
 
     mp_obj_t results[] = {
         mp_obj_new_int_from_ll(start_us),
         mp_obj_new_int_from_ll(end_us),
-        mp_obj_new_int(generation),
-        mp_obj_new_int_from_uint(count),
+        mp_obj_new_int(generation_at_start),
+        mp_obj_new_int_from_uint(count_at_start),
+        mp_obj_new_int(generation_at_end),
+        mp_obj_new_int_from_uint(count_at_end),
     };
-    return mp_obj_new_tuple(4, results);
+    return mp_obj_new_tuple(6, results);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(timer_latch_hold_obj, timer_latch_hold);
 
