@@ -9,12 +9,12 @@ flowchart TD
   Python[Python SDK] --> API[Robot API]
   ROS[ROS 2 host bridge] --> API
   Web[Web control] --> API
-  API --> Stock[Stock adapter: USB first]
-  API --> Native[Open firmware adapter]
+  API --> Stock[Stock adapter: USB serial and F3]
+  API --> Native[Open firmware adapter: OpenMBot Link proposed]
   API --> Sim[Simulator: initial slice]
   Stock --> Vendor[CyberPiOS]
   Native --> Runtime[Native runtime and safety]
-  MP[MicroPython] --> Runtime
+  MP[MicroPython maintenance and development] --> Runtime
   Runtime --> Drivers[Hardware drivers]
   Drivers --> Robot[mBot2 and mBuild]
   Vendor --> Robot
@@ -34,7 +34,7 @@ flowchart TD
   Runtime --> Protocol
 ```
 
-Core must not depend on transports, specific boards, UI, ROS, Python or ML frameworks. F3 talks to stock CyberPiOS; mBuild talks to peripherals; do not conflate them. Start with Python and introduce portable Rust/native crates only for real reuse, resource/safety constraints or measured benefit. Keep ESP-IDF and MicroPython upstream; qualify Xtensa linkage on the original silicon. Prefer existing upstream runtime where it fits. C adapter fallback is permitted. No empty crates or binding packages.
+Core must not depend on transports, specific boards, UI, ROS, Python or ML frameworks. F3 talks to stock CyberPiOS and mBuild talks to peripherals. OpenMBot Link is proposed for application traffic over the existing serial link on open firmware. Standard MicroPython tools remain available for maintenance. See the [roadmap](../ROADMAP.md#usb-communication-and-native-protocol) for the spike and its qualification. Start with Python and introduce portable Rust/native crates only for real reuse, resource/safety constraints or measured benefit. Keep ESP-IDF and MicroPython upstream and qualify Xtensa linkage on the original silicon. Prefer the existing upstream runtime where it fits. A C adapter is permitted as a fallback. No empty crates or binding packages.
 
 ## 3. Managed runtime (target)
 
