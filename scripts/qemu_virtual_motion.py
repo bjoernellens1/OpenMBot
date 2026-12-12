@@ -49,7 +49,7 @@ def _latch_address(elf):
     return addresses.pop()
 
 
-def _hold_and_project(probe, request, command, monitor, address, report):
+def _active_projection(monitor, address, command):
     generation = monitor.read_generation(address)
     if generation != command:
         raise RuntimeError("the monitor did not observe the accepted generation")
@@ -57,36 +57,49 @@ def _hold_and_project(probe, request, command, monitor, address, report):
     initial = projection.observe(generation, monotonic())
     if min(initial.left_wheel_rad_s, initial.right_wheel_rad_s) <= 0:
         raise RuntimeError("the active generation did not move the virtual wheels")
+    return projection
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        held = pool.submit(probe.request, link.PING, request)
-        deadline = monotonic() + 1
-        while monotonic() < deadline:
-            generation = monitor.read_generation(address)
-            if held.done() or generation not in (0, command):
-                raise RuntimeError("the native latch did not stop the wheels during the hold")
-            stopped = projection.observe(generation, monotonic())
-            if generation == 0:
-                break
-            sleep(0.005)
-        else:
-            raise RuntimeError("the virtual wheels never observed expiry")
-        response = held.result(timeout=2)
 
+def _observe_stop(projection, monitor, address, command, held=None):
+    deadline = monotonic() + 1
+    while monotonic() < deadline:
+        generation = monitor.read_generation(address)
+        if generation not in (0, command):
+            raise RuntimeError("the active generation changed before expiry")
+        observed = projection.observe(generation, monotonic())
+        if generation == 0:
+            if held is not None and held.done():
+                raise RuntimeError("the monitor first observed expiry after the hold reply")
+            return observed
+        sleep(0.005)
+    raise RuntimeError("the virtual wheels never observed expiry")
+
+
+def _stationary_report(projection, monitor, address, stopped):
     later = projection.observe(monitor.read_generation(address), monotonic())
     angles = stopped.left_encoder_rad, stopped.right_encoder_rad
     if (stopped.x_m <= 0 or min(angles) <= 0
             or (stopped.left_wheel_rad_s, stopped.right_wheel_rad_s) != (0, 0)
+            or (later.left_wheel_rad_s, later.right_wheel_rad_s) != (0, 0)
             or later.x_m != stopped.x_m
             or (later.left_encoder_rad, later.right_encoder_rad) != angles):
         raise RuntimeError("virtual wheel motion did not stop at native expiry")
-    report["virtual_wheels"] = {
-        "stop_observed_before_hold_reply": True,
+    return {
         "distance_at_stop_m": stopped.x_m,
         "encoder_angles_at_stop_rad": list(angles),
         "wheel_rates_at_stop_rad_s": [stopped.left_wheel_rad_s, stopped.right_wheel_rad_s],
-        "stationary_after_hold": True,
+        "stationary_on_follow_up": True,
     }
+
+
+def _hold_and_project(probe, request, command, monitor, address, report):
+    projection = _active_projection(monitor, address, command)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        held = pool.submit(probe.request, link.PING, request)
+        stopped = _observe_stop(projection, monitor, address, command, held=held)
+        response = held.result(timeout=2)
+    report["virtual_wheels"] = _stationary_report(projection, monitor, address, stopped)
+    report["virtual_wheels"]["stop_observed_before_hold_reply"] = True
     return response
 
 
@@ -150,10 +163,16 @@ def run(console_path, bus_path, report, *, monitor_path=None, elf=None):
 
         probe.ping(b"A")
         probe.ping(_drive(300))
-        _read_state(probe, report, "active before detaching", active=probe.sequence, expirations=1)
+        detached_command = probe.sequence
+        _read_state(probe, report, "active before detaching", active=detached_command, expirations=1)
+        if monitor is not None:
+            detached_projection = _active_projection(monitor, address, detached_command)
         retired_session, retired_sequence = probe.session, probe.sequence + 1
         uart0.close()
-        sleep(0.35)
+        if monitor is None:
+            sleep(0.35)
+        else:
+            detached_stop = _observe_stop(detached_projection, monitor, address, detached_command)
         _require_quiet("host detached", bus)
 
         probe = Probe(uart0.enter_context(connect(console_path)))
@@ -166,6 +185,8 @@ def run(console_path, bus_path, report, *, monitor_path=None, elf=None):
         probe.wire.sendall(link.encode(link.PING, retired_session, retired_sequence, _drive(500)))
         _require_quiet("retired session", probe.wire, bus)
         _read_state(probe, report, "retired session request", expirations=2)
+        if monitor is not None:
+            report["virtual_wheels_detached"] = _stationary_report(detached_projection, monitor, address, detached_stop)
 
         probe.ping(_drive(500))
         _read_state(probe, report, "fresh command", active=probe.sequence, expirations=2)
