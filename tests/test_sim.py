@@ -2,6 +2,7 @@ import math
 import unittest
 
 from openmbot import Robot
+from openmbot.sim import Room
 
 
 class RobotTests(unittest.TestCase):
@@ -37,3 +38,98 @@ class RobotTests(unittest.TestCase):
     def test_no_silent_hardware_fallback(self):
         with self.assertRaises(NotImplementedError):
             Robot.connect("stock")
+
+    def test_virtual_clock_drives_wheels_and_expires_before_end_of_step(self):
+        robot = Robot.connect()
+        robot.command_velocity(0.12, 1.0, 0.75)
+        robot.advance(0.25)
+        active = robot.read()
+        self.assertAlmostEqual(active.left_encoder_rad, 0.5)
+        self.assertAlmostEqual(active.right_encoder_rad, 1.5)
+        self.assertAlmostEqual(active.left_wheel_rad_s, 2.0)
+        self.assertAlmostEqual(active.right_wheel_rad_s, 6.0)
+        self.assertEqual(active.angular_rps, 1.0)
+        self.assertAlmostEqual(active.lateral_accel_mps2, 0.12)
+
+        robot.advance(1.0)
+        expired = robot.read()
+        self.assertEqual(expired.time_s, 1.25)
+        self.assertAlmostEqual(expired.yaw_rad, 0.75)
+        self.assertAlmostEqual(expired.left_encoder_rad, 1.5)
+        self.assertAlmostEqual(expired.right_encoder_rad, 4.5)
+        self.assertEqual((expired.left_wheel_rad_s, expired.right_wheel_rad_s), (0.0, 0.0))
+        self.assertEqual(expired.lateral_accel_mps2, 0.0)
+
+    def test_explicit_stop_leaves_pose_and_encoders_unchanged(self):
+        robot = Robot.connect()
+        robot.command_velocity(-0.15, 0.0, 5.0)
+        robot.advance(0.25)
+        before = robot.read()
+        robot.stop()
+        robot.advance(1.0)
+        after = robot.read()
+        self.assertAlmostEqual(before.left_encoder_rad, -1.25)
+        self.assertEqual(
+            (after.left_encoder_rad, after.right_encoder_rad),
+            (before.left_encoder_rad, before.right_encoder_rad),
+        )
+        self.assertEqual(after.x_m, before.x_m)
+        self.assertEqual(after.time_s, 1.25)
+
+    def test_large_step_and_partitioned_steps_integrate_the_same_arc(self):
+        continuous, segmented = Robot.connect(), Robot.connect()
+        for robot in (continuous, segmented):
+            robot.command_velocity(0.15, -1.25, 1.0)
+        continuous.advance(1.25)
+        for _ in range(5):
+            segmented.advance(0.25)
+        a, b = continuous.read(), segmented.read()
+        for field in ("x_m", "y_m", "yaw_rad", "left_encoder_rad", "right_encoder_rad"):
+            self.assertAlmostEqual(getattr(a, field), getattr(b, field))
+        self.assertEqual((a.time_s, a.angular_rps), (b.time_s, b.angular_rps))
+
+    def test_beam_returns_an_off_axis_wall(self):
+        robot = Robot.connect(room=Room(max_y_m=0.25))
+        expected = 0.25 / math.sin(math.radians(15))
+        self.assertAlmostEqual(robot.read().range_m, expected)
+        self.assertEqual(Robot.connect().read().range_m, 2.0)
+
+    def test_first_wall_contact_stops_a_full_circle_on_either_turn(self):
+        for angular_rps in (-1.0, 1.0):
+            with self.subTest(angular_rps=angular_rps):
+                robot = Robot.connect(room=Room(max_x_m=0.30))
+                robot.drive(0.5, angular_rps, math.tau)
+                frame = robot.read()
+                self.assertTrue(frame.collided)
+                self.assertAlmostEqual(frame.x_m, 0.22)
+                self.assertAlmostEqual(abs(frame.yaw_rad), math.asin(0.22 / 0.5))
+                self.assertEqual(frame.time_s, math.tau)
+                self.assertEqual(frame.linear_mps, 0.0)
+
+    def test_large_straight_step_cannot_pass_through_wall(self):
+        robot = Robot.connect()
+        robot.command_velocity(1.0, 0.0, 100.0)
+        robot.advance(10.0)
+        contact = robot.read()
+        self.assertTrue(contact.collided)
+        self.assertAlmostEqual(contact.x_m, 1.92)
+        self.assertAlmostEqual(contact.left_encoder_rad, 1.92 / 0.03)
+        robot.advance(10.0)
+        self.assertEqual(robot.read().x_m, contact.x_m)
+        robot.drive(-1.0, 0.0, 1.0)
+        self.assertFalse(robot.read().collided)
+        self.assertAlmostEqual(robot.read().x_m, 0.92)
+
+    def test_invalid_steps_and_rooms_fail_without_changing_active_command(self):
+        for kwargs in ({"min_x_m": 0}, {"max_y_m": math.inf}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                Room(**kwargs)
+        robot = Robot.connect()
+        robot.command_velocity(0.1, 0.0, 1.0)
+        initial = robot.read()
+        for duration in (-0.1, math.nan, math.inf):
+            with self.subTest(duration=duration), self.assertRaises(ValueError):
+                robot.advance(duration)
+        with self.assertRaises(ValueError):
+            robot.command_velocity(1e308, 0.0, 1.0)
+        self.assertEqual(robot.read(), initial)

@@ -1,6 +1,6 @@
 # Architecture
 
-Status: target design unless marked implemented. The only implemented initial vertical slice is the small Python idealized simulator. Add actual modules when a working feature needs them.
+Status: target design unless marked implemented. The first slice implements the Python simulator and a read-only virtual starter shield.
 
 ## 1. System context
 
@@ -62,7 +62,17 @@ SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from hos
 
 ## First slice
 
-The Python example models an ideal planar differential-drive robot and one wall. It performs finite simulated commands with no actual I/O. It is not a hardware safety implementation, physics model or final public API. The next interface change must be justified by the physical stock slice.
+The Python example uses one planar differential-drive model in a rectangular room. A finite velocity command and explicit clock steps drive the pose, both wheel encoders, yaw rate and ideal lateral acceleration. A five-ray sonar beam reports the nearest modeled return within 3 m, with `None` for a missing echo. Wall contact stops the modeled circular chassis and both wheels. These are software fixtures with illustrative dimensions. Hardware timing and safety require their own physical evidence.
+
+The [virtual starter shield](../openmbot/virtual_mbuild.py) responds to battery and encoder-position queries on the mBuild UART stream. The QEMU smoke test feeds bytes from its UART2 socket into `StarterShield.feed()` and returns the resulting bytes to the guest. Encoder reads sample the same `Robot` used by the SDK simulator, with port 1 mapped to the left wheel and port 2 to the right for the virtual device. Reads leave the simulation clock and motion state unchanged. Further device commands require their own fixtures.
+
+Run the smoke test from the checkout on a host with Unix sockets. Supply Espressif's Xtensa QEMU and a locally built 8 MiB emulated CONTROL flash with the bootloader, partition table, MicroPython application and prepared FAT volume. Keep the flash image private.
+
+```sh
+python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
+```
+
+The test boots a disposable copy over virtual UART0 and runs the firmware driver over UART2. It verifies the driver's fallback on a corrupt checksum, the valid battery reply immediately afterward, and both encoder readings before and after a simulated turn. The JSON report gives the versions, image SHA-256, observed results and pass status. A failed stage exits with status 1. Physical USB and sensor qualification require bench evidence.
 
 ## Donor boundaries
 
