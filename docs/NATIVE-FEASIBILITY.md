@@ -27,15 +27,30 @@ An isolated CyberPi CONTROL build with MicroPython 1.28.0 and ESP-IDF 5.4.2 repr
 | B1 | Reproduce historical CONTROL | 1,478,096 | — |
 | B2 | Use a smaller frozen-module allowlist and retain the standard ESP32 modules, asyncio, networking and NeoPixel | 1,469,904 | 8,192 versus B1 |
 | B3 | Disable `btree` | 1,446,384 | 23,520 versus B2 |
-| B5 Nano | Enable Newlib Nano formatting | 1,411,984 | 34,400 versus B3 |
+| B4 Core candidate | Remove the network runtime and frozen services | 614,928 | 831,456 versus B3 |
+| B5 Nano | Enable Newlib Nano formatting. Fails the 64-bit C formatting check. | 1,411,984 | 34,400 versus B3 |
 | B5 runtime logging | Change default runtime logging from ERROR to WARN and retain the compile-time maximum of INFO | 1,446,384 | 0 versus B3 |
 | B5 compiled logging | Lower the compile-time maximum from INFO to WARN and retain the default of ERROR | 1,434,592 | 11,792 versus B3 |
 
-The compiled variants preserve the build partition layout and the configured compatibility with the bench ESP32 revision. Build inputs, ELF files, maps and ESP-IDF size reports stay local. Wi-Fi is still a dependency of this CONTROL runtime, so the USB-only build needs a boot and application path that omits that dependency. [ESP-IDF size guide](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-guides/performance/size.html)
+The compiled variants preserve the build partition layout and the configured compatibility with the bench ESP32 revision. Build inputs, ELF files, maps and ESP-IDF size reports stay local. [ESP-IDF size guide](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-guides/performance/size.html)
 
 For runtime checks, place each existing application binary in slot A of a disposable copy of the dedicated 8 MiB emulated image and leave its bootloader and FAT volume in place. In November QEMU 9.2.2 at 4 MiB PSRAM, the original and dedicated B1 builds, B2, B3, B5 Nano and B5 compiled logging each passed `qemu_mbuild_smoke --sdk` and `qemu_mbuild_smoke --link`. Each image completed four SDK and twelve Link exchanges over virtual UART0 and UART2, including missing and corrupt samples, reconnect, and return to the maintenance console with Ctrl-C restored. [SDK and Link smoke commands](https://github.com/bjoernellens1/OpenMBot/pull/39)
 
-Three paired fresh boots compared original-layout B1 with B5 Nano using 256 correlated four-byte Link pings per boot. Median per-boot p50/p95/p99 wall RTT was 10.00/10.69/11.10 ms for B1 and 10.00/10.74/11.05 ms for B5 Nano. The median free MicroPython GC heap before and after the traffic was 4,167,712 and 4,149,072 bytes for B1, and 4,167,680 and 4,145,424 bytes for B5 Nano. B5 Nano was 66,112 application bytes smaller. These checks cover QEMU boot, read-only peripherals and Link traffic. Internal heap, 64-bit C formatting and physical qualification remain open.
+Three paired fresh boots compared original-layout B1 with B5 Nano using 256 correlated four-byte Link pings per boot. Median per-boot p50/p95/p99 wall RTT was 10.00/10.69/11.10 ms for B1 and 10.00/10.74/11.05 ms for B5 Nano. The median free MicroPython GC heap before and after the traffic was 4,167,712 and 4,149,072 bytes for B1, and 4,167,680 and 4,145,424 bytes for B5 Nano. B5 Nano was 66,112 application bytes smaller.
+
+Separate B3 and B5 Nano builds with an identical C witness differed only in `CONFIG_NEWLIB_NANO_FORMAT`. Full Newlib's `vsnprintf` returned `-4294967301` for `%lld` and `4294967301` for `%llu`. Nano returned `ld` and `lu`. Both passed the 32-bit control. The Core candidate keeps full Newlib. In three idle boots of each unmodified build, B3 and B5 Nano had 254,855 and 255,879 bytes of free internal heap respectively. Both had a 110,592-byte largest internal free block and 4,134,464 bytes of free PSRAM-capable heap. [ESP-IDF Newlib Nano limitations](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-guides/performance/size.html#newlib-nano-formatting)
+
+### USB-only Core candidate
+
+Build from B3 with MicroPython 1.28.0 and ESP-IDF 5.4.2. Set `MICROPY_PY_NETWORK`, `MICROPY_PY_NETWORK_WLAN`, `MICROPY_PY_NETWORK_LAN` and `MICROPY_PY_ESPNOW` to zero in the board config. Omit the network, socket, lwIP patch and ESP-NOW sources and the corresponding lwIP linker hooks from the ESP32 port. Freeze the boot and filesystem modules, asyncio, NeoPixel and board drivers. Omit the networking bundle, hotspot and HTTP helpers, and teleoperation services. Start the existing read-only Link app from the local FAT volume. The linked app has no Wi-Fi, lwIP or mbedTLS component contribution in `idf.py size-components`. The ESP-IDF build still compiles dependency archives.
+
+With the same dedicated QEMU bootloader and FAT volume, the 614,928-byte candidate passed the four SDK, twelve Link and six maintenance exchanges over virtual UART. The maintenance test exercised dynamic Python evaluation and FAT file writes and reads. It verified that `network`, `socket`, `ssl`, `webrepl`, `espnow` and `teleop` were unavailable, while the LCD driver imported and UART, I²C, SPI, timers and watchdog APIs were present. In that run the internal free heap was 279,587 bytes with a 118,784-byte largest free block. Free PSRAM-capable heap was 4,134,464 bytes. Physical display, power and motion remain outside this check.
+
+A separate build used the dedicated partition table and enabled rollback, with the same application size. For an empty 8 MiB emulated flash, stage that build's bootloader, partition table, initial OTA metadata and slot A application, and provision a 1,984 KiB volume using `mkfs.fat -F 12 -S 4096`. The fresh image passed SDK, Link and maintenance on the same virtual UARTs. Slot A mounted the volume, wrote a marker and read it after a cold reboot. The extracted FAT passed `fsck.fat -n`.
+
+Using the Core bootloader with the prior CONTROL application in slot A, `scripts.qemu_ota_smoke` staged the Core candidate on the virtual FAT. The guest rejected a bad digest without writing, kept slot A after an interrupted three-block write, and verified the complete candidate in slot B. An unconfirmed Core boot rolled back to A, while confirmation kept B selected after restart. Slot A's image and files written by both applications remained intact. The FAT consistency check passed. [OTA witness](https://github.com/bjoernellens1/OpenMBot/pull/27)
+
+Three paired QEMU boots sampled both encoders and range 64 times per build per boot. All 192 samples per variant passed. The medians of the per-boot p50/p95/p99 SDK read times were 19.97/21.21/23.88 ms for B3 and 20.00/20.96/24.34 ms for Core. These measurements cover the same modeled geometry and virtual UART workload.
 
 ### Filesystem bytecode witness
 

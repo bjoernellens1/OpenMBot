@@ -66,7 +66,7 @@ Record the installed configuration if it can be recovered. Otherwise pin the clo
 | B1 | Reproduce CONTROL with Bluetooth and LVGL disabled. Keep the existing simple LCD path. |
 | B2 | Use an explicit frozen-module allowlist. Freeze stable drivers, runtime and safety code. Test installation of optional `.mpy` applications and accessories from the filesystem. [Link bytecode witness](docs/NATIVE-FEASIBILITY.md#filesystem-bytecode-witness) |
 | B3 | Use size attribution to remove unused native modules such as `btree`, ESP-NOW, Ethernet, PPP, ULP or WebREPL. Keep I²S when audio requires it. |
-| B4 | Build USB-only Core. Remove Wi-Fi, lwIP, TLS and web services where dependency checks permit. |
+| B4 | Qualify USB-only Core. The 614,928-byte candidate passes read-only Link, startup and update recovery in QEMU. [Core build evidence](docs/NATIVE-FEASIBILITY.md#usb-only-core-candidate) |
 | B5 | Evaluate log levels and Newlib Nano in separate builds. Check the SPIRAM configuration and test timestamp and diagnostic formatting, including 64-bit values. |
 | B6 | Move nonessential web, visualization, logging and ROS functions to the host. Connect OpenMBot Link to the shared onboard runtime and safety supervisor. |
 
