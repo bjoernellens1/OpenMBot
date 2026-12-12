@@ -1,6 +1,6 @@
 # Architecture
 
-Status: target design unless marked implemented. The only implemented initial vertical slice is the small Python idealized simulator. Add actual modules when a working feature needs them.
+Status: target design unless marked implemented. The first slice implements the Python simulator and a read-only virtual starter shield.
 
 ## 1. System context
 
@@ -61,6 +61,8 @@ SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from hos
 ## First slice
 
 The Python example uses one planar differential-drive model in a rectangular room. A finite velocity command and explicit clock steps drive the pose, both wheel encoders, yaw rate and ideal lateral acceleration. A five-ray sonar beam reports the nearest modeled return within 3 m, with `None` for a missing echo. Wall contact stops the modeled circular chassis and both wheels. These are software fixtures with illustrative dimensions. Hardware timing and safety require their own physical evidence.
+
+The [virtual starter shield](../openmbot/virtual_mbuild.py) responds to battery and encoder-position queries on the mBuild UART stream. A QEMU harness can feed bytes from its UART2 socket into `StarterShield.feed()` and return the resulting bytes to the guest. The battery level is configurable. Encoder reads sample the same `Robot` used by the SDK simulator, with port 1 mapped to the left wheel and port 2 to the right for the virtual device. Reads leave the simulation clock and motion state unchanged. Further device commands require their own fixtures.
 
 ## Donor boundaries
 
