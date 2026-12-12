@@ -39,6 +39,10 @@ printf '%s\n' "$probe_dir/uart.sock"
   -drive "file=$probe_dir/flash.bin,if=mtd,format=raw"
 ```
 
-In another terminal, pass the printed socket path to `python -m scripts.probe_link_qemu /path/to/uart.sock`. The probe waits through startup. It reports 10,000 correlated pings, all 256 payload byte values, recovery from malformed and stale frames, GC heap snapshots, wall-clock latency and Ctrl-C restoration. Use `--rounds 64` for a shorter check. Stop QEMU when the probe exits.
+In another terminal, pass the printed socket path to `python -m scripts.probe_link_qemu /path/to/uart.sock`. The probe waits through startup. It reports 10,000 correlated pings, all 256 payload byte values, recovery from malformed and stale frames, GC heap snapshots, wall-clock latency and Ctrl-C restoration. Use `--rounds 64` for a shorter traffic check. Stop QEMU when the probe exits.
+
+The probe also closes and reopens the UART0 socket 20 times, alternating between a partial request and a complete request with an unread reply. Each new connection sends a fresh `HELLO`, skips any unrelated responses, sends a request from the old session, and then checks that the current session returns status with advancing firmware ticks. The reported recovery time runs from closing the old connection through receipt of that status. Use `--reconnects 0` to skip this step.
+
+The November 2026 QEMU 9.2.2 build reproduced the run with MicroPython 1.28.0 at 4 MiB PSRAM. All 10,000 pings and 20 UART0 reconnects passed. Ping RTT p50/p95/p99 was 10.00/10.71/11.03 ms. Median reconnect recovery was 21.39 ms. Free MicroPython GC heap was 4,168,752 bytes before traffic and 4,139,968 bytes afterward. [QEMU build](https://github.com/espressif/qemu/releases/tag/esp-develop-9.2.2-20261109)
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.

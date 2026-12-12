@@ -1,6 +1,7 @@
 """Exercise the boot-time OpenMBot Link app on a disposable QEMU UART0 socket."""
 
 import argparse
+from contextlib import ExitStack, contextmanager
 import json
 import secrets
 import socket
@@ -20,6 +21,7 @@ class Probe:
         self.decoder = link.Decoder()
         self.session = link.NO_SESSION
         self.sequence = 0
+        self.discarded_before_hello = 0
 
     def _read(self, deadline):
         remaining = deadline - monotonic()
@@ -41,8 +43,7 @@ class Probe:
         self.pending.extend(output[end:])
         return bytes(output[:end])
 
-    def _receive_frame(self):
-        deadline = monotonic() + _TIMEOUT_S
+    def _receive_frame(self, deadline):
         while True:
             for index, value in enumerate(self.pending):
                 frame = self.decoder.push(value)
@@ -51,17 +52,22 @@ class Probe:
                     return frame
             self.pending[:] = self._read(deadline)
 
-    def _exchange(self, operation, session, sequence, payload=b""):
+    def _exchange(self, operation, session, sequence, payload=b"", *, resync=False):
         self.wire.sendall(link.encode(operation, session, sequence, payload))
-        reply, token, correlated, value = self._receive_frame()
-        if (reply, correlated) != (operation | link.REPLY, sequence):
-            raise ValueError("unexpected reply operation or sequence")
+        deadline = monotonic() + _TIMEOUT_S
+        while True:
+            reply, token, correlated, value = self._receive_frame(deadline)
+            if (reply, correlated) == (operation | link.REPLY, sequence):
+                break
+            if not resync:
+                raise ValueError("unexpected reply operation or sequence")
+            self.discarded_before_hello += 1
         if operation != link.HELLO and token != session:
             raise ValueError("unexpected reply session")
         return token, value
 
-    def hello(self):
-        token, version = self._exchange(link.HELLO, link.NO_SESSION, secrets.randbits(32))
+    def hello(self, *, resync=False):
+        token, version = self._exchange(link.HELLO, link.NO_SESSION, secrets.randbits(32), resync=resync)
         if token in (link.NO_SESSION, self.session) or len(version) != 3:
             raise ValueError("invalid HELLO session or version")
         self.session, self.sequence = token, 0
@@ -81,7 +87,7 @@ class Probe:
             raise ValueError("unexpected PING echo")
 
 
-def run(probe, rounds, report):
+def run_traffic(probe, rounds, report):
     probe.wait_for(link.STARTUP_DELIMITERS)
     report["micropython_version"] = probe.hello()
     report["status_before"] = probe.status()
@@ -109,6 +115,55 @@ def run(probe, rounds, report):
     probe.ping(b"fresh session")
     report["recovered_after_invalid_or_stale_frames"] = True
 
+    elapsed.sort()
+    report["round_trip_ms"] = {
+        f"p{percentile}": elapsed[(percentile * rounds + 99) // 100 - 1]
+        for percentile in (50, 95, 99)
+    }
+
+
+@contextmanager
+def connect(path):
+    deadline = monotonic() + _TIMEOUT_S
+    while monotonic() < deadline:
+        with socket.socket(socket.AF_UNIX) as wire:
+            wire.settimeout(_TIMEOUT_S)
+            try:
+                wire.connect(path)
+            except (FileNotFoundError, ConnectionRefusedError):
+                sleep(0.03)
+            else:
+                yield wire
+                return
+    raise TimeoutError("could not connect to QEMU UART0")
+
+
+def reconnect(probe, connections, path, report, *, partial):
+    previous_ticks = probe.status()["ticks_ms"]
+    stale_session, sequence = probe.session, probe.sequence + 1
+    pending = link.encode(link.PING, stale_session, sequence, b"before detach")
+    probe.wire.sendall(pending[:len(pending) // 2] if partial else pending)
+    connections.close()
+    start = monotonic()
+    probe = Probe(connections.enter_context(connect(path)))
+    probe.session = stale_session
+    if probe.hello(resync=True) != report["micropython_version"]:
+        raise ValueError("firmware version changed after reconnect")
+    probe.wire.sendall(link.encode(link.PING, stale_session, sequence + 1, b"stale session"))
+    status = probe.status()
+    if status["ticks_ms"] <= previous_ticks:
+        raise ValueError("device ticks did not advance across reconnect")
+    report["socket_reconnections"].append({
+        "interrupted": "partial_request" if partial else "unread_reply",
+        "discarded_before_hello": probe.discarded_before_hello,
+        "previous_ticks_ms": previous_ticks,
+        "new_ticks_ms": status["ticks_ms"],
+        "recovery_ms": (monotonic() - start) * 1000,
+    })
+    return probe
+
+
+def enter_maintenance(probe, report):
     if probe.request(link.MAINTENANCE):
         raise ValueError("maintenance acknowledgement should be empty")
     probe.wait_for(b">>> ")
@@ -123,26 +178,25 @@ def run(probe, rounds, report):
         raise ValueError("Ctrl-C did not stop the maintenance loop")
     report["maintenance_ctrl_c_restored"] = True
 
-    elapsed.sort()
-    report["round_trip_ms"] = {
-        f"p{percentile}": elapsed[(percentile * rounds + 99) // 100 - 1]
-        for percentile in (50, 95, 99)
-    }
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("socket", help="UART0 socket of a waiting QEMU process")
     parser.add_argument("--rounds", type=int, default=10000)
+    parser.add_argument("--reconnects", type=int, default=20)
     args = parser.parse_args()
     if not 1 <= args.rounds <= 10000:
         parser.error("--rounds must be between 1 and 10000")
-    report = {"passed": False, "correlated_pings": 0}
+    if not 0 <= args.reconnects <= 20:
+        parser.error("--reconnects must be between 0 and 20")
+    report = {"passed": False, "correlated_pings": 0, "socket_reconnections": []}
     try:
-        with socket.socket(socket.AF_UNIX) as wire:
-            wire.settimeout(_TIMEOUT_S)
-            wire.connect(args.socket)
-            run(Probe(wire), args.rounds, report)
+        with ExitStack() as connections:
+            probe = Probe(connections.enter_context(connect(args.socket)))
+            run_traffic(probe, args.rounds, report)
+            for attempt in range(args.reconnects):
+                probe = reconnect(probe, connections, args.socket, report, partial=attempt % 2 == 0)
+            enter_maintenance(probe, report)
         report["passed"] = True
     except (OSError, ValueError, struct.error) as error:
         report["error"] = str(error)

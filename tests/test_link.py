@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from openmbot import link
+from scripts.probe_link_qemu import Probe
 
 
 HELLO_FRAME = bytes.fromhex("0003010101010101010101020101010551269e2900")
@@ -69,3 +70,21 @@ class LinkDeviceTests(unittest.TestCase):
         maintenance = device.reply((link.MAINTENANCE, second, 2, b""))
         self.assertEqual(frames(decoder, maintenance), [(link.MAINTENANCE | link.REPLY, second, 2, b"")])
         self.assertIsNone(device.reply((link.PING, second, 3, b"old")))
+
+
+class LinkProbeTests(unittest.TestCase):
+    @patch("scripts.probe_link_qemu.secrets.randbits", return_value=17)
+    def test_reconnect_hello_discards_replies_from_previous_connection(self, _randbits):
+        wire = Mock()
+        old_session, new_session = b"session1", b"session2"
+        wire.recv.return_value = (
+            link.encode(link.PING | link.REPLY, old_session, 42, b"old")
+            + link.encode(link.HELLO | link.REPLY, old_session, 16, b"\x01\x1c\x00")
+            + link.encode(link.HELLO | link.REPLY, new_session, 17, b"\x01\x1c\x00")
+        )
+        probe = Probe(wire)
+        probe.session = old_session
+        self.assertEqual(probe.hello(resync=True), "1.28.0")
+        self.assertEqual(probe.session, new_session)
+        self.assertEqual(probe.discarded_before_hello, 2)
+        wire.sendall.assert_called_once_with(link.encode(link.HELLO, link.NO_SESSION, 17))
