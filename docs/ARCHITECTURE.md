@@ -60,7 +60,7 @@ SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from hos
 
 ## First slice
 
-The Python example models an ideal planar differential-drive robot and one wall. It performs finite simulated commands with no actual I/O. It is not a hardware safety implementation, physics model or final public API. The next interface change must be justified by the physical stock slice.
+The Python example uses one planar differential-drive model in a rectangular room. A finite velocity command and explicit clock steps drive the pose, both wheel encoders, yaw rate and ideal lateral acceleration. A five-ray sonar beam reports the nearest modeled return within 3 m, with `None` for a missing echo. Wall contact stops the modeled circular chassis and both wheels. These are software fixtures with illustrative dimensions. Hardware timing and safety require their own physical evidence.
 
 ## Donor boundaries
 
