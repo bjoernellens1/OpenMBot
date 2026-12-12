@@ -1,9 +1,10 @@
 import math
 import struct
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from openmbot import link
+from openmbot.link_client import LinkClient
 from scripts.probe_link_qemu import Probe
 
 
@@ -92,7 +93,7 @@ class LinkDeviceTests(unittest.TestCase):
 
 
 class LinkProbeTests(unittest.TestCase):
-    @patch("scripts.probe_link_qemu.secrets.randbits", return_value=17)
+    @patch("openmbot.link_client.secrets.randbits", return_value=17)
     def test_reconnect_hello_discards_replies_from_previous_connection(self, _randbits):
         wire = Mock()
         old_session, new_session = b"session1", b"session2"
@@ -107,6 +108,28 @@ class LinkProbeTests(unittest.TestCase):
         self.assertEqual(probe.session, new_session)
         self.assertEqual(probe.discarded_before_hello, 2)
         wire.sendall.assert_called_once_with(link.encode(link.HELLO, link.NO_SESSION, 17))
+
+    def test_request_deadline_covers_write_and_read_and_rejects_late_reply(self):
+        wire = Mock()
+        client = LinkClient(wire, timeout_s=1.0)
+        client.session = b"session1"
+        clock = Mock(return_value=100.0)
+
+        def sendall(_frame):
+            clock.return_value += 0.75
+
+        def recv(_size):
+            clock.return_value += 0.25
+            return link.encode(link.PING | link.REPLY, client.session, 1, b"echo")
+
+        wire.sendall.side_effect = sendall
+        wire.recv.side_effect = recv
+        with patch("openmbot.link_client.monotonic", clock):
+            with self.assertRaisesRegex(TimeoutError, "Link deadline expired"):
+                client.ping(b"echo")
+        self.assertEqual(wire.settimeout.call_args_list, [call(1.0), call(0.25)])
+        wire.sendall.assert_called_once_with(link.encode(link.PING, client.session, 1, b"echo"))
+        wire.recv.assert_called_once_with(256)
 
     def test_host_preserves_battery_validity(self):
         wire = Mock()
