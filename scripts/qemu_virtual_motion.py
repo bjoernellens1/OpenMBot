@@ -59,7 +59,8 @@ def run(console_path, bus_path, report):
         start, end, active_before, count_before, active_after, count_after = struct.unpack(
             "<QQIIII", probe.request(link.PING, hold_request),
         )
-        if end - start < 420_000 or (active_before, count_before, active_after, count_after) != (command, 0, 0, 1):
+        state_changes = (active_before, count_before, active_after, count_after)
+        if end - start < 420_000 or state_changes != (command, 0, 0, 1):
             raise RuntimeError("native latch did not expire while the MicroPython scheduler was held")
         report["held_scheduler"] = {
             "held_us": end - start,

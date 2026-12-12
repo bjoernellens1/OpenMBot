@@ -56,6 +56,27 @@ On November QEMU 9.2.2, the standalone module ran in a fresh 1,528,704-byte gene
 | 50 ms | 50.151 ms | 109.155 ms |
 | 80 ms | 80.157 ms | 108.707 ms |
 
+### Command expiry across a virtual Link session
+
+The QEMU-only guest records an active command generation in memory. An ESP-IDF one-shot clears it while the MicroPython scheduler is held. The fixture uses the existing Link frame and session checks. Its test payloads live in the fixture, and the normal Link application stays read-only.
+
+Build the [public USB-only QEMU image](https://github.com/bjoernellens1/OpenMBot/pull/42) with a fresh build directory. Mount this OpenMBot checkout at `/openmbot` in the build container and pass `USER_C_MODULES=/openmbot/firmware/feasibility/esp_timer_latch/micropython.cmake` to the final MicroPython `make` command. The measured ESP32 application is 623,344 bytes. Stage the fixture on the FAT volume of a disposable image:
+
+```sh
+scratch=$(mktemp -d /tmp/openmbot-deadline.XXXXXX)
+cp /path/to/emulated-flash.bin "$scratch/flash.bin"
+mcopy -o -i "$scratch/flash.bin@@0x610000" openmbot/link.py ::link.py
+mcopy -o -i "$scratch/flash.bin@@0x610000" firmware/feasibility/virtual_motion/main.py ::main.py
+"$QEMU" -nographic -machine esp32 -m 4M -monitor none -nic none \
+  -serial "unix:$scratch/uart0.sock,server=on,wait=on" -serial null \
+  -serial "unix:$scratch/uart2.sock,server=on,wait=off" \
+  -drive "file=$scratch/flash.bin,if=mtd,format=raw"
+```
+
+In another terminal, pass the two socket paths to `python -m scripts.qemu_virtual_motion`, with UART0 first. The JSON report checks a 300 ms command across a 420 ms scheduler hold, expiry while the host is detached, and cancellation on explicit stop, fresh HELLO and maintenance. It rejects commands while disarmed, malformed input, a duplicate sequence and a retired session. Both state snapshots bracket the hold inside C. The guest keeps UART2 quiet, and the witness measures a memory latch on the timer task. Physical actuator timing still requires bench evidence.
+
+Five fresh boots in November QEMU 9.2.2 passed all 19 state checks. Each C hold started with an active command and zero expirations and ended idle with one expiration before the scheduler resumed. The measured hold intervals spanned 428.194–428.977 ms. Each detached command added one more expiration. Explicit stop, session replacement and maintenance canceled their active commands without incrementing that count.
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
