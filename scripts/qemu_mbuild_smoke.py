@@ -469,7 +469,7 @@ def _boot_qemu(qemu, directory):
                     process.kill()
 
 
-def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings):
+def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings=None):
     with _boot_qemu(qemu, directory) as process, ExitStack() as connections:
         def connect_console():
             return connections.enter_context(_connect_uart(directory / "console.sock", process))
