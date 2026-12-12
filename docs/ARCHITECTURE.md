@@ -63,7 +63,7 @@ SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from hos
 
 ## First slice
 
-The Python example models an ideal planar differential-drive robot and one wall. It performs finite simulated commands with no actual I/O. It is not a hardware safety implementation, physics model or final public API. The next interface change must be justified by the physical stock slice.
+The Python example models a planar differential-drive robot and executes finite commands in simulation. G1 uses upstream stock command evidence and reproducible OpenMBot fixtures to qualify the stock USB reader and the simulated motion contract. Physical stock validation remains a separate release decision. [Stock verification issue](https://github.com/bjoernellens1/OpenMBot/issues/3)
 
 The virtual robot target shares one world model between the fast SDK simulator and firmware peripherals. The emulator runs the actual bootloader and firmware, while the virtual peripheral bridge converts UART traffic to the same wheel and sensor state used in direct simulation. The [virtual mBot2 roadmap](../ROADMAP.md#virtual-mbot2) defines the UART2 gate and the order for adding devices and interactive views.
 
