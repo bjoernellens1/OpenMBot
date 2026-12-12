@@ -14,8 +14,8 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from openmbot import link
-from openmbot.sim import Robot
-from openmbot.virtual_mbuild import StarterShield
+from openmbot.sim import Robot, Room
+from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
 from scripts.probe_link_qemu import Probe, enter_maintenance
 
 
@@ -24,6 +24,7 @@ _TIMEOUT_S = 8
 _CONSOLE_LIMIT = 65536
 _BATTERY_REQUEST = bytes.fromhex("f00167077968f7")
 _ENCODER_REQUESTS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
+_RANGE_REQUEST = bytes.fromhex("f001630f0174f7")
 
 
 @contextmanager
@@ -78,7 +79,7 @@ def _read_program(console, stage):
     return response[2:-3].decode("ascii").strip()
 
 
-def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False):
+def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False, silent=False):
     request = bytearray()
     reply = bytearray()
     while len(request) < len(expected_request):
@@ -91,7 +92,8 @@ def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False):
         raise RuntimeError("unexpected mBuild request on UART2")
     if corrupt_checksum:
         reply[-2] ^= 1
-    bus.sendall(reply)
+    if not silent:
+        bus.sendall(reply)
 
 
 def _exchange(console, bus, shield, expression, expected_request, expected_value,
@@ -137,13 +139,22 @@ print("%d.%d.%d" % sys.implementation.version[:3])
 
 
 def _probe_link(console, bus, report):
-    robot = Robot()
-    shield = StarterShield(robot)
+    robot = Robot(room=Room(max_x_m=1.5))
+    shield = Mbot2Peer(robot)
     samples = (
         ("at_rest", 0, 0),
         ("after_turn", -60, 60),
         ("corrupt_right", -60, None),
         ("recovered", -60, 60),
+    )
+    range_samples = (
+        ("initial", 1.5, (0.0, -math.pi / 6, 1.0)),
+        ("nearer", 0.9, (0.2, 0.0, 3.0)),
+        ("no_echo", None, (0.0, math.pi, 1.0)),
+        ("echo_restored", 0.9, (0.0, math.pi, 1.0)),
+        ("bad_checksum", None, None),
+        ("no_reply", None, None),
+        ("recovered", 0.9, None),
     )
 
     def serve_shield():
@@ -152,15 +163,20 @@ def _probe_link(console, bus, report):
             left, right = _ENCODER_REQUESTS
             _reply_on_bus(bus, shield, left)
             _reply_on_bus(bus, shield, right, corrupt_checksum=sample == "corrupt_right")
+        for sample, _, _ in range_samples:
+            _reply_on_bus(
+                bus, shield, _RANGE_REQUEST,
+                corrupt_checksum=sample == "bad_checksum", silent=sample == "no_reply",
+            )
 
     probe = Probe(console)
     report["uart"] = 2
     probe.wait_for(link.STARTUP_DELIMITERS)
     report["micropython_version"] = probe.hello()
     report["capabilities"] = probe.capabilities
-    required = link.BATTERY_STATE | link.ENCODER_STATE
+    required = link.BATTERY_STATE | link.ENCODER_STATE | link.RANGE_STATE
     if (probe.capabilities & required) != required:
-        raise RuntimeError("guest Link service is missing a starter-shield capability")
+        raise RuntimeError("guest Link service is missing an mBot2 telemetry capability")
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         peer = pool.submit(serve_shield)
@@ -179,6 +195,15 @@ def _probe_link(console, bus, report):
                 if (left_rad, right_rad) != (math.radians(left_deg), expected_right):
                     raise RuntimeError(f"unexpected Link encoder sample {sample}: {state}")
                 report["exchanges"].append({"query": "encoders", "sample": sample, **state})
+            last_tick = state["ticks_ms"]
+            for sample, expected, motion in range_samples:
+                if motion is not None:
+                    robot.drive(*motion)
+                state = probe.range_state()
+                if state["range_m"] != expected or state["ticks_ms"] <= last_tick:
+                    raise RuntimeError(f"unexpected Link range sample {sample}: {state}")
+                last_tick = state["ticks_ms"]
+                report["exchanges"].append({"query": "range", "sample": sample, **state})
             peer.result(timeout=_TIMEOUT_S)
         finally:
             if not peer.done():

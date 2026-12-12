@@ -14,6 +14,7 @@ from openmbot import link
 
 _TIMEOUT_S = 10
 _ENCODER_STATE = struct.Struct("<IBii")
+_RANGE_STATE = struct.Struct("<IBH")
 
 
 class Probe:
@@ -105,6 +106,15 @@ class Probe:
             "right_encoder_rad": radians(right) if valid & 2 else None,
         }
 
+    def range_state(self):
+        value = self.request(link.READ_STATE, bytes((link.RANGE_STATE,)))
+        if len(value) != _RANGE_STATE.size:
+            raise ValueError("invalid range state length")
+        ticks, valid, millimetres = _RANGE_STATE.unpack(value)
+        if valid not in (0, 1) or (valid and not 30 <= millimetres < 3000) or (not valid and millimetres):
+            raise ValueError("invalid range state payload")
+        return {"ticks_ms": ticks, "range_m": millimetres / 1000 if valid else None}
+
     def ping(self, payload):
         if self.request(link.PING, payload) != payload:
             raise ValueError("unexpected PING echo")
@@ -118,6 +128,8 @@ def run_traffic(probe, rounds, report):
         report["battery_state"] = probe.battery_state()
     if probe.capabilities & link.ENCODER_STATE:
         report["encoder_state"] = probe.encoder_state()
+    if probe.capabilities & link.RANGE_STATE:
+        report["range_state"] = probe.range_state()
     for offset in range(0, 256, link.MAX_PAYLOAD):
         probe.ping(bytes(range(offset, offset + link.MAX_PAYLOAD)))
     report["payload_byte_values"] = 256

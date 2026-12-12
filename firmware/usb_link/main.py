@@ -9,10 +9,15 @@ import time
 from link import Decoder, Device, MAINTENANCE, STARTUP_DELIMITERS
 
 try:
-    from link_shield import read_battery, read_encoders
+    import link_shield
 except ImportError:
     read_battery = None
     read_encoders = None
+    read_range = None
+else:
+    read_battery = link_shield.read_battery
+    read_encoders = link_shield.read_encoders
+    read_range = getattr(link_shield, "read_range", None)
 
 
 def read_status():
@@ -21,7 +26,9 @@ def read_status():
 
 def serve():
     decoder = Decoder()
-    device = Device(sys.implementation.version[:3], read_status, read_battery, read_encoders)
+    device = Device(
+        sys.implementation.version[:3], read_status, read_battery, read_encoders, read_range,
+    )
     source = sys.stdin.buffer
     sink = sys.stdout.buffer
     poller = select.poll()
