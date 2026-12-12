@@ -19,15 +19,19 @@ In November QEMU 9.2.2, the installed-style CONTROL guest rejected omitted and z
 
 The inert C timer witness uses an ESP-IDF task-dispatched one-shot. It records a timestamp and callback count while the MicroPython scheduler is locked and the interpreter task is delayed in C. The timer task and interrupts continue running. This exercises scheduler independence with a memory latch. Physical wheel stopping and target scheduling latency remain separate checks. [ESP-IDF timer dispatch](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/esp_timer.html)
 
-Build the witness with the MicroPython v1.28.0 ESP32 port and ESP-IDF v5.4.2 activated. Set `OPENMBOT` and `MICROPYTHON` to the two checkout paths and `QEMU` to Espressif's Xtensa QEMU executable. The build and merge use a disposable directory. [MicroPython C module setup](https://docs.micropython.org/en/v1.28.0/develop/cmodules.html)
+Activate ESP-IDF v5.4.2 with esptool available. Set `OPENMBOT` to the absolute path of this checkout and `QEMU` to Espressif's Xtensa QEMU executable. Fetch and build MicroPython v1.28.0 in a disposable directory. [MicroPython C module setup](https://docs.micropython.org/en/v1.28.0/develop/cmodules.html)
 
 ```sh
 probe_dir=$(mktemp -d /tmp/openmbot-timer.XXXXXX)
-make -C "$MICROPYTHON/ports/esp32" BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
-  BUILD="$probe_dir/build" \
+git clone --depth 1 --branch v1.28.0 https://github.com/micropython/micropython.git "$probe_dir/source"
+test "$(git -C "$probe_dir/source" rev-parse HEAD)" = e0e9fbb17ed6fd06bb76e266ae554784c9c80804
+esp32="$probe_dir/source/ports/esp32"
+make -C "$probe_dir/source/mpy-cross" -j 6
+make -C "$esp32" BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM submodules
+make -C "$esp32" -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
   USER_C_MODULES="$OPENMBOT/firmware/feasibility/esp_timer_latch/micropython.cmake"
 (
-  cd "$probe_dir/build"
+  cd "$esp32/build-ESP32_GENERIC-SPIRAM"
   python -m esptool --chip esp32 merge_bin --fill-flash-size 4MB \
     -o "$probe_dir/flash.bin" @flash_args
 )
@@ -60,7 +64,22 @@ On November QEMU 9.2.2, the standalone module ran in a fresh 1,528,704-byte gene
 
 The QEMU-only guest records an active command generation in memory. An ESP-IDF one-shot clears it while the MicroPython scheduler is held. The fixture uses the existing Link frame and session checks. Its test payloads live in the fixture, and the normal Link application stays read-only.
 
-Build the [public USB-only QEMU image](https://github.com/bjoernellens1/OpenMBot/pull/42) with a fresh build directory. Mount this OpenMBot checkout at `/openmbot` in the build container and pass `USER_C_MODULES=/openmbot/firmware/feasibility/esp_timer_latch/micropython.cmake` to the final MicroPython `make` command. The measured ESP32 application is 623,344 bytes. Stage the fixture on the FAT volume of a disposable image:
+Keep this watchdog checkout and the public Core build checkout separate. Prepare the MicroPython source from the Core revision using its patch and partition table. Keep the recipe's `work` and `idf_image` variables in the same shell and replace its Podman build command with the block below. [Public USB-only Core build recipe](https://github.com/bjoernellens1/OpenMBot/blob/32be9106115482f0d265f13e71df4d1ad037c3c0/docs/PUBLIC-QEMU-IMAGE.md)
+
+```sh
+timer_checkout=/absolute/path/to/OpenMBot-watchdog
+git -C "$timer_checkout" archive HEAD firmware/feasibility/esp_timer_latch |
+  tar -xf - -C "$work"
+podman run --rm --userns=keep-id --volume "$work:/work:Z" \
+  --workdir /work/source/ports/esp32 "$idf_image" sh -ec '
+    make -C ../../mpy-cross -j 6
+    make BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM submodules
+    make -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
+      USER_C_MODULES=/work/firmware/feasibility/esp_timer_latch/micropython.cmake
+  '
+```
+
+Pack the image using the public Core recipe. Fresh matched builds measured 621,840 bytes for Core and 623,344 bytes with the timer fixture, an increase of 1,504 bytes. The effective SDK configuration and partition binaries were byte-identical. From the watchdog checkout, stage the fixture on the FAT volume of a disposable copy.
 
 ```sh
 scratch=$(mktemp -d /tmp/openmbot-deadline.XXXXXX)
