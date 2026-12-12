@@ -115,6 +115,9 @@ def main():
         if not args.flash.is_file() or args.flash.stat().st_size != _FLASH_SIZE:
             raise ValueError("--flash must be an 8 MiB regular emulated flash file")
         base = args.flash.read_bytes()
+        report["qemu_version"] = subprocess.check_output(
+            [qemu, "--version"], text=True, timeout=5,
+        ).splitlines()[0]
         report["mpremote_version"] = subprocess.check_output(
             [mpremote, "--version"], text=True, timeout=5,
         ).strip()

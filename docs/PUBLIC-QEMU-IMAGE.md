@@ -75,6 +75,17 @@ python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
   --flash "$work/flash.bin" --sdk
 ```
 
+## Program and recover over virtual serial
+
+The maintenance witness uses Linux pseudoterminals, `socat`, pySerial and upstream `mpremote`. Install pySerial with `python3 -m pip install '.[stock-usb]'`. The tested executable was `tools/mpremote/mpremote.py` from the pinned MicroPython checkout above. [MicroPython maintenance commands](https://docs.micropython.org/en/v1.28.0/reference/mpremote.html)
+
+```sh
+python3 -m scripts.qemu_maintenance_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash "$work/flash.bin" --mpremote "$work/source/tools/mpremote/mpremote.py"
+```
+
+On November QEMU 9.2.2, the public USB-only image entered maintenance from Link and accepted a Python startup script over virtual serial. The uploaded file matched its readback, and a cold boot ran the program and saved its computed result, `45`, on FAT. A deliberately failing startup script returned to the MicroPython prompt with that file intact. The witness restored the original startup over the same virtual serial path. The next boot passed all twelve Link telemetry exchanges and restored Ctrl-C in maintenance. The test verifies the input image stays byte-for-byte unchanged.
+
 ## Emulated update and rollback
 
 The [OTA witness](https://github.com/bjoernellens1/OpenMBot/pull/27) updated the generic public application to the 621,840-byte USB-only application on a disposable image. The test selected and confirmed the generic application in slot A, then staged the USB-only build's `micropython.bin` on the shared FAT and installed it from the guest. The witness rejected a bad digest, recovered after three written blocks, verified the completed write and rolled back the unconfirmed slot B boot. Confirming B kept it selected after a restart. Files written by both applications survived, and FAT consistency passed.
