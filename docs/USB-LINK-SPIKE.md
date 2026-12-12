@@ -1,6 +1,6 @@
 # OpenMBot Link USB spike
 
-The #7 witness boots a read-only MicroPython application from a disposable QEMU image. It uses binary UART0 during normal script execution and exposes firmware version, an echo, and runtime status. The prototype allows a local USB client to return to the maintenance console. It contains no motion commands or physical installer.
+The #7 witness boots a read-only MicroPython application from a disposable QEMU image. It uses binary UART0 during normal script execution and exposes firmware version, an echo, runtime status and optional starter-shield telemetry. A local USB client can return to the maintenance console.
 
 ## Wire format
 
@@ -15,17 +15,20 @@ Each frame is a zero delimiter, a COBS block, and another zero delimiter. The de
 
 | Request | Operation | Payload | Reply payload |
 | --- | --- | --- | --- |
-| `HELLO` | 1 | Empty, using an all-zero session | Three MicroPython version bytes. A fourth byte advertises battery support in bit 0 when a provider is present. |
+| `HELLO` | 1 | Empty, using an all-zero session | Three MicroPython version bytes. When present, a fourth byte advertises battery support in bit 0 and encoder support in bit 1. |
 | `PING` | 2 | Up to 32 bytes | Same bytes |
 | `STATUS` | 3 | Empty | 32-bit MicroPython ticks in milliseconds and 32-bit free MicroPython GC heap in bytes, both little-endian |
 | `MAINTENANCE` | 4 | Empty | Empty, followed by the friendly REPL |
 | `READ_STATE` | 5 | Empty | 32-bit little-endian receipt ticks, validity byte, battery percent byte. Available when `HELLO` advertises battery support. |
+| `READ_STATE` | 5 | One byte, `0x02` | 32-bit receipt ticks, a validity byte and two signed 32-bit encoder positions in degrees, all little-endian. Available when `HELLO` advertises encoder support. |
 
 `HELLO` makes a new session and echoes the sequence chosen by the client. A client starts with an unused hello sequence and checks the reply operation and sequence. Later replies must also match the current session. Requests within each session use increasing nonzero sequences. Negotiate a fresh session before sequence wrap or after reconnect. The device discards malformed frames, unsupported operations, and requests from stale sessions or sequences. Send requests one at a time. Tick values wrap at the MicroPython port's tick period.
 
 The token correlates requests and CRC-32 detects accidental wire corruption. Neither authenticates callers. Use this prototype only on an explicitly enabled local console. The standalone script owns binary stdin and stdout until it returns to maintenance, where it restores Ctrl-C handling. On initial boot it emits four empty delimiters after disabling Ctrl-C capture. A fresh-boot test waits for this signal before sending binary input. On a reconnect to a running application, use a fresh `HELLO`. [MicroPython keyboard interrupt control](https://docs.micropython.org/en/v1.28.0/library/micropython.html#micropython.kbd_intr) · [MicroPython CRC-32](https://docs.micropython.org/en/v1.28.0/library/binascii.html#binascii.crc32)
 
 For battery reads, validity 1 means a matching mBuild response with a percentage from 0 to 100. Validity 0 carries a zero placeholder and the probe reports `null`. That keeps an unavailable sample distinct from a measured 0%. Receipt ticks use the firmware clock. The mBuild reply carries neither a sensor timestamp nor a request sequence.
+
+For encoder reads, validity bits 0 and 1 mark the left and right positions. An invalid position carries a zero placeholder. The host converts valid signed angles to radians and reports `null` for invalid positions. The firmware records receipt time after both sequential reads. The fixture's directions follow its simulated wheels. Physical mBuild direction and scaling still need bench verification.
 
 ## Emulated application boot
 
@@ -46,6 +49,14 @@ In another terminal, pass the printed socket path to `python -m scripts.probe_li
 
 The probe also closes and reopens the UART0 socket 20 times, alternating between a partial request and a complete request with an unread reply. Each new connection sends a fresh `HELLO`, skips any unrelated responses, sends a request from the old session, and then checks that the current session returns status with advancing firmware ticks. The reported recovery time runs from closing the old connection through receipt of that status. Use `--reconnects 0` to skip this step.
 
-To enable the battery check, copy `firmware/usb_link/link_battery.py` to `::link_battery.py` on the same virtual FAT volume before startup. The provider calls the mBuild driver APIs already in the locally built CONTROL image. Add `-serial "unix:$probe_dir/mbuild.sock,server=on,wait=off"` after `-serial null`. Start the UART2 peer with connection retries and run the host probe. QEMU opens the UART2 socket after the host connects to UART0. The host checks the capability and includes the resulting battery sample in its JSON output. The provider owns UART2 for this standalone witness.
+Run the end-to-end starter-shield witness with the same prepared image:
+
+```sh
+python -m scripts.qemu_mbuild_smoke --link --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
+```
+
+The witness stages `firmware/usb_link/link_shield.py` on a disposable FAT volume alongside the Link codec and startup application. The provider owns UART2 and uses the mBuild driver APIs already in the CONTROL image. The test checks battery, stationary wheel angles and angles after a simulated turn. It then corrupts one encoder reply and checks that the other wheel stays valid before a fresh sample recovers.
+
+On November QEMU 9.2.2 with MicroPython 1.28.0, the witness read 48% battery, then wheel angles of 0°/0° and −60°/+60° on the virtual shield. Corrupting the right reply yielded −60°/unavailable, followed by −60°/+60° on the next sample. The guest returned to the maintenance console and accepted Ctrl-C.
 
 The test uses MicroPython startup to execute the application. Physical USB reconnect, operation alongside the existing hotspot runtime, and physical resource and latency measurements remain open.
