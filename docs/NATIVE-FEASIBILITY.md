@@ -35,7 +35,11 @@ The compiled variants preserve the partition layout and the configured compatibi
 
 ## Dedicated layout validation
 
-ESP-IDF 5.4.2 `gen_esp32part.py --flash-size 8MB` accepted the proposed roadmap CSV and decoded the generated table back to the same six partitions. This validates the layout offline. MicroPython FAT mounting, stock restoration and application rollback remain unverified. The full-flash backup already checked against the device is the current dual-boot state. Confirm provenance and device identity for the original factory archive before using it for recovery. [Proposed layout and recovery gate](../ROADMAP.md#dedicated-openmbot-installation)
+The original factory archive and the later dual-boot backup are distinct 8 MiB images with matching recorded SHA-256 checksums. The factory archive documents two identical reads. Its recorded device identity agrees with four later bench records. ESP-IDF decoded the two different partition tables. Esptool confirmed valid checksums and embedded digests for the archived factory bootloader and both application images. Image data, identifiers and checksums stay private. A supervised stock restore and a second independent private copy of the current dual-boot image remain pending.
+
+ESP-IDF 5.4.2 `gen_esp32part.py --flash-size 8MB` accepted and decoded the proposed six-partition roadmap CSV. A separate CONTROL build produced that exact table, an application of **1,478,096 bytes**, and a bootloader with application rollback enabled. The candidate kept the configured ESP32 revision compatibility. It has not booted on hardware.
+
+MicroPython 1.28.0 selects `vfs` by name and formats a blank partition with that label as LittleFS even when the table type is FAT. A private **1,984 KiB FAT12** image with **4 KiB sectors** passed host consistency checking and file readback. The proposed installation needs explicit FAT provisioning on first install while preserving the shared filesystem during updates. Device mount, boot health confirmation and application rollback remain unverified. [MicroPython filesystem initialization](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/modules/inisetup.py) · [Proposed layout and recovery gate](../ROADMAP.md#dedicated-openmbot-installation)
 
 ## Physical acceptance still open
 

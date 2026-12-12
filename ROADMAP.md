@@ -88,7 +88,7 @@ Keep factory and current full-flash images private and tied to the device. Retai
 | Current dual-boot flash | Retain a separate 8 MiB backup that matches the current device readback and its SHA-256. Refresh the backup if flash changes before installation. |
 | OpenMBot releases | Keep versioned images, checksums and layout metadata for clean install and recovery. |
 
-Store verified stock and dual-boot backups in two independent private locations. Before repartitioning, perform a supervised genuine stock restoration on a spare with its own backup or on the approved target. Use standard esptool and verify readback before boot. Confirm CyberPiOS boots, mBlock detects it and a simple non-actuating program runs. A dual-boot backup or a boot from its existing stock slot leaves this gate open. [esptool readback and verification](https://docs.espressif.com/projects/esptool/en/latest/esp32/esptool/advanced-commands.html#verify-flash-data-verify-flash)
+Store verified stock and dual-boot backups in two independent private locations. The archive-to-device match and both retained image digests have been checked offline. Before repartitioning, perform a supervised genuine stock restoration on a spare with its own backup or on the approved target. Use standard esptool and verify readback before boot. Confirm CyberPiOS boots, mBlock detects it and a simple non-actuating program runs. A dual-boot backup or a boot from its existing stock slot leaves this gate open. [Recovery evidence](docs/NATIVE-FEASIBILITY.md#dedicated-layout-validation) · [esptool readback and verification](https://docs.espressif.com/projects/esptool/en/latest/esp32/esptool/advanced-commands.html#verify-flash-data-verify-flash)
 
 ### Proposed 8 MiB layout
 
@@ -104,7 +104,7 @@ ota_1,    app,  ota_1, 0x310000, 0x300000
 vfs,      data, fat,   0x610000, 0x1F0000
 ```
 
-Validate the build with the pinned ESP-IDF partition generator and verify that MicroPython mounts the intended filesystem. Update the inactive application slot, retain the previous known-good slot and enable bootloader rollback. Mark the new slot healthy after startup and data checks. Prove that a failed update returns to the previous firmware and its saved user data. Shared filesystem migrations must remain readable after rollback. [ESP-IDF partition tables](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-guides/partition-tables.html) · [ESP-IDF OTA rollback](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/ota.html)
+Validate the build with the pinned ESP-IDF partition generator. Provision FAT explicitly on first install because MicroPython 1.28.0 initializes a blank `vfs` as LittleFS. Verify that MicroPython mounts the intended filesystem and preserve it during application updates. Update the inactive application slot, retain the previous known-good slot and enable bootloader rollback. Mark the new slot healthy after startup and data checks. Prove that a failed update returns to the previous firmware and its saved user data. Shared filesystem migrations must remain readable after rollback. [MicroPython filesystem initialization](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/modules/inisetup.py) · [ESP-IDF OTA rollback](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/ota.html)
 
 | Stage | Acceptance |
 | --- | --- |
