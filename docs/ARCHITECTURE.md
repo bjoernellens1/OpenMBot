@@ -1,6 +1,6 @@
 # Architecture
 
-Status: target design unless marked implemented. The Python SDK currently runs the idealized simulator. The stock F3 envelope and serial session have offline contract tests.
+The diagrams describe the target design. The Python SDK runs the mBot2 simulator and a read-only stock F3 USB adapter. Software fixtures and POSIX pseudoterminal tests verify stock adapter behavior.
 
 ## 1. System context
 
