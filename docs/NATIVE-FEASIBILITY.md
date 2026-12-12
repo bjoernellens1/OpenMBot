@@ -59,9 +59,13 @@ MicroPython 1.28.0 selects `vfs` by name and formats a blank partition with that
 
 Espressif QEMU 9.0.0 from the ESP-IDF 5.4.2 tool catalog booted two distinct dedicated MicroPython builds to the console from the proposed flash layout. Slot A mounted the preformatted shared FAT and wrote a test file. Slot B booted pending verification, read the file and wrote a second file. With B left unconfirmed, a fresh emulator start booted slot A, marked B aborted and retained both files. On a subsequent trial, confirming B with the standard MicroPython OTA API kept it selected after a restart. Independent host `fsck.fat` and readback passed on the final virtual volume. The test staged both applications in a virtual flash file and exercised slot selection, shared storage, confirmation and rollback. OTA transfer, startup health policy, physical mounting and rollback, and stock restoration remain unverified. [Espressif QEMU](https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/esp32/README.md)
 
-### Interrupted inactive-slot write
+### Guest-written update and rollback
 
-Starting from a confirmed A slot and erased B slot, the guest read a candidate staged on the disposable FAT volume. A SHA-256 mismatch left the B slot and both OTA metadata sectors byte-for-byte unchanged. Stopping after three 4 KiB writes left only the matching candidate prefix in B and preserved the selector. A fresh emulator boot returned to A and read its user file. The guest used the standard MicroPython partition API. A separate serial test transferred and verified the first 64 KiB of the candidate into virtual FAT. Complete image transfer over UART remains open. [MicroPython partition API](https://docs.micropython.org/en/v1.28.0/library/esp32.html#flash-partitions)
+Starting from a confirmed A slot and erased B slot, the guest read a candidate staged on the disposable FAT volume. A SHA-256 mismatch left the B slot and both OTA metadata sectors byte-for-byte unchanged. Stopping between blocks after three 4 KiB writes left only the matching candidate prefix in B and preserved the selector. A fresh emulator boot returned to A and read its user file.
+
+The guest then wrote all 1,454,592 candidate bytes to B through the standard MicroPython partition API. It selected B after full readback matched the expected SHA-256. Independent host readback matched the candidate byte for byte and verified the original A slot was unchanged. B wrote a second FAT file before rebooting unconfirmed. The bootloader rolled back to A, which read both files. After selecting and confirming B again, the next boot retained B and both files. A read-only `fsck.fat` check passed. [MicroPython partition API](https://docs.micropython.org/en/v1.28.0/library/esp32.html#flash-partitions)
+
+A separate serial test transferred and verified the first 64 KiB of the candidate into virtual FAT. The complete update test used FAT staging by the host. Full-image UART delivery, interruption during a sector write and physical recovery remain open.
 
 ## Firmware emulator UART2 spike
 

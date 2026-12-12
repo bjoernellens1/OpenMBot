@@ -113,7 +113,7 @@ Validate the build with the pinned ESP-IDF partition generator. Provision FAT ex
 | 3. Prove stock restoration | Verify full readback before boot, then confirm non-actuating mBlock operation. |
 | 4. Build the dedicated image | Use the standard bootloader, validated table and measured flash budget. |
 | 5. Qualify installation | Verify first boot, filesystem, USB and peripheral communication on the dedicated image. |
-| 6. Qualify rollback | Recover the previous application and readable user data after a failed update on hardware. The emulated rollback and confirmed update have passed. [Evidence](docs/NATIVE-FEASIBILITY.md#dedicated-layout-validation) |
+| 6. Qualify rollback | Recover the previous application and readable user data after a failed update on hardware. The emulator passed writing the candidate from FAT, rollback and confirmed boot. [Evidence](docs/NATIVE-FEASIBILITY.md#guest-written-update-and-rollback) |
 | 7. Qualify OpenMBot Link | Verify stable normal-operation communication under the USB criteria above. |
 | 8. Qualify the compatibility shim | Demonstrate mBlock connection and basic compatible programs. |
 
