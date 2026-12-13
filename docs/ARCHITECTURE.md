@@ -109,7 +109,7 @@ The optional Core recorder copies the native acquisition cache into a bounded PS
 
 The optional Connected profile publishes the same source cache to one encrypted ESP-NOW peer. The trial can mirror state and event packets to an authenticated TLS endpoint. Peer timing and session handling are separate from the local motion authority. [Connected telemetry](CONNECTED-TELEMETRY.md)
 
-The standalone board-services witness compiles the partial LCD DMA writer and GPIO33 ULP program. It checks the board pin map and Himem in QEMU. The running Core and Connected profiles retain their existing awake behavior while physical wake is qualified. [Board-services trial](../firmware/feasibility/board_services/README.md)
+The standalone board-services witness builds the GPIO33 ULP program and checks the board pin map and Himem in QEMU. An opt-in ESP Emulator run exercises SPI DMA with a virtual expander, I²S microphone input and RTC timer wake. The Core and Connected profiles stay awake during normal operation while physical wake is qualified. [Board-services trial](../firmware/feasibility/board_services/README.md)
 
 Motion in the dedicated QEMU fixture requires `NativeRobot.connect_emulated()` and explicit arming. An ESP-IDF timer clears a memory-only setpoint when its lease expires, including while MicroPython’s scheduler is held. The host projects that setpoint into the same simulator model. The witness verifies explicit stop, expiry after disconnect and disarmed reconnect. [Native SDK motion witness](NATIVE-FEASIBILITY.md#native-sdk-motion-in-qemu)
 

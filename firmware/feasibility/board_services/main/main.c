@@ -15,6 +15,11 @@
 extern const uint8_t ulp_binary_start[] asm("_binary_ulp_ambient_wake_bin_start");
 extern const uint8_t ulp_binary_end[] asm("_binary_ulp_ambient_wake_bin_end");
 
+#if OPENMBOT_SIM_BOARD_IO
+bool openmbot_emulated_board_io(const i2s_std_gpio_config_t *mic);
+bool openmbot_emulated_board_resume(bool ulp_disarmed);
+#endif
+
 typedef struct {
     unsigned commands;
     unsigned data_bytes;
@@ -35,6 +40,11 @@ static int inspect_transfer(void *context, bool data, const uint8_t *bytes, size
 }
 
 void app_main(void) {
+    #if OPENMBOT_SIM_BOARD_IO
+    if (openmbot_emulated_board_resume((ulp_wake_armed & 0xffff) == 0)) {
+        return;
+    }
+    #endif
     // The witness compiles the pin-routing fields without activating audio drivers.
     const i2s_std_gpio_config_t mic = {
         .mclk = GPIO_NUM_0,
@@ -74,5 +84,8 @@ void app_main(void) {
     bool good = redraw == 0 && trace.commands == 3 && trace.data_bytes == 520 && trace.largest == 512
         && mapping == ESP_OK && gpio == 33 && loaded == ESP_OK && (ulp_wake_armed & 0xffff) == 0
         && (!himem.banks || (himem.result == ESP_OK && himem.free_after == himem.free_bytes));
+    #if OPENMBOT_SIM_BOARD_IO
+    good = openmbot_emulated_board_io(&mic) && good;
+    #endif
     printf("BOARD_DONE failures=%d\n", !good);
 }

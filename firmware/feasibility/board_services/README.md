@@ -1,6 +1,6 @@
 # C8 board-services trial
 
-This standalone ESP32 witness exercises C8 prerequisites on disposable QEMU flash. It builds the display transport and ambient-light wake program, checks the pin map, and tests any Himem capacity the guest exposes. The application starts with LCD, audio, and ULP execution inactive. Its partition table belongs to the standalone test. The OpenMBot Core and Connected layouts retain their shared FAT volume.
+This standalone ESP32 witness exercises C8 prerequisites on disposable emulated flash. It builds the display transport and ambient-light wake program, checks the pin map, and tests any Himem capacity the guest exposes. The default build keeps LCD, audio, and ULP execution inactive. Its partition table belongs to the standalone test. The OpenMBot Core and Connected layouts retain their shared FAT volume.
 
 ## Display and audio
 
@@ -28,6 +28,22 @@ python -m scripts.qemu_board_probe --qemu /path/to/qemu-system-xtensa \
 Both toolchains passed in QEMU 9.2.2. The 16 × 16 corner update emitted three commands and 520 data bytes, including eight window bytes. The host C fixture additionally checks odd pixel counts, exact wire bytes, bounds and transfer errors. The QEMU app exercised the single-bank Himem API and restored the allocator's free count to 32 KiB. QEMU exposed 4 MiB even when started with `-m 8M` and has no PSRAM bank-switch MMU model. Both toolchains produced a 160-byte ULP binary that loaded disarmed. The standalone witness prints the results over UART. It leaves the board services inactive. [Espressif QEMU memory model](https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/esp32/README.md)
 
 A separate run of the same 5.5.6 witness exercised two Himem banks in ESP Emulator v1.5.0. With `--chip esp32 --psram-size 8M`, the guest reported 8 MiB and read back distinct patterns through the shared 32 KiB window. The free count returned to 4,227,072 bytes. With `--psram-size 4M`, the guest exercised one bank and restored 32 KiB. Both runs reported zero failures. Physical bank-switch verification remains a bench check. QEMU remains the OpenMBot Link and UART2 emulator. [ESP Emulator CLI](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/CLI.md)
+
+## Native peripherals and RTC timer in ESP Emulator
+
+Build the standalone project with `-D OPENMBOT_SIM_BOARD_IO=ON` and use the Linux ESP Emulator v1.5.0 executable and the `tools` directory from the matching source tag. The witness attaches the virtual peripherals over loopback before it sends a start byte to the guest. The standard QEMU build keeps this option off. [Co-simulation interface](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/HOST-INTERFACES.md#co-simulation-over-tcp)
+
+```sh
+idf.py -B build-board-io -D OPENMBOT_SIM_BOARD_IO=ON build
+python -m scripts.espemu_board_io_probe --emulator /path/to/esp-emu \
+    --cosim-tools /path/to/esp-emulator/tools --build /path/to/board-services/build-board-io
+```
+
+Both ESP-IDF 5.5.6 and 5.5.4 ran the actual SPI2 DMA writer with the virtual AW9523B on I²C1, SCL GPIO18 and SDA GPIO19. The test received the exact 33 × 33 RGB565 window and all pixel bytes in 2,048-, 128-, and 2-byte transfers. The output register changed only its D/C bit. An incorrect expander ID stopped the LCD transfer before any SPI bytes were sent. [Makeblock I²C pin definitions](https://github.com/Makeblock-official/CyberPi-Library-for-Arduino/blob/8572c2721f5c34dc7e97d9a59f6f971cd27f0394/lib/cyberpi/src/i2c/i2c.h#L6-L7)
+
+On both toolchains the native I²S1 driver captured 256 frames of a synthetic 160 kHz, 16-bit stereo waveform with matching samples in both slots. The test used the microphone pin map and an emulated PCM source. The physical mono codec path and speaker DAC remain bench checks. A separate run woke from light sleep and deep sleep using a 50 ms RTC timer. Deep sleep rebooted the guest, preserved the RTC marker and left the loaded ULP program disarmed. [ESP Emulator peripheral support](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/FEATURES.md#chips)
+
+## Supervised wake checks
 
 The existing managed-motion QEMU witness also sends the proposed UART wake preamble, sixteen `0x55` bytes followed by two frame delimiters, with the guest awake. A fresh Link `HELLO` revokes the existing emulated lease, and movement remains refused until explicitly armed. ESP32 UART light sleep can consume the wake-triggering bytes. Physical USB wake and frame recovery, RTC-held wake state, Connected standby, and whole-robot power measurement remain supervised checks. [ESP-IDF sleep modes](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/sleep_modes.html)
 
