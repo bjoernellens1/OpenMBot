@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "py/mperrno.h"
+#include "py/objint.h"
 #include "py/runtime.h"
 
 static portMUX_TYPE latch_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -75,7 +76,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(timer_latch_probe_obj, timer_latch_probe);
 /* The interpreter task owns command admission. The timer task clears the
  * memory-only output even when the interpreter is held. */
 static esp_timer_handle_t lease_timer;
-static mp_int_t active_generation;
+static uint32_t active_generation;
 /* The emulator reads one aligned word. Linear mm/s occupies the low 16 bits,
  * and angular mrad/s occupies the high 16 bits, both signed. */
 static volatile uint32_t active_setpoint;
@@ -96,12 +97,19 @@ static void expire_lease(void *unused) {
 
 static bool arm_lease(mp_obj_t generation_obj, mp_obj_t lifetime_obj,
                       mp_int_t linear_mm_s, mp_int_t angular_mrad_s) {
-    if (!mp_obj_is_small_int(generation_obj) || !mp_obj_is_small_int(lifetime_obj)) {
+    if (!mp_obj_is_int(generation_obj) || mp_obj_int_sign(generation_obj) <= 0
+            || !mp_obj_is_small_int(lifetime_obj)) {
         return false;
     }
-    mp_int_t generation = MP_OBJ_SMALL_INT_VALUE(generation_obj);
+    // Link sequences cover all positive uint32_t values, including boxed integers.
+    if (!mp_obj_is_small_int(generation_obj)
+            && mp_obj_is_true(mp_binary_op(MP_BINARY_OP_MORE, generation_obj,
+                                         mp_obj_new_int_from_uint(UINT32_MAX)))) {
+        return false;
+    }
+    uint32_t generation = mp_obj_get_uint(generation_obj);
     mp_int_t lifetime_ms = MP_OBJ_SMALL_INT_VALUE(lifetime_obj);
-    if (generation < 1 || lifetime_ms < 1 || lifetime_ms > 500
+    if (lifetime_ms < 1 || lifetime_ms > 500
             || linear_mm_s < -400 || linear_mm_s > 400
             || angular_mrad_s < -2000 || angular_mrad_s > 2000
             || (linear_mm_s == 0 && angular_mrad_s == 0)) {
@@ -178,11 +186,11 @@ static MP_DEFINE_CONST_FUN_OBJ_0(timer_latch_stop_obj, timer_latch_stop);
 
 static mp_obj_t timer_latch_state(void) {
     portENTER_CRITICAL(&latch_lock);
-    mp_int_t generation = active_generation;
+    uint32_t generation = active_generation;
     unsigned count = lease_expirations;
     portEXIT_CRITICAL(&latch_lock);
     mp_obj_t results[] = {
-        mp_obj_new_int(generation),
+        mp_obj_new_int_from_uint(generation),
         mp_obj_new_int_from_uint(count),
     };
     return mp_obj_new_tuple(2, results);
@@ -198,13 +206,13 @@ static mp_obj_t timer_latch_hold(mp_obj_t hold_obj) {
     mp_sched_lock();
     portENTER_CRITICAL(&latch_lock);
     int64_t start_us = esp_timer_get_time();
-    mp_int_t generation_at_start = active_generation;
+    uint32_t generation_at_start = active_generation;
     unsigned count_at_start = lease_expirations;
     portEXIT_CRITICAL(&latch_lock);
     vTaskDelay(pdMS_TO_TICKS(hold_ms) + 1);
     portENTER_CRITICAL(&latch_lock);
     int64_t end_us = esp_timer_get_time();
-    mp_int_t generation_at_end = active_generation;
+    uint32_t generation_at_end = active_generation;
     unsigned count_at_end = lease_expirations;
     portEXIT_CRITICAL(&latch_lock);
     mp_sched_unlock();
@@ -212,9 +220,9 @@ static mp_obj_t timer_latch_hold(mp_obj_t hold_obj) {
     mp_obj_t results[] = {
         mp_obj_new_int_from_ll(start_us),
         mp_obj_new_int_from_ll(end_us),
-        mp_obj_new_int(generation_at_start),
+        mp_obj_new_int_from_uint(generation_at_start),
         mp_obj_new_int_from_uint(count_at_start),
-        mp_obj_new_int(generation_at_end),
+        mp_obj_new_int_from_uint(generation_at_end),
         mp_obj_new_int_from_uint(count_at_end),
     };
     return mp_obj_new_tuple(6, results);

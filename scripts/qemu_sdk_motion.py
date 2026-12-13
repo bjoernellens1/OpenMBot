@@ -209,8 +209,10 @@ def _exercise(console, connections, first, bus, monitor, address, report):
         _expect_drive_refused(first, "disarmed")
 
         first.arm()
-        active, start = _start(first, _TURN, observe, (-3.0, 3.0))
         client = first._client
+        # Cross the ESP32 small-integer boundary without replaying a billion requests.
+        client.sequence = 0x3FFFFFFF
+        active, start = _start(first, _TURN, observe, (-3.0, 3.0))
         generation = client.sequence
         _expect_drive_refused(first, "a lease is active", linear=0.0, angular=-1.5)
         _require(observe()[0] == active, "refused renewal changed the guest output")
@@ -222,6 +224,7 @@ def _exercise(console, connections, first, bus, monitor, address, report):
         _require(end - begin >= 1000 * _HOLD_MS and (before, after, later - earlier) == (generation, 0, 1),
                  "C hold did not bracket expiry while the scheduler was locked")
         report["held_scheduler"] = _report_stop(start, stopped)
+        report["held_scheduler"]["lease_sequence"] = generation
         report["held_scheduler"]["held_us"] = end - begin
         report["held_scheduler"]["observed_zero_before_reply"] = True
         retired_session = client.session
@@ -239,6 +242,22 @@ def _exercise(console, connections, first, bus, monitor, address, report):
         report["after_reconnect"] = asdict(_sensor_sample(pool, second, bus, shield, model))
         report["reconnect_disarmed_and_replay_rejected"] = True
         _assert_stopped(observe, stopped)
+
+        # Use the final uint32 sequence and reconnect while the setpoint is still active.
+        second._client.sequence = 0xFFFFFFFE
+        started = monotonic()
+        second.command_velocity(0.0, 1.5, 0.5)
+        _assert_active(_TURN, observe, (-3.0, 3.0))
+        _require(second._client.sequence == 0xFFFFFFFF, "final Link sequence was not exercised")
+        second.close()
+        _assert_active(_TURN, observe, (-3.0, 3.0))
+        third = connections.enter_context(NativeRobot.connect_emulated(console, timeout_s=_TIMEOUT_S))
+        word, stopped = observe()
+        elapsed = monotonic() - started
+        _require(word == 0 and elapsed < 0.5, "fresh HELLO did not clear the live setpoint")
+        _expect_drive_refused(third, "disarmed by HELLO during the previous lease")
+        _assert_stopped(observe, stopped)
+        report["warm_reconnect"] = {"previous_lease_sequence": 0xFFFFFFFF, "zero_observed_s": elapsed}
 
 
 def _run(qemu, directory, address, report):
