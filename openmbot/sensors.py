@@ -6,14 +6,14 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class SensorSample:
-    """Forward-positive wheel angles in radians and range in metres.
+    """Forward-positive wheel angles in radians and optional range in metres.
 
-    None indicates an unavailable channel. The timestamp is simulator sample
-    time or host receipt time, as indicated by the clock domain.
+    The timestamp is simulator sample time or stock host receipt time, as
+    indicated by the clock domain. None indicates unavailable range.
     """
 
-    left_encoder_rad: float | None
-    right_encoder_rad: float | None
+    left_encoder_rad: float
+    right_encoder_rad: float
     range_m: float | None
     timestamp_s: float
     clock_domain: Literal["simulation", "host_receipt"]
