@@ -12,7 +12,7 @@ Six-week planning budget from kickoff, not an effort promise. First stock previe
 | G3 | Weeks 3–4 | Exercise the native sensor and bounded motion contracts through the same API in emulation. Run the ROS bridge on the native path when supported. | #7, #8 |
 | G4 | Weeks 5–6 | Independently reproduce a clean install and the verified stock, native and simulator software demos. Document hardware evidence, limits and recovery. | #10 |
 
-**G2 is the current gate.** G1's stock F3 software passed the installed SDK, virtual motion and serial recovery checks. Community outreach (#9) runs alongside the current gate. The open issues are the task queue. Do not start a later gate unless it is required to remove a documented blocker. [G1 evidence](https://github.com/bjoernellens1/OpenMBot/issues/3)
+**G3 is the current gate.** G2 delivered the controlled-room simulator demonstration, deterministic replay, manual stop and the ROS 2 Jazzy bridge with RViz. The stock ROS reader passed the reproducible F3 software path. Community outreach (#9) runs alongside the current gate. The open issues are the task queue. Do not start a later gate unless it is required to remove a documented blocker. [Mapping evidence](https://github.com/bjoernellens1/OpenMBot/issues/5) · [ROS 2 evidence](https://github.com/bjoernellens1/OpenMBot/issues/6)
 
 ## Fixed scope
 
