@@ -1,3 +1,4 @@
 include tests/fixtures/f3-envelope.json
+include tests/fixtures/g2-room.json
 include tests/fixtures/mbuild-battery-level.json
 include scripts/*.py
