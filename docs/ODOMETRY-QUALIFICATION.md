@@ -28,3 +28,24 @@ Use the saved tuning and held-out traces for the planar EKF comparison. Tune on 
 - Check every state and covariance for finite values, require a symmetric positive semidefinite covariance and report accepted and rejected innovations. Record p50, p95, p99 and maximum host update times. Physical accuracy, compute budgets and deadline evidence govern promotion on the board.
 
 Freeze float64 reference output after the accuracy comparison. For a later numerical candidate on the same fixtures, allow a maximum per-sample deviation of 1 mm in position, 0.001 rad in heading and 0.001 m/s in velocity. Covariance diagonals may differ by up to 1% plus an absolute floor of 1e-8 in the component's squared units. Require the same update acceptance and freshness decisions before evaluating any speedup.
+
+## F2 float64 reference evidence
+
+The offline benchmark uses NumPy for covariance prediction, Joseph-form correction and innovation checks. It builds joint wheel-speed and yaw noise from both encoder variances, includes their cross-covariance, and falls back to speed-only correction when the joint observation is rejected. A wheel sample after a substantial gap starts a new interval. The published estimate carries position, heading, velocity, gyro bias, covariance, measurement ages, update outcome and quality. This leaves the production Mapper in place pending qualification.
+
+Run with NumPy installed in the benchmark environment:
+
+```sh
+python -m scripts.planar_ekf --traces odometry-traces.json --save-reference odometry-f64.json
+```
+
+With NumPy 2.4.6, all four held-out simulation gates passed. Covariances stayed finite, symmetric and positive definite in these runs. The reference file reproduced byte for byte on a second replay and records the input trace digest. It contains every estimate and the wheel correction decision needed for a later numerical comparison.
+
+| Held-out motion | F2 position RMSE | F2 heading RMSE |
+| --- | ---: | ---: |
+| Straight and stop | 5.03 mm | 0.0093 rad |
+| Turns and reverse | 5.20 mm | 0.0260 rad |
+| Loop with asymmetric slip | 83.86 mm | 0.1481 rad |
+| Dropout and resume | 12.74 mm | 0.0311 rad |
+
+The timing report includes host p50, p95, p99 and maximum update time. The memory field counts persistent numeric arrays and excludes Python and temporary allocation overhead. These runs freeze a software reference. Physical accuracy, board timing and approval of the embedded estimator remain open.
