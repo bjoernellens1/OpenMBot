@@ -175,7 +175,7 @@ class NativeRobot:
         self._motion_request(_motion_wire.DRIVE, payload)
 
     def stop(self) -> None:
-        """Clear the current emulated setpoint and disarm the session."""
+        """Clear the emulated setpoint and disarm after any in-flight I/O."""
         self._motion_request(_motion_wire.STOP)
 
     def read_sensors(self) -> SensorSample:
