@@ -12,6 +12,10 @@
 #include "core_state.h"
 #include "native_link.h"
 
+#ifndef OPENMBOT_RECORDER_CORE
+#define OPENMBOT_RECORDER_CORE 0
+#endif
+
 enum {
     RECORDS = 4096,
     FAULTS = 32,
@@ -110,7 +114,7 @@ void openmbot_recording_start(void) {
         return;
     }
     if (xTaskCreateStaticPinnedToCore(record_task, "core_record", sizeof(stack), NULL,
-            2, stack, &task, 0) == NULL) {
+            2, stack, &task, OPENMBOT_RECORDER_CORE) == NULL) {
         heap_caps_free(records);
         records = NULL;
         return;

@@ -81,6 +81,18 @@ python -m scripts.qemu_managed_motion --qemu /path/to/qemu-system-xtensa \
 
 ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The control task subscribes to the task watchdog. The witness deliberately triggers both watchdogs in disarmed QEMU maintenance, checks each reset cause, and verifies a disarmed Link session after recovery. The 9 s RTC watchdog covers boot and releases ownership before the app starts. Keeping it active during application execution and sleep needs a separate supervised evaluation. Physical shield expiry and measured elevated-wheel stopping remain required for a hardware motion profile. [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/wdts.html)
 
+## P2 task placement comparison
+
+Build the same Core image with profiling, `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_SIM_RECORDING=1`. For each build directory set `OPENMBOT_SIM_PLACEMENT` to `S1`, `S2` or `S3` before CMake configuration. All three builds keep the upstream VM on CPU 1 and the UART2 acquisition and Link transport tasks on CPU 0. Only the emulated control and recorder placement varies.
+
+| Profile | Control CPU | Recorder CPU eligibility |
+| --- | --- | --- |
+| S1 | 0 | 0 |
+| S2 | 1 | 0 |
+| S3 | 1 | 0 or 1 |
+
+Run the C4 witness with `--placement S1`, `--placement S2` or `--placement S3` and the matching flash and ELF. It checks the scheduler's task affinities and the two installed UART interrupt routes from disarmed maintenance. `-1` indicates a task that can run on either core. The C1–C3 native smoke and C6 recording witness also accept these flash images. The comparison covers USB-only Core, with the C5 estimator still exercised by its standalone benchmark. Physical control, application headroom and timing under concurrent estimation and board loads remain required for placement selection.
+
 ## C6 recording trial
 
 Set `OPENMBOT_SIM_RECORDING=1` in the Core build environment to reserve a 256 KiB PSRAM ring. A low-priority native task samples the shared acquisition cache at 50 Hz. The 4,096 × 64-byte layout retains about 81.92 seconds before overwriting earlier records. A separate 32-record tail retains new stale transitions, skipped scheduler slots and Link drops. The allocator failure build adds `OPENMBOT_SIM_RECORDING_ALLOC_FAIL=1` to request more PSRAM than the largest available block.

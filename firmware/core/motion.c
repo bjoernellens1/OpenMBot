@@ -13,7 +13,9 @@
 #include "core_state.h"
 #include "motion.h"
 
-#define CONTROL_CORE 0
+#ifndef OPENMBOT_CONTROL_CORE
+#define OPENMBOT_CONTROL_CORE 0
+#endif
 #define CONTROL_PERIOD_MS 10
 #define STACK_BYTES 3072
 #define MAX_LINEAR_MM_S 400
@@ -212,7 +214,7 @@ static void control(void *arg) {
 
 void openmbot_motion_start(void) {
     xTaskCreateStaticPinnedToCore(control, "core_control", sizeof(control_stack), NULL, 6,
-                                  control_stack, &control_task, CONTROL_CORE);
+                                  control_stack, &control_task, OPENMBOT_CONTROL_CORE);
 }
 
 static mp_obj_t motion_arm(void) {

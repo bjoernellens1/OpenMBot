@@ -12,6 +12,23 @@ target_compile_definitions(usermod_openmbot_core INTERFACE
 target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(usermod INTERFACE usermod_openmbot_core)
 
+set(openmbot_placement "$ENV{OPENMBOT_SIM_PLACEMENT}")
+if(NOT openmbot_placement STREQUAL "")
+    if(NOT openmbot_placement MATCHES "^S[123]$" OR
+            NOT "$ENV{OPENMBOT_SIM_MOTION}" STREQUAL "1" OR
+            NOT "$ENV{OPENMBOT_SIM_RECORDING}" STREQUAL "1")
+        message(FATAL_ERROR "OPENMBOT_SIM_PLACEMENT requires S1, S2 or S3 with simulated motion and recording")
+    endif()
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_PLACEMENT=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_SIM_PLACEMENT=1)
+    if(NOT openmbot_placement STREQUAL "S1")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_CONTROL_CORE=1)
+    endif()
+    if(openmbot_placement STREQUAL "S3")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_RECORDER_CORE=tskNO_AFFINITY)
+    endif()
+endif()
+
 # This profile only exports a memory setpoint for the QEMU witness.
 if("$ENV{OPENMBOT_SIM_MOTION}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_MOTION=1)

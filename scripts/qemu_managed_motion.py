@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import re
 from select import select
 import shutil
 import struct
@@ -188,7 +189,33 @@ def health(console):
     return json.loads(read_program(console, "motion health"))
 
 
-def host_cases(qemu, directory, addresses, report):
+def check_placement(console, placement, report):
+    send_program(console, "import native_core; print(json.dumps(native_core.placement()))")
+    dump, _, tasks = read_program(console, "CPU placement and interrupt routes").rpartition("\n")
+    names = ("vm", "acquisition", "control", "transport", "recording")
+    affinity = dict(zip(names, json.loads(tasks), strict=True))
+    expected = {
+        "vm": 1,
+        "acquisition": 0,
+        "control": 0 if placement == "S1" else 1,
+        "transport": 0,
+        "recording": -1 if placement == "S3" else 0,
+    }
+    interrupts = {}
+    cpu = None
+    for line in dump.splitlines():
+        heading = re.fullmatch(r"CPU (\d+) interrupt status:", line)
+        if heading:
+            cpu = int(heading[1])
+            continue
+        for source in re.findall(r"\bUART[02]\b", line):
+            interrupts.setdefault(source, []).append(cpu)
+    report["placement"] = {"profile": placement, "task_affinity": affinity, "uart_routes": interrupts}
+    if affinity != expected or interrupts != {"UART0": [1], "UART2": [0]}:
+        raise RuntimeError(f"unexpected {placement} task affinity or UART interrupt route")
+
+
+def host_cases(qemu, directory, addresses, report, *, placement=None):
     with fixture(qemu, directory, addresses, Room()) as (observe, initial, address):
         with initial as robot:
             refused(lambda: robot.command_velocity(0.1, 0, 0.45))
@@ -271,6 +298,8 @@ def host_cases(qemu, directory, addresses, report):
             enter_maintenance(robot._client, report)
             observe.await_state(lambda x: x[0] == 0, "maintenance handover clears output")
             report["control_health"] = health(fresh)
+            if placement:
+                check_placement(fresh, placement, report)
             send_program(fresh, "import native_motion; assert not native_motion.arm(); "
                                "print(native_motion.watchdog_witness(False))")
             if read_program(fresh, "disarmed watchdog trigger") != "True":
@@ -329,6 +358,7 @@ def main():
     parser.add_argument("--qemu", required=True)
     parser.add_argument("--flash", required=True, type=Path)
     parser.add_argument("--elf", required=True, type=Path)
+    parser.add_argument("--placement", choices=("S1", "S2", "S3"))
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -342,11 +372,12 @@ def main():
         report["flash_sha256"] = hashlib.sha256(args.flash.read_bytes()).hexdigest()
         addresses = [word_symbol_address(args.elf, symbol) for symbol in _SYMBOLS]
         with TemporaryDirectory(prefix="mbot-motion-") as work:
-            for test in (host_cases, stall_case, python_case):
+            cases = ((host_cases, {"placement": args.placement}), (stall_case, {}), (python_case, {}))
+            for test, options in cases:
                 directory = Path(work) / test.__name__
                 directory.mkdir()
                 shutil.copyfile(args.flash, directory / "flash.bin")
-                test(qemu, directory, addresses, report)
+                test(qemu, directory, addresses, report, **options)
         report["source_image_unchanged"] = hashlib.sha256(args.flash.read_bytes()).hexdigest() == report["flash_sha256"]
         if not report["source_image_unchanged"]:
             raise RuntimeError("the managed motion witness changed its source flash")

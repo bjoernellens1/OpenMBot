@@ -18,6 +18,9 @@
 #if OPENMBOT_SIM_MOTION
 #include "motion.h"
 #endif
+#if OPENMBOT_SIM_PLACEMENT
+#include "esp_intr_alloc.h"
+#endif
 
 #define ACQUISITION_CORE 0
 #define STACK_BYTES 3072
@@ -362,12 +365,44 @@ static mp_obj_t core_health(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_health_obj, core_health);
 
+#if OPENMBOT_SIM_PLACEMENT
+static mp_obj_t task_affinity(const char *name) {
+    TaskHandle_t task = xTaskGetHandle(name);
+    if (task == NULL) {
+        return mp_const_none;
+    }
+    BaseType_t core = xTaskGetCoreID(task);
+    return MP_OBJ_NEW_SMALL_INT(core == tskNO_AFFINITY ? -1 : core);
+}
+
+static mp_obj_t core_placement(void) {
+    // Dump the installed interrupt routes from disarmed maintenance.
+    if (!openmbot_link_maintenance) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("placement requires Link maintenance"));
+    }
+    esp_intr_dump(stdout);
+    fflush(stdout);
+    mp_obj_t fields[] = {
+        MP_OBJ_NEW_SMALL_INT(xPortGetCoreID()),
+        task_affinity("core_acquire"),
+        task_affinity("core_control"),
+        task_affinity("core_link"),
+        task_affinity("core_record"),
+    };
+    return mp_obj_new_tuple(MP_ARRAY_SIZE(fields), fields);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_placement_obj, core_placement);
+#endif
+
 static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_core) },
     { MP_ROM_QSTR(MP_QSTR_battery), MP_ROM_PTR(&core_battery_obj) },
     { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
+    #if OPENMBOT_SIM_PLACEMENT
+    { MP_ROM_QSTR(MP_QSTR_placement), MP_ROM_PTR(&core_placement_obj) },
+    #endif
     #if OPENMBOT_CONNECTED
     { MP_ROM_QSTR(MP_QSTR_monotonic_us), MP_ROM_PTR(&core_monotonic_us_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_state), MP_ROM_PTR(&core_radio_state_obj) },
