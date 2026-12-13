@@ -40,7 +40,30 @@ python3 ros/openmbot_ros/test/smoke.py
 
 The installed bridge passed this smoke in the OSRF Jazzy Desktop container with local DDS discovery. RViz received and displayed the occupancy grid under Xvfb with Mesa software rendering. [ROS Jazzy container images](https://discourse.openrobotics.org/t/ros-jazzy-docker-images/37879)
 
-The stock F3 read-only SDK has separate fixture coverage for wheel encoders, range, missing echoes and error handling. Run it from the repository root with `python3 -m unittest discover -s tests -p 'test_f3_stock_robot.py' -v`. G2’s ROS launch uses simulation. Physical operation, ROS with stock or native firmware, Nav2, ros2_control and micro-ROS are outside this demonstration.
+## Read-only stock telemetry
+
+Install the SDK with `python3 -m pip install --target "$g2_ws/sdk" '.[stock-usb]'` in the build steps above. Start the stock reader with an explicit local serial port.
+
+```bash
+ros2 run openmbot_ros stock_reader --ros-args -p port:=/path/to/serial-port
+```
+
+In another terminal on the same ROS domain, inspect the two topics.
+
+```bash
+ros2 topic echo /openmbot_stock/joint_states
+ros2 topic echo /openmbot_stock/sonar/front
+```
+
+The reader requests samples at a nominal 5 Hz. Joint state positions report the forward-positive left and right wheel angles in radians. The range message reports metres in `sonar_link`. Both messages share a ROS system timestamp derived from host receipt. An unavailable echo publishes `NaN`. The `sonar_field_of_view_rad` parameter supplies the beam width, with a provisional 30° default. The software accepts SDK range values from 0.03 m up to 3 m, exclusive. [Makeblock Python input API](https://support.makeblock.com/hc/en-us/articles/20072497351063-Input-modules) · [REP-117](https://github.com/ros-infrastructure/rep/blob/master/rep-0117.rst)
+
+The stock reader exposes wheel angles and range. The simulator launch provides the demonstrator's map, odometry, TF, IMU and command path. The stock reader quits after an exchange failure so a new session starts only on an explicit restart. Run the stock witness from the repository root in an isolated ROS domain after sourcing the installed overlay.
+
+```bash
+python3 ros/openmbot_ros/test/stock_pty.py
+```
+
+The installed witness passed on Jazzy with pySerial 3.5. It uses a synthetic F3 peer over a POSIX pseudoterminal. It checks read-only requests, signed wheel angles, valid and missing sonar, shared timestamps and nonzero exit after serial detachment. Physical stock qualification stays in the deferred bench work.
 
 ## ROS contract
 
