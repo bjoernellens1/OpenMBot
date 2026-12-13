@@ -37,7 +37,7 @@ python -m openmbot.explore run --live --record exploration.json
 python -m openmbot.explore replay exploration.json
 ```
 
-Press Ctrl+C to stop the live run and save the partial recording. Omit `--live` for a fast run that prints the final map. Replay uses the recorded wheel angles, gyro samples and sonar echoes to rebuild the map and trajectory. The simulated sonar has a 30° beam and a 3 m range. A missing echo leaves occupancy unchanged. [Mapping and recording details](docs/ARCHITECTURE.md#simulated-exploration)
+Press Ctrl+C to stop the live run and save the partial recording. If saving fails, the previous recording remains available for replay. Omit `--live` for a fast run that prints the final map. Replay uses the recorded wheel angles, gyro samples and sonar echoes to rebuild the map and trajectory. The simulated sonar has a 30° beam and a 3 m range. A missing echo leaves occupancy unchanged. [Mapping and recording details](docs/ARCHITECTURE.md#simulated-exploration)
 
 ## Read stock firmware over USB
 

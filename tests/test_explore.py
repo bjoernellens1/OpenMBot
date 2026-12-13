@@ -1,11 +1,14 @@
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
+from io import StringIO
 import json
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from openmbot.explore import replay, run
+from openmbot.explore import main, replay, run
 from openmbot.sim import Robot, Room
 
 
@@ -76,6 +79,34 @@ class ExplorationTests(unittest.TestCase):
         copy["version"] += 1
         with self.assertRaisesRegex(ValueError, "Unsupported OpenMBot exploration recording"):
             replay(copy)
+
+    def test_cli_preserves_existing_recording_after_partial_write(self):
+        def interrupted_dump(_recording, stream, **_kwargs):
+            stream.write('{"format":')
+            stream.flush()
+            raise OSError("recording write interrupted")
+
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()) as output:
+            path = Path(directory) / "run.json"
+            save = ["run", "--record", str(path)]
+            self.assertEqual(main(save), 0)
+            previous = path.read_bytes()
+
+            with (
+                patch("openmbot.explore.json.dump", side_effect=interrupted_dump),
+                redirect_stderr(StringIO()) as errors,
+                self.assertRaises(SystemExit) as failed,
+            ):
+                main(save + ["--steps", "1"])
+            self.assertEqual(failed.exception.code, 2)
+            self.assertIn("recording write interrupted", errors.getvalue())
+            self.assertEqual(path.read_bytes(), previous)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+            self.assertEqual(main(["replay", str(path)]), 0)
+            self.assertIn(f"Replayed {_FIXTURE['steps'] + 1} observations", output.getvalue())
+            self.assertEqual(main(save + ["--steps", "1"]), 0)
+            self.assertEqual(len(json.loads(path.read_bytes())["frames"]), 2)
 
     def test_manual_stop_during_active_lease_leaves_replayable_recording(self):
         robot = Robot(room=Room(**_FIXTURE["room"]))

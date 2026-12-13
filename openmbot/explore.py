@@ -5,9 +5,12 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 import json
 import math
+import os
 from pathlib import Path
 import signal
+import stat
 import sys
+from tempfile import NamedTemporaryFile
 import time
 
 from .mapping import Calibration, Mapper, Observation, OccupancyGrid, Pose
@@ -149,6 +152,39 @@ def replay(recording: dict) -> tuple[tuple[Pose, ...], OccupancyGrid]:
     return poses, mapper.grid
 
 
+def _save_recording(path: Path, recording: dict) -> None:
+    """Publish the complete recording after the temporary file closes successfully."""
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError:
+        if path.is_symlink():
+            _save_recording(path.parent / path.readlink(), recording)
+            return
+        path.parent.stat()
+        mode = None
+    else:
+        if not stat.S_ISREG(mode):
+            raise OSError(f"Recording destination is not a regular file: {path}")
+        if not os.access(path, os.W_OK):
+            raise PermissionError(f"Recording destination is not writable: {path}")
+        path = Path(os.path.realpath(path, strict=True))
+
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                prefix=".openmbot-", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(recording, stream, allow_nan=False)
+            stream.write("\n")
+        if mode is not None:
+            temporary.chmod(stat.S_IMODE(mode))
+        temporary.replace(path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def _render(grid: OccupancyGrid, pose: Pose) -> str:
     values = grid.data()
     robot_column = math.floor((pose.x_m - grid.origin_x_m) / grid.resolution_m)
@@ -215,7 +251,7 @@ def main(argv=None):
                     args.steps, view=_live_view if args.live else None, stop_requested=lambda: stopping,
                 )
                 if args.record is not None:
-                    args.record.write_text(json.dumps(recording, allow_nan=False) + "\n", encoding="utf-8")
+                    _save_recording(args.record, recording)
             finally:
                 signal.signal(signal.SIGINT, previous_handler)
             stop = recording["stop"]
