@@ -114,3 +114,7 @@ python3 -m scripts.qemu_ota_smoke --qemu "$qemu" \
 ```
 
 The witness staged the 621,840-byte USB-only application on shared FAT and installed it from the guest. It rejected a bad digest, recovered after three written blocks, verified the completed write and rolled back the unconfirmed slot B boot. Confirming B kept it selected after a restart. Files written by both applications survived, and FAT consistency passed.
+
+## Optional Rust ABI experiment
+
+The [Rust probe](../firmware/feasibility/rust_abi/README.md) uses this public Core build to exercise a minimal Rust-to-MicroPython call in QEMU.
