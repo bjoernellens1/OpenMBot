@@ -1,97 +1,43 @@
-import struct
-import unittest
 from dataclasses import replace
-from itertools import count
+import math
+import unittest
 
-from openmbot import Robot
-from openmbot.f3 import F3Session, _encode, _FrameDecoder
-from openmbot.virtual_serial import VirtualSerial
-
-
-# The payloads and admission rules are synthetic and used only with VirtualSerial.
-HEADER = struct.Struct("<8sHc")
-VELOCITY = struct.Struct("<ddd")
-DRIVE, READ, STOP = b"D", b"R", b"S"
-
-
-def request_body(frame):
-    body, = _FrameDecoder(max_body_bytes=HEADER.size + VELOCITY.size).feed(frame)
-    return body
-
-
-def exchange(session, body):
-    reply = session.exchange(body, reply_prefix=body[:HEADER.size], max_reply_body_bytes=32)
-    return reply[HEADER.size:]
-
-
-class LoopbackClient:
-    def __init__(self, session, *, first_id):
-        self._session = session
-        self._ids = count(first_id)
-
-    def _request(self, operation, payload=b""):
-        return exchange(self._session, HEADER.pack(b"fixture:", next(self._ids), operation) + payload)
-
-    def _command(self, operation, payload=b""):
-        result = self._request(operation, payload)
-        if result != b"ack":
-            raise RuntimeError(result.decode("ascii"))
-
-    def command_velocity(self, linear_mps, angular_rps, duration_s):
-        self._command(DRIVE, VELOCITY.pack(linear_mps, angular_rps, duration_s))
-
-    def stop(self):
-        self._command(STOP)
+from openmbot import Robot, SensorSample
+from openmbot.f3 import _encode
+from scripts.virtual_f3_motion import DRIVE, HEADER, MotionFixture, READ, VELOCITY, exchange, request_body
 
 
 class MotionFixtureTests(unittest.TestCase):
     def setUp(self):
         self.robot = Robot()
-        self.writes = []
-        self.accepted_drives = []
-        self.armed_port = None
-        self.latest_motion_id = -1
-
-    def _peer(self, frame, port, *, reply_delay_s=0.0):
-        self.writes.append(frame)
-        body = request_body(frame)
-        domain, request_id, operation = HEADER.unpack_from(body)
-        self.assertEqual(domain, b"fixture:")
-        self.assertIn(operation, (DRIVE, READ, STOP))
-        payload = body[HEADER.size:]
-        if operation != DRIVE:
-            self.assertEqual(payload, b"")
-        if operation == READ:
-            result = f"{self.robot.read().x_m:.3f}".encode("ascii")
-        elif operation == STOP:
-            self.robot.stop()
-            if port is self.armed_port:
-                self.latest_motion_id = max(self.latest_motion_id, request_id)
-            result = b"ack"
-        elif port is not self.armed_port:
-            result = b"disarmed"
-        elif request_id <= self.latest_motion_id:
-            result = b"stale"
-        else:
-            self.robot.command_velocity(*VELOCITY.unpack(payload))
-            self.latest_motion_id = request_id
-            self.accepted_drives.append(request_id)
-            result = b"ack"
-        port.queue_rx(_encode(body[:HEADER.size] + result), delay_s=reply_delay_s)
+        self.fixture = MotionFixture(self.robot)
 
     def _connect(self, peer=None, *, first_id=1):
-        port = VirtualSerial(self._peer if peer is None else peer)
-        session = F3Session(port, clock=port.monotonic)
+        port, session, client = self.fixture.connect(peer, first_id=first_id)
         self.addCleanup(session.close)
-        return port, session, LoopbackClient(session, first_id=first_id)
+        return port, session, client
+
+    def test_sensor_samples_use_fixture_receipt_time_during_signed_motion(self):
+        port, _, client = self._connect()
+        self.assertEqual(client.read_sensors(), SensorSample(0.0, 0.0, 2.0, port.monotonic(), "host_receipt"))
+        first_receipt = port.monotonic()
+        self.fixture.armed_port = port
+        client.command_velocity(0.0, math.pi, 1.0)
+        self.robot.advance(1.0)
+        sample = client.read_sensors()
+        self.assertAlmostEqual(sample.left_encoder_rad, -2 * math.pi)
+        self.assertAlmostEqual(sample.right_encoder_rad, 2 * math.pi)
+        self.assertIsNone(sample.range_m)
+        self.assertGreater(sample.timestamp_s, first_receipt)
+        self.assertEqual(sample.timestamp_s, port.monotonic())
 
     def test_motion_expires_after_lost_ack_and_reconnect_starts_disarmed(self):
         def detach_before_ack(frame, port):
-            self._peer(frame, port, reply_delay_s=0.02)
+            self.fixture.peer(frame, port, reply_delay_s=0.02)
             port.disconnect(delay_s=0.01)
 
         old_port, _, old_client = self._connect(detach_before_ack)
-        self.armed_port = old_port
+        self.fixture.armed_port = old_port
         with self.assertRaisesRegex(OSError, "peer detached"):
             old_client.command_velocity(0.2, 0.0, 0.25)
         self.assertFalse(old_port.is_open)
@@ -111,21 +57,21 @@ class MotionFixtureTests(unittest.TestCase):
         self.assertEqual(robot.read(), replace(stopped, time_s=0.5))
 
         fresh_port, _, fresh_client = self._connect(first_id=2)
-        fresh_port.queue_rx(_encode(request_body(self.writes[0])[:HEADER.size] + b"ack"))
+        fresh_port.queue_rx(_encode(request_body(self.fixture.writes[0])[:HEADER.size] + b"ack"))
         self.assertEqual(fresh_client._request(READ), b"0.050")
         with self.assertRaisesRegex(RuntimeError, "disarmed"):
             fresh_client.command_velocity(-0.1, 0.5, 0.125)
         robot.advance(0.25)
         self.assertEqual(robot.read(), replace(stopped, time_s=0.75))
-        observed = [HEADER.unpack_from(request_body(frame))[1:] for frame in self.writes]
+        observed = [HEADER.unpack_from(request_body(frame))[1:] for frame in self.fixture.writes]
         self.assertEqual(observed, [(1, DRIVE), (2, READ), (3, DRIVE)])
-        self.assertEqual(self.accepted_drives, [1])
+        self.assertEqual(self.fixture.accepted_drives, [1])
 
     def test_duplicate_drive_does_not_extend_expiry_during_attached_host_stall(self):
         port, session, client = self._connect()
-        self.armed_port = port
+        self.fixture.armed_port = port
         client.command_velocity(0.2, 0.0, 0.25)
-        original_write, = self.writes
+        original_write, = self.fixture.writes
         self.robot.advance(0.125)
         self.assertAlmostEqual(self.robot.read().x_m, 0.025)
         self.assertEqual(exchange(session, request_body(original_write)), b"stale")
@@ -139,12 +85,12 @@ class MotionFixtureTests(unittest.TestCase):
         self.assertEqual(self.robot.read(), replace(expired, time_s=0.5))
         self.assertTrue(port.is_open)
         self.assertEqual(port.monotonic(), host_time)
-        self.assertEqual(self.writes, [original_write, original_write])
-        self.assertEqual(self.accepted_drives, [1])
+        self.assertEqual(self.fixture.writes, [original_write, original_write])
+        self.assertEqual(self.fixture.accepted_drives, [1])
 
     def test_unseen_older_drive_cannot_restart_expired_motion(self):
         port, session, client = self._connect(first_id=2)
-        self.armed_port = port
+        self.fixture.armed_port = port
         client.command_velocity(0.2, 0.0, 0.25)
         self.robot.advance(0.25)
         expired = self.robot.read()
@@ -155,7 +101,7 @@ class MotionFixtureTests(unittest.TestCase):
 
     def test_unseen_older_drive_cannot_restart_after_stop(self):
         port, session, client = self._connect(first_id=3)
-        self.armed_port = port
+        self.fixture.armed_port = port
         drive = HEADER.pack(b"fixture:", 1, DRIVE) + VELOCITY.pack(0.2, 0.0, 0.25)
         self.assertEqual(exchange(session, drive), b"ack")
         client.stop()
@@ -186,7 +132,7 @@ class MotionFixtureTests(unittest.TestCase):
         direct = Robot.connect("sim")
         expected = exercise(direct, direct)
         port, _, client = self._connect()
-        self.armed_port = port
+        self.fixture.armed_port = port
         actual = exercise(client, self.robot)
         self.assertEqual(actual, expected)
         turning, expired, moving, stopped, after = actual

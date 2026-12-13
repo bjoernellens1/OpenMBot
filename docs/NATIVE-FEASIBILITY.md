@@ -215,6 +215,12 @@ Three fresh QEMU 9.2.2 boots verified an in-place turn at −3/+3 rad/s, a rever
 
 The matched public Core build was 623,616 bytes, 272 bytes above the earlier timer witness, with the same effective SDK configuration and partition table. The legacy 19-state watchdog witness and the normal read-only SDK witness also passed on this build. [Emulated Link commands](USB-LINK-SPIKE.md#commands-in-the-qemu-fixture)
 
+### Shared sensing, turn and stop example
+
+The QEMU witness also runs the same SDK calls on the direct simulator and the synthetic stock F3 motion fixture. Each backend reads its sensors, requests a finite turn, stops before expiry and reads the resulting wheel angles and range. The software fixture packages motion commands only for `VirtualSerial`. The stock USB SDK continues to offer read-only telemetry.
+
+Run the two host-only cases with `python -m scripts.motion_example`. The `qemu_sdk_motion` command above reports those cases and the native guest result together.
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
