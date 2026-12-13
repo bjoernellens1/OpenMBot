@@ -6,3 +6,9 @@ include firmware/usb_link/link_shield.py
 include firmware/usb_link/micropython-v1.28.0-qemu-network-free.patch
 include docs/PUBLIC-QEMU-IMAGE.md
 include docs/USB-LINK-SPIKE.md
+include firmware/feasibility/rust_abi/Cargo.lock
+include firmware/feasibility/rust_abi/Cargo.toml
+include firmware/feasibility/rust_abi/README.md
+include firmware/feasibility/rust_abi/micropython.cmake
+include firmware/feasibility/rust_abi/mod_rust_probe.c
+include firmware/feasibility/rust_abi/src/lib.rs
