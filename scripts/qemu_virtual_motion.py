@@ -12,7 +12,7 @@ from time import monotonic, sleep
 
 from openmbot import link
 from scripts.probe_link_qemu import Probe, connect, enter_maintenance
-from scripts.qemu_latch_monitor import LatchMonitor
+from scripts.qemu_latch_monitor import LatchMonitor, word_symbol_address
 from scripts.virtual_wheel_projection import WheelProjection
 
 
@@ -32,21 +32,6 @@ def _drive(ms):
 def _require_quiet(stage, *streams):
     if select(streams, (), (), 0.1)[0]:
         raise RuntimeError(f"unexpected UART traffic during {stage}")
-
-
-def _latch_address(elf):
-    result = subprocess.run(
-        ["readelf", "-sW", elf.resolve()], capture_output=True, text=True, check=True, timeout=5,
-    )
-    symbols = [line.split() for line in result.stdout.splitlines()]
-    addresses = {
-        int(fields[1], 16) for fields in symbols
-        if len(fields) == 8 and fields[-1] == "active_generation"
-        and fields[2:4] == ["4", "OBJECT"] and fields[6] != "UND"
-    }
-    if len(addresses) != 1:
-        raise ValueError("the guest ELF must contain one 32-bit active_generation symbol")
-    return addresses.pop()
 
 
 def _active_projection(monitor, address, command):
@@ -104,7 +89,7 @@ def _hold_and_project(probe, request, command, monitor, address, report):
 
 
 def run(console_path, bus_path, report, *, monitor_path=None, elf=None):
-    address = _latch_address(elf) if elf is not None else None
+    address = word_symbol_address(elf, "active_generation") if elf is not None else None
     with ExitStack() as connections:
         uart0 = connections.enter_context(ExitStack())
         probe = Probe(uart0.enter_context(connect(console_path)))

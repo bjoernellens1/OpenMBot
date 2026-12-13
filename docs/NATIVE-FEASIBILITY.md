@@ -94,6 +94,27 @@ The checksum-verified Linux release of Espressif ESP Emulator v1.5.0 booted the 
 
 Espressif QEMU 9.0.0 maps its third serial endpoint to UART2. The dedicated MicroPython build used its default mBuild UART transport and emitted the exact starter-shield battery request in the public fixture three times. A host peripheral returned the captured 48% reply and a valid synthetic 55% reply. The actual firmware driver decoded both. A corrupt checksum was rejected and the legacy driver returned its default value. This qualifies the emulated UART2 path for the first virtual mBuild device. The result exercises byte transport and decoding in emulation. Bus timing, electrical behavior, normal application telemetry and physical sensors remain unqualified. [QEMU serial routing](https://github.com/espressif/qemu/blob/esp-develop-9.0.0-20240606/hw/xtensa/esp32.c) · [Battery fixture](../tests/fixtures/mbuild-battery-level.json)
 
+## Native SDK motion in QEMU
+
+The same native SDK session reads UART2 sensor samples and sends bounded velocity and stop requests. The timer module exposes one aligned word containing the admitted signed linear and angular setpoints. The host samples that guest memory through the local QEMU monitor and uses the existing simulator for wheel kinematics and UART2 telemetry. The motor output in this fixture is a memory word.
+
+Follow the [public Core build recipe](PUBLIC-QEMU-IMAGE.md). Copy the native module into the recipe work directory, then add `USER_C_MODULES=/work/esp_timer_latch/micropython.cmake` to the final `make` invocation inside the ESP-IDF container. Keep the unstripped ELF with the assembled flash image.
+
+```sh
+cp -r "$openmbot_checkout/firmware/feasibility/esp_timer_latch" "$work/"
+```
+
+Run the SDK witness with the matching 8 MiB emulated flash and application ELF. It stages the motion fixture, standard Link runtime and virtual mBuild provider on a disposable copy.
+
+```sh
+python -m scripts.qemu_sdk_motion --qemu /path/to/qemu-system-xtensa \
+  --flash "$work/flash.bin" --elf "$build/micropython.elf"
+```
+
+Three fresh QEMU 9.2.2 boots verified an in-place turn at −3/+3 rad/s, a reverse at −3.33 rad/s on both wheels, and sensor reads on the same connection. STOP cleared an active lease. With the interpreter held for 458.368–459.383 ms, the observer saw zero setpoint before the diagnostic call returned. A detached session also expired. Malformed commands, out-of-bounds inputs, attempted renewal and stale requests preserved the observed output. Reconnect started disarmed. The witness verifies the source image digest after a run.
+
+The matched public Core build was 623,616 bytes, 272 bytes above the earlier timer witness, with the same effective SDK configuration and partition table. The legacy 19-state watchdog witness and the normal read-only SDK witness also passed on this build. [Emulated Link commands](USB-LINK-SPIKE.md#commands-in-the-qemu-fixture)
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
