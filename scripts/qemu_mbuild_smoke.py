@@ -1,4 +1,4 @@
-"""Verify the firmware mBuild driver against OpenMBot's virtual starter shield."""
+"""Verify read-only mBuild on OpenMBot's virtual UART2 peer."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -82,7 +82,8 @@ def _read_program(console, stage):
     return response[2:-3].decode("ascii").strip()
 
 
-def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False, silent=False):
+def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False, silent=False,
+                  fragmented=False):
     request = bytearray()
     reply = bytearray()
     while len(request) < len(expected_request):
@@ -95,8 +96,13 @@ def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False, sile
         raise RuntimeError("unexpected mBuild request on UART2")
     if corrupt_checksum:
         reply[-2] ^= 1
-    if not silent:
-        bus.sendall(reply)
+    if silent:
+        return
+    if fragmented:
+        bus.sendall(reply[:4])
+        sleep(0.005)
+        del reply[:4]
+    bus.sendall(reply)
 
 
 def _exchange(console, bus, shield, expression, expected_request, expected_value,
@@ -214,6 +220,7 @@ def _probe_link(console, bus, reopen_console, report):
             _reply_on_bus(
                 bus, shield, _RANGE_REQUEST,
                 corrupt_checksum=sample == "bad_checksum", silent=sample == "no_reply",
+                fragmented=sample == "nearer",
             )
 
     probe = Probe(console)
@@ -251,7 +258,9 @@ def _probe_link(console, bus, reopen_console, report):
                 if state["range_m"] != expected or state["ticks_ms"] <= last_tick:
                     raise RuntimeError(f"unexpected Link range sample {sample}: {state}")
                 last_tick = state["ticks_ms"]
-                report["exchanges"].append({"query": "range", "sample": sample, **state})
+                report["exchanges"].append({
+                    "query": "range", "sample": sample, "fragmented_reply": sample == "nearer", **state,
+                })
             peer.result(timeout=_TIMEOUT_S)
         finally:
             if not peer.done():
@@ -324,7 +333,7 @@ def _stage_link(directory):
 
 def _run(qemu, directory, report, *, link_mode, sdk_mode):
     command = [
-        qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none",
+        qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none", "-nic", "none",
         "-serial", "unix:console.sock,server=on,wait=on",
         "-serial", "null",
         "-serial", "unix:mbuild.sock,server=on,wait=off",
