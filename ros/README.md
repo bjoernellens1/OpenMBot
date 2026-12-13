@@ -1,0 +1,60 @@
+# OpenMBot ROS 2 Jazzy bridge
+
+The host bridge runs the OpenMBot simulator and shared dead-reckoning mapper. RViz shows the occupancy map, odometry trail, sonar cone and frames. The bridge accepts commands for simulation only. This is the ROS portion of G2. [Issue #6](https://github.com/bjoernellens1/OpenMBot/issues/6)
+
+## Build and run
+
+Use Ubuntu 24.04 with ROS 2 Jazzy Desktop, `python3-colcon-common-extensions` and `python3-pip`. From the repository root in Bash, install the SDK into an isolated directory and build the ROS package with the same Python as Jazzy.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+g2_ws=$(mktemp -d)
+python3 -m pip install --target "$g2_ws/sdk" .
+export PYTHONPATH="$g2_ws/sdk${PYTHONPATH:+:$PYTHONPATH}"
+colcon --log-base "$g2_ws/log" build --base-paths ros/openmbot_ros \
+  --build-base "$g2_ws/build" --install-base "$g2_ws/install"
+source "$g2_ws/install/setup.bash"
+printf 'Workspace is %s\n' "$g2_ws"
+
+export ROS_DOMAIN_ID=63
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+ros2 launch openmbot_ros sim.launch.py
+```
+
+Use `rviz:=false` for a headless run. In a second terminal, source `/opt/ros/jazzy/setup.bash` and use the same domain and discovery settings. Send planar velocity commands, then press Ctrl-C to let the last command expire. Use the stop service for a separate, immediate stop while the bridge is running. Stop the bridge and relaunch to reset pose and map.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+export ROS_DOMAIN_ID=63
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/TwistStamped \
+  '{header: auto, twist: {linear: {x: 0.2}, angular: {z: 0.3}}}'
+ros2 service call /openmbot_bridge/stop std_srvs/srv/Trigger '{}'
+```
+
+Run the smoke from the repository root in the second terminal while the bridge is running in a fresh session with no other command publisher. It checks DDS topics and their common acquisition stamp, map contents, TF authority, sonar no-return, command acceptance and rejection, expiry after losing the publisher, and explicit stop against an in-flight command.
+
+```bash
+python3 ros/openmbot_ros/test/smoke.py
+```
+
+The stock F3 read-only SDK has separate fixture coverage for wheel encoders, range, missing echoes and error handling. Run it from the repository root with `python3 -m unittest discover -s tests -p 'test_f3_stock_robot.py' -v`. G2’s ROS launch uses simulation. Physical operation, ROS with stock or native firmware, Nav2, ros2_control and micro-ROS are outside this demonstration.
+
+## ROS contract
+
+| Topic | Type | Rate | Frame |
+| --- | --- | --- | --- |
+| `/odom` | `nav_msgs/Odometry` | 20 Hz | Pose in `odom`, twist in `base_link` |
+| `/imu/data_raw` | `sensor_msgs/Imu` | 20 Hz | `base_link` |
+| `/sonar/front` | `sensor_msgs/Range` | 20 Hz | `sonar_link` |
+| `/map` | `nav_msgs/OccupancyGrid` | 5 Hz, transient-local | `odom` |
+| `/tf` | `tf2_msgs/TFMessage` | 20 Hz | `odom` → `base_link` |
+| `/tf_static` | `tf2_msgs/TFMessage` | Startup, transient-local | `base_link` → `sonar_link` |
+
+The bridge owns both TF edges. The simulated sensor origin is the chassis center, and axes follow X forward, Y left, Z up. The static sonar transform is identity. The `/map` topic uses `odom` coordinates because the mapper builds a local grid from dead reckoning. Messages from one model sample share its system-time acquisition stamp. A steady clock drives simulation and command lifetimes. Run clients on the same clock with `use_sim_time` disabled. [REP-103](https://www.ros.org/reps/rep-0103.html) · [REP-105](https://www.ros.org/reps/rep-0105.html)
+
+Odometry provides X, Y and yaw from the shared estimator, plus forward and yaw rates from the simulator. The demo assigns these components diagonal variances of `1e-4` in the corresponding squared SI units, with `1e6` on unused axes and zero cross terms. The model IMU exposes ideal yaw rate and lateral acceleration with assigned variances of `1e-6 (rad/s)²` and `1e-4 (m/s²)²`. It has no orientation estimate and sets `orientation_covariance[0]` to `-1`. The unused gyro and acceleration axes have placeholder zero values with variance `1e6`. Consumers should configure the two provided axes explicitly. This output represents planar kinematics without a gravity or sensor-noise model. [Jazzy IMU definition](https://raw.githubusercontent.com/ros2/common_interfaces/jazzy/sensor_msgs/msg/Imu.msg)
+
+Sonar reports the nearest simulated echo within the 30° beam and the 0–3 m model range. No detected echo publishes `+Inf` with variance unspecified. Occupancy cells use row-major order from the lower-left origin with `-1` for unknown and `0`–`100` for occupancy. [REP-117](https://www.ros.org/reps/rep-0117.html)
+
+Use one `/cmd_vel` publisher per simulator. The command subscriber uses best-effort delivery with depth 1. It accepts finite `linear.x` up to ±0.5 m/s and `angular.z` up to ±2 rad/s, with other components zero and a `base_link` or empty frame ID. Each stamp must be newer than startup, the most recent accepted command and the most recent stop-service cutoff. Future stamps and commands aged 250 ms or more are rejected. The SDK receives only the remaining lifetime, which also bounds motion after a publisher disappears. A fresh zero command or the stop service stops the simulator. A new valid command can resume it.
