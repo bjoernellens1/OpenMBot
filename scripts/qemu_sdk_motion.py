@@ -19,6 +19,7 @@ from openmbot import NativeRobot, link
 from openmbot import _motion_wire as motion
 from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer
+from scripts.motion_example import exercise_turn, software_examples
 from scripts.qemu_latch_monitor import LatchMonitor, word_symbol_address
 from scripts.qemu_mbuild_smoke import (
     _ENCODER_REQUESTS, _FLASH_SIZE, _RANGE_REQUEST, _TIMEOUT_S,
@@ -38,12 +39,12 @@ def _stage_motion(directory):
     _stage_link(directory)
     root = Path(__file__).resolve().parents[1]
     volume = f"{directory / 'flash.bin'}@@0x610000"
-    for path, target in (
-        ("firmware/usb_link/main.py", "link_runtime.py"),
-        ("openmbot/_motion_wire.py", "motion_wire.py"),
-        ("firmware/feasibility/sdk_motion/main.py", "main.py"),
+    for source, target in (
+        (root / "firmware/usb_link/main.py", "link_runtime.py"),
+        (Path(motion.__file__), "motion_wire.py"),
+        (root / "firmware/feasibility/sdk_motion/main.py", "main.py"),
     ):
-        subprocess.run(["mcopy", "-o", "-i", volume, root / path, f"::{target}"],
+        subprocess.run(["mcopy", "-o", "-i", volume, source, f"::{target}"],
                        check=True, timeout=_TIMEOUT_S)
 
 
@@ -94,7 +95,7 @@ def _sensor_sample(pool, native, bus, shield, model):
     else:
         _require(math.isclose(received_range, expected_range, abs_tol=0.001),
                  f"UART2 range did not match the projected robot: {sample}")
-    return asdict(sample)
+    return sample
 
 
 def _expect_drive_refused(native, state, *, linear=0.1, angular=0.0):
@@ -107,14 +108,18 @@ def _expect_drive_refused(native, state, *, linear=0.1, angular=0.0):
         raise RuntimeError(f"QEMU accepted motion while {state}")
 
 
-def _start(native, velocity, observe, expected_rates):
-    linear, angular = velocity
-    native.command_velocity(linear / 1000, angular / 1000, _LEASE_S)
+def _assert_active(velocity, observe, expected_rates):
     word, snapshot = observe()
     _require(word == _packed(velocity), "observed guest setpoint differs from the accepted command")
     _require(all(math.isclose(a, b) for a, b in zip(_rates(snapshot), expected_rates)),
              f"unexpected projected wheel rates: {_rates(snapshot)}")
     return word, snapshot
+
+
+def _start(native, velocity, observe, expected_rates):
+    linear, angular = velocity
+    native.command_velocity(linear / 1000, angular / 1000, _LEASE_S)
+    return _assert_active(velocity, observe, expected_rates)
 
 
 def _await_stop(observe, active):
@@ -166,7 +171,6 @@ def _exercise(console, connections, first, bus, monitor, address, report):
     with ThreadPoolExecutor(max_workers=1) as pool:
         word, idle = observe()
         _require(word == 0, "guest booted with active output")
-        report["at_rest"] = _sensor_sample(pool, first, bus, shield, model)
         _expect_drive_refused(first, "disarmed")
         _assert_stopped(observe, idle)
 
@@ -176,18 +180,32 @@ def _exercise(console, connections, first, bus, monitor, address, report):
             _require(reply == motion.REFUSED, "guest accepted a malformed or out-of-bounds DRIVE")
             _assert_stopped(observe, idle)
         report["malformed_and_out_of_bounds_refused"] = True
-        request_start = monotonic()
-        active, start = _start(first, _TURN, observe, (-3.0, 3.0))
-        sleep(0.04)
-        _require(observe()[0] == active, "turn expired before requesting explicit stop")
-        first.stop()
-        _, stopped = observe()
-        _require(monotonic() - request_start < _LEASE_S, "manual-stop observation missed the lease window")
-        _assert_stopped(observe, stopped)
+        start = stopped = request_start = None
+
+        def read_turn_sample():
+            nonlocal stopped, request_start
+            if start is not None:
+                _, stopped = observe()
+                _require(monotonic() - request_start < _LEASE_S,
+                         "manual-stop observation missed the lease window")
+                _assert_stopped(observe, stopped)
+            sample = _sensor_sample(pool, first, bus, shield, model)
+            if start is None:
+                request_start = monotonic()
+            return sample
+
+        def advance_turn(seconds):
+            nonlocal start
+            active, start = _assert_active(_TURN, observe, (-3.0, 3.0))
+            sleep(seconds)
+            _require(observe()[0] == active, "turn expired before requesting explicit stop")
+
+        before, after = exercise_turn(first, advance_turn, read_sample=read_turn_sample)
+        report["at_rest"] = asdict(before)
         report["manual_stop"] = _report_stop(start, stopped)
         left_delta, right_delta = report["manual_stop"]["encoder_deltas_rad"]
         _require(left_delta < 0 < right_delta, "manual-stop turn did not rotate both wheel encoders")
-        report["after_turn"] = _sensor_sample(pool, first, bus, shield, model)
+        report["after_turn"] = asdict(after)
         _expect_drive_refused(first, "disarmed")
 
         first.arm()
@@ -218,7 +236,7 @@ def _exercise(console, connections, first, bus, monitor, address, report):
         _expect_drive_refused(second, "disarmed after reconnect")
         second.arm()
         _reject_replay(second._client, retired_session, retired_sequence, _REVERSE, observe, stopped)
-        report["after_reconnect"] = _sensor_sample(pool, second, bus, shield, model)
+        report["after_reconnect"] = asdict(_sensor_sample(pool, second, bus, shield, model))
         report["reconnect_disarmed_and_replay_rejected"] = True
         _assert_stopped(observe, stopped)
 
@@ -279,6 +297,7 @@ def main():
         digest = hashlib.sha256(image).hexdigest()
         report["flash_sha256"] = digest
         address = word_symbol_address(args.elf, "active_setpoint")
+        report["software_examples"] = software_examples()
         with TemporaryDirectory(prefix="mbot-sdk-motion-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(image)
