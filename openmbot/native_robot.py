@@ -1,12 +1,40 @@
-"""Read-only OpenMBot Link adapter for a caller-supplied stream."""
+"""Read-only OpenMBot Link adapter for a serial or socket-like stream."""
 
 from collections.abc import Callable
+from math import isfinite
 from threading import Lock
 from time import monotonic
 
 from . import link
+from ._usb import open_port, validate_device
 from .link_client import LinkClient
 from .sensors import SensorSample
+
+
+class _SerialLinkWire:
+    """Adapt pySerial's bounded reads and writes to the Link stream interface."""
+
+    def __init__(self, port, timeout_s):
+        self._port = port
+        self._timeout_s = timeout_s
+
+    def settimeout(self, seconds):
+        self._timeout_s = seconds
+
+    def recv(self, size):
+        self._port.timeout = self._timeout_s
+        data = self._port.read(min(size, max(1, self._port.in_waiting)))
+        if not data:
+            raise TimeoutError("Link serial read deadline expired")
+        return data
+
+    def sendall(self, data):
+        self._port.write_timeout = self._timeout_s
+        if self._port.write(data) != len(data):
+            raise ConnectionError("Incomplete Link serial write")
+
+    def close(self):
+        self._port.close()
 
 
 class NativeRobot:
@@ -35,6 +63,23 @@ class NativeRobot:
             except OSError:
                 pass
             raise
+
+    @classmethod
+    def connect_usb(
+        cls, device: str, *, timeout_s: float = 10.0, wait_for_startup: bool = False,
+    ) -> "NativeRobot":
+        """Open a local USB port using pySerial and negotiate a read-only Link session.
+
+        Enable startup waiting when opening the port before Link firmware is ready.
+        For an already-running peer, negotiate HELLO immediately.
+        """
+        validate_device(device)
+        if not isfinite(timeout_s) or timeout_s <= 0:
+            raise ValueError("Link timeout must be finite and positive")
+        port = open_port(device, timeout_s)
+        return cls.connect(
+            _SerialLinkWire(port, timeout_s), timeout_s=timeout_s, wait_for_startup=wait_for_startup,
+        )
 
     def __enter__(self):
         return self
