@@ -173,6 +173,8 @@ print(json.dumps([os.stat('/capture.ombr')[6], digest]))
     summary = replay(archive)
     _require(summary["records"] == 128 and summary["fault_records"] == 32 and summary["fault_mask"] & 8,
              "bounded archive lost recent frames or the fault tail")
+    _require(summary["gap_slots_at_export"] >= report["replay"]["gap_slots_at_export"],
+             "snapshot lost the cumulative gap count")
     report["snapshot"] = {
         "bytes": size, "sha256": digest, "records": summary["records"], "fault_records": summary["fault_records"],
         "gap_slots_at_export": summary["gap_slots_at_export"],
