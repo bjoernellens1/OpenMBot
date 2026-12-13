@@ -39,12 +39,12 @@ def _stage_motion(directory):
     _stage_link(directory)
     root = Path(__file__).resolve().parents[1]
     volume = f"{directory / 'flash.bin'}@@0x610000"
-    for path, target in (
-        ("firmware/usb_link/main.py", "link_runtime.py"),
-        ("openmbot/_motion_wire.py", "motion_wire.py"),
-        ("firmware/feasibility/sdk_motion/main.py", "main.py"),
+    for source, target in (
+        (root / "firmware/usb_link/main.py", "link_runtime.py"),
+        (Path(motion.__file__), "motion_wire.py"),
+        (root / "firmware/feasibility/sdk_motion/main.py", "main.py"),
     ):
-        subprocess.run(["mcopy", "-o", "-i", volume, root / path, f"::{target}"],
+        subprocess.run(["mcopy", "-o", "-i", volume, source, f"::{target}"],
                        check=True, timeout=_TIMEOUT_S)
 
 
