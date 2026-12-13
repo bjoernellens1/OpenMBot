@@ -20,6 +20,7 @@ from openmbot import NativeRobot, link
 from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
 from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_traffic
+from scripts.qemu_core_probe import run_core
 from scripts.qemu_console import (
     boot_qemu, connect_uart as _connect_uart, read_console as _read_console,
     read_program as _read_program, send_program as _send_program,
@@ -401,17 +402,22 @@ def _stage_link(directory):
                        check=True, timeout=_TIMEOUT_S)
 
 
-def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings=None):
+def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings=None, core_pings=None):
     with boot_qemu(qemu, directory, uart2=True) as process:
         with ExitStack() as connections:
             def connect_console():
                 return connections.enter_context(_connect_uart(directory / "console.sock", process))
 
             console = connect_console()
-            if not (link_mode or sdk_mode or telemetry_samples or soak_pings):
+            if not (link_mode or sdk_mode or telemetry_samples or soak_pings or core_pings):
                 _read_console(console, b">>> ", "normal boot")
             with _connect_uart(directory / "mbuild.sock", process) as bus:
-                if sdk_mode:
+                if core_pings:
+                    def reply_battery(wire, shield, **fault):
+                        _reply_on_bus(wire, shield, _BATTERY_REQUEST, **fault)
+
+                    run_core(console, bus, directory / "console.sock", report, core_pings, reply_battery)
+                elif sdk_mode:
                     _probe_sdk(console, bus, connect_console, report)
                 elif link_mode:
                     _probe_link(console, bus, connect_console, report)
@@ -435,7 +441,11 @@ def main():
                        help=f"verify 64 to {_MAX_TELEMETRY_SAMPLES} Link telemetry samples with fault injection")
     modes.add_argument("--link-soak", nargs="?", type=int, const=_MAX_SOAK_PINGS, metavar="PINGS",
                        help=f"verify initial Link telemetry, {_MAX_SOAK_PINGS:,} pings by default and 20 reconnects")
+    modes.add_argument("--native-core", nargs="?", type=int, const=_MAX_SOAK_PINGS, metavar="PINGS",
+                       help="verify the C1 cache, VM independence, Link soak and recovery")
     args = parser.parse_args()
+    if args.native_core is not None and not 1 <= args.native_core <= _MAX_SOAK_PINGS:
+        parser.error(f"--native-core PINGS must be between 1 and {_MAX_SOAK_PINGS}")
     if args.telemetry_samples is not None and not 64 <= args.telemetry_samples <= _MAX_TELEMETRY_SAMPLES:
         parser.error(f"--telemetry-samples must be between 64 and {_MAX_TELEMETRY_SAMPLES}")
     if args.link_soak is not None and not 1 <= args.link_soak <= _MAX_SOAK_PINGS:
@@ -459,10 +469,10 @@ def main():
         with TemporaryDirectory(prefix="mbot-qemu-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(image)
-            if args.link or args.sdk or args.telemetry_samples or args.link_soak:
+            if args.link or args.sdk or args.telemetry_samples or args.link_soak or args.native_core:
                 _stage_link(directory)
             _run(qemu, directory, report, link_mode=args.link, sdk_mode=args.sdk,
-                 telemetry_samples=args.telemetry_samples, soak_pings=args.link_soak)
+                 telemetry_samples=args.telemetry_samples, soak_pings=args.link_soak, core_pings=args.native_core)
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, struct.error, subprocess.SubprocessError) as error:
         report["error"] = str(error)
