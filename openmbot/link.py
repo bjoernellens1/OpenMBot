@@ -10,6 +10,8 @@ HELLO = 1
 PING = 2
 STATUS = 3
 MAINTENANCE = 4
+READ_STATE = 5
+BATTERY_STATE = 0x01
 REPLY = 0x80
 NO_SESSION = bytes(8)
 MAX_PAYLOAD = 32
@@ -78,9 +80,10 @@ class Decoder:
 class Device:
     """Serve one session of read-only operations without keeping a request queue."""
 
-    def __init__(self, firmware_version, read_status):
+    def __init__(self, firmware_version, read_status, read_battery=None):
         self._firmware_version = bytes(firmware_version)
         self._read_status = read_status
+        self._read_battery = read_battery
         self._session = NO_SESSION
         self._sequence = 0
 
@@ -93,7 +96,10 @@ class Device:
             if self._session == NO_SESSION:
                 return None
             self._sequence = 0
-            return encode(HELLO | REPLY, self._session, sequence, self._firmware_version)
+            body = self._firmware_version
+            if self._read_battery is not None:
+                body += bytes((BATTERY_STATE,))
+            return encode(HELLO | REPLY, self._session, sequence, body)
 
         if session == NO_SESSION or session != self._session or sequence <= self._sequence:
             return None
@@ -101,6 +107,10 @@ class Device:
             body = payload
         elif operation == STATUS and not payload:
             body = struct.pack("<II", *self._read_status())
+        elif operation == READ_STATE and not payload and self._read_battery is not None:
+            ticks, percent = self._read_battery()
+            valid = type(percent) is int and 0 <= percent <= 100
+            body = struct.pack("<IBB", ticks, valid, percent if valid else 0)
         elif operation == MAINTENANCE and not payload:
             body = b""
             self._session = NO_SESSION
