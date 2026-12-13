@@ -80,3 +80,23 @@ python -m scripts.qemu_managed_motion --qemu /path/to/qemu-system-xtensa \
 ```
 
 ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The control task subscribes to the task watchdog. The witness deliberately triggers both watchdogs in disarmed QEMU maintenance, checks each reset cause, and verifies a disarmed Link session after recovery. The 9 s RTC watchdog covers boot and releases ownership before the app starts. Keeping it active during application execution and sleep needs a separate supervised evaluation. Physical shield expiry and measured elevated-wheel stopping remain required for a hardware motion profile. [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/wdts.html)
+
+## C6 recording trial
+
+Set `OPENMBOT_SIM_RECORDING=1` in the Core build environment to reserve a 256 KiB PSRAM ring. A low-priority native task samples the shared acquisition cache at 50 Hz. The 4,096 × 64-byte layout retains about 81.92 seconds before overwriting earlier records. A separate 32-record tail retains new stale transitions, skipped scheduler slots and Link drops. The allocator failure build adds `OPENMBOT_SIM_RECORDING_ALLOC_FAIL=1` to request more PSRAM than the largest available block.
+
+Each little-endian v1 record contains the monotonic capture time and scheduler slot, four source sequence numbers, four last raw values and millisecond ages, two-bit validity per sensor, fault flags and the cumulative Link RX drop count. Sensor order is battery, left encoder, right encoder, and sonar. Units are parts per thousand, signed degrees, signed degrees, and millimetres. Validity is unavailable, fresh, stale, or no echo. A missing age is encoded as 65,535 and larger available ages saturate at 65,534. Interpret a raw value together with its validity. Storage and timestamps start again after a hard reset.
+
+The host can read pages of up to eight records in Link maintenance while the sampler keeps running. Each page reports the first actual cursor so the host can count a retired prefix. A cursor overtaken midway through export causes an error. Pages copy at most 512 bytes while holding the recorder lock. The witness saves the retained ring and fault tail to the host and replays the archive without a device.
+
+```sh
+python -m scripts.qemu_core_recording --qemu /path/to/qemu-system-xtensa \
+    --flash /path/to/flash.bin --output capture.ombr
+python -m scripts.core_recording capture.ombr
+```
+
+Add `--jsonl` to emit each retained sample and fault record with its source sequences, validity and age, followed by the replay summary.
+
+Build with `OPENMBOT_SIM_RECORDING_TEST_DELAY=1` and pass `--expect-gap` to verify missed-slot accounting after a deliberate recorder task delay. For the allocator failure build, use `--allocation-failure` instead of `--output`. The witness verifies that Link still answers and the native sonar sequence advances after allocation failure. Both checks use disposable flash and a synthetic mBuild peer. On-device snapshots, persistence on FAT, board timing and concurrent logging under physical control remain separate qualification checks.
+
+The normal ESP-IDF 5.5.6 QEMU trial recorded 4,151 samples by the export fence and reported a slow reader's 14 retired records. The host replayed 4,092 contiguous retained records spanning 81.82 simulated seconds and all 32 retained fault records after the tail wrapped. The ordinary run skipped zero scheduler slots. A forced recorder delay produced six skipped slots, and guest and replay counters agreed. Under forced PSRAM allocation failure, Link still answered and sonar acquisition advanced with the recorder disabled. With the recorder enabled, the existing native Link witness passed 10,000 tagged pings, 20 reconnects, and acquisition during VM compute, garbage collection and a scheduler hold.

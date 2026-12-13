@@ -131,6 +131,9 @@ static void acquire(void *arg) {
 }
 
 void openmbot_micropython_main(void);
+#if OPENMBOT_SIM_RECORDING
+void openmbot_recording_start(void);
+#endif
 
 void app_main(void) {
     startup_error = ESP_ERR_INVALID_STATE;
@@ -141,6 +144,9 @@ void app_main(void) {
     }
     #if OPENMBOT_SIM_MOTION
     openmbot_motion_start();
+    #endif
+    #if OPENMBOT_SIM_RECORDING
+    openmbot_recording_start();
     #endif
     openmbot_micropython_main();
 }
