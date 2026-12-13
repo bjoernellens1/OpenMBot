@@ -9,9 +9,8 @@ from tempfile import TemporaryDirectory
 
 from scripts.probe_link_qemu import enter_maintenance
 from scripts.qemu_maintenance_relay import maintenance_port
-from scripts.qemu_mbuild_smoke import (
-    _FLASH_SIZE, _boot_qemu, _connect_uart, _read_console, _run, _stage_link, _start_link_probe,
-)
+from scripts.qemu_console import boot_qemu, connect_uart, read_console
+from scripts.qemu_mbuild_smoke import _FLASH_SIZE, _run, _stage_link, _start_link_probe
 
 
 _PROGRAM = """import os
@@ -46,8 +45,8 @@ def _upload_startup(mpremote, port, local):
 
 
 def _check_boot(directory, process, marker, stage):
-    with _connect_uart(directory / "console.sock", process) as console:
-        output = _read_console(console, b">>> ", stage)
+    with connect_uart(directory / "console.sock", process) as console:
+        output = read_console(console, b">>> ", stage)
     if marker not in output:
         raise RuntimeError(f"expected output missing during {stage}")
 
@@ -62,8 +61,8 @@ def run(qemu, mpremote, directory, report):
     broken.write_text(_FAILURE, encoding="utf-8")
 
     _stage_link(directory)
-    with _boot_qemu(qemu, directory) as process:
-        with _connect_uart(uart, process) as console:
+    with boot_qemu(qemu, directory) as process:
+        with connect_uart(uart, process) as console:
             probe = _start_link_probe(console, report)
             enter_maintenance(probe, report)
         with maintenance_port(uart, directory) as port:
@@ -75,7 +74,7 @@ def run(qemu, mpremote, directory, report):
                 raise RuntimeError("the uploaded standalone program differed on readback")
     report["program_uploaded_and_verified"] = True
 
-    with _boot_qemu(qemu, directory) as process:
+    with boot_qemu(qemu, directory) as process:
         _check_boot(directory, process, b"OPENMBOT-STANDALONE 45", "standalone cold boot")
         with maintenance_port(uart, directory) as port:
             result = _download(mpremote, port, "openmbot-witness.txt", download)
@@ -84,7 +83,7 @@ def run(qemu, mpremote, directory, report):
             _upload_startup(mpremote, port, broken)
     report["standalone_program_result"] = int(result)
 
-    with _boot_qemu(qemu, directory) as process:
+    with boot_qemu(qemu, directory) as process:
         _check_boot(directory, process, b"RuntimeError: openmbot-startup-fixture", "failed startup")
         with maintenance_port(uart, directory) as port:
             if _download(mpremote, port, "openmbot-witness.txt", download) != result:

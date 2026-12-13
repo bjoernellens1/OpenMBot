@@ -1,4 +1,4 @@
-"""Sensor data shared by the simulator and the stock F3 reader."""
+"""Sensor data shared by the SDK backends."""
 
 from dataclasses import dataclass
 from typing import Literal

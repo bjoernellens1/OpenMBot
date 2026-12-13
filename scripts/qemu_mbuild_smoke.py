@@ -2,7 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, suppress
 from dataclasses import asdict, replace
 import hashlib
 import json
@@ -20,69 +20,20 @@ from openmbot import NativeRobot, link
 from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
 from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_traffic
+from scripts.qemu_console import (
+    boot_qemu, connect_uart as _connect_uart, read_console as _read_console,
+    read_program as _read_program, send_program as _send_program,
+)
 
 
 _FLASH_SIZE = 8 * 1024 * 1024
 _TIMEOUT_S = 8
 _QUIET_S = 0.1
-_CONSOLE_LIMIT = 65536
 _MAX_TELEMETRY_SAMPLES = 4000
 _MAX_SOAK_PINGS = 10_000
 _BATTERY_REQUEST = bytes.fromhex("f00167077968f7")
 _ENCODER_REQUESTS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
 _RANGE_REQUEST = bytes.fromhex("f001630f0174f7")
-
-
-@contextmanager
-def _connect_uart(path, process):
-    deadline = monotonic() + _TIMEOUT_S
-    with socket.socket(socket.AF_UNIX) as peer:
-        while process.poll() is None and monotonic() < deadline:
-            try:
-                peer.connect(str(path))
-            except (FileNotFoundError, ConnectionRefusedError):
-                sleep(0.05)
-            else:
-                peer.settimeout(_TIMEOUT_S)
-                yield peer
-                return
-    raise RuntimeError(f"QEMU did not open {path.name}")
-
-
-def _read_console(peer, marker, stage):
-    deadline = monotonic() + _TIMEOUT_S
-    output = bytearray()
-    while len(output) < _CONSOLE_LIMIT:
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            break
-        peer.settimeout(remaining)
-        try:
-            chunk = peer.recv(4096)
-        except TimeoutError:
-            break
-        if not chunk:
-            break
-        output.extend(chunk)
-        if output.endswith(marker):
-            return bytes(output)
-    raise RuntimeError(f"guest console did not complete {stage}")
-
-
-def _send_program(console, program):
-    # Pace raw REPL input to stay within the emulated UART receiver's buffer.
-    content = program.encode()
-    for offset in range(0, len(content), 16):
-        console.sendall(content[offset:offset + 16])
-        sleep(0.012)
-    console.sendall(b"\x04")
-
-
-def _read_program(console, stage):
-    response = _read_console(console, b"\x04>", stage)
-    if not (response.startswith(b"OK") and response.endswith(b"\x04\x04>")):
-        raise RuntimeError(f"guest program failed during {stage}")
-    return response[2:-3].decode("ascii").strip()
 
 
 def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False, silent=False,
@@ -441,53 +392,36 @@ def _probe_sdk(console, bus, reopen_console, report):
 def _stage_link(directory):
     root = Path(__file__).resolve().parents[1]
     volume = f"{directory / 'flash.bin'}@@0x610000"
-    for path in ("openmbot/link.py", "firmware/usb_link/main.py", "firmware/usb_link/link_shield.py"):
-        source = root / path
-        subprocess.run(["mcopy", "-o", "-i", volume, source, f"::{source.name}"],
+    for source, target in (
+        (Path(link.__file__), "link.py"),
+        (root / "firmware/usb_link/main.py", "main.py"),
+        (root / "firmware/usb_link/link_shield.py", "link_shield.py"),
+    ):
+        subprocess.run(["mcopy", "-o", "-i", volume, source, f"::{target}"],
                        check=True, timeout=_TIMEOUT_S)
 
 
-@contextmanager
-def _boot_qemu(qemu, directory):
-    command = [
-        qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none", "-nic", "none",
-        "-serial", "unix:console.sock,server=on,wait=on",
-        "-serial", "null",
-        "-serial", "unix:mbuild.sock,server=on,wait=off",
-        "-drive", "file=flash.bin,if=mtd,format=raw",
-    ]
-    with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
-        try:
-            yield process
-        finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-
-
 def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings=None):
-    with _boot_qemu(qemu, directory) as process, ExitStack() as connections:
-        def connect_console():
-            return connections.enter_context(_connect_uart(directory / "console.sock", process))
+    with boot_qemu(qemu, directory, uart2=True) as process:
+        with ExitStack() as connections:
+            def connect_console():
+                return connections.enter_context(_connect_uart(directory / "console.sock", process))
 
-        console = connect_console()
-        if not (link_mode or sdk_mode or telemetry_samples or soak_pings):
-            _read_console(console, b">>> ", "normal boot")
-        with _connect_uart(directory / "mbuild.sock", process) as bus:
-            if sdk_mode:
-                _probe_sdk(console, bus, connect_console, report)
-            elif link_mode:
-                _probe_link(console, bus, connect_console, report)
-            elif telemetry_samples:
-                _probe_telemetry_stream(console, bus, connect_console, report, telemetry_samples)
-            elif soak_pings:
-                _probe_link_soak(console, bus, connections, directory / "console.sock", report, soak_pings)
-            else:
-                _probe(console, bus, report)
+            console = connect_console()
+            if not (link_mode or sdk_mode or telemetry_samples or soak_pings):
+                _read_console(console, b">>> ", "normal boot")
+            with _connect_uart(directory / "mbuild.sock", process) as bus:
+                if sdk_mode:
+                    _probe_sdk(console, bus, connect_console, report)
+                elif link_mode:
+                    _probe_link(console, bus, connect_console, report)
+                elif telemetry_samples:
+                    _probe_telemetry_stream(console, bus, connect_console, report, telemetry_samples)
+                elif soak_pings:
+                    _probe_link_soak(console, bus, connections, directory / "console.sock",
+                                     report, soak_pings)
+                else:
+                    _probe(console, bus, report)
 
 
 def main():
