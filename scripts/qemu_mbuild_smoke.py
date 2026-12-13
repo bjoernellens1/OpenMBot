@@ -392,9 +392,12 @@ def _probe_sdk(console, bus, reopen_console, report):
 def _stage_link(directory):
     root = Path(__file__).resolve().parents[1]
     volume = f"{directory / 'flash.bin'}@@0x610000"
-    for path in ("openmbot/link.py", "firmware/usb_link/main.py", "firmware/usb_link/link_shield.py"):
-        source = root / path
-        subprocess.run(["mcopy", "-o", "-i", volume, source, f"::{source.name}"],
+    for source, target in (
+        (Path(link.__file__), "link.py"),
+        (root / "firmware/usb_link/main.py", "main.py"),
+        (root / "firmware/usb_link/link_shield.py", "link_shield.py"),
+    ):
+        subprocess.run(["mcopy", "-o", "-i", volume, source, f"::{target}"],
                        check=True, timeout=_TIMEOUT_S)
 
 
