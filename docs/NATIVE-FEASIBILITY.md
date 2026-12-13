@@ -194,6 +194,27 @@ In three fresh QEMU runs the projected wheels advanced, then both stopped before
 
 A separate clean public Core build with the same timer module passed all 19 checks on each of three more QEMU boots. The 300 ms lease expired during the 428.048–428.817 ms C holds while the MicroPython scheduler was still locked. Both projected wheels also stopped during detachment and stayed stopped through reconnect and a retired-session request.
 
+## Native SDK motion in QEMU
+
+The same native SDK session reads UART2 sensor samples and sends bounded velocity and stop requests. The timer module exposes one aligned word containing the admitted signed linear and angular setpoints. The host samples that guest memory through the local QEMU monitor and uses the existing simulator for wheel kinematics and UART2 telemetry. The motor output in this fixture is a memory word.
+
+Follow the [public Core build recipe](PUBLIC-QEMU-IMAGE.md). Copy the native module into the recipe work directory, then add `USER_C_MODULES=/work/esp_timer_latch/micropython.cmake` to the final `make` invocation inside the ESP-IDF container. Keep the unstripped ELF with the assembled flash image.
+
+```sh
+cp -r "$openmbot_checkout/firmware/feasibility/esp_timer_latch" "$work/"
+```
+
+Run the SDK witness with the matching 8 MiB emulated flash and application ELF. It stages the motion fixture, standard Link runtime and virtual mBuild provider on a disposable copy.
+
+```sh
+python -m scripts.qemu_sdk_motion --qemu /path/to/qemu-system-xtensa \
+  --flash "$work/flash.bin" --elf "$build/micropython.elf"
+```
+
+Three fresh QEMU 9.2.2 boots verified an in-place turn at −3/+3 rad/s, a reverse at −3.33 rad/s on both wheels, and sensor reads on the same connection. STOP cleared an active lease. With the interpreter held for 458.368–459.383 ms, the observer saw zero setpoint before the diagnostic call returned. A detached session also expired. Malformed commands, out-of-bounds inputs, attempted renewal and stale requests preserved the observed output. Reconnect started disarmed. The witness verifies the source image digest after a run.
+
+The matched public Core build was 623,616 bytes, 272 bytes above the earlier timer witness, with the same effective SDK configuration and partition table. The legacy 19-state watchdog witness and the normal read-only SDK witness also passed on this build. [Emulated Link commands](USB-LINK-SPIKE.md#commands-in-the-qemu-fixture)
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
