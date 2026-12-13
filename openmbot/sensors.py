@@ -8,8 +8,8 @@ from typing import Literal
 class SensorSample:
     """Forward-positive wheel angles in radians and range in metres.
 
-    The clock domain identifies simulator sample time or host receipt time.
-    None indicates an unavailable channel.
+    None indicates an unavailable channel. The timestamp is simulator sample
+    time or host receipt time, as indicated by the clock domain.
     """
 
     left_encoder_rad: float | None
