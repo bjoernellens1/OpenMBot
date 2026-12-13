@@ -52,6 +52,8 @@ In another terminal, pass the printed socket path to `python -m scripts.probe_li
 
 The probe also closes and reopens the UART0 socket 20 times, alternating between a partial request and a complete request with an unread reply. Each new connection sends a fresh `HELLO`, skips any unrelated responses, sends a request from the old session, and then checks that the current session returns status with advancing firmware ticks. The reported recovery time runs from closing the old connection through receipt of that status. Use `--reconnects 0` to skip this step.
 
+The November 2026 QEMU 9.2.2 build reproduced the run with MicroPython 1.28.0 at 4 MiB PSRAM. All 10,000 pings and 20 UART0 reconnects passed. Ping RTT p50/p95/p99 was 10.00/10.71/11.03 ms. Median reconnect recovery was 21.39 ms. Free MicroPython GC heap was 4,168,752 bytes before traffic and 4,139,968 bytes afterward. [QEMU build](https://github.com/espressif/qemu/releases/tag/esp-develop-9.2.2-20261109)
+
 Run the end-to-end starter-shield witness with the same prepared image:
 
 ```sh
@@ -67,6 +69,17 @@ On November QEMU 9.2.2 with MicroPython 1.28.0, the witness read 48% battery, th
 The upstream-only MicroPython 1.28.0 image passed all twelve Link exchanges on November QEMU 9.2.2. The witness reported 1.50 m and 0.90 m at two modeled poses, with the 0.90 m reply fragmented. Out-of-range saturation, a corrupt checksum and UART2 silence each returned an unavailable reading. A fresh reply restored 0.90 m. The same image passed all four public SDK samples and reconnected to the running guest.
 
 A run with the upstream generic image and the OpenMBot UART2 provider sampled the virtual battery, encoders and range before running the probe's traffic and reconnect sequence. All 10,000 pings, 256 payload byte values and 20 reconnects passed in November QEMU 9.2.2. Wall RTT p50/p95/p99 was 9.99/10.74/11.11 ms, and maintenance Ctrl-C worked after reconnect.
+
+Run the same traffic and reconnect sequence on the [public USB-only Core image](PUBLIC-QEMU-IMAGE.md) with one command.
+
+```sh
+python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash /path/to/emulated-flash.bin --link-soak
+```
+
+The runner stages Link on a disposable flash copy and serves the initial UART2 requests. To pass, it must read 48% battery, both encoders at 0 radians and 1.50 m range, complete 10,000 correlated pings and 20 UART0 reconnects, and restore Ctrl-C in maintenance. Use `--link-soak 64` for a shorter ping run with all 20 reconnects. The JSON report includes the initial samples, traffic and reconnect results, and firmware GC heap snapshots.
+
+On November QEMU 9.2.2, the USB-only build passed 10,000 pings and 20 reconnects. Ping RTT p50/p95/p99 was 10.00/10.71/10.99 ms. Median reconnect recovery was 21.25 ms.
 
 A previous November QEMU run using the CONTROL provider checked 1,001 virtual encoder snapshots. Both wheels were valid in 991 snapshots and only the right wheel was unavailable in the ten trials with an injected right-reply checksum fault. Median time from host query to reply was 9.99 ms and p95 was 10.94 ms for that build.
 
@@ -107,3 +120,46 @@ with NativeRobot.connect_usb("/dev/pts/3") as robot:
 ```
 
 The port uses 115200 baud and 8N1. The default opens a new Link session on a running peer. Pass `wait_for_startup=True` when the port opens before the startup marker. The Linux pseudoterminal test verifies startup noise handling, closure after a read timeout and rejection of an old reply on reconnect.
+
+## Commands in the QEMU fixture
+
+Use `NativeRobot.connect_emulated()` with the UART0 Unix socket of the dedicated motion fixture. Its HELLO capability bit `0x08` enables the emulated command methods. Standard Link firmware and `connect_usb()` provide read-only SDK access.
+
+Call `arm()` on the current session before `command_velocity(linear_mps, angular_rps, duration_s)`. The command accepts signed velocities up to 0.4 m/s and 2 rad/s and a lifetime of 1–500 ms. The guest admits one active command at a time. `stop()`, a new HELLO and entry to maintenance clear the setpoint and disarm the session. A disconnect leaves any active lease subject to its independent timer deadline. A new connection always starts disarmed.
+
+The fixture assigns operation 6 to ARM, 7 to DRIVE and 8 to STOP. ARM and STOP carry empty payloads. DRIVE carries little-endian `int16` linear mm/s, `int16` angular mrad/s and `uint16` lifetime ms. A correlated reply carries `0x01` for admission or `0x00` for refusal. The host can issue a corrected request after a refusal. A transport or reply error closes the session without retrying the command.
+
+## Sustained telemetry in QEMU
+
+Run the workload against the [public Core image](PUBLIC-QEMU-IMAGE.md). Each cycle reads battery, both encoders and range. The virtual peer changes the battery value and steps the robot in a one-dimensional path that reverses every 500 steps. The test checks exact samples and advancing guest receipt ticks. A repeating schedule injects a corrupt right encoder reply, a truncated battery reply and a missing range reply. Each fault must affect only its own field, and the following cycle must recover.
+
+```sh
+python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash /path/to/emulated-flash.bin --telemetry-samples 3334
+```
+
+Halfway through the workload the host detaches and opens a fresh session on the same guest. An old-session `READ_STATE` must leave both UARTs quiet. The report includes total replies, fault counts and wall-clock latency per cycle. The test returns to maintenance and checks Ctrl-C after the run. Use `--telemetry-samples 64` for a short run that exercises all three faults.
+
+November QEMU 9.2.2 ran 3,334 cycles on the public USB-only image. The guest returned 10,002 Link sensor replies across 13,336 UART2 reads. Each of the 52 corrupt encoder, 52 truncated battery and 52 missing range replies produced the expected unavailable value. The next valid sample recovered every time. The workload took 113.04 s with cycle RTT p50/p95/p99 of 29.96/31.67/110.23 ms. The high percentile includes cases that wait for a peripheral timeout. [QEMU build](https://github.com/espressif/qemu/releases/tag/esp-develop-9.2.2-20261109)
+
+A matched run used read-only QEMU memory snapshots and the exact application ELF to scan the FreeRTOS stack-fill pattern for MicroPython's `mp_task`. Out of 16,384 stack bytes, 13,076 remained untouched before the workload and 13,028 after it, including the initial task context in the written extent. At both snapshots, the internal 8-bit heap reported 277,167 free bytes and a 114,688-byte largest free block. The five regions' individual lifetime minima summed to 275,167 bytes. A separate boot matched the heap calculation against MicroPython's `esp32.idf_heap_info()`. These measurements cover the emulated telemetry workload.
+
+## Wire-format comparison
+
+The benchmark runs the same session handling code and read-only PING and STATUS workloads with different framing on fresh copies of the same CONTROL image. The test-only JSON codec sends a compact array with base64 session and payload fields, decimal numeric fields, a CRC-32 and a newline terminator. It bounds received lines to 96 bytes. The harness switches encoders and decoders for that trial and leaves the production codec and source image alone. [MicroPython JSON support](https://docs.micropython.org/en/v1.28.0/library/json.html)
+
+```sh
+python -m scripts.benchmark_link_wire --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
+```
+
+By default the harness alternates order over three pairs of fresh boots and uses 256 timed exchanges per workload and boot. Each boot checks rejection of a corrupted frame and a replay before timing. The JSON report records total wire bytes in each direction, emulated wall-clock RTT percentiles and two free-GC-heap snapshots. Use `--pairs 1 --samples 8` for a short smoke check. The heap snapshots reflect the loaded codecs and outstanding allocations. The same application binary is used in each trial.
+
+On Espressif QEMU 9.0.0 with MicroPython 1.28.0, all 4,608 timed exchanges passed. Wire sizes are the mean combined bytes of one request and its reply. The p99 values are medians of the three per-boot p99 measurements.
+
+| Workload | COBS bytes | JSON bytes | COBS p99 RTT | JSON p99 RTT |
+| --- | ---: | ---: | ---: | ---: |
+| PING with 4 bytes | 50.00 | 94.69 | 10.92 ms | 10.95 ms |
+| PING with 32 bytes | 106.00 | 167.53 | 11.63 ms | 11.57 ms |
+| STATUS | 50.00 | 91.49 | 10.96 ms | 11.18 ms |
+
+COBS used 37–47% fewer wire bytes. The emulated median RTT was about 10 ms for all workloads. These runs measure the QEMU UART path. Physical USB latency, baud-rate effects and peak heap use remain open.
