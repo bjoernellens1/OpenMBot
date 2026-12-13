@@ -1,8 +1,5 @@
 /* SPDX-License-Identifier: MIT */
 
-#include <string.h>
-
-#include "driver/uart.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -10,19 +7,34 @@
 #include "freertos/task.h"
 #include "py/runtime.h"
 
-#define BATTERY_UART UART_NUM_2
+#include "mbuild.h"
+
 #define ACQUISITION_CORE 0
-#define ACQUISITION_PERIOD_MS 500
-#define REPLY_TIMEOUT_US 80000
-#define STALE_AFTER_US 1000000
-#define RX_CAPACITY 256
 #define STACK_BYTES 3072
+
+// The late-reply guard applies to the failed address/command/port only.
+#define FAILED_QUERY_COOLDOWN_US 80000
+
+typedef struct {
+    int32_t wire_value;
+    float angle_rad;
+    int64_t receipt_us;
+    uint32_t sequence;
+    mbuild_result_t result;
+} sample_t;
+
+static const struct {
+    uint32_t period_us;
+    uint32_t timeout_us;
+} schedule[MBUILD_SENSOR_COUNT] = {
+    [MBUILD_BATTERY] = {500000, 25000},
+    [MBUILD_LEFT_ENCODER] = {40000, 18000},
+    [MBUILD_RIGHT_ENCODER] = {40000, 18000},
+    [MBUILD_SONAR] = {100000, 25000},
+};
 
 _Static_assert(portNUM_PROCESSORS == 2, "OpenMBot Core requires ESP32 dual-core FreeRTOS");
 _Static_assert(configTICK_RATE_HZ >= 100, "UART waits require 10 ms or better resolution");
-
-/* Fixture-backed mBuild battery query from tests/fixtures/mbuild-battery-level.json. */
-static const uint8_t battery_request[] = {0xf0, 0x01, 0x67, 0x07, 0x79, 0x68, 0xf7};
 
 static portMUX_TYPE snapshot_lock = portMUX_INITIALIZER_UNLOCKED;
 static StaticTask_t acquisition_task;
@@ -30,12 +42,7 @@ static TaskHandle_t acquisition_handle;
 static StackType_t acquisition_stack[STACK_BYTES / sizeof(StackType_t)];
 static esp_err_t startup_error;
 static int32_t acquisition_core = -1;
-static struct {
-    int64_t receipt_us;
-    uint32_t sequence;
-    uint16_t permille;
-    bool last_attempt_valid;
-} battery;
+static sample_t samples[MBUILD_SENSOR_COUNT];
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static struct {
@@ -50,72 +57,8 @@ static struct {
 } profile;
 #endif
 
-static esp_err_t init_uart(void) {
-    // Interrupt allocation happens on the task's pinned core.
-    const uart_config_t config = {
-        .baud_rate = 115200,
-        .data_bits = UART_DATA_8_BITS,
-        .parity = UART_PARITY_DISABLE,
-        .stop_bits = UART_STOP_BITS_1,
-        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
-        .source_clk = UART_SCLK_DEFAULT,
-    };
-    esp_err_t error = uart_param_config(BATTERY_UART, &config);
-    if (error == ESP_OK) {
-        error = uart_set_pin(BATTERY_UART, 15, 21, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    }
-    if (error == ESP_OK) {
-        error = uart_driver_install(BATTERY_UART, RX_CAPACITY, 0, 0, NULL, 0);
-    }
-    return error;
-}
-
-static int read_battery(int64_t deadline_us, unsigned *examined, size_t *max_buffered) {
-    if (uart_flush_input(BATTERY_UART) != ESP_OK
-            || uart_write_bytes(BATTERY_UART, battery_request, sizeof(battery_request))
-            != sizeof(battery_request)) {
-        return -1;
-    }
-
-    uint8_t reply[8];
-    size_t length = 0;
-    while (*examined < RX_CAPACITY && esp_timer_get_time() < deadline_us) {
-        #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-        size_t buffered;
-        if (uart_get_buffered_data_len(BATTERY_UART, &buffered) == ESP_OK && buffered > *max_buffered) {
-            *max_buffered = buffered;
-        }
-        #endif
-
-        uint8_t byte;
-        int count = uart_read_bytes(BATTERY_UART, &byte, 1, 1);
-        if (count < 0 || esp_timer_get_time() >= deadline_us) {
-            break;
-        }
-        if (count == 0) {
-            continue;
-        }
-        ++*examined;
-        if (byte == battery_request[0]) {
-            length = 0;
-        } else if (length == 0) {
-            continue;
-        }
-        reply[length++] = byte;
-        if (length == sizeof(reply)) {
-            unsigned checksum = reply[1] + reply[2] + reply[3] + reply[4] + reply[5];
-            if (memcmp(reply + 1, battery_request + 1, 4) == 0
-                    && reply[5] <= 100 && reply[6] == (checksum & 0x7f) && reply[7] == 0xf7) {
-                return reply[5];
-            }
-            length = 0;
-        }
-    }
-    return -1;
-}
-
 static void acquire(void *arg) {
-    esp_err_t error = init_uart();
+    esp_err_t error = mbuild_init();
     portENTER_CRITICAL(&snapshot_lock);
     startup_error = error;
     acquisition_core = xPortGetCoreID();
@@ -124,54 +67,68 @@ static void acquire(void *arg) {
         vTaskSuspend(NULL);
     }
 
-    TickType_t last_wake = xTaskGetTickCount();
-    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-    int64_t release_us = esp_timer_get_time();
-    #endif
+    int64_t due[MBUILD_SENSOR_COUNT];
+    int64_t first_us = esp_timer_get_time();
+    for (unsigned sensor = 0; sensor < MBUILD_SENSOR_COUNT; ++sensor) {
+        due[sensor] = first_us + sensor * 10000;
+    }
     for (;;) {
+        mbuild_sensor_t sensor = MBUILD_BATTERY;
+        for (unsigned candidate = 1; candidate < MBUILD_SENSOR_COUNT; ++candidate) {
+            if (due[candidate] < due[sensor]) {
+                sensor = candidate;
+            }
+        }
         int64_t start_us = esp_timer_get_time();
-        unsigned examined = 0;
-        size_t max_buffered = 0;
-        int percent = read_battery(start_us + REPLY_TIMEOUT_US, &examined, &max_buffered);
-        int64_t receipt_us = esp_timer_get_time();
+        if (start_us < due[sensor]) {
+            int64_t delay_us = due[sensor] - start_us;
+            vTaskDelay(pdMS_TO_TICKS(delay_us / 1000) + 1);
+            continue;
+        }
+
+        int64_t deadline_us = start_us + schedule[sensor].timeout_us;
+        mbuild_reply_t reply = {0};
+        mbuild_result_t result = mbuild_read(sensor, deadline_us, &reply);
+        int64_t end_us = esp_timer_get_time();
+
         portENTER_CRITICAL(&snapshot_lock);
-        battery.last_attempt_valid = percent >= 0;
-        if (battery.last_attempt_valid) {
-            battery.permille = percent * 10;
-            battery.receipt_us = receipt_us;
-            ++battery.sequence;
+        sample_t *sample = &samples[sensor];
+        sample->result = result;
+        if (result != MBUILD_MISSED) {
+            sample->wire_value = reply.wire_value;
+            sample->angle_rad = reply.angle_rad;
+            sample->receipt_us = reply.receipt_us;
+            ++sample->sequence;
         }
         #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
         ++profile.attempts;
-        profile.misses += percent < 0;
-        profile.deadline_misses += receipt_us - start_us >= REPLY_TIMEOUT_US;
-        profile.rx_budget_exhausted += examined == RX_CAPACITY && percent < 0;
-        uint32_t transaction_us = receipt_us - start_us;
+        profile.misses += result == MBUILD_MISSED;
+        profile.deadline_misses += result == MBUILD_MISSED && end_us >= deadline_us;
+        profile.rx_budget_exhausted += reply.examined == MBUILD_RX_CAPACITY
+            && result == MBUILD_MISSED;
+        uint32_t transaction_us = end_us - start_us;
         profile.transaction_us += transaction_us;
         if (transaction_us > profile.max_transaction_us) {
             profile.max_transaction_us = transaction_us;
         }
-        if (max_buffered > profile.max_rx_buffered) {
-            profile.max_rx_buffered = max_buffered;
+        if (reply.max_rx_buffered > profile.max_rx_buffered) {
+            profile.max_rx_buffered = reply.max_rx_buffered;
         }
-        int64_t lateness_us = start_us - release_us;
+        uint32_t lateness_us = start_us - due[sensor];
         if (lateness_us > profile.max_start_lateness_us) {
             profile.max_start_lateness_us = lateness_us;
         }
         #endif
         portEXIT_CRITICAL(&snapshot_lock);
 
-        if (xTaskGetTickCount() - last_wake >= pdMS_TO_TICKS(ACQUISITION_PERIOD_MS)) {
+        due[sensor] += schedule[sensor].period_us;
+        if (due[sensor] <= end_us) {
             // Skip a missed period instead of issuing back-to-back queries.
-            last_wake = xTaskGetTickCount();
-            #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-            release_us = receipt_us;
-            #endif
+            due[sensor] = end_us + schedule[sensor].period_us;
         }
-        #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-        release_us += ACQUISITION_PERIOD_MS * 1000;
-        #endif
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(ACQUISITION_PERIOD_MS));
+        if (result == MBUILD_MISSED && due[sensor] < end_us + FAILED_QUERY_COOLDOWN_US) {
+            due[sensor] = end_us + FAILED_QUERY_COOLDOWN_US;
+        }
     }
 }
 
@@ -187,22 +144,65 @@ void app_main(void) {
     openmbot_micropython_main();
 }
 
-/* (value in parts per thousand, UART receipt in us, sequence, validity). */
-static mp_obj_t core_battery(void) {
-    portENTER_CRITICAL(&snapshot_lock);
-    __typeof__(battery) sample = battery;
-    portEXIT_CRITICAL(&snapshot_lock);
-
-    bool valid = sample.last_attempt_valid && esp_timer_get_time() - sample.receipt_us < STALE_AFTER_US;
+static mp_obj_t sample_object(mbuild_sensor_t sensor, const sample_t *sample, int64_t now_us) {
+    bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
+    bool current = sample->receipt_us && now_us - sample->receipt_us < 2 * schedule[sensor].period_us;
+    bool valid = current && sample->result == MBUILD_SAMPLE;
+    qstr validity = MP_QSTR_unavailable;
+    mp_obj_t value = mp_const_none;
+    if (valid) {
+        validity = MP_QSTR_fresh;
+        if (encoder) {
+            value = mp_obj_new_float(sample->angle_rad);
+        } else if (sensor == MBUILD_SONAR) {
+            value = mp_obj_new_float(sample->wire_value * 0.001f);
+        } else {
+            value = MP_OBJ_NEW_SMALL_INT(sample->wire_value);
+        }
+    } else if (sample->receipt_us && (!current || sample->result == MBUILD_MISSED)) {
+        validity = MP_QSTR_stale;
+    }
     mp_obj_t fields[] = {
-        valid ? MP_OBJ_NEW_SMALL_INT(sample.permille) : mp_const_none,
-        sample.receipt_us ? mp_obj_new_int_from_ll(sample.receipt_us) : mp_const_none,
-        mp_obj_new_int_from_uint(sample.sequence),
-        MP_OBJ_NEW_QSTR(valid ? MP_QSTR_fresh : sample.receipt_us ? MP_QSTR_stale : MP_QSTR_unavailable),
+        value,
+        sample->receipt_us ? mp_obj_new_int_from_ll(sample->receipt_us) : mp_const_none,
+        mp_obj_new_int_from_uint(sample->sequence),
+        MP_OBJ_NEW_QSTR(validity),
+        valid ? mp_obj_new_int(sample->wire_value) : mp_const_none,
     };
-    return mp_obj_new_tuple(MP_ARRAY_SIZE(fields), fields);
+    // Preserve the C1 four-field battery binding.
+    return mp_obj_new_tuple(sensor == MBUILD_BATTERY ? 4 : MP_ARRAY_SIZE(fields), fields);
+}
+
+static mp_obj_t read_sample(mbuild_sensor_t sensor) {
+    portENTER_CRITICAL(&snapshot_lock);
+    sample_t sample = samples[sensor];
+    portEXIT_CRITICAL(&snapshot_lock);
+    return sample_object(sensor, &sample, esp_timer_get_time());
+}
+
+static mp_obj_t core_battery(void) {
+    return read_sample(MBUILD_BATTERY);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_battery_obj, core_battery);
+
+static mp_obj_t core_sonar(void) {
+    return read_sample(MBUILD_SONAR);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_sonar_obj, core_sonar);
+
+static mp_obj_t core_encoders(void) {
+    portENTER_CRITICAL(&snapshot_lock);
+    sample_t left = samples[MBUILD_LEFT_ENCODER];
+    sample_t right = samples[MBUILD_RIGHT_ENCODER];
+    portEXIT_CRITICAL(&snapshot_lock);
+    int64_t now_us = esp_timer_get_time();
+    mp_obj_t pair[] = {
+        sample_object(MBUILD_LEFT_ENCODER, &left, now_us),
+        sample_object(MBUILD_RIGHT_ENCODER, &right, now_us),
+    };
+    return mp_obj_new_tuple(MP_ARRAY_SIZE(pair), pair);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_encoders_obj, core_encoders);
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static uint32_t task_runtime(TaskHandle_t task) {
@@ -255,6 +255,8 @@ static MP_DEFINE_CONST_FUN_OBJ_0(core_health_obj, core_health);
 static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_core) },
     { MP_ROM_QSTR(MP_QSTR_battery), MP_ROM_PTR(&core_battery_obj) },
+    { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
+    { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
 };
 static MP_DEFINE_CONST_DICT(core_dict, core_globals);

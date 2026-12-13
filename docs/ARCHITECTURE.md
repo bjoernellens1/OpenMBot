@@ -111,7 +111,7 @@ The stock F3 session owns one serial port and sends one request at a time. A cal
 
 `openmbot.virtual_serial.VirtualSerial` provides a headless serial endpoint for protocol fixtures. A test peer schedules raw reply chunks and disconnects relative to each request. Reads advance the virtual clock shared with `F3Session(clock=port.monotonic)`. Deadline and stale-reply checks run without wall-clock sleeps. The envelope tests use opaque payloads. The stock adapter fixtures exercise upstream-grounded Live Mode exchanges, and a Linux pseudoterminal exercises the SDK through pySerial.
 
-The C1 Core candidate runs a separate ESP-IDF acquisition task on CPU 0 and reserves UART2 before starting the upstream MicroPython VM on CPU 1. The task publishes a coherent battery snapshot. The binding and the existing Python Link witness both read that snapshot without waiting on the bus. The C1 image reports only the battery capability. The v0.1 firmware remains the encoder and sonar conformance reference. [Core C1 build and witness](../firmware/core/README.md)
+The Core candidate starts an ESP-IDF acquisition task on CPU 0 and reserves UART2 before starting MicroPython on CPU 1. The task publishes timestamped battery, encoder and sonar samples with independent validity and sequence. The bindings and the Python Link witness consume cached state without waiting on the bus. The v0.1 firmware supplies the on-demand conformance reference. [Core build and acquisition witness](../firmware/core/README.md)
 
 ## Emulated update and rollback
 

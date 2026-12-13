@@ -1,6 +1,6 @@
-# C1 native battery witness
+# Native Core acquisition witness
 
-The USB-only C1 QEMU candidate starts a 2 Hz native battery service on CPU 0 before starting MicroPython on CPU 1. The service exclusively owns UART2 on GPIO15/21 at the fixture's 115200 baud. ESP-IDF installs the UART interrupt from CPU 0. This baud rate applies to the virtual shield. The installed CyberPi's mBuild bus uses its own hardware settings.
+The USB-only QEMU candidate starts native acquisition on CPU 0 before starting MicroPython on CPU 1. The service exclusively owns UART2 on GPIO15/21 at the fixture's 115200 baud. ESP-IDF installs the UART interrupt from CPU 0. This baud rate applies to the virtual shield. The installed CyberPi's mBuild bus uses its own hardware settings.
 
 `native_core.battery()` returns `(permille, receipt_us, sequence, validity)`. The source is the starter shield's battery command. Calibration is identity on the shield's reported percentage, converted to dimensionless parts per thousand. The timestamp is the CyberPi's monotonic receipt time because the shield supplies no acquisition clock. The sequence advances only on a valid reply. Before the first valid reply the reading is unavailable. A failed poll, or a cached value older than one second, leaves the previous receipt and sequence intact and reports stale with no value. A valid zero stays distinct. Link keeps its existing integer percentage and millisecond tick representation.
 
@@ -27,12 +27,20 @@ python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
     --flash /path/to/flash.bin --native-core
 ```
 
-The witness checks the fixture battery via existing Link, 10,000 correlated pings, 20 new sessions, UART2 ownership, Python compute and GC, a held MicroPython scheduler, corruption and silence, valid zero, and progress through failed startup and soft reset. It runs on a disposable flash copy. UART2 replies have no transaction identifier. The native task discards pending bytes before a new request and rejects reads after the deadline. The physical response bound and multi-device arbitration remain C2 qualification work.
+The witness checks native telemetry via existing Link, 10,000 correlated pings, 20 new sessions, UART2 ownership, Python compute and GC, a held MicroPython scheduler, and progress through failed startup and soft reset. It exercises unpowered devices, corrupt and missing replies, late replies across wheel ports, valid battery zero, and sonar no-echo recovery. It runs on a disposable flash copy. UART2 replies have no transaction identifier. The native task discards pending bytes before a new request and rejects reads after the deadline. Each wheel reply must echo the requested port. After a missed query, the scheduler waits 80 ms before retrying that address, command and port. Other devices remain eligible. Physical validation must bound delayed identical replies beyond that guard.
 
-## QEMU evidence
+## C1 QEMU evidence
 
 On Espressif QEMU 9.2.2, the ESP-IDF 5.5.6 profile passed 10,000 tagged Link pings, 20 reconnects and 228 UART2 polls. The cache advanced during both 800 ms VM workloads and during two scheduler holds. The witness verified stale reporting on a corrupt reply and silence, distinguished a valid zero, and kept the sequence running across soft reset with a failing startup. The profile observed the task on CPU 0 and MicroPython on CPU 1. Its two reply deadline misses came from the injected faults. The longest observed transaction was 90.09 ms, including the final UART wait tick. The minimum free acquisition stack was 2,324 bytes and the minimum free internal heap was 237,068 bytes.
 
 The 5.5.6 application used 626,640 bytes with profiling and 624,640 bytes without it, including the scheduler-hold fixture in both builds. A paired test alternated build order across three runs per build on the same host CPU set. Each run performed 256 timed Link pings and the same workload and recovery checks. Median per-run p50/p95/p99/max wall RTT in milliseconds was 9.992/10.593/10.877/11.098 with profiling and 9.995/10.670/11.017/11.169 without it. These QEMU timings establish a functional regression baseline. Profiling overhead on revision 1.0 remains a physical bench gate.
 
 The 623,920-byte ESP-IDF 5.5.4 build also passed the workload and recovery checks with 128 pings and 20 reconnects. Both builds retain the SPIRAM cache workaround, the two 3 MiB application slots and the 1,984 KiB shared FAT volume. The 5.5.6 build is the C1 candidate. The earlier 623,808-byte MicroPython 1.28.0 / ESP-IDF 5.4.2 witness remains available as the v0.1 reference.
+
+## C2 scheduled acquisition
+
+The QEMU configuration schedules a battery poll every 500 ms, each encoder every 40 ms, and sonar every 100 ms. The encoder deadline is 18 ms. Battery and sonar have 25 ms deadlines. One outstanding transaction uses UART2. The task selects the earliest due device and skips missed periods to avoid a catch-up burst. The reply completion time, sequence and validity belong to the individual device. Cached values expire after twice the scheduled period.
+
+`native_core.encoders()` returns left and right snapshots from one cache copy. Its values are forward-positive wheel angles in radians. `native_core.sonar()` returns a snapshot in metres. Both extend the four battery fields with the integer used by legacy Link. The source and identity conversion follow the fixture's shield port and sonar address. The encoder wire snapshot keeps the signed integer degrees exactly. A valid no-echo increments the sonar sequence and reports unavailable. An expired or missed observation preserves the previous receipt but makes the value stale. Cold devices with no received sample report unavailable. The SDK keeps using its host receipt clock.
+
+The pinned QEMU device inventory has generic I²C devices and no compatible CyberPi IMU model. IMU publication remains unavailable in this profile. Sampling the physical IMU and calibrating axes and bias require the dedicated board qualification.
