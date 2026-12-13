@@ -83,7 +83,7 @@ ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The
 
 ## P2 task placement comparison
 
-Build the same Core image with profiling, `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_SIM_RECORDING=1`. For each build directory set `OPENMBOT_SIM_PLACEMENT` to `S1`, `S2` or `S3` before CMake configuration. All three builds keep the upstream VM on CPU 1 and the UART2 acquisition and Link transport tasks on CPU 0. Only the emulated control and recorder placement varies.
+Build the same Core image with profiling, `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_SIM_RECORDING=1`. Use separate build directories for the default image and each comparison. Set `OPENMBOT_SIM_PLACEMENT` to `S1`, `S2` or `S3` before configuring each comparison. All three builds keep the upstream VM on CPU 1 and the UART2 acquisition and Link transport tasks on CPU 0. Only the emulated control and recorder placement varies.
 
 | Profile | Control CPU | Recorder CPU eligibility |
 | --- | --- | --- |
@@ -92,6 +92,8 @@ Build the same Core image with profiling, `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_
 | S3 | 1 | 0 or 1 |
 
 Run the C4 witness with `--placement S1`, `--placement S2` or `--placement S3` and the matching flash and ELF. It checks the scheduler's task affinities and the two installed UART interrupt routes from disarmed maintenance. `-1` indicates a task that can run on either core. The C1–C3 native smoke and C6 recording witness also accept these flash images. The comparison covers USB-only Core, with the C5 estimator still exercised by its standalone benchmark. Physical control, application headroom and timing under concurrent estimation and board loads remain required for placement selection.
+
+On ESP-IDF 5.5.6 and Espressif QEMU 9.2.2, all three builds used byte-identical SDK configurations. Each passed 10,000 tagged Link exchanges, 20 reconnects, and acquisition during Python compute, garbage collection and a scheduler hold. All passed the managed-motion witness with UART0 on CPU 1 and UART2 on CPU 0. Each recorder export recovered at least 4,092 retained records and the full 32-record fault tail after wrap, with zero skipped capture slots. A separate default read-only build passed 128 tagged Link exchanges and 20 reconnects.
 
 ## C6 recording trial
 
