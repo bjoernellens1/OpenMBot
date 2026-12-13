@@ -93,7 +93,10 @@ class NativeRobot:
         """Open a local QEMU UART socket that advertises the motion fixture."""
         if not isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("Link timeout must be finite and positive")
-        wire = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        family = getattr(socket, "AF_UNIX", None)
+        if family is None:
+            raise NotImplementedError("Native emulation requires Unix-domain socket support")
+        wire = socket.socket(family, socket.SOCK_STREAM)
         try:
             wire.settimeout(timeout_s)
             wire.connect(fspath(path))
