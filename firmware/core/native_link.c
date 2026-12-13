@@ -15,6 +15,9 @@
 
 #include "core_state.h"
 #include "native_link.h"
+#if OPENMBOT_SIM_MOTION
+#include "motion.h"
+#endif
 
 enum {
     LINK_VERSION = 1,
@@ -23,6 +26,12 @@ enum {
     LINK_STATUS = 3,
     LINK_MAINTENANCE = 4,
     LINK_READ_STATE = 5,
+    #if OPENMBOT_SIM_MOTION
+    LINK_ARM = 6,
+    LINK_DRIVE = 7,
+    LINK_STOP = 8,
+    LINK_MOTION = 8,
+    #endif
     LINK_REPLY = 0x80,
     LINK_BATTERY = 1,
     LINK_ENCODERS = 2,
@@ -221,6 +230,27 @@ static size_t read_state(uint8_t *payload, size_t length) {
     return 0;
 }
 
+#if OPENMBOT_SIM_MOTION
+static int16_t signed_le16(const uint8_t *bytes) {
+    return (uint16_t)bytes[0] | (uint16_t)bytes[1] << 8;
+}
+
+static bool motion_request(uint8_t operation, const uint8_t *payload, size_t length) {
+    if (operation == LINK_DRIVE) {
+        return length == 6 && openmbot_motion_drive(MOTION_LINK, signed_le16(payload),
+            signed_le16(payload + 2), payload[4] | (uint16_t)payload[5] << 8);
+    }
+    if (length != 0) {
+        return false;
+    }
+    if (operation == LINK_ARM) {
+        return openmbot_motion_arm(MOTION_LINK);
+    }
+    openmbot_motion_disarm(MOTION_REQUESTED_STOP);
+    return true;
+}
+#endif
+
 static void dispatch(link_state_t *link) {
     uint8_t frame[MAX_FRAME];
     size_t frame_length = decode_cobs(link->bytes, link->length, frame);
@@ -253,6 +283,10 @@ static void dispatch(link_state_t *link) {
         payload[1] = MICROPY_VERSION_MINOR;
         payload[2] = MICROPY_VERSION_MICRO;
         payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR;
+        #if OPENMBOT_SIM_MOTION
+        openmbot_motion_disarm(MOTION_SESSION_CHANGED);
+        payload[3] |= LINK_MOTION;
+        #endif
         payload_length = 4;
     } else {
         if (memcmp(session, no_session, SESSION_BYTES) == 0
@@ -271,6 +305,11 @@ static void dispatch(link_state_t *link) {
             }
         } else if (operation == LINK_MAINTENANCE && payload_length == 0) {
             maintenance = true;
+        #if OPENMBOT_SIM_MOTION
+        } else if (operation == LINK_ARM || operation == LINK_DRIVE || operation == LINK_STOP) {
+            payload[0] = motion_request(operation, payload, payload_length);
+            payload_length = 1;
+        #endif
         } else if (operation != LINK_PING) {
             return;
         }
@@ -280,7 +319,17 @@ static void dispatch(link_state_t *link) {
     frame[1] |= LINK_REPLY;
     end = HEADER_BYTES + payload_length;
     write_le32(frame + end, esp_rom_crc32_le(0, frame, end));
+    #if OPENMBOT_SIM_MOTION
+    if (maintenance) {
+        openmbot_motion_set_maintenance(true);
+    }
+    #endif
     bool sent = write_frame(frame, end + CRC_BYTES);
+    #if OPENMBOT_SIM_MOTION
+    if (maintenance && !sent) {
+        openmbot_motion_set_maintenance(false);
+    }
+    #endif
     if (sent && maintenance) {
         // The upstream ISR and REPL own subsequent bytes until a hard reset.
         // The ACK is already in the FIFO, ahead of any REPL output.
@@ -321,6 +370,9 @@ void openmbot_link_start(void) {
     if (xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
             NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE) == NULL) {
         // A failed native startup leaves the existing maintenance console available.
+        #if OPENMBOT_SIM_MOTION
+        openmbot_motion_set_maintenance(true);
+        #endif
         openmbot_link_maintenance = true;
     }
 }
