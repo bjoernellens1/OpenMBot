@@ -103,7 +103,9 @@ Build the same Core image with profiling, `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_
 
 Run the C4 witness with `--placement S1`, `--placement S2` or `--placement S3` and the matching flash and ELF. It checks the scheduler's task affinities and the two installed UART interrupt routes from disarmed maintenance. `-1` indicates a task that can run on either core. The C1–C3 native smoke and C6 recording witness also accept these flash images. Physical control, application headroom and timing under concurrent estimation and board loads remain required for placement selection.
 
-Before adding the odometry task, all three ESP-IDF 5.5.6 builds used byte-identical SDK configurations and passed 10,000 tagged Link exchanges, 20 reconnects, and acquisition during Python compute, garbage collection and a scheduler hold in Espressif QEMU 9.2.2. All passed the managed-motion witness with UART0 on CPU 1 and UART2 on CPU 0. Each recorder export recovered at least 4,092 retained records and the full 32-record fault tail after wrap, with zero skipped capture slots. A separate default read-only build passed 128 tagged Link exchanges and 20 reconnects.
+All three ESP-IDF 5.5.6 builds used byte-identical SDK configurations and passed 10,000 tagged Link exchanges, 20 reconnects, and acquisition during Python compute and garbage collection in Espressif QEMU 9.2.2. Odometry published a new timestamp within each of the three scheduler holds in every placement. All builds passed the managed-motion witness with UART0 on CPU 1 and UART2 on CPU 0. S3 recovered 4,093 retained records and the full 32-record fault tail after wrap, with zero skipped capture slots. The default read-only image passed the updated Link witness with 128 tagged exchanges and 20 reconnects.
+
+ESP-IDF 5.5.4 also passed the S3 managed-motion and odometry witness, 128 tagged exchanges and 20 reconnects. The 638,960-byte ESP-IDF 5.5.6 S3 image passed QEMU inactive-slot installation, including bad-digest rejection, a three-block interruption, complete readback, rollback, confirmed reboot and shared FAT consistency.
 
 ## C6 recording trial
 
