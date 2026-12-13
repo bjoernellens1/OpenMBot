@@ -1,0 +1,71 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: Occupancy map
+      Enabled: true
+      Alpha: 0.85
+      Color Scheme: map
+      Draw Behind: true
+      Topic:
+        Value: /map
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Odometry
+      Name: Odometry trail
+      Enabled: true
+      Angle Tolerance: 0.15
+      Position Tolerance: 0.15
+      Keep: 100
+      Covariance:
+        Value: false
+      Shape:
+        Value: Arrow
+        Color: 36; 155; 230
+        Shaft Length: 0.16
+        Shaft Radius: 0.02
+        Head Length: 0.08
+        Head Radius: 0.05
+      Topic:
+        Value: /odom
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Range
+      Name: Front sonar
+      Enabled: true
+      Buffer Length: 1
+      Alpha: 0.27
+      Color: 255; 122; 50
+      Topic:
+        Value: /sonar/front
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/TF
+      Name: Frames
+      Enabled: true
+      Marker Scale: 0.5
+      Show Arrows: true
+      Show Axes: true
+      Show Names: false
+  Global Options:
+    Background Color: 42; 48; 58
+    Fixed Frame: odom
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Top down
+      Angle: 0
+      Scale: 68
+      Target Frame: <Fixed Frame>
+      X: 0
+      Y: 0
+Window Geometry:
+  Height: 800
+  Width: 1120
