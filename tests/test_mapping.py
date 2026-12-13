@@ -71,6 +71,12 @@ class OdometryTests(unittest.TestCase):
             pose, radius * math.sin(0.75), radius * (1 - math.cos(0.75)), 0.75,
         )
 
+    def test_stationary_samples_preserve_the_heading_exactly(self):
+        mapper = Mapper()
+        mapper.update(Observation(0.0, 0.0, 0.0, 0.0, None))
+        pose = mapper.update(Observation(1.0, 0.0, 0.2000008, 0.0, None))
+        self.assertEqual(mapper.update(Observation(2.0, 0.0, 0.2000008, 0.0, None)), pose)
+
     def test_missing_gyro_falls_back_to_encoders_and_wraps_yaw(self):
         robot = Robot.connect()
         mapper = Mapper()

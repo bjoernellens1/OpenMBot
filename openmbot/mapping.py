@@ -190,12 +190,15 @@ class Mapper:
         half_turn = turn / 2
         if half_turn:
             travel *= math.sin(half_turn) / half_turn
-        heading = self._pose.yaw_rad + half_turn
-        yaw = self._pose.yaw_rad + turn
+        yaw = self._pose.yaw_rad
+        heading = yaw + half_turn
+        if turn:
+            yaw += turn
+            yaw = math.atan2(math.sin(yaw), math.cos(yaw))
         return Pose(
             self._pose.x_m + travel * math.cos(heading),
             self._pose.y_m + travel * math.sin(heading),
-            math.atan2(math.sin(yaw), math.cos(yaw)),
+            yaw,
         )
 
     def update(self, obs: Observation) -> Pose:
