@@ -109,3 +109,11 @@ with NativeRobot.connect_usb("/dev/pts/3") as robot:
 ```
 
 The port uses 115200 baud and 8N1. The default opens a new Link session on a running peer. Pass `wait_for_startup=True` when the port opens before the startup marker. The Linux pseudoterminal test verifies startup noise handling, closure after a read timeout and rejection of an old reply on reconnect.
+
+## Commands in the QEMU fixture
+
+Use `NativeRobot.connect_emulated()` with the UART0 Unix socket of the dedicated motion fixture. Its HELLO capability bit `0x08` enables the emulated command methods. Standard Link firmware and `connect_usb()` provide read-only SDK access.
+
+Call `arm()` on the current session before `command_velocity(linear_mps, angular_rps, duration_s)`. The command accepts signed velocities up to 0.4 m/s and 2 rad/s and a lifetime of 1–500 ms. The guest admits one active command at a time. `stop()`, a new HELLO and entry to maintenance clear the setpoint and disarm the session. A disconnect leaves any active lease subject to its independent timer deadline. A new connection always starts disarmed.
+
+The fixture assigns operation 6 to ARM, 7 to DRIVE and 8 to STOP. ARM and STOP carry empty payloads. DRIVE carries little-endian `int16` linear mm/s, `int16` angular mrad/s and `uint16` lifetime ms. A correlated reply carries `0x01` for admission or `0x00` for refusal. The host can issue a corrected request after a refusal. A transport or reply error closes the session without retrying the command.

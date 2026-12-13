@@ -1,5 +1,6 @@
 /* Inert ESP-IDF timer-task feasibility witness for MicroPython on ESP32. */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_timer.h"
@@ -71,10 +72,13 @@ static mp_obj_t timer_latch_probe(mp_obj_t timeout_obj, mp_obj_t hold_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(timer_latch_probe_obj, timer_latch_probe);
 
-/* A command is represented only by its generation in memory. The fixture
- * calls mutators from the interpreter task, independently of the timer task. */
+/* The interpreter task owns command admission. The timer task clears the
+ * memory-only output even when the interpreter is held. */
 static esp_timer_handle_t lease_timer;
 static mp_int_t active_generation;
+/* The emulator reads one aligned word. Linear mm/s occupies the low 16 bits,
+ * and angular mrad/s occupies the high 16 bits, both signed. */
+static volatile uint32_t active_setpoint;
 static int64_t lease_deadline_us;
 static unsigned lease_expirations;
 
@@ -83,20 +87,25 @@ static void expire_lease(void *unused) {
     portENTER_CRITICAL(&latch_lock);
     /* A callback dispatched before stop or rearm cannot shorten a new lease. */
     if (active_generation && esp_timer_get_time() >= lease_deadline_us) {
+        active_setpoint = 0;
         active_generation = 0;
         ++lease_expirations;
     }
     portEXIT_CRITICAL(&latch_lock);
 }
 
-static mp_obj_t timer_latch_arm(mp_obj_t generation_obj, mp_obj_t lifetime_obj) {
+static bool arm_lease(mp_obj_t generation_obj, mp_obj_t lifetime_obj,
+                      mp_int_t linear_mm_s, mp_int_t angular_mrad_s) {
     if (!mp_obj_is_small_int(generation_obj) || !mp_obj_is_small_int(lifetime_obj)) {
-        return mp_const_false;
+        return false;
     }
     mp_int_t generation = MP_OBJ_SMALL_INT_VALUE(generation_obj);
     mp_int_t lifetime_ms = MP_OBJ_SMALL_INT_VALUE(lifetime_obj);
-    if (generation < 1 || lifetime_ms < 1 || lifetime_ms > 500) {
-        return mp_const_false;
+    if (generation < 1 || lifetime_ms < 1 || lifetime_ms > 500
+            || linear_mm_s < -400 || linear_mm_s > 400
+            || angular_mrad_s < -2000 || angular_mrad_s > 2000
+            || (linear_mm_s == 0 && angular_mrad_s == 0)) {
+        return false;
     }
 
     if (lease_timer == NULL) {
@@ -106,32 +115,58 @@ static mp_obj_t timer_latch_arm(mp_obj_t generation_obj, mp_obj_t lifetime_obj) 
             .name = "lease_probe",
         };
         if (esp_timer_create(&config, &lease_timer) != ESP_OK) {
-            return mp_const_false;
+            return false;
         }
     }
 
     portENTER_CRITICAL(&latch_lock);
-    if (active_generation) {
-        portEXIT_CRITICAL(&latch_lock);
-        return mp_const_false;
-    }
-    uint64_t lifetime_us = (uint64_t)lifetime_ms * 1000;
-    active_generation = generation;
-    lease_deadline_us = esp_timer_get_time() + lifetime_us;
+    bool active = active_generation != 0;
     portEXIT_CRITICAL(&latch_lock);
-
-    if (esp_timer_start_once(lease_timer, lifetime_us) != ESP_OK) {
-        portENTER_CRITICAL(&latch_lock);
-        active_generation = 0;
-        portEXIT_CRITICAL(&latch_lock);
-        return mp_const_false;
+    if (active) {
+        return false;
     }
-    return mp_const_true;
+
+    int64_t lifetime_us = (int64_t)lifetime_ms * 1000;
+    int64_t deadline_us = esp_timer_get_time() + lifetime_us;
+    if (esp_timer_start_once(lease_timer, (uint64_t)lifetime_us) != ESP_OK) {
+        return false;
+    }
+
+    uint32_t setpoint = (uint16_t)linear_mm_s | ((uint32_t)(uint16_t)angular_mrad_s << 16);
+    portENTER_CRITICAL(&latch_lock);
+    /* A short lease can expire while the interpreter is preempted here. */
+    bool live = esp_timer_get_time() < deadline_us;
+    if (live) {
+        lease_deadline_us = deadline_us;
+        active_generation = generation;
+        active_setpoint = setpoint;
+    }
+    portEXIT_CRITICAL(&latch_lock);
+    if (!live) {
+        esp_timer_stop(lease_timer);
+    }
+    return live;
+}
+
+static mp_obj_t timer_latch_arm(mp_obj_t generation_obj, mp_obj_t lifetime_obj) {
+    return mp_obj_new_bool(arm_lease(generation_obj, lifetime_obj, 100, 0));
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(timer_latch_arm_obj, timer_latch_arm);
 
+static mp_obj_t timer_latch_arm_velocity(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    if (!mp_obj_is_small_int(args[2]) || !mp_obj_is_small_int(args[3])) {
+        return mp_const_false;
+    }
+    return mp_obj_new_bool(arm_lease(args[0], args[1], MP_OBJ_SMALL_INT_VALUE(args[2]),
+                                    MP_OBJ_SMALL_INT_VALUE(args[3])));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(timer_latch_arm_velocity_obj, 4, 4,
+                                          timer_latch_arm_velocity);
+
 static mp_obj_t timer_latch_stop(void) {
     portENTER_CRITICAL(&latch_lock);
+    active_setpoint = 0;
     active_generation = 0;
     portEXIT_CRITICAL(&latch_lock);
     if (lease_timer != NULL) {
@@ -190,6 +225,7 @@ static const mp_rom_map_elem_t timer_latch_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_timer_latch) },
     { MP_ROM_QSTR(MP_QSTR_probe), MP_ROM_PTR(&timer_latch_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_arm), MP_ROM_PTR(&timer_latch_arm_obj) },
+    { MP_ROM_QSTR(MP_QSTR_arm_velocity), MP_ROM_PTR(&timer_latch_arm_velocity_obj) },
     { MP_ROM_QSTR(MP_QSTR_stop), MP_ROM_PTR(&timer_latch_stop_obj) },
     { MP_ROM_QSTR(MP_QSTR_state), MP_ROM_PTR(&timer_latch_state_obj) },
     { MP_ROM_QSTR(MP_QSTR_hold), MP_ROM_PTR(&timer_latch_hold_obj) },
