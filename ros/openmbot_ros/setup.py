@@ -16,6 +16,7 @@ setup(
         "console_scripts": [
             "bridge = openmbot_ros.bridge:main",
             "stock_reader = openmbot_ros.stock:main",
+            "native_reader = openmbot_ros.native:main",
         ],
     },
 )
