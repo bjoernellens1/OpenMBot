@@ -3,8 +3,8 @@ import math
 from pathlib import Path
 import unittest
 
-from openmbot.sim import Robot
-from openmbot.virtual_mbuild import StarterShield
+from openmbot.sim import Robot, Room
+from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
 
 
 FIXTURE = Path(__file__).with_name("fixtures") / "mbuild-battery-level.json"
@@ -92,3 +92,50 @@ class VirtualShieldTests(unittest.TestCase):
         ):
             with self.subTest(packet=packet.hex()):
                 self.assertEqual(self.shield.feed(packet + self.battery_request), self.battery_reply)
+
+
+class VirtualMbot2Tests(unittest.TestCase):
+    range_request = bytes.fromhex("f0 01 63 0f 01 74 f7")
+    battery_request = bytes.fromhex("f0 01 67 07 79 68 f7")
+    battery_reply = bytes.fromhex("f0 01 67 07 79 30 18 f7")
+
+    def test_sonar_reports_fresh_centimeters_from_the_shared_room(self):
+        robot = Robot(room=Room(max_x_m=1.71875))
+        peer = Mbot2Peer(robot)
+        near_wall_at_start = bytes.fromhex("f0 01 63 0f 01 00 40 2f 19 04 00 f7")  # 171.875 cm
+        self.assertEqual(peer.feed(self.range_request[:3]), b"")
+        self.assertEqual(
+            peer.feed(self.range_request[3:] + self.battery_request),
+            near_wall_at_start + self.battery_reply,
+        )
+
+        robot.drive(0.4375, 0.0, 1.0)
+        state = robot.read()
+        near_wall_after_drive = bytes.fromhex("f0 01 63 0f 01 00 40 00 18 04 50 f7")  # 128.125 cm
+        self.assertEqual(peer.feed(self.range_request), near_wall_after_drive)
+        self.assertEqual(robot.read(), state)
+
+    def test_sonar_saturates_at_300_centimeters(self):
+        for wall_m, simulated_range_m in ((3.0, 3.0), (3.5, None)):
+            with self.subTest(wall_m=wall_m):
+                robot = Robot(room=Room(max_x_m=wall_m))
+                self.assertEqual(robot.read().range_m, simulated_range_m)
+                self.assertEqual(
+                    Mbot2Peer(robot).feed(self.range_request),
+                    bytes.fromhex("f0 01 63 0f 01 00 00 58 1c 04 6c f7"),
+                )
+
+    def test_only_the_observed_sonar_query_answers_and_shield_still_replies(self):
+        robot = Robot()
+        self.assertEqual(StarterShield(robot).feed(self.range_request), b"")
+        peer = Mbot2Peer(robot)
+        for packet in (
+            bytes.fromhex("f0 02 63 0f 01 75 f7"),  # Wrong block address.
+            bytes.fromhex("f0 01 63 16 01 7b f7"),  # Unobserved subtype.
+            bytes.fromhex("f0 01 63 0f 02 75 f7"),  # Wrong command.
+            bytes.fromhex("f0 01 63 0f 01 00 74 f7"),  # Unexpected argument.
+            bytes.fromhex("f0 01 63 0f 01 75 f7"),  # Wrong checksum.
+            self.range_request[:-1],  # Incomplete.
+        ):
+            with self.subTest(packet=packet.hex()):
+                self.assertEqual(peer.feed(packet + self.battery_request), self.battery_reply)
