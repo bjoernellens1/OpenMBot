@@ -10,6 +10,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from openmbot import link
+from scripts.probe_link_qemu import Probe, enter_maintenance
 from scripts.qemu_console import boot_qemu, connect_uart, read_console, read_program, send_program
 
 
@@ -88,11 +90,17 @@ def state_exists(contents, slot, state):
     return False
 
 
-def guest(qemu, directory, stage, program, *, timeout_s=15):
+def guest(qemu, directory, stage, program, *, timeout_s=15, native_link=False):
     print(stage, file=sys.stderr, flush=True)
     with boot_qemu(qemu, directory, accelerated=True) as process:
         with connect_uart(directory / "console.sock", process) as uart:
-            read_console(uart, b">>> ", "normal boot")
+            if native_link:
+                probe = Probe(uart)
+                probe.wait_for(link.STARTUP_DELIMITERS)
+                probe.hello()
+                enter_maintenance(probe, {})
+            else:
+                read_console(uart, b">>> ", "normal boot")
             uart.sendall(b"\x01")
             read_console(uart, b"CTRL-B to exit\r\n>", "raw REPL entry")
             send_program(uart, _PARTITIONS + program)
@@ -100,9 +108,10 @@ def guest(qemu, directory, stage, program, *, timeout_s=15):
             require(output == stage, f"guest reported a different result during {stage}")
 
 
-def check_boot(qemu, directory, stage, slot, program=""):
+def check_boot(qemu, directory, stage, slot, program="", *, native_link=False):
     guest(qemu, directory, stage,
-          f"assert P(P.RUNNING).info()[4]=={slot!r}\n{program}\nos.sync()\nprint({stage!r})\n")
+          f"assert P(P.RUNNING).info()[4]=={slot!r}\n{program}\nos.sync()\nprint({stage!r})\n",
+          native_link=native_link)
 
 
 def check_install(qemu, directory, stage, image, digest, limit, *, timeout_s=15):
@@ -110,7 +119,8 @@ def check_install(qemu, directory, stage, image, digest, limit, *, timeout_s=15)
     guest(qemu, directory, stage, settings + _INSTALL, timeout_s=timeout_s)
 
 
-def run(qemu, directory, base, candidate_path, candidate, report, *, candidate_on_fat=False):
+def run(qemu, directory, base, candidate_path, candidate, report, *,
+        candidate_on_fat=False, native_link_candidate=False):
     flash = directory / "flash.bin"
     flash.write_bytes(base)
     filesystem = f"{flash}@@{_SLOT_B.stop}"
@@ -159,7 +169,7 @@ with open("/ota-a.txt","wb") as f:
 
     check_boot(qemu, directory, "unconfirmed-boot", "ota_1", _A_DATA + """with open("/ota-b.txt","wb") as f:
     f.write(b"slot B user data")
-""")
+""", native_link=native_link_candidate)
     require(state_exists(flash.read_bytes(), 1, 1), "slot B was not pending verification")
     check_boot(qemu, directory, "rolled-back", "ota_0", _A_DATA + _B_DATA)
     current = flash.read_bytes()
@@ -169,8 +179,9 @@ with open("/ota-a.txt","wb") as f:
 
     check_boot(qemu, directory, "select-again", "ota_0", _A_DATA + _B_DATA + 'P("ota_1").set_boot()\n')
     check_boot(qemu, directory, "confirmed-boot", "ota_1", _A_DATA + _B_DATA
-               + "P.mark_app_valid_cancel_rollback()\n")
-    check_boot(qemu, directory, "persisted-after-reboot", "ota_1", _A_DATA + _B_DATA)
+               + "P.mark_app_valid_cancel_rollback()\n", native_link=native_link_candidate)
+    check_boot(qemu, directory, "persisted-after-reboot", "ota_1", _A_DATA + _B_DATA,
+               native_link=native_link_candidate)
     current = flash.read_bytes()
     require(current[_SLOT_A] == base[_SLOT_A] and state_exists(current, 1, 2),
             "slot A changed or confirmed B did not persist")
@@ -191,6 +202,8 @@ def main():
     parser.add_argument("--candidate", required=True, type=Path, help="second local application .bin")
     parser.add_argument("--candidate-on-fat", action="store_true",
                         help="verify and reuse /update.bin already present on the image's FAT volume")
+    parser.add_argument("--native-link-candidate", action="store_true",
+                        help="enter candidate maintenance over native Link when booting slot B")
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -212,7 +225,7 @@ def main():
         report["candidate_source"] = "existing_fat_file" if args.candidate_on_fat else "host_copy"
         with TemporaryDirectory(prefix="mbot-ota-") as scratch:
             run(str(Path(qemu).resolve()), Path(scratch), base, args.candidate.resolve(), candidate, report,
-                candidate_on_fat=args.candidate_on_fat)
+                candidate_on_fat=args.candidate_on_fat, native_link_candidate=args.native_link_candidate)
         require(args.flash.read_bytes() == base, "source flash image changed")
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:

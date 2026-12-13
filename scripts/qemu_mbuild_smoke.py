@@ -474,7 +474,7 @@ def main():
         with TemporaryDirectory(prefix="mbot-qemu-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(image)
-            if args.link or args.sdk or args.telemetry_samples or args.link_soak or args.native_core:
+            if args.link or args.sdk or args.telemetry_samples or args.link_soak:
                 _stage_link(directory)
             _run(qemu, directory, report, link_mode=args.link, sdk_mode=args.sdk,
                  telemetry_samples=args.telemetry_samples, soak_pings=args.link_soak, core_pings=args.native_core)
