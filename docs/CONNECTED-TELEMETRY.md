@@ -46,3 +46,18 @@ finally:
 The optional `mirror` argument accepts `TlsMirror.connect((address, port), hostname, ca)` after the station associates on channel 6. Set a valid device clock before TLS setup. The outbound stream verifies the server certificate and name. Each frame has a two-byte little-endian length and one telemetry packet with destination epoch zero. A slow mirror retains only the partially written frame. Native acquisition and local actuation authority stay in Core. [MicroPython TLS verification](https://docs.micropython.org/en/v1.29.0/library/ssl.html#ssl.SSLContext.verify_mode)
 
 The 1,288,016-byte MicroPython 1.29.0 and ESP-IDF 5.5.6 build passed 128 Link pings, 20 reconnects and acquisition during VM workloads in Espressif QEMU. The [Connected firmware witness](../scripts/qemu_connected_probe.py) verified the frozen peer code, native signed and tampered-message checks, TLS CA loading, and cached sonar with the radio inactive. The 1,278,640-byte ESP-IDF 5.5.4 build also passed the Connected firmware witness. The combined Connected and recorder trial replayed 4,092 retained records and all 32 fault records. A host TLS loopback delivered three telemetry frames and rejected a certificate with a mismatched server name. Physical ESP-NOW encryption, coexistence, and the 10/20/50 Hz radio measurements remain open.
+
+## Emulated Wi-Fi and firmware TLS
+
+Use the ESP Emulator v1.5.0 executable with a disposable copy of the Connected flash image. The witness creates a test CA, a server certificate, and a loopback TLS receiver for the duration of the run. [Espressif emulator networking](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/NETWORKING.md)
+
+```sh
+python -m scripts.espemu_connected_probe --emulator /path/to/esp-emu \
+    --flash /path/to/connected/flash.bin
+```
+
+From disarmed Link maintenance, the native driver installed one encrypted ESP-NOW peer on channel 6. Changing channels closed the peer and deactivated ESP-NOW. In a separate phase the station associated with the emulator's channel 1 access point and re-associated between TLS runs. The firmware rejected a mismatched server name and an untrusted CA. With the verified server, it delivered 12, 24, and 60 TLS 1.2 state frames in the 1.2-second 10, 20, and 50 Hz windows, with no scheduler skips or mirror drops. The receiver verified that every state reported the native acquisition cache as unavailable when UART2 had no peer.
+
+The Connected S3 control task kept ticking with its watchdog healthy in disarmed maintenance during the Wi-Fi run. The prior 5.5.4 Connected build also passed the Wi-Fi and TLS witness at all three rates.
+
+The same 1,297,040-byte Connected S3 image ran in QEMU 9.2.2 with the virtual UART2 peer. It passed 10,000 tagged Link exchanges, 20 reconnects, and the managed-motion and odometry witness. Native message authentication and a valid virtual sonar reading passed in the radio-off check. The recorder saved a 10,288-byte FAT snapshot that matched after cold boot. Two-device ESP-NOW delivery and interference with concurrent Wi-Fi still require measurements on a supervised bench.
