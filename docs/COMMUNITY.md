@@ -9,7 +9,7 @@ Evaluate [openbricks](https://github.com/1e0ng/openbricks) for runtime/driver re
 ## Invitation and release sequence
 
 - Now: [founding contributor issue](https://github.com/bjoernellens1/OpenMBot/issues/9); invite maintainers personally to shape shared fixtures and interfaces. Do not assign anyone without consent. Request documentation from Makeblock without implying affiliation.
-- G2: real stock preview, 60–90 s demo (connect, Python example, autonomous mapping, stop, recording). Publish actual installation and limitations. Invite independent hardware testers. Share on [MicroPython Show and Tell](https://github.com/orgs/micropython/discussions/categories/show-and-tell) and [Hackaday.io](https://hackaday.io/) according to community rules.
+- **G2** Publish a 60–90 s simulator demo of exploration, the live map, manual stop and replay. Include installation steps, tested environments and capability limits. Invite independent software reproduction. Share according to the community rules. [MicroPython Show and Tell](https://github.com/orgs/micropython/discussions/categories/show-and-tell) · [Hackaday.io](https://hackaday.io/)
 - G3: [Open Robotics Discourse](https://discourse.openrobotics.org/) when ROS/RViz is verified; [Embedded Rust](https://rust-embedded.org/) when the native slice is qualified. Ask targeted technical questions and share reproducible tests.
 - G4: versioned release, changelog, supported hardware, recovery and demo; [Show HN](https://news.ycombinator.com/showhn.html) when outsiders can try it. Relevant maker and educator groups, no mass posting.
 
