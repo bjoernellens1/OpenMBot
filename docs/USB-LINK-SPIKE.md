@@ -143,3 +143,23 @@ Halfway through the workload the host detaches and opens a fresh session on the 
 November QEMU 9.2.2 ran 3,334 cycles on the public USB-only image. The guest returned 10,002 Link sensor replies across 13,336 UART2 reads. Each of the 52 corrupt encoder, 52 truncated battery and 52 missing range replies produced the expected unavailable value. The next valid sample recovered every time. The workload took 113.04 s with cycle RTT p50/p95/p99 of 29.96/31.67/110.23 ms. The high percentile includes cases that wait for a peripheral timeout. [QEMU build](https://github.com/espressif/qemu/releases/tag/esp-develop-9.2.2-20261109)
 
 A matched run used read-only QEMU memory snapshots and the exact application ELF to scan the FreeRTOS stack-fill pattern for MicroPython's `mp_task`. Out of 16,384 stack bytes, 13,076 remained untouched before the workload and 13,028 after it, including the initial task context in the written extent. At both snapshots, the internal 8-bit heap reported 277,167 free bytes and a 114,688-byte largest free block. The five regions' individual lifetime minima summed to 275,167 bytes. A separate boot matched the heap calculation against MicroPython's `esp32.idf_heap_info()`. These measurements cover the emulated telemetry workload.
+
+## Wire-format comparison
+
+The benchmark runs the same session handling code and read-only PING and STATUS workloads with different framing on fresh copies of the same CONTROL image. The test-only JSON codec sends a compact array with base64 session and payload fields, decimal numeric fields, a CRC-32 and a newline terminator. It bounds received lines to 96 bytes. The harness switches encoders and decoders for that trial and leaves the production codec and source image alone. [MicroPython JSON support](https://docs.micropython.org/en/v1.28.0/library/json.html)
+
+```sh
+python -m scripts.benchmark_link_wire --qemu /path/to/qemu-system-xtensa --flash /path/to/emulated-flash.bin
+```
+
+By default the harness alternates order over three pairs of fresh boots and uses 256 timed exchanges per workload and boot. Each boot checks rejection of a corrupted frame and a replay before timing. The JSON report records total wire bytes in each direction, emulated wall-clock RTT percentiles and two free-GC-heap snapshots. Use `--pairs 1 --samples 8` for a short smoke check. The heap snapshots reflect the loaded codecs and outstanding allocations. The same application binary is used in each trial.
+
+On Espressif QEMU 9.0.0 with MicroPython 1.28.0, all 4,608 timed exchanges passed. Wire sizes are the mean combined bytes of one request and its reply. The p99 values are medians of the three per-boot p99 measurements.
+
+| Workload | COBS bytes | JSON bytes | COBS p99 RTT | JSON p99 RTT |
+| --- | ---: | ---: | ---: | ---: |
+| PING with 4 bytes | 50.00 | 94.69 | 10.92 ms | 10.95 ms |
+| PING with 32 bytes | 106.00 | 167.53 | 11.63 ms | 11.57 ms |
+| STATUS | 50.00 | 91.49 | 10.96 ms | 11.18 ms |
+
+COBS used 37–47% fewer wire bytes. The emulated median RTT was about 10 ms for all workloads. These runs measure the QEMU UART path. Physical USB latency, baud-rate effects and peak heap use remain open.
