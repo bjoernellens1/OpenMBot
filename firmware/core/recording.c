@@ -20,6 +20,7 @@ enum {
     RECORDS = 4096,
     FAULTS = 32,
     PAGE = 8,
+    SNAPSHOT_RECORDS = 128,
     PERIOD_US = 20000,
     STACK_BYTES = 2304,
     REC_GAP = 1 << 4,
@@ -38,6 +39,18 @@ typedef struct {
 } record_t;
 
 _Static_assert(MBUILD_SENSOR_COUNT == 4 && sizeof(record_t) == 64, "recording format v1");
+
+// Match the existing little-endian OMBR v1 archive consumed by the host replay.
+typedef struct {
+    char magic[8];
+    uint64_t first;
+    uint64_t count;
+    uint64_t fault_first;
+    uint64_t fault_count;
+    uint64_t gaps;
+} archive_header_t;
+
+_Static_assert(sizeof(archive_header_t) == 48, "OMBR v1 header");
 
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static StaticTask_t task;
@@ -141,13 +154,36 @@ static mp_obj_t recording_status(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(recording_status_obj, recording_status);
 
-static mp_obj_t recording_page(mp_obj_t first_obj, mp_obj_t limit_obj, mp_obj_t faults_obj) {
+static void require_recording_maintenance(void) {
     if (!openmbot_link_maintenance) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("recording export requires Link maintenance"));
     }
     if (!available) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("recording is unavailable"));
     }
+}
+
+static size_t read_page(uint64_t first, size_t limit, bool tail, uint64_t *actual, byte *output) {
+    const record_t *ring = tail ? faults : records;
+    const size_t capacity = tail ? FAULTS : RECORDS;
+    portENTER_CRITICAL(&lock);
+    const uint64_t end = tail ? faults_written : written;
+    const uint64_t oldest = end > capacity ? end - capacity : 0;
+    *actual = first < oldest ? oldest : first;
+    size_t copied = 0;
+    while (copied < limit && *actual + copied < end) {
+        memcpy(output + copied * sizeof(record_t), &ring[(*actual + copied) % capacity], sizeof(record_t));
+        ++copied;
+    }
+    portEXIT_CRITICAL(&lock);
+    if (first > end) {
+        mp_raise_ValueError(MP_ERROR_TEXT("cursor is ahead of recording"));
+    }
+    return copied;
+}
+
+static mp_obj_t recording_page(mp_obj_t first_obj, mp_obj_t limit_obj, mp_obj_t faults_obj) {
+    require_recording_maintenance();
     mp_int_t limit = mp_obj_get_int(limit_obj);
     if (!mp_obj_is_int(first_obj) || limit < 1 || limit > PAGE) {
         mp_raise_ValueError(MP_ERROR_TEXT("expected an unsigned cursor and page size 1 to 8"));
@@ -156,21 +192,8 @@ static mp_obj_t recording_page(mp_obj_t first_obj, mp_obj_t limit_obj, mp_obj_t 
     mp_obj_int_to_bytes(first_obj, sizeof(first), (byte *)&first, false, false, true);
     const bool tail = mp_obj_is_true(faults_obj);
     record_t page[PAGE];
-    record_t *ring = tail ? faults : records;
-    size_t capacity = tail ? FAULTS : RECORDS;
-    portENTER_CRITICAL(&lock);
-    uint64_t end = tail ? faults_written : written;
-    uint64_t oldest = end > capacity ? end - capacity : 0;
-    uint64_t actual = first < oldest ? oldest : first;
-    size_t copied = 0;
-    while (copied < (size_t)limit && actual + copied < end) {
-        page[copied] = ring[(actual + copied) % capacity];
-        ++copied;
-    }
-    portEXIT_CRITICAL(&lock);
-    if (first > end) {
-        mp_raise_ValueError(MP_ERROR_TEXT("cursor is ahead of recording"));
-    }
+    uint64_t actual;
+    const size_t copied = read_page(first, limit, tail, &actual, (byte *)page);
     mp_obj_t items[] = {
         mp_obj_new_int_from_ull(actual),
         mp_obj_new_bytes((byte *)page, copied * sizeof(record_t)),
@@ -179,10 +202,59 @@ static mp_obj_t recording_page(mp_obj_t first_obj, mp_obj_t limit_obj, mp_obj_t 
 }
 static MP_DEFINE_CONST_FUN_OBJ_3(recording_page_obj, recording_page);
 
+static bool copy_snapshot_pages(uint64_t first, size_t count, bool tail, byte *output) {
+    for (size_t offset = 0; offset < count; offset += PAGE) {
+        const size_t remaining = count - offset;
+        const size_t limit = remaining < PAGE ? remaining : PAGE;
+        uint64_t actual;
+        const size_t copied = read_page(first + offset, limit, tail, &actual, output + offset * sizeof(record_t));
+        if (actual != first + offset || copied != limit) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static mp_obj_t recording_snapshot(mp_obj_t limit_obj) {
+    require_recording_maintenance();
+    const mp_int_t limit = mp_obj_get_int(limit_obj);
+    if (limit < 1 || limit > SNAPSHOT_RECORDS) {
+        mp_raise_ValueError(MP_ERROR_TEXT("expected a snapshot size from 1 to 128"));
+    }
+
+    portENTER_CRITICAL(&lock);
+    const uint64_t record_end = written;
+    const uint64_t fault_end = faults_written;
+    const uint64_t gaps = missed;
+    portEXIT_CRITICAL(&lock);
+    const size_t count = record_end < (uint64_t)limit ? record_end : (size_t)limit;
+    const size_t fault_count = fault_end < FAULTS ? fault_end : FAULTS;
+    const archive_header_t header = {
+        .magic = "OMBR\x01",
+        .first = record_end - count,
+        .count = count,
+        .fault_first = fault_end - fault_count,
+        .fault_count = fault_count,
+        .gaps = gaps,
+    };
+    vstr_t archive;
+    vstr_init_len(&archive, sizeof(header) + (count + fault_count) * sizeof(record_t));
+    memcpy(archive.buf, &header, sizeof(header));
+    byte *payload = (byte *)archive.buf + sizeof(header);
+    if (!copy_snapshot_pages(header.first, count, false, payload)
+            || !copy_snapshot_pages(header.fault_first, fault_count, true, payload + count * sizeof(record_t))) {
+        vstr_clear(&archive);
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("recording overtook the snapshot"));
+    }
+    return mp_obj_new_bytes_from_vstr(&archive);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(recording_snapshot_obj, recording_snapshot);
+
 static const mp_rom_map_elem_t recording_globals[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_recording) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&recording_status_obj) },
     { MP_ROM_QSTR(MP_QSTR_page), MP_ROM_PTR(&recording_page_obj) },
+    { MP_ROM_QSTR(MP_QSTR_snapshot), MP_ROM_PTR(&recording_snapshot_obj) },
 };
 static MP_DEFINE_CONST_DICT(recording_dict, recording_globals);
 const mp_obj_module_t native_recording_module = {

@@ -123,6 +123,16 @@ python -m scripts.core_recording capture.ombr
 
 Add `--jsonl` to emit each retained sample and fault record with its source sequences, validity and age, followed by the replay summary.
 
-Build with `OPENMBOT_SIM_RECORDING_TEST_DELAY=1` and pass `--expect-gap` to verify missed-slot accounting after a deliberate recorder task delay. For the allocator failure build, use `--allocation-failure` instead of `--output`. The witness verifies that Link still answers and the native sonar sequence advances after allocation failure. Both checks use disposable flash and a synthetic mBuild peer. On-device snapshots, persistence on FAT, board timing and concurrent logging under physical control remain separate qualification checks.
+Build with `OPENMBOT_SIM_RECORDING_TEST_DELAY=1` and pass `--expect-gap` to verify missed-slot accounting after a deliberate recorder task delay. For the allocator failure build, use `--allocation-failure` instead of `--output`. The witness verifies that Link still answers and the native sonar sequence advances after allocation failure. Both checks use disposable flash and a synthetic mBuild peer. Board timing and concurrent logging under physical control remain separate qualification checks.
 
 The normal ESP-IDF 5.5.6 QEMU trial recorded 4,151 samples by the export fence and reported a slow reader's 14 retired records. The host replayed 4,092 contiguous retained records spanning 81.82 simulated seconds and all 32 retained fault records after the tail wrapped. The ordinary run skipped zero scheduler slots. A forced recorder delay produced six skipped slots, and guest and replay counters agreed. Under forced PSRAM allocation failure, Link still answered and sonar acquisition advanced with the recorder disabled. With the recorder enabled, the existing native Link witness passed 10,000 tagged pings, 20 reconnects, and acquisition during VM compute, garbage collection and a scheduler hold.
+
+### Disarmed FAT snapshots
+
+In disarmed Link maintenance, `native_recording.snapshot(limit)` returns a bounded OMBR v1 archive. `limit` is 1–128 recent samples. A snapshot also includes up to 32 retained faults and the gap count at the same capture fence. Each copy holds the recorder lock for at most 512 bytes. If either ring overwrites the requested range before the copy completes, the call raises an error. The largest archive is 10,288 bytes.
+
+The [maintenance helper](save_recording.py) saves the archive to a new file on the existing FAT volume, synchronizes it, and removes an incomplete file on a reported write failure. Copy the helper to the guest during maintenance and call `save_recording.save('/capture.ombr', 128)` from the MicroPython REPL. Replay the file on the host with `python -m scripts.core_recording capture.ombr`.
+
+Add `--snapshot-output snapshot.ombr` to the QEMU recording witness to test file creation, short-write cleanup, refusal to replace an existing file, cold-boot readback and FAT consistency. The managed-motion placement witness checks snapshot refusal during an active emulated lease. Physical flash timing and power interruption during a FAT update require bench verification.
+
+On ESP-IDF 5.5.6 and Espressif QEMU 9.2.2, S3 saved and replayed a 10,288-byte snapshot with 128 recent samples and the full 32-record fault tail. The snapshot matched after a cold boot, and the FAT check passed. The managed-motion witness refused a capture while armed. The forced allocation failure image refused snapshots while Link and acquisition continued.

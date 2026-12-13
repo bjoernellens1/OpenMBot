@@ -105,7 +105,7 @@ flowchart LR
 
 The [virtual mBuild peer](../openmbot/virtual_mbuild.py) answers battery, encoder and range queries on UART2. Encoders sample the same `Robot` used by the SDK simulator, with port 1 mapped to the left wheel and port 2 to the right. Reads leave the simulation clock and motion state unchanged. The SDK reads the samples through Link on the guest’s virtual UART0 connection. [Public QEMU image and smoke test](PUBLIC-QEMU-IMAGE.md)
 
-The optional Core recorder copies the native acquisition cache into a bounded PSRAM ring. The sampler runs below acquisition and Link. The host exports cursor-based pages in Link maintenance and replays the resulting archive offline. [Core recording trial](../firmware/core/README.md#c6-recording-trial)
+The optional Core recorder copies the native acquisition cache into a bounded PSRAM ring. The sampler runs below acquisition and Link. Link maintenance supports cursor-based host export and a bounded on-device snapshot on the shared FAT volume. Both use the same offline replay format. [Core recording trial](../firmware/core/README.md#c6-recording-trial)
 
 The optional Connected profile publishes the same source cache to one encrypted ESP-NOW peer. The trial can mirror state and event packets to an authenticated TLS endpoint. Peer timing and session handling are separate from the local motion authority. [Connected telemetry](CONNECTED-TELEMETRY.md)
 

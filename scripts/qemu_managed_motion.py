@@ -38,11 +38,19 @@ if rtc.memory() != b"c4-soft-reset-fixture":
     time.sleep_ms(1450)
     assert native_motion.arm()
     assert native_motion.drive(0, 1.5, 0.5)
-    begin = time.ticks_ms()
+{snapshot_check}    begin = time.ticks_ms()
     while time.ticks_diff(time.ticks_ms(), begin) < 280:
         values = [bytearray(512) for _ in range(32)]
         gc.collect()
     machine.soft_reset()
+"""
+_SNAPSHOT_CHECK = """    import native_recording
+    try:
+        native_recording.snapshot(1)
+    except RuntimeError as error:
+        assert str(error) == 'recording export requires Link maintenance'
+    else:
+        raise AssertionError('snapshot accepted while armed')
 """
 
 
@@ -338,9 +346,9 @@ def stall_case(qemu, directory, addresses, report):
             report["mechanical_stall"] = {"fresh_encoders": True, "disarmed": True}
 
 
-def python_case(qemu, directory, addresses, report):
+def python_case(qemu, directory, addresses, report, *, check_snapshot=False):
     path = directory / "program.py"
-    path.write_text(_PYTHON_PROGRAM, encoding="utf-8")
+    path.write_text(_PYTHON_PROGRAM.format(snapshot_check=_SNAPSHOT_CHECK if check_snapshot else ""), encoding="utf-8")
     flash = f"{directory / 'flash.bin'}@@0x610000"
     subprocess.run(["mcopy", "-i", flash, path, "::main.py"], check=True, timeout=8)
     with fixture(qemu, directory, addresses, Room()) as (observe, initial, _):
@@ -353,6 +361,8 @@ def python_case(qemu, directory, addresses, report):
             assert stopped[4].left_wheel_rad_s == stopped[4].right_wheel_rad_s == 0
             refused(lambda: robot.command_velocity(0.1, 0, 0.45))
             report["python_and_link"] = {"same_authority": True, "soft_reset_disarmed": True}
+            if check_snapshot:
+                report["python_and_link"]["armed_snapshot_refused"] = True
 
 
 def odometry_case(qemu, directory, addresses, report):
@@ -444,7 +454,11 @@ def main():
         report["flash_sha256"] = hashlib.sha256(args.flash.read_bytes()).hexdigest()
         addresses = [word_symbol_address(args.elf, symbol) for symbol in _SYMBOLS]
         with TemporaryDirectory(prefix="mbot-motion-") as work:
-            cases = [(host_cases, {"placement": args.placement}), (stall_case, {}), (python_case, {})]
+            cases = [
+                (host_cases, {"placement": args.placement}),
+                (stall_case, {}),
+                (python_case, {"check_snapshot": bool(args.placement)}),
+            ]
             if args.placement:
                 cases.append((odometry_case, {}))
             for test, options in cases:

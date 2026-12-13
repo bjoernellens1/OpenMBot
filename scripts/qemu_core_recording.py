@@ -3,10 +3,12 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+import hashlib
 import json
 from pathlib import Path
 from select import select
 import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, sleep
@@ -15,7 +17,7 @@ from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer
 from scripts.core_recording import RECORD, collect_pages, encode_archive, replay
 from scripts.probe_link_qemu import enter_maintenance
-from scripts.qemu_console import boot_qemu, connect_uart
+from scripts.qemu_console import boot_qemu, connect_uart, read_program, send_program
 from scripts.qemu_core_probe import _enter_raw, _raw
 from scripts.qemu_mbuild_smoke import _FLASH_SIZE, _RANGE_REQUEST, _read_mbuild_query, _start_link_probe
 
@@ -29,6 +31,9 @@ def last_status():
     return rec.page(max(0, cur-1), 1, False)[1]
 print(json.dumps(rec.status()))
 """
+_SNAPSHOT_HELPER = Path(__file__).resolve().parents[1] / "firmware/core/save_recording.py"
+_FAT_OFFSET = 0x610000
+_SNAPSHOT_BYTES = 48 + (128 + 32) * RECORD.size
 
 
 def _require(passed, message):
@@ -92,7 +97,91 @@ def _record(console, silence, peer, initial, report):
     return archive
 
 
-def _run(qemu, directory, report, *, allocation_failure):
+def _save_snapshot(console):
+    helper = _SNAPSHOT_HELPER.read_text(encoding="utf-8")
+    send_program(console, helper + """
+import errno, hashlib
+for limit in (0, 129):
+    try:
+        native_recording.snapshot(limit)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('snapshot limit accepted')
+
+real_open = open
+class ShortWrite:
+    def __init__(self, path, mode):
+        self.file = real_open(path, mode)
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        self.file.close()
+    def write(self, data):
+        return self.file.write(data[:64])
+open = ShortWrite
+try:
+    save('/short.ombr')
+except OSError as error:
+    assert str(error) == 'short recording snapshot write'
+else:
+    raise AssertionError('short snapshot write was accepted')
+finally:
+    open = real_open
+assert 'short.ombr' not in os.listdir('/')
+
+before = rec.status()[3]
+size = save('/capture.ombr')
+try:
+    save('/capture.ombr', 1)
+except OSError as error:
+    assert error.args[0] == errno.EEXIST
+else:
+    raise AssertionError('existing snapshot was replaced')
+with open('/capture.ombr', 'rb') as saved:
+    digest = hashlib.sha256(saved.read()).digest().hex()
+print(json.dumps([size, digest, before, rec.status()[3]]))
+""")
+    return json.loads(read_program(console, "save bounded snapshot", timeout_s=30))
+
+
+def _readback_snapshot(qemu, directory, saved, report):
+    size, digest, before, after = saved
+    _require(size == _SNAPSHOT_BYTES and after > before, "unexpected bounded snapshot or stopped sampler")
+    with boot_qemu(qemu, directory) as process:
+        with connect_uart(directory / "console.sock", process) as console:
+            probe = _start_link_probe(console, {})
+            probe.ping(b"snapshot reboot")
+            enter_maintenance(probe, {})
+            _enter_raw(console)
+            observed = _raw(console, """import json, os, hashlib
+with open('/capture.ombr', 'rb') as snapshot:
+    digest = hashlib.sha256(snapshot.read()).digest().hex()
+print(json.dumps([os.stat('/capture.ombr')[6], digest]))
+""", "readback after cold boot")
+    _require(observed == [size, digest], "snapshot changed after cold boot")
+
+    volume = directory / "snapshot.fat"
+    with (directory / "flash.bin").open("rb") as flash:
+        flash.seek(_FAT_OFFSET)
+        volume.write_bytes(flash.read())
+    subprocess.run(["fsck.fat", "-n", volume], check=True, capture_output=True, timeout=15)
+    output = directory / "capture.ombr"
+    subprocess.run(["mcopy", "-i", volume, "::capture.ombr", output], check=True, timeout=15)
+    archive = output.read_bytes()
+    _require(hashlib.sha256(archive).hexdigest() == digest, "host readback differs from guest snapshot")
+    summary = replay(archive)
+    _require(summary["records"] == 128 and summary["fault_records"] == 32 and summary["fault_mask"] & 8,
+             "bounded archive lost recent frames or the fault tail")
+    report["snapshot"] = {
+        "bytes": size, "sha256": digest, "records": summary["records"], "fault_records": summary["fault_records"],
+        "gap_slots_at_export": summary["gap_slots_at_export"],
+        "cold_boot_readback": True, "fat_consistent": True, "short_write_removed": True, "overwrite_refused": True,
+    }
+    return archive
+
+
+def _run(qemu, directory, report, *, allocation_failure, save_snapshot):
     stop, silence = Event(), Event()
     with ExitStack() as context:
         process = context.enter_context(boot_qemu(qemu, directory, uart2=True))
@@ -128,13 +217,25 @@ time.sleep_ms(350)
 try:
     rec.page(0, 1, False)
 except RuntimeError:
-    print(json.dumps([before, native_core.sonar()[2], rec.status()[3]]))
+    pass
+else:
+    raise AssertionError('export accepted without recording storage')
+try:
+    rec.snapshot(1)
+except RuntimeError as error:
+    assert str(error) == 'recording is unavailable'
+else:
+    raise AssertionError('snapshot accepted without recording storage')
+print(json.dumps([before, native_core.sonar()[2], rec.status()[3]]))
 """, "failed allocator isolation")
                     _require(summary[1] > summary[0] and summary[2] == 0,
                              "allocation failure disturbed native acquisition")
                     report["allocator_failure_isolated"] = True
-                    return None
-                return _record(console, silence, peer, initial, report)
+                    report["snapshot_unavailable_without_recording"] = True
+                    return None, None
+                archive = _record(console, silence, peer, initial, report)
+                saved = _save_snapshot(console) if save_snapshot else None
+                return archive, saved
             finally:
                 stop.set()
                 peer.result(timeout=3)
@@ -147,7 +248,10 @@ def main():
     parser.add_argument("--allocation-failure", action="store_true", help="expect the allocator failure build")
     parser.add_argument("--expect-gap", action="store_true", help="require a skipped slot in the exported records")
     parser.add_argument("--output", type=Path, help="optional archive destination for an enabled recorder")
+    parser.add_argument("--snapshot-output", type=Path, help="verify a FAT snapshot and export the cold-boot readback")
     args = parser.parse_args()
+    if args.snapshot_output and args.allocation_failure:
+        parser.error("a FAT snapshot requires an enabled recorder")
     report = {"passed": False}
     try:
         qemu = shutil.which(args.qemu)
@@ -157,7 +261,9 @@ def main():
         with TemporaryDirectory(prefix="mbot-record-") as work:
             directory = Path(work)
             (directory / "flash.bin").write_bytes(base)
-            archive = _run(qemu, directory, report, allocation_failure=args.allocation_failure)
+            archive, saved = _run(qemu, directory, report, allocation_failure=args.allocation_failure,
+                                  save_snapshot=args.snapshot_output is not None)
+            snapshot = _readback_snapshot(qemu, directory, saved, report) if saved is not None else None
         _require(args.flash.read_bytes() == base, "source flash image changed")
         if args.expect_gap:
             _require(archive is not None and report["replay"]["gap_slots_in_records"] > 0,
@@ -165,8 +271,11 @@ def main():
         if archive is not None and args.output is not None:
             with args.output.open("xb") as file:
                 file.write(archive)
+        if snapshot is not None:
+            with args.snapshot_output.open("xb") as file:
+                file.write(snapshot)
         report["passed"] = True
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report["error"] = str(error)
     print(json.dumps(report, indent=2))
     return 0 if report["passed"] else 1
