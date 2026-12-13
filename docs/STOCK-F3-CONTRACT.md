@@ -16,7 +16,7 @@ Open the stock CyberPi serial port at 115200 baud with 8N1 before calling the lo
 
 The sensor sample uses one script call for both encoders and ultrasonic index 1. The right encoder's raw sign is reversed so both wheel angles increase on forward rotation. The sample timestamp records host receipt on a monotonic clock. The ultrasonic result is `None` outside `[3, 300)` cm because the module can also return 300 cm for an out-of-range target. [Makeblock input module API](https://support.makeblock.com/hc/en-us/articles/20072497351063-Input-modules) · [Ultrasonic Sensor 2](https://support.makeblock.com/hc/en-us/articles/24278821629335-Ultrasonic-Sensor-2)
 
-OpenMBot's synthetic serial fixtures verify startup order, reply correlation, fragmented reads, size bounds and sensor conversion. A Linux pseudoterminal test verifies delayed readiness on the same serial connection. The startup and encoder conventions are based on observed upstream stock behavior. Tested emulators stalled or reset before stock Live Mode. Physical OpenMBot USB verification is deferred. [Stock emulator evidence](https://github.com/bjoernellens1/OpenMBot/pull/18)
+OpenMBot's synthetic serial fixtures verify startup order, reply correlation, fragmented reads, size bounds and sensor conversion. A Linux pseudoterminal test verifies delayed readiness on the same serial connection. The startup and encoder conventions are based on observed upstream stock behavior. In QEMU, the stock application ran with UART0 disconnected at boot. After attachment, probe bytes remained queued in the UART receive FIFO and OpenMBot received no valid F3 reply. Physical OpenMBot USB verification is deferred. [Stock emulator evidence](https://github.com/bjoernellens1/OpenMBot/issues/3)
 
 ## Shared sensor API
 
