@@ -94,7 +94,7 @@ class PlanarEkf:
         self.covariance = (self.covariance + self.covariance.T) / 2
         return True
 
-    def _wheel_update(self, timestamp_us, left_rad, right_rad):
+    def _wheel_update(self, timestamp_us, left_rad, right_rad, noise_scale):
         previous, self.wheels = self.wheels, (timestamp_us, left_rad, right_rad)
         integrated, duration = self.gyro_integral, self.gyro_window_us
         self.gyro_integral = 0.0
@@ -127,7 +127,7 @@ class PlanarEkf:
         if duration == interval:
             bias_var = (left_var + right_var) / track**2 + 0.000225
             covariance = (left_var - right_var) / (2 * track)
-            noise = np.array([[speed_var, covariance], [covariance, bias_var]])
+            noise = np.array([[speed_var, covariance], [covariance, bias_var]]) * noise_scale
             observed = np.array([speed, integrated / elapsed - turn])
             if self._correct(observed, self.identity[[3, 4]], noise, gate=9.21):
                 self.accepted += 1
@@ -136,14 +136,14 @@ class PlanarEkf:
             self.yaw_rejected += 1
 
         # A slip-driven yaw disagreement can coexist with a plausible speed.
-        if self._correct(np.array([speed]), speed_h, np.array([[speed_var]]), gate=6.63):
+        if self._correct(np.array([speed]), speed_h, np.array([[speed_var * noise_scale]]), gate=6.63):
             self.accepted += 1
             self.admitted_wheel_us = timestamp_us
             return "speed"
         self.rejected += 1
         return "rejected"
 
-    def update(self, time_us, left_rad, right_rad, yaw_rate_rps):
+    def update(self, time_us, left_rad, right_rad, yaw_rate_rps, *, wheel_noise_scale=1.0):
         if self.time_us is not None:
             if time_us <= self.time_us:
                 raise ValueError("estimator timestamps must increase strictly")
@@ -151,7 +151,9 @@ class PlanarEkf:
         self.time_us = time_us
         wheel_update = "none"
         if left_rad is not None and right_rad is not None:
-            wheel_update = self._wheel_update(time_us, left_rad, right_rad)
+            if not math.isfinite(wheel_noise_scale) or wheel_noise_scale < 1:
+                raise ValueError("the wheel noise multiplier must be finite and at least one")
+            wheel_update = self._wheel_update(time_us, left_rad, right_rad, wheel_noise_scale)
         self.gyro = yaw_rate_rps * self.calibration.gyro_scale if yaw_rate_rps is not None else None
         if yaw_rate_rps is not None:
             self.gyro_us = time_us
@@ -173,15 +175,17 @@ class PlanarEkf:
                         wheel_age, admitted_age, gyro_age, quality, wheel_update)
 
 
-def evaluate(rows, calibration, reference=None):
+def evaluate(rows, calibration, reference=None, *, wheel_noise_scales=None):
     estimator = PlanarEkf(calibration)
     poses = []
     timing = []
     normalized_pose_error = []
     quality = dict.fromkeys(("fused", "predicted", "stale"), 0)
-    for row in rows:
+    for index, row in enumerate(rows):
+        scale = 1.0 if wheel_noise_scales is None else wheel_noise_scales[index]
         start = perf_counter_ns()
-        estimate = estimator.update(row.time_us, row.left_rad, row.right_rad, row.yaw_rate_rps)
+        estimate = estimator.update(row.time_us, row.left_rad, row.right_rad, row.yaw_rate_rps,
+                                    wheel_noise_scale=scale)
         timing.append((perf_counter_ns() - start) / 1000)
         if reference is not None:
             reference.append(asdict(estimate))

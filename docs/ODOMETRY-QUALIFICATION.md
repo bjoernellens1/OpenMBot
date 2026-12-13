@@ -49,3 +49,18 @@ With NumPy 2.4.6, all four held-out simulation gates passed. Covariances stayed 
 | Dropout and resume | 12.74 mm | 0.0311 rad |
 
 The timing report includes host p50, p95, p99 and maximum update time. The memory field counts persistent numeric arrays and excludes Python and temporary allocation overhead. These runs freeze a software reference. Physical accuracy, board timing and approval of the embedded estimator remain open.
+
+## F3 accelerometer cues
+
+`python -m scripts.inertial_cues --traces odometry-traces.json` replays the frozen F2 trace with synthetic body-frame specific force. It derives translational acceleration from simulator truth for the sensor fixture, then adds gravity, roll, impulses and independent noise. The detector sees the noisy IMU and encoder observations. It uses fresh wheel feedback and a 150 ms dwell for stationary evidence. Stationary flags serve diagnostics. The estimator does not integrate acceleration into velocity or position. Tilt, recent impact and slip flags can multiply wheel measurement covariance in the experiment.
+
+The promotion requirement is at least 90% precision for every cue that changes uncertainty, at least 10% lower slip-loop position RMSE than the frozen F2 reference, and at most 5 mm of position RMSE increase on the other held-out paths.
+
+| Cue | Held-out precision | Held-out recall |
+| --- | ---: | ---: |
+| Stationary | 100% | 9.7% |
+| Tilt | 100% | 100% |
+| Impact | 100% | 100% |
+| Slip | 29.0% | 5.7% |
+
+The combined arm reduced slip-loop position RMSE from 83.86 mm to 38.30 mm, but its slip trigger missed the reliability gate. The tilt/impact-only arm scored 84.11 mm on that loop. Both arms remain experimental. The unmodified F2 reference reproduced byte for byte with the optional noise multiplier disabled. Physical IMU axes, calibration, cue reliability and timing remain open.
