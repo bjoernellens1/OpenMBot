@@ -14,7 +14,7 @@ Early foundation. The default executable example runs the simulator. The stock U
 | --- | --- |
 | Minimal Python simulation | Implemented; host tests |
 | Stock CyberPi USB | Read-only SDK and command-line probe, verified with software fixtures |
-| Autonomous sonar mapping | Planned |
+| Autonomous sonar mapping | Controlled-room simulation, live map and recording replay |
 | Open firmware / MicroPython | Feasibility gate |
 | ROS 2 | Host adapter planned |
 | Blockly / micro-ROS | Unscheduled |
@@ -29,6 +29,15 @@ python -m unittest discover -s tests -v
 ```
 
 The example connects to the simulated robot, reads a modeled range, moves for a finite simulated interval and stops. `Room` in `openmbot.sim` sets the four wall coordinates in metres. Call `command_velocity()` and `advance()` to sample during a command, or `drive()` to execute the whole interval at once. Snapshots include encoder angles, wheel rates, yaw rate, ideal lateral acceleration and wall contact. These are idealized software measurements.
+
+## Explore a simulated room
+
+```sh
+python -m openmbot.explore run --live --record exploration.json
+python -m openmbot.explore replay exploration.json
+```
+
+Press Ctrl+C to stop the live run and save the partial recording. If saving fails, the previous recording remains available for replay. Omit `--live` for a fast run that prints the final map. Replay uses the recorded wheel angles, gyro samples and sonar echoes to rebuild the map and trajectory. The simulated sonar has a 30° beam and a 3 m range. A missing echo leaves occupancy unchanged. [Mapping and recording details](docs/ARCHITECTURE.md#simulated-exploration)
 
 ## Read stock firmware over USB
 
