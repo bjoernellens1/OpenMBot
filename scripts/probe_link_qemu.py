@@ -3,94 +3,27 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 import json
-import secrets
 import socket
 import struct
 from time import monotonic, perf_counter_ns, sleep
 
 from openmbot import link
+from openmbot.link_client import LinkClient as Probe
 
 
 _TIMEOUT_S = 10
-
-
-class Probe:
-    def __init__(self, wire):
-        self.wire = wire
-        self.pending = bytearray()
-        self.decoder = link.Decoder()
-        self.session = link.NO_SESSION
-        self.sequence = 0
-        self.discarded_before_hello = 0
-
-    def _read(self, deadline):
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise TimeoutError("UART0 response deadline expired")
-        self.wire.settimeout(remaining)
-        data = self.wire.recv(256)
-        if not data:
-            raise ConnectionError("QEMU closed UART0")
-        return data
-
-    def wait_for(self, marker):
-        deadline = monotonic() + _TIMEOUT_S
-        output = bytearray(self.pending)
-        self.pending.clear()
-        while marker not in output:
-            output.extend(self._read(deadline))
-        end = output.index(marker) + len(marker)
-        self.pending.extend(output[end:])
-        return bytes(output[:end])
-
-    def _receive_frame(self, deadline):
-        while True:
-            for index, value in enumerate(self.pending):
-                frame = self.decoder.push(value)
-                if frame is not None:
-                    del self.pending[:index + 1]
-                    return frame
-            self.pending[:] = self._read(deadline)
-
-    def _exchange(self, operation, session, sequence, payload=b"", *, resync=False):
-        self.wire.sendall(link.encode(operation, session, sequence, payload))
-        deadline = monotonic() + _TIMEOUT_S
-        while True:
-            reply, token, correlated, value = self._receive_frame(deadline)
-            if (reply, correlated) == (operation | link.REPLY, sequence):
-                break
-            if not resync:
-                raise ValueError("unexpected reply operation or sequence")
-            self.discarded_before_hello += 1
-        if operation != link.HELLO and token != session:
-            raise ValueError("unexpected reply session")
-        return token, value
-
-    def hello(self, *, resync=False):
-        token, version = self._exchange(link.HELLO, link.NO_SESSION, secrets.randbits(32), resync=resync)
-        if token in (link.NO_SESSION, self.session) or len(version) != 3:
-            raise ValueError("invalid HELLO session or version")
-        self.session, self.sequence = token, 0
-        return ".".join(map(str, version))
-
-    def request(self, operation, payload=b""):
-        self.sequence += 1
-        _, value = self._exchange(operation, self.session, self.sequence, payload)
-        return value
-
-    def status(self):
-        ticks, heap = struct.unpack("<II", self.request(link.STATUS))
-        return {"ticks_ms": ticks, "gc_free_bytes": heap}
-
-    def ping(self, payload):
-        if self.request(link.PING, payload) != payload:
-            raise ValueError("unexpected PING echo")
 
 
 def run_traffic(probe, rounds, report):
     probe.wait_for(link.STARTUP_DELIMITERS)
     report["micropython_version"] = probe.hello()
     report["status_before"] = probe.status()
+    if probe.capabilities & link.BATTERY_STATE:
+        report["battery_state"] = probe.battery_state()
+    if probe.capabilities & link.ENCODER_STATE:
+        report["encoder_state"] = probe.encoder_state()
+    if probe.capabilities & link.RANGE_STATE:
+        report["range_state"] = probe.range_state()
     for offset in range(0, 256, link.MAX_PAYLOAD):
         probe.ping(bytes(range(offset, offset + link.MAX_PAYLOAD)))
     report["payload_byte_values"] = 256
@@ -140,6 +73,7 @@ def connect(path):
 
 def reconnect(probe, connections, path, report, *, partial):
     previous_ticks = probe.status()["ticks_ms"]
+    capabilities = probe.capabilities
     stale_session, sequence = probe.session, probe.sequence + 1
     pending = link.encode(link.PING, stale_session, sequence, b"before detach")
     probe.wire.sendall(pending[:len(pending) // 2] if partial else pending)
@@ -147,8 +81,8 @@ def reconnect(probe, connections, path, report, *, partial):
     start = monotonic()
     probe = Probe(connections.enter_context(connect(path)))
     probe.session = stale_session
-    if probe.hello(resync=True) != report["micropython_version"]:
-        raise ValueError("firmware version changed after reconnect")
+    if probe.hello(resync=True) != report["micropython_version"] or probe.capabilities != capabilities:
+        raise ValueError("firmware version or capabilities changed after reconnect")
     probe.wire.sendall(link.encode(link.PING, stale_session, sequence + 1, b"stale session"))
     status = probe.status()
     if status["ticks_ms"] <= previous_ticks:

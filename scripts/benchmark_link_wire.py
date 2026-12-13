@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 from openmbot import link
 from scripts import link_json_reference
-from scripts.probe_link_qemu import Probe, connect
+from scripts.probe_link_qemu import Probe
+from scripts.qemu_console import boot_qemu, connect_uart
 
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -84,7 +85,8 @@ def prepare_flash(source, directory, framing):
     target = directory / "flash.bin"
     shutil.copyfile(source, target)
     app = (_ROOT / "firmware/usb_link/main.py").read_text(encoding="utf-8")
-    files = [(_ROOT / "openmbot/link.py", "link.py")]
+    files = [(_ROOT / "openmbot/link.py", "link.py"),
+             (_ROOT / "firmware/usb_link/link_shield.py", "link_shield.py")]
     if framing == "json":
         app = _JSON_STARTUP + app
         files.append((_ROOT / "scripts/link_json_reference.py", "link_json_reference.py"))
@@ -102,23 +104,9 @@ def trial(qemu, flash, framing, count):
     with TemporaryDirectory(prefix="mbot-wire-") as scratch, config:
         directory = Path(scratch)
         prepare_flash(flash, directory, framing)
-        command = [
-            qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none",
-            "-serial", "unix:uart.sock,server=on,wait=on", "-serial", "null",
-            "-drive", "file=flash.bin,if=mtd,format=raw",
-        ]
-        with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
-            try:
-                with connect(str(directory / "uart.sock")) as socket:
-                    return run_traffic(CountedWire(socket), count, framing)
-            finally:
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
+        with boot_qemu(qemu, directory, uart2=True) as process:
+            with connect_uart(directory / "console.sock", process) as socket:
+                return run_traffic(CountedWire(socket), count, framing)
 
 
 def main():
