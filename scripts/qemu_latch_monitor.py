@@ -2,6 +2,7 @@
 
 import re
 import socket
+import subprocess
 from time import monotonic
 
 
@@ -25,6 +26,22 @@ def _read_prompt(wire, deadline):
         if received.endswith(_PROMPT):
             return bytes(received)
     raise ValueError("QEMU monitor reply exceeded its size limit")
+
+
+def word_symbol_address(elf, symbol):
+    """Locate a 32-bit data object in the matching unstripped guest image."""
+    result = subprocess.run(
+        ["readelf", "-sW", elf.resolve()], capture_output=True, text=True, check=True, timeout=5,
+    )
+    symbols = [line.split() for line in result.stdout.splitlines()]
+    addresses = {
+        int(fields[1], 16) for fields in symbols
+        if len(fields) == 8 and fields[-1] == symbol
+        and fields[2:4] == ["4", "OBJECT"] and fields[6] != "UND"
+    }
+    if len(addresses) != 1:
+        raise ValueError(f"the guest ELF must contain one 32-bit {symbol} symbol")
+    return addresses.pop()
 
 
 class LatchMonitor:
@@ -61,6 +78,10 @@ class LatchMonitor:
 
     def read_generation(self, address):
         """Read the aligned guest DRAM address of the build's generation symbol."""
+        return self.read_word(address)
+
+    def read_word(self, address):
+        """Read one aligned 32-bit word from guest memory."""
         if type(address) is not int or address % 4 or not 0 <= address <= 0xFFFFFFFC:
             raise ValueError("expected an aligned 32-bit latch address")
         if self._wire is None:
