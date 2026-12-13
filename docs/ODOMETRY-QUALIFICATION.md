@@ -64,3 +64,18 @@ The promotion requirement is at least 90% precision for every cue that changes u
 | Slip | 29.0% | 5.7% |
 
 The combined arm reduced slip-loop position RMSE from 83.86 mm to 38.30 mm, but its slip trigger missed the reliability gate. The tilt/impact-only arm scored 84.11 mm on that loop. Both arms remain experimental. The unmodified F2 reference reproduced byte for byte with the optional noise multiplier disabled. Physical IMU axes, calibration, cue reliability and timing remain open.
+
+## F4–F5 surveyed map corrections
+
+`python -m scripts.surveyed_corrections --traces odometry-traces.json --reference odometry-f64.json` replays the frozen F2 estimates against a separate simulated survey. The matcher sees beam geometry, echo quality and four calibrated reflectance readings. The scorer uses the hidden source identity of each observation to detect both unsurveyed returns and matches to the wrong surveyed feature. The candidate updates an optional map translation and leaves local odometry continuous.
+
+The held-out trajectory gate requires at least 15% lower slip-loop position RMSE, at most 10 mm of extra RMSE on each other path, and zero accepted wrong associations.
+
+| Arm | Slip-loop position RMSE | Wrong associations across the four runs |
+| --- | ---: | --- |
+| Frozen F2 odometry | 83.86 mm | No map associations |
+| Sonar | 40.89 mm | 2 wrong surveyed walls |
+| Quad RGB | 80.39 mm | 2 false markers |
+| Sonar and Quad RGB | 37.03 mm | 2 wrong surveyed walls and 1 false marker |
+
+All three candidates failed the held-out gate. The explicit ambiguity checks rejected equidistant walls and duplicate marker codes. A separate unsurveyed echo with plausible range and quality was accepted as the surveyed wall. Range and quality alone could not distinguish that echo. Physical calibration and independent evidence for feature identity remain open.
