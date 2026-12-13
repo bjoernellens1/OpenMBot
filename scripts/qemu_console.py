@@ -1,13 +1,34 @@
 """Virtual UART and MicroPython raw REPL helpers for the QEMU smoke tests."""
 
 from contextlib import contextmanager
+import os
 import socket
 import subprocess
+import sys
 from time import monotonic, sleep
 
 
 _TIMEOUT_S = 8
 _CONSOLE_LIMIT = 65536
+_LINUX_SOCKET_PATH_MAX = 107
+
+
+@contextmanager
+def local_socket_address(path):
+    """Keep long Linux workspace paths within the Unix socket address limit."""
+    address = os.fspath(path)
+    if sys.platform != "linux" or len(os.fsencode(address)) <= _LINUX_SOCKET_PATH_MAX:
+        yield address
+        return
+
+    parent, name = os.path.split(os.fsdecode(address))
+    # QEMU binds the basename in its working directory. Resolve that same
+    # socket through an open directory rather than changing the host's cwd.
+    directory = os.open(parent or ".", os.O_PATH | os.O_DIRECTORY)
+    try:
+        yield f"/proc/self/fd/{directory}/{name}"
+    finally:
+        os.close(directory)
 
 
 @contextmanager
@@ -16,7 +37,8 @@ def connect_uart(path, process):
     with socket.socket(socket.AF_UNIX) as peer:
         while process.poll() is None and monotonic() < deadline:
             try:
-                peer.connect(str(path))
+                with local_socket_address(path) as address:
+                    peer.connect(address)
             except (FileNotFoundError, ConnectionRefusedError):
                 sleep(0.05)
             else:

@@ -9,6 +9,7 @@ from time import monotonic, perf_counter_ns, sleep
 
 from openmbot import link
 from openmbot.link_client import LinkClient as Probe
+from scripts.qemu_console import local_socket_address
 
 
 _TIMEOUT_S = 10
@@ -62,7 +63,8 @@ def connect(path):
         with socket.socket(socket.AF_UNIX) as wire:
             wire.settimeout(_TIMEOUT_S)
             try:
-                wire.connect(path)
+                with local_socket_address(path) as address:
+                    wire.connect(address)
             except (FileNotFoundError, ConnectionRefusedError):
                 sleep(0.03)
             else:
