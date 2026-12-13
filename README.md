@@ -8,15 +8,16 @@ This is an independent project, not affiliated with Makeblock. We want existing 
 
 ## Status
 
-Early foundation. The default executable example runs the simulator. The stock USB reader has software fixture coverage. Physical OpenMBot qualification is pending.
+The default example runs the simulator. Physical robot qualification is deferred.
 
-| Capability | Status |
+| Backend or capability | Verified behavior |
 | --- | --- |
-| Minimal Python simulation | Implemented; host tests |
-| Stock CyberPi USB | Read-only SDK and command-line probe, verified with software fixtures |
-| Autonomous sonar mapping | Controlled-room simulation, live map and recording replay |
-| Open firmware / MicroPython | Read-only Link and SDK verified in QEMU |
-| ROS 2 | [Jazzy simulator bridge and RViz demo](ros/README.md) |
+| Python simulator | Modeled sensing, bounded motion and stop, controlled-room sonar mapping and replay |
+| Stock CyberPi USB SDK | Read-only telemetry and command-line probe verified with software fixtures |
+| Synthetic stock F3 fixture | Bounded turn and stop over virtual serial |
+| OpenMBot Link on USB-only Core | Read-only battery, encoder and range telemetry in QEMU |
+| Native QEMU motion fixture | Bounded virtual wheel commands, stop, expiry during a scheduler hold or serial detach, and disarmed reconnect |
+| ROS 2 Jazzy | Simulator bridge and RViz, with read-only stock and native telemetry readers in software tests. [ROS guide](ros/README.md) |
 | Blockly / micro-ROS | Unscheduled |
 
 ## Try the first slice
@@ -52,7 +53,16 @@ Use the assigned `COM` port on Windows. The probe allows up to 12 seconds for st
 
 ## Run the open firmware in QEMU
 
-Build the [public-source QEMU image](docs/PUBLIC-QEMU-IMAGE.md) to read battery, encoders and range over virtual UART. The [Link guide](docs/USB-LINK-SPIKE.md) covers SDK reads, reconnect and the return to MicroPython maintenance.
+Build the public USB-only image and run the read-only SDK witness against its virtual serial ports. [Public QEMU image recipe](docs/PUBLIC-QEMU-IMAGE.md)
+
+```sh
+python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash "$work/flash.bin" --sdk
+```
+
+The Link guide covers sensor reads, reconnect and return to MicroPython maintenance. [Link guide](docs/USB-LINK-SPIKE.md)
+
+To exercise bounded motion, build the explicit QEMU motion fixture and run its SDK witness with the matching application ELF. It runs the same sensing, turn and stop example on the direct simulator, synthetic stock F3 fixture and native guest. Run just the two host-only cases with `python -m scripts.motion_example`. [Native SDK motion witness](docs/NATIVE-FEASIBILITY.md#native-sdk-motion-in-qemu)
 
 ## Check the open-firmware USB console
 
