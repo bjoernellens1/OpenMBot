@@ -69,3 +69,18 @@ On ESP-IDF 5.5.6, the 630,432-byte application passed 10,000 tagged Link pings, 
 The `--native-core` and Python fixture `--link` witnesses send the same eight sonar payloads through UART2. The cases cover binary32 rounding on both sides of ties, valid range boundaries, a below-minimum echo and the no-echo sentinel. The fixture and native paths return the same millimetres and validity after each reply has entered its respective acquisition path.
 
 The mpremote witness verified the uploaded file and observed ten native Link responses during a 2.25-second Python compute and GC workload after hard reset. The retired session stayed quiet and Ctrl-C worked in maintenance. The final 5.5.6 binary passed bad-digest rejection, an interrupted write after three blocks, full readback, rollback, confirmed boot, and FAT persistence.
+
+## C4 managed motion in QEMU
+
+The opt-in motion profile builds one authority that accepts the existing emulated Link commands and the MicroPython `native_motion` binding. The binding uses metres per second, radians per second and seconds. A caller must arm explicitly and can hold one finite lease of at most 500 ms. A second command cannot extend an active lease. STOP, a new Link session, maintenance and VM reset clear the setpoint and release ownership. The processor starts disarmed. The default Core profile exposes read-only telemetry.
+
+The 10 ms control task monitors the latest encoder receipts. Loss of either fresh wheel sample disarms the authority. For simulated wheel targets of at least 40 mm/s, the stall check requires forward progress in the commanded direction within 220 ms. The axle track and thresholds apply to the simulator. The task exports an emulated setpoint, lease and generation in memory. UART2 continues to issue sensor reads. The host shield model accepts a generation once and expires it on its own clock. The witness verifies expiry with the guest paused and with the stop delivery cut, alongside signed movement, explicit stop, stale replay rejection and fresh-encoder stall.
+
+Apply [the VM reset hook](micropython-v1.29.0-motion-reset.patch) after the Link patch. For this profile set `OPENMBOT_SIM_MOTION=1` inside the build environment and pass `firmware/core/micropython.cmake` as `USER_C_MODULES`. Append `CONFIG_ESP_TASK_WDT_PANIC=y` and `CONFIG_ESP_TASK_WDT_TIMEOUT_S=2` to the QEMU configuration. Assemble the disposable image and run:
+
+```sh
+python -m scripts.qemu_managed_motion --qemu /path/to/qemu-system-xtensa \
+    --flash /path/to/flash.bin --elf /path/to/micropython.elf
+```
+
+ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The control task subscribes to the task watchdog. The witness deliberately triggers both watchdogs in disarmed QEMU maintenance, checks each reset cause, and verifies a disarmed Link session after recovery. The 9 s RTC watchdog covers boot and releases ownership before the app starts. Keeping it active during application execution and sleep needs a separate supervised evaluation. Physical shield expiry and measured elevated-wheel stopping remain required for a hardware motion profile. [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/wdts.html)
