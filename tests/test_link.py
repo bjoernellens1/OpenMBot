@@ -143,3 +143,23 @@ class LinkProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid encoder state length"):
             probe.encoder_state()
         wire.sendall.assert_any_call(link.encode(link.READ_STATE, probe.session, 1, bytes((link.ENCODER_STATE,))))
+
+    def test_host_reports_range_in_metres_and_rejects_invalid_values(self):
+        wire = Mock()
+        probe = Probe(wire)
+        probe.session = b"session1"
+        payloads = [struct.pack("<IBH", 50, 1, 1500), struct.pack("<IBH", 60, 0, 0)]
+        payloads.extend(struct.pack("<IBH", 70, valid, value) for valid, value in ((1, 3000), (0, 500), (2, 500)))
+        payloads.append(b"\x01")
+        wire.recv.side_effect = [
+            link.encode(link.READ_STATE | link.REPLY, probe.session, index, payload)
+            for index, payload in enumerate(payloads, start=1)
+        ]
+        self.assertEqual(probe.range_state(), {"ticks_ms": 50, "range_m": 1.5})
+        self.assertEqual(probe.range_state(), {"ticks_ms": 60, "range_m": None})
+        for _ in range(3):
+            with self.assertRaisesRegex(ValueError, "invalid range state payload"):
+                probe.range_state()
+        with self.assertRaisesRegex(ValueError, "invalid range state length"):
+            probe.range_state()
+        wire.sendall.assert_any_call(link.encode(link.READ_STATE, probe.session, 1, bytes((link.RANGE_STATE,))))
