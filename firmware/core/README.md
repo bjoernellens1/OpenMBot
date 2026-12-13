@@ -81,19 +81,29 @@ python -m scripts.qemu_managed_motion --qemu /path/to/qemu-system-xtensa \
 
 ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The control task subscribes to the task watchdog. The witness deliberately triggers both watchdogs in disarmed QEMU maintenance, checks each reset cause, and verifies a disarmed Link session after recovery. The 9 s RTC watchdog covers boot and releases ownership before the app starts. Keeping it active during application execution and sleep needs a separate supervised evaluation. Physical shield expiry and measured elevated-wheel stopping remain required for a hardware motion profile. [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/wdts.html)
 
+## C5 live odometry trial
+
+The QEMU placement builds run the frozen float32 estimator on a single native task. It reads the existing UART2 encoder cache. Both samples must be fresh, from new sequences, and within 25 ms of one another. Each pair uses the newer receipt timestamp. The trial uses the virtual robot's 30 mm wheel radius and 120 mm track. The virtual peer supplies no gyro samples.
+
+`native_odom.read()` returns one coherent snapshot in the local `odom` frame. `pose` is `(x_m, y_m, yaw_rad)`. `covariance` is a row-major 5 × 5 matrix ordered by x, y, yaw, forward speed and gyro bias. `time_us` and `wheel_sequences` identify the input pair. `wheel_age_us` uses the older receipt. `quality` is `unavailable`, `stale`, or `wheel_only`. The reader returns `None` before the first pair and omits the forward speed value until an accepted pair is fresh. When one encoder falls silent the last pose expires. After a gap longer than 160 ms, the task keeps the pose mean and grows uncertainty without integrating the previous speed or yaw rate across the gap.
+
+The managed-motion witness compares a straight segment and turn against the virtual robot's ground truth. It verifies coherent covariance, left-encoder loss while the right encoder progresses, recovery, and odometry progress during Python compute and garbage collection. Profiling builds report estimator CPU time and stack headroom. The default firmware keeps odometry disabled. The bench gate covers physical wheel calibration, IMU admission and end-to-end control deadlines.
+
+In three ESP-IDF 5.5.6 QEMU runs, one per placement, the final position error stayed below 0.25 mm and yaw error below 0.004 rad for the simulated straight-and-turn fixture. The task retained at least 1,900 bytes of its 3,072-byte stack in these runs. The estimator build added 3,472 bytes to each application image. The unchanged float32 kernel also passed the frozen host accuracy replay and the 63,968-frame stress run.
+
 ## P2 task placement comparison
 
-Build the same Core image with profiling, `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_SIM_RECORDING=1`. Use separate build directories for the default image and each comparison. Set `OPENMBOT_SIM_PLACEMENT` to `S1`, `S2` or `S3` before configuring each comparison. All three builds keep the upstream VM on CPU 1 and the UART2 acquisition and Link transport tasks on CPU 0. Only the emulated control and recorder placement varies.
+Build the same Core image with profiling, `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_SIM_RECORDING=1`. Use separate build directories for the default image and each comparison. Set `OPENMBOT_SIM_PLACEMENT` to `S1`, `S2` or `S3` before configuring each comparison. All three builds keep the upstream VM on CPU 1 and the UART2 acquisition and Link transport tasks on CPU 0.
 
-| Profile | Control CPU | Recorder CPU eligibility |
+| Profile | Control and odometry CPU | Recorder CPU eligibility |
 | --- | --- | --- |
 | S1 | 0 | 0 |
 | S2 | 1 | 0 |
 | S3 | 1 | 0 or 1 |
 
-Run the C4 witness with `--placement S1`, `--placement S2` or `--placement S3` and the matching flash and ELF. It checks the scheduler's task affinities and the two installed UART interrupt routes from disarmed maintenance. `-1` indicates a task that can run on either core. The C1–C3 native smoke and C6 recording witness also accept these flash images. The comparison covers USB-only Core, with the C5 estimator still exercised by its standalone benchmark. Physical control, application headroom and timing under concurrent estimation and board loads remain required for placement selection.
+Run the C4 witness with `--placement S1`, `--placement S2` or `--placement S3` and the matching flash and ELF. It checks the scheduler's task affinities and the two installed UART interrupt routes from disarmed maintenance. `-1` indicates a task that can run on either core. The C1–C3 native smoke and C6 recording witness also accept these flash images. Physical control, application headroom and timing under concurrent estimation and board loads remain required for placement selection.
 
-On ESP-IDF 5.5.6 and Espressif QEMU 9.2.2, all three builds used byte-identical SDK configurations. Each passed 10,000 tagged Link exchanges, 20 reconnects, and acquisition during Python compute, garbage collection and a scheduler hold. All passed the managed-motion witness with UART0 on CPU 1 and UART2 on CPU 0. Each recorder export recovered at least 4,092 retained records and the full 32-record fault tail after wrap, with zero skipped capture slots. A separate default read-only build passed 128 tagged Link exchanges and 20 reconnects.
+Before adding the odometry task, all three ESP-IDF 5.5.6 builds used byte-identical SDK configurations and passed 10,000 tagged Link exchanges, 20 reconnects, and acquisition during Python compute, garbage collection and a scheduler hold in Espressif QEMU 9.2.2. All passed the managed-motion witness with UART0 on CPU 1 and UART2 on CPU 0. Each recorder export recovered at least 4,092 retained records and the full 32-record fault tail after wrap, with zero skipped capture slots. A separate default read-only build passed 128 tagged Link exchanges and 20 reconnects.
 
 ## C6 recording trial
 

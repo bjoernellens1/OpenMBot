@@ -21,7 +21,16 @@ if(NOT openmbot_placement STREQUAL "")
     endif()
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_PLACEMENT=1)
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_SIM_PLACEMENT=1)
-    if(NOT openmbot_placement STREQUAL "S1")
+    set(openmbot_ekf_dir ${CMAKE_CURRENT_LIST_DIR}/../feasibility/planar_ekf)
+    target_sources(usermod_openmbot_core INTERFACE
+        ${CMAKE_CURRENT_LIST_DIR}/odometry.c
+        ${openmbot_ekf_dir}/planar_ekf.c
+    )
+    target_include_directories(usermod_openmbot_core INTERFACE ${openmbot_ekf_dir})
+    set_source_files_properties(${openmbot_ekf_dir}/planar_ekf.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    if(openmbot_placement STREQUAL "S1")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_CONTROL_CORE=0)
+    else()
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_CONTROL_CORE=1)
     endif()
     if(openmbot_placement STREQUAL "S3")
