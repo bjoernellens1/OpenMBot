@@ -66,7 +66,7 @@ def read_program(console, stage, *, timeout_s=_TIMEOUT_S):
 def boot_qemu(qemu, directory, *, uart2=False, accelerated=False):
     """Boot the workspace's disposable flash copy and expose serial sockets."""
     command = [
-        qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none",
+        qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none", "-nic", "none",
         "-serial", "unix:console.sock,server=on,wait=on",
         "-drive", "file=flash.bin,if=mtd,format=raw",
     ]
