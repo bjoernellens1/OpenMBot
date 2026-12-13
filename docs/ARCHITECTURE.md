@@ -115,6 +115,19 @@ The stock F3 session owns one serial port and sends one request at a time. A cal
 
 `openmbot.virtual_serial.VirtualSerial` provides a headless serial endpoint for protocol fixtures. A test peer schedules raw reply chunks and disconnects relative to each request. Reads advance the virtual clock shared with `F3Session(clock=port.monotonic)`. Deadline and stale-reply checks run without wall-clock sleeps. The envelope tests use opaque payloads. The stock adapter fixtures exercise upstream-grounded Live Mode exchanges, and a Linux pseudoterminal exercises the SDK through pySerial.
 
+## Emulated update and rollback
+
+The [dedicated firmware plan](https://github.com/bjoernellens1/OpenMBot/pull/19) uses a separate 8 MiB emulated layout with confirmed application slot A, erased slot B and a prepared shared FAT volume. To repeat the update witness, supply that private image and a distinct compatible application binary. The host needs Espressif QEMU, `mcopy` and `fsck.fat`.
+
+```sh
+python -m scripts.qemu_ota_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash /path/to/emulated-flash.bin --candidate /path/to/second-app.bin
+```
+
+The witness stages the candidate on the disposable FAT copy. Add `--candidate-on-fat` to check and reuse an existing `/update.bin`, for example after uploading the file over a virtual UART. It must match `--candidate` byte for byte before QEMU starts.
+
+The test verifies a bad digest leaves the selector and inactive slot unchanged, restarts after a partial write between blocks, and checks guest and host readback of a complete candidate. It then verifies rollback before confirmation, persistent boot selection after confirmation, and both slots' user files on the shared FAT volume. The JSON report records each passed check. A full-size application can take several minutes to write in QEMU. Physical update and restoration trials need separate bench evidence.
+
 ## Donor boundaries
 
 Internal prototypes provide firmware/protocol knowledge, sensing, safety, odometry, mapping, calibration, exploration and simulation evidence. University-owned code and vendor artifacts are not assumed redistributable. Keep exact approved revisions, files and rights in the [provenance record](PROVENANCE.md). Keep private source details private. Use independent tests and permitted code. Research autonomy and large CAD assets remain outside the required production runtime.
