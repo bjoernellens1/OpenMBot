@@ -1,0 +1,110 @@
+"""Bounded read-only OpenMBot Link framing shared by Python and MicroPython."""
+
+import binascii
+import os
+import struct
+
+
+VERSION = 1
+HELLO = 1
+PING = 2
+STATUS = 3
+MAINTENANCE = 4
+REPLY = 0x80
+NO_SESSION = bytes(8)
+MAX_PAYLOAD = 32
+STARTUP_DELIMITERS = bytes(4)
+
+_HEADER = "<BB8sI"
+_HEADER_SIZE = struct.calcsize(_HEADER)
+_CRC_SIZE = 4
+_MAX_ENCODED = _HEADER_SIZE + MAX_PAYLOAD + _CRC_SIZE + 1
+
+
+def encode(operation, session, sequence, payload=b""):
+    """Encode a frame with leading and trailing zero delimiters."""
+    if len(session) != len(NO_SESSION) or len(payload) > MAX_PAYLOAD:
+        raise ValueError("invalid session or payload length")
+    frame = struct.pack(_HEADER, VERSION, operation, session, sequence) + payload
+    raw = frame + struct.pack("<I", binascii.crc32(frame))
+    # Frames are shorter than 254 bytes, so each COBS block ends at a zero or EOF.
+    cobs = b"".join(bytes((len(part) + 1,)) + part for part in raw.split(b"\0"))
+    return b"\0" + cobs + b"\0"
+
+
+def _decode(encoded):
+    raw = bytearray()
+    offset = 0
+    while offset < len(encoded):
+        end = offset + encoded[offset]
+        if end > len(encoded):
+            return None
+        raw.extend(encoded[offset + 1:end])
+        if end < len(encoded):
+            raw.append(0)
+        offset = end
+    if len(raw) < _HEADER_SIZE + _CRC_SIZE:
+        return None
+    frame = raw[:-_CRC_SIZE]
+    checksum, = struct.unpack("<I", raw[-_CRC_SIZE:])
+    if frame[0] != VERSION or checksum != binascii.crc32(frame):
+        return None
+    _, operation, session, sequence = struct.unpack(_HEADER, frame[:_HEADER_SIZE])
+    return operation, session, sequence, bytes(frame[_HEADER_SIZE:])
+
+
+class Decoder:
+    """Read one byte at a time and discard invalid packets at the next delimiter."""
+
+    def __init__(self):
+        self._packet = bytearray()
+        self._overflow = False
+
+    def push(self, value):
+        if value == 0:
+            packet, overflow = self._packet, self._overflow
+            self._packet = bytearray()
+            self._overflow = False
+            if packet and not overflow:
+                return _decode(packet)
+        elif not self._overflow:
+            if len(self._packet) == _MAX_ENCODED:
+                self._overflow = True
+            else:
+                self._packet.append(value)
+        return None
+
+
+class Device:
+    """Serve one session of read-only operations without keeping a request queue."""
+
+    def __init__(self, firmware_version, read_status):
+        self._firmware_version = bytes(firmware_version)
+        self._read_status = read_status
+        self._session = NO_SESSION
+        self._sequence = 0
+
+    def reply(self, request):
+        operation, session, sequence, payload = request
+        if operation == HELLO:
+            if session != NO_SESSION or payload:
+                return None
+            self._session = os.urandom(len(NO_SESSION))
+            if self._session == NO_SESSION:
+                return None
+            self._sequence = 0
+            return encode(HELLO | REPLY, self._session, sequence, self._firmware_version)
+
+        if session == NO_SESSION or session != self._session or sequence <= self._sequence:
+            return None
+        if operation == PING:
+            body = payload
+        elif operation == STATUS and not payload:
+            body = struct.pack("<II", *self._read_status())
+        elif operation == MAINTENANCE and not payload:
+            body = b""
+            self._session = NO_SESSION
+        else:
+            return None
+        self._sequence = sequence
+        return encode(operation | REPLY, session, sequence, body)
