@@ -11,7 +11,7 @@ from .f3 import F3Session
 from .sensors import SensorSample
 from .stock import _REQUEST_IDS, _request_index, _start_live_session, _validate_startup_timeout
 from .stock import read_firmware_version
-from .stock_sensors import read_stock_sensors
+from .stock_sensors import read_stock_quad_rgb_gray, read_stock_sensors
 
 
 USB_STARTUP_TIMEOUT_S = 12.0
@@ -105,3 +105,8 @@ class StockRobot:
             sample.left_encoder_rad, sample.right_encoder_rad, sample.range_m,
             sample.received_at_s, "host_receipt",
         )
+
+    def read_quad_rgb_gray(self) -> dict[str, float]:
+        """Probe stock Quad RGB reflectance by channel."""
+        with self._lock:
+            return read_stock_quad_rgb_gray(self._session, request_id=self._next_request_id())

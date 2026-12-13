@@ -1,4 +1,4 @@
-"""Read-only encoder and ultrasonic telemetry from stock CyberPi Live Mode."""
+"""Read-only mBot2 sensor probes through stock CyberPi Live Mode."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +11,11 @@ from .stock import _read_value
 
 _SENSOR_SCRIPT = b"(mbot2.EM_get_angle(1),mbot2.EM_get_angle(2),mbuild.ultrasonic2.get(1))"
 _SENSOR_REPLY_LIMIT = 192
+_QUAD_CHANNELS = ("L2", "L1", "R1", "R2")
+_QUAD_GRAY_SCRIPT = (
+    "(" + ",".join(f'mbuild.quad_rgb_sensor.get_gray("{ch}",1)' for ch in _QUAD_CHANNELS) + ")"
+).encode("ascii")
+_QUAD_GRAY_REPLY_LIMIT = 192
 
 
 @dataclass(frozen=True)
@@ -43,3 +48,15 @@ def read_stock_sensors(
     # The sensor uses its 300 cm limit for missing echoes in some conditions.
     range_m = range_cm / 100 if 3 <= range_cm < 300 else None
     return StockSensors(math.radians(left_deg), -math.radians(right_deg), range_m, received_at_s)
+
+
+def read_stock_quad_rgb_gray(session: F3Session, *, request_id: int) -> dict[str, float]:
+    """Probe the four reflectance channels of the first Quad RGB module."""
+    result = _read_value(
+        session, _QUAD_GRAY_SCRIPT, request_id=request_id, reply_limit=_QUAD_GRAY_REPLY_LIMIT,
+    )
+    if type(result) not in (tuple, list) or len(result) != len(_QUAD_CHANNELS):
+        raise ValueError("F3 Quad RGB reply must contain four gray values")
+    if any(type(value) not in (int, float) or not 0 <= value <= 100 for value in result):
+        raise ValueError("F3 Quad RGB gray values must be numeric and within 0 to 100")
+    return dict(zip(_QUAD_CHANNELS, result, strict=True))

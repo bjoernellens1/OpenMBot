@@ -19,6 +19,10 @@ from openmbot.f3 import _encode
 ONLINE = bytes.fromhex("f3 f6 03 00 0d 00 01 0e f4")
 VERSION_SCRIPT = b"cyberpi.get_firmware_version()"
 SENSOR_SCRIPT = b"(mbot2.EM_get_angle(1),mbot2.EM_get_angle(2),mbuild.ultrasonic2.get(1))"
+QUAD_GRAY_SCRIPT = (
+    b'(mbuild.quad_rgb_sensor.get_gray("L2",1),mbuild.quad_rgb_sensor.get_gray("L1",1),'
+    b'mbuild.quad_rgb_sensor.get_gray("R1",1),mbuild.quad_rgb_sensor.get_gray("R2",1))'
+)
 
 
 def reply(index, literal):
@@ -32,6 +36,45 @@ class StockUsbPtyTests(unittest.TestCase):
 
     def test_cli_retries_readiness_after_an_unanswered_probe(self):
         self._read_version_and_sensors(retry_startup=True)
+
+    def test_quad_rgb_cli_checks_all_four_channels(self):
+        cases = (
+            (b"(0, 12.5, 65, 100)", None),
+            (b"None", "F3 Quad RGB reply must contain four gray values"),
+            (b"(0, 12.5, 101, 100)", "F3 Quad RGB gray values must be numeric and within 0 to 100"),
+            (b"(0, True, 65, 100)", "F3 Quad RGB gray values must be numeric and within 0 to 100"),
+        )
+        for literal, error in cases:
+            with self.subTest(literal=literal):
+                master, device = self._open_terminal()
+                with self._launch_cli(device, "--stock-quad-rgb") as process:
+                    deadline = monotonic() + 4.0
+                    try:
+                        self.assertEqual(self._receive(master, len(ONLINE), deadline), ONLINE)
+                        ready = self._request(master, b"1", deadline)
+                        master.write(reply(ready, b"1"))
+                        version = self._request(master, VERSION_SCRIPT, deadline)
+                        master.write(reply(version, b"'44.01.013'"))
+                        gray = self._request(master, QUAD_GRAY_SCRIPT, deadline)
+                        self.assertEqual(len({ready, version, gray}), 3)
+                        master.write(reply(version, b"None") + reply(gray, literal))
+                        stdout, stderr = process.communicate(timeout=max(0.0, deadline - monotonic()))
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+
+                if error is None:
+                    self.assertEqual(process.returncode, 0, stderr)
+                    self.assertEqual(json.loads(stdout), {
+                        "firmware_version": "44.01.013",
+                        "quad_rgb_gray": {"L2": 0, "L1": 12.5, "R1": 65, "R2": 100},
+                    })
+                else:
+                    self.assertEqual(process.returncode, 1, stderr)
+                    self.assertEqual(stdout, "")
+                    self.assertEqual(stderr, f"Stock USB read failed: {error}\n")
+                readable, _, _ = select.select([master], [], [], 0)
+                self.assertFalse(readable, "host sent an unexpected serial write before exiting")
 
     def test_cli_rejects_an_unexpected_readiness_value(self):
         master, device = self._open_terminal()

@@ -35,3 +35,16 @@ For [G1, issue #3](https://github.com/bjoernellens1/OpenMBot/issues/3), use upst
 
 3. If both reads succeed, record the firmware revision, the USB baud rate if observed, and the two results. When a host-side serial capture is available, retain the raw traffic privately. Record the readiness and mode-entry order, checksum validity and the reply correlation field. Remove device identifiers from anything added to the issue.
 4. Replay one independently verified request and reply through the OpenMBot fixture tests. Qualifying physical motion also requires independent device-side expiry and wheel stop checks on the stock backend.
+
+## Standard mBot2 kit
+
+The stock F3 bench scope uses the mBot2 Shield, both encoder motors, Ultrasonic Sensor 2 and Quad RGB from the standard kit. Use a confirmed stock CyberPi with chassis power and cable configuration recorded in each trial. Record firmware version, observations, and sanitized command results for the required [physical trials](../ROADMAP.md#deferred-hardware-qualification). [Makeblock kit parts list](https://support.makeblock.com/hc/en-us/articles/1500006253942-Assemble-mBot-Neo-mBot2)
+
+| Component | Available F3 evidence | Physical check pending |
+| --- | --- | --- |
+| Shield and both encoders | Upstream stock encoder observations and OpenMBot fixtures | Establish both ports respond and match independent wheel position and direction observations on the approved bench. Record stationary readings and repeat after USB reconnect. |
+| Ultrasonic Sensor 2 | OpenMBot range conversion and out-of-range fixtures | Compare returned range against two measured distances and confirm missing-echo handling. |
+| Quad RGB | Synthetic USB replies for all four reflectance channels | Compare `L2`, `L1`, `R1` and `R2` on distinct reference surfaces. Repeat after USB reconnect. |
+| Motor and sensor outputs | Upstream stock wheel commands | Qualify outputs in an approved test, including independent expiry and stopping checks before stock motion support. |
+
+Use the [stock USB CLI](STOCK-F3-CONTRACT.md) to record the encoder and range sample and the separate Quad RGB probe. A successful JSON response establishes data shape. Physical input changes and independently observed output behavior establish compatibility with the tested hardware and operations. Optional mBuild modules and any additional operations need their own evidence.

@@ -11,6 +11,9 @@ from .stock_robot import USB_STARTUP_TIMEOUT_S
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m openmbot", description=__doc__)
     parser.add_argument("--stock-port", metavar="DEVICE", help="read from one stock USB serial port")
+    parser.add_argument(
+        "--stock-quad-rgb", action="store_true", help="probe stock Quad RGB gray values over USB",
+    )
     parser.add_argument("--timeout", type=float, metavar="SECONDS", help="stock exchange timeout (default 1)")
     parser.add_argument("--boot-wait", type=float, metavar="SECONDS", help="wait after opening a stock port")
     parser.add_argument(
@@ -19,6 +22,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if args.stock_port is None:
+        if args.stock_quad_rgb:
+            parser.error("--stock-quad-rgb requires --stock-port")
         if args.timeout is not None:
             parser.error("--timeout requires --stock-port")
         if args.boot_wait is not None:
@@ -40,11 +45,14 @@ def main(argv: list[str] | None = None) -> int:
             args.stock_port, timeout_s=timeout_s, boot_wait_s=boot_wait_s,
             startup_timeout_s=startup_timeout_s,
         ) as robot:
-            version = robot.read_firmware_version()
-            sample = robot.read_sensors()
+            report: dict[str, object] = {"firmware_version": robot.read_firmware_version()}
+            if args.stock_quad_rgb:
+                report["quad_rgb_gray"] = robot.read_quad_rgb_gray()
+            else:
+                report["sensors"] = asdict(robot.read_sensors())
     except (ImportError, OSError, ValueError) as error:
         parser.exit(1, f"Stock USB read failed: {error}\n")
-    print(json.dumps({"firmware_version": version, "sensors": asdict(sample)}))
+    print(json.dumps(report))
     return 0
 
 
