@@ -8,12 +8,12 @@ This is an independent project, not affiliated with Makeblock. We want existing 
 
 ## Status
 
-Early foundation. The executable example below is an idealized simulation only. No physical backend, open firmware, ROS bridge or mapping functionality is qualified in this repository yet.
+Early foundation. The default executable example runs the simulator. The stock USB reader has software fixture coverage. Physical OpenMBot qualification is pending.
 
 | Capability | Status |
 | --- | --- |
 | Minimal Python simulation | Implemented; host tests |
-| Stock CyberPi USB | Planned first physical slice |
+| Stock CyberPi USB | Read-only SDK and command-line probe, verified with software fixtures |
 | Autonomous sonar mapping | Planned |
 | Open firmware / MicroPython | Feasibility gate |
 | ROS 2 | Host adapter planned |
@@ -21,7 +21,7 @@ Early foundation. The executable example below is an idealized simulation only. 
 
 ## Try the first slice
 
-Python 3.10+; no runtime dependencies. From a clone:
+The simulator runs on Python 3.10+ with no runtime dependencies. From a clone:
 
 ```sh
 python -m openmbot
@@ -29,6 +29,17 @@ python -m unittest discover -s tests -v
 ```
 
 The example connects to the simulated robot, reads a modeled range, moves for a finite simulated interval and stops. `Room` in `openmbot.sim` sets the four wall coordinates in metres. Call `command_velocity()` and `advance()` to sample during a command, or `drive()` to execute the whole interval at once. Snapshots include encoder angles, wheel rates, yaw rate, ideal lateral acceleration and wall contact. These are idealized software measurements.
+
+## Read stock firmware over USB
+
+Use a CyberPi running stock firmware with the mBot2 chassis switch on. Close other serial clients and specify its port explicitly. The probe prints the firmware version and one sensor sample as JSON, then closes the port.
+
+```sh
+python -m pip install '.[stock-usb]'
+python -m openmbot --stock-port /dev/ttyUSB0
+```
+
+Use the assigned `COM` port on Windows. The probe allows up to 12 seconds for stock Live Mode to respond after opening the port. Set `--startup-timeout SECONDS` to change this budget. Use `--boot-wait SECONDS` to wait before sending any bytes if the board needs a quiet boot interval. The stock SDK provides the same `read_sensors()` method as the simulator. See the [F3 contract](docs/STOCK-F3-CONTRACT.md) for units, port settings and evidence.
 
 ## Check the open-firmware USB console
 
