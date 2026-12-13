@@ -8,12 +8,20 @@ Use a small OpenMBot USB adapter and independently produced F3 fixtures for the 
 
 | Source and reviewed revision | Declared repository license | Decision |
 | --- | --- | --- |
-| [openbricks](https://github.com/1e0ng/openbricks/tree/915f7aadc7db0b70005b9b1ddc0597b11bfdbdea) | MIT | Compare its ESP32 MicroPython runtime and driver boundaries during native feasibility. CyberPi-specific peripheral I/O and safety need separate physical evidence. |
-| [Rocky CyberPi](https://github.com/zakandrewking/rocky/tree/7e7625298251d1e874437ff5e12157eb4f9fd50d/apps/cyberpi) | Apache-2.0 | Compare native board setup and recovery procedures. Keep boot, partition, and recovery evidence specific to the tested build and board. |
+| [openbricks](https://github.com/1e0ng/openbricks/tree/915f7aadc7db0b70005b9b1ddc0597b11bfdbdea) | MIT | Use its timer and driver boundaries as design references. Keep the existing CyberPi runtime and mBuild transport. |
+| [Rocky CyberPi](https://github.com/zakandrewking/rocky/tree/7e7625298251d1e874437ff5e12157eb4f9fd50d/apps/cyberpi) | Apache-2.0 | Use its CyberPi bring-up and recovery report as external evidence. Keep OpenMBot’s serial update and FAT rollback path. |
 | [CyberPi Uploader protocol](https://github.com/weare2plus3/cyberpi-uploader/blob/f6855079de758873bfe7311655e9547541140830/src/protocol.ts) | MIT | Reference USB F3 framing and its protocol tests. The observed traffic is for upload mode. Verify live sensor semantics and command expiry independently. |
 | [mbot2 RuVector protocol](https://github.com/Hulupeep/mbot_ruvector/blob/c90bb7f6d304484a1bb03e43304bd8765fd42470/crates/mbot-companion/src/protocol.rs) | Unreported | Compare Live Mode framing. File-level permission and derivation need clearance before reuse. |
 | [mbot_python protocol](https://github.com/DrorSh/mbot_python/blob/cb914401509ff6bdc90e6e5c50ea78a8f3797698/mbot2/protocol.py) | MIT | Compare Python Live Mode semantics. Its host backend uses Bluetooth and its framing credits another implementation. Confirm USB behavior and resolve derivation before adopting code. |
 | [mbuild](https://github.com/ChokunPlayZ/mbuild/tree/8e63d7a741db0a0b0094cc39614ff0f51e8f3d49) | Unreported | Reference peripheral investigations. Build fixtures from authorized captures or documented commands with independent expected results. |
+
+## Native runtime comparison
+
+**openbricks.** Its ESP32 MicroPython build enables NimBLE. A periodic ESP-IDF timer task runs below the Python scheduler, and its serial motor driver addresses SCServo registers. Retain the USB-only Core, UART2 mBuild provider and one-shot ESP-IDF expiry witness. [Board configuration](https://github.com/1e0ng/openbricks/blob/915f7aadc7db0b70005b9b1ddc0597b11bfdbdea/native/boards/openbricks_esp32/mpconfigboard.cmake#L3-L20) · [Timer patch](https://github.com/1e0ng/openbricks/blob/915f7aadc7db0b70005b9b1ddc0597b11bfdbdea/native/patches/esp32-openbricks-hard-tick.patch#L82-L108) · [Motor driver](https://github.com/1e0ng/openbricks/blob/915f7aadc7db0b70005b9b1ddc0597b11bfdbdea/native/user_c_modules/openbricks/st_bus_core.c#L9-L31) · [OpenMBot expiry witness](https://github.com/bjoernellens1/OpenMBot/pull/44)
+
+**Rocky.** Its standalone CyberPi app uses the same A/B application offsets and serves OTA updates over Wi-Fi. Its configuration disables application rollback. Rocky reports a verified full-flash restore and stock boot on its own board. OpenMBot retains its serial update path, with interrupted delivery, rollback and shared FAT persistence verified in QEMU. The OpenMBot stock restore remains open. [Rocky partitions](https://github.com/zakandrewking/rocky/blob/7e7625298251d1e874437ff5e12157eb4f9fd50d/apps/cyberpi/partitions_ota.csv#L1-L15) · [Rocky startup](https://github.com/zakandrewking/rocky/blob/7e7625298251d1e874437ff5e12157eb4f9fd50d/apps/cyberpi/src/main.c#L202-L229) · [Rocky rollback settings](https://github.com/zakandrewking/rocky/blob/7e7625298251d1e874437ff5e12157eb4f9fd50d/apps/cyberpi/sdkconfig.esp32dev#L464-L468) · [Rocky recovery report](https://github.com/zakandrewking/rocky/blob/7e7625298251d1e874437ff5e12157eb4f9fd50d/apps/cyberpi/docs/recovery.md#L27-L37) · [OpenMBot update witness](https://github.com/bjoernellens1/OpenMBot/pull/27)
+
+Rocky’s ES8218E audio source documents a vendor GPL-3 register-sequence derivation. Any reuse of that file needs its own provenance decision. [ES8218E source](https://github.com/zakandrewking/rocky/blob/7e7625298251d1e874437ff5e12157eb4f9fd50d/apps/cyberpi/src/es8218e.c#L1-L7)
 
 ## Migration manifest
 
