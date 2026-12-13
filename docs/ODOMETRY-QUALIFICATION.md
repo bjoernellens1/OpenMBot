@@ -1,0 +1,30 @@
+# C5 odometry replay
+
+The benchmark uses the current Mapper with the gyro weight set to zero for F0 and its existing encoder/gyro blend for F1. Both replay the same encoder timestamps and use the same calibration. Calibration estimates static gyro bias and individual wheel scales from the designated stationary and straight tuning run. Held-out simulator poses are reserved for scoring. The room model supplies truth before noise, asymmetric wheel slip, and missing sensor intervals are applied to the observations. No map alignment or sonar correction enters the replay.
+
+```sh
+python -m scripts.odometry_baselines --save-traces odometry-traces.json
+python -m scripts.odometry_baselines --use-traces odometry-traces.json
+```
+
+The same recording reproduced calibration, availability and all error metrics exactly. Timing is excluded from that equality check.
+
+| Held-out motion | Wheel-only position RMSE | Encoder/gyro position RMSE | Wheel-only heading RMSE | Encoder/gyro heading RMSE |
+| --- | ---: | ---: | ---: | ---: |
+| Straight and stop | 3.12 mm | 3.43 mm | 0.0028 rad | 0.0089 rad |
+| Turns and reverse | 2.43 mm | 2.48 mm | 0.0108 rad | 0.0093 rad |
+| Loop with asymmetric slip | 209.98 mm | 112.52 mm | 0.3135 rad | 0.1551 rad |
+| Dropout and resume | 32.98 mm | 33.04 mm | 0.1208 rad | 0.1213 rad |
+
+Both baselines hold the last pose through missing encoder observations. The dropout case publishes fresh encoder updates at 89.5% of expected wheel polls. Scores include the held samples. Each recording also reports one-second relative errors, endpoint position and heading error, return-to-origin distance, and mean update time. These traces qualify the software replay contract. Physical trajectories and independently synchronized ground truth remain a separate gate.
+
+## Frozen F2 comparison
+
+Use the saved tuning and held-out traces for the planar EKF comparison. Tune on designated inputs only. Compare the candidate at the original timestamps and in the original starting frame.
+
+- For the two nominal trajectories, absolute and one-second relative position RMSE may exceed the better baseline by at most 10 mm. The corresponding heading limit is 0.03 rad.
+- For the slip loop, improve absolute position or heading RMSE by at least 20% over the existing encoder/gyro baseline. The other metric may grow by at most 20 mm or 0.03 rad respectively.
+- For the dropout case, absolute position and heading RMSE may grow by at most 15 mm and 0.05 rad over the existing encoder/gyro baseline. Report prediction and sensor availability explicitly through the dropout.
+- Check every state and covariance for finite values, require a symmetric positive semidefinite covariance and report accepted and rejected innovations. Record p50, p95, p99 and maximum host update times. Physical accuracy, compute budgets and deadline evidence govern promotion on the board.
+
+Freeze float64 reference output after the accuracy comparison. For a later numerical candidate on the same fixtures, allow a maximum per-sample deviation of 1 mm in position, 0.001 rad in heading and 0.001 m/s in velocity. Covariance diagonals may differ by up to 1% plus an absolute floor of 1e-8 in the component's squared units. Require the same update acceptance and freshness decisions before evaluating any speedup.
