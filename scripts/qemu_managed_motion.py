@@ -243,10 +243,14 @@ def host_cases(qemu, directory, addresses, report):
             wire.sequence = 0x3FFFFFFE
             drive(robot, observe)
             assert wire.sequence >= 0x40000000
+            previous_session = wire.session
+            # Exercise the proposed UART wake preamble with the guest awake.
+            wire.wire.sendall(b"\x55" * 16 + b"\0\0")
             wire.hello()
+            assert wire.session != previous_session
             observe.await_state(lambda x: x[0] == 0 and x[3] == _SESSION, "fresh HELLO revokes the active lease")
             refused(lambda: robot.command_velocity(0.1, 0, 0.45))
-            report["renewed_session"] = {"active_lease_revoked": True}
+            report["renewed_session"] = {"awake_uart_preamble": True, "active_lease_revoked": True}
 
             active = drive(robot, observe, lifetime=0.3)
             retired_session = wire.session
