@@ -114,3 +114,40 @@ python3 -m scripts.qemu_ota_smoke --qemu "$qemu" \
 ```
 
 The witness staged the 621,840-byte USB-only application on shared FAT and installed it from the guest. It rejected a bad digest, recovered after three written blocks, verified the completed write and rolled back the unconfirmed slot B boot. Confirming B kept it selected after a restart. Files written by both applications survived, and FAT consistency passed.
+
+### Deliver the candidate over the virtual UART
+
+To exercise serial delivery as well as rollback, start with the confirmed slot A image from the previous example. Copy it to a new QEMU workspace. Use the same candidate and the pinned upstream `mpremote`. The transfer can take several minutes in QEMU.
+
+```bash
+(
+  set -e
+  mpremote=/path/to/core-work/source/tools/mpremote/mpremote.py
+  serial_work=$(mktemp -d "${TMPDIR:-/tmp}/openmbot-serial-ota.XXXXXX")
+  cp "$ota_work/flash.bin" "$serial_work/flash.bin"
+
+  python3 - "$qemu" "$mpremote" "$core_app" "$serial_work" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+from scripts.qemu_console import boot_qemu, connect_uart, read_console
+from scripts.qemu_maintenance_relay import maintenance_port
+
+qemu, mpremote, candidate = sys.argv[1:4]
+work = Path(sys.argv[4])
+uart = work / "console.sock"
+with boot_qemu(qemu, work) as process:
+    with connect_uart(uart, process) as console:
+        read_console(console, b">>> ", "cold boot of confirmed slot A")
+    with maintenance_port(uart, work) as port:
+        remote = [mpremote, "connect", str(port), "resume"]
+        subprocess.run([*remote, "fs", "cp", candidate, ":/update.bin"], check=True, timeout=900)
+        subprocess.run([*remote, "exec", "import os; os.sync()"], check=True, timeout=30)
+PY
+  python3 -m scripts.qemu_ota_smoke --qemu "$qemu" \
+    --flash "$serial_work/flash.bin" --candidate "$core_app" --candidate-on-fat
+)
+```
+
+The runner compares the uploaded FAT file byte for byte with the host build before writing the inactive slot. The guest verifies the candidate digest before activation, and the runner checks readback, rollback and persisted user files.
