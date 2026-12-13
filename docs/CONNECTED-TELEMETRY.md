@@ -22,3 +22,27 @@ The receiver admits telemetry only while the matching probe proof is current. Pr
 | 50 Hz | On | 638 | 37 | 45.02 ms | 50.07 ms |
 
 These are simulated deliveries and bounds. Two-device rates, clock drift, burst handling and radio coexistence need a physical bench.
+
+## ESP32 trial
+
+Follow the [Core build](../firmware/core/README.md#build-and-run), then apply `firmware/core/micropython-v1.29.0-connected.patch` to the patched MicroPython source. Set `OPENMBOT_CONNECTED=1` inside the build environment and pass the project absolute path to `firmware/connected/manifest.py` as `FROZEN_MANIFEST`. Continue using the same two application slots and FAT partition. A board program explicitly starts the Connected peer.
+
+For the supervised two-device trial, configure the station interfaces on channel 6. Give each device the other's unicast address and provision matching pair keys locally. The PMK and LMK must be distinct, nonzero 16-byte values. Use the same keys on both ends and keep them outside the firmware and repository. The adapter requires an encrypted ESP-NOW peer. It also derives an application MAC key from the LMK and verifies a truncated HMAC-SHA256 tag before accepting a packet from that peer address. [ESP-NOW security](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/network/esp_now.html#security) · [MicroPython peer configuration](https://docs.micropython.org/en/v1.29.0/library/espnow.html#espnow.ESPNow.add_peer)
+
+```python
+import time
+from connected_board import Connected
+
+# station, peer_mac, pmk and lmk come from the bench operator.
+node = Connected(station, peer_mac, pmk, lmk, rate=20)
+try:
+    while True:
+        node.step(observe)
+        time.sleep_ms(2)
+finally:
+    node.close()
+```
+
+The optional `mirror` argument accepts `TlsMirror.connect((address, port), hostname, ca)` after the station associates on channel 6. Set a valid device clock before TLS setup. The outbound stream verifies the server certificate and name. Each frame has a two-byte little-endian length and one telemetry packet with destination epoch zero. A slow mirror retains only the partially written frame. Native acquisition and local actuation authority stay in Core. [MicroPython TLS verification](https://docs.micropython.org/en/v1.29.0/library/ssl.html#ssl.SSLContext.verify_mode)
+
+The 1,288,016-byte MicroPython 1.29.0 and ESP-IDF 5.5.6 build passed 128 Link pings, 20 reconnects and acquisition during VM workloads in Espressif QEMU. The [Connected firmware witness](../scripts/qemu_connected_probe.py) verified the frozen peer code, native signed and tampered-message checks, TLS CA loading, and cached sonar with the radio inactive. The 1,278,640-byte ESP-IDF 5.5.4 build also passed the Connected firmware witness. The combined Connected and recorder trial replayed 4,092 retained records and all 32 fault records. A host TLS loopback delivered three telemetry frames and rejected a certificate with a mismatched server name. Physical ESP-NOW encryption, coexistence, and the 10/20/50 Hz radio measurements remain open.

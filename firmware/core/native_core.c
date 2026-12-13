@@ -11,6 +11,10 @@
 
 #include "core_state.h"
 #include "native_link.h"
+#if OPENMBOT_CONNECTED
+#include "mbedtls/constant_time.h"
+#include "mbedtls/md.h"
+#endif
 #if OPENMBOT_SIM_MOTION
 #include "motion.h"
 #endif
@@ -161,6 +165,31 @@ bool openmbot_core_sample_current(mbuild_sensor_t sensor, const core_sample_t *s
     return sample->receipt_us && now_us - sample->receipt_us < 2 * schedule[sensor].period_us;
 }
 
+void openmbot_core_wire_snapshot(core_wire_snapshot_t *output) {
+    core_sample_t copy[MBUILD_SENSOR_COUNT];
+    openmbot_core_snapshot(MBUILD_BATTERY, MBUILD_SENSOR_COUNT, copy);
+    int64_t now = esp_timer_get_time();
+    output->time_us = now;
+    output->status = 0;
+    for (unsigned i = 0; i < MBUILD_SENSOR_COUNT; ++i) {
+        const core_sample_t *sample = &copy[i];
+        unsigned state = CORE_UNAVAILABLE;
+        output->sequences[i] = sample->sequence;
+        output->values[i] = sample->wire_value;
+        output->ages_ms[i] = UINT16_MAX;
+        if (sample->receipt_us) {
+            uint64_t elapsed = (now - sample->receipt_us) / 1000;
+            output->ages_ms[i] = elapsed < UINT16_MAX ? elapsed : UINT16_MAX - 1;
+            if (!openmbot_core_sample_current(i, sample, now) || sample->result == MBUILD_MISSED) {
+                state = CORE_STALE;
+            } else {
+                state = sample->result == MBUILD_NO_ECHO ? CORE_NO_ECHO : CORE_FRESH;
+            }
+        }
+        output->status |= state << (i * 2);
+    }
+}
+
 static mp_obj_t sample_object(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t now_us) {
     bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
     bool current = openmbot_core_sample_current(sensor, sample, now_us);
@@ -217,6 +246,69 @@ static mp_obj_t core_encoders(void) {
     return mp_obj_new_tuple(MP_ARRAY_SIZE(pair), pair);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_encoders_obj, core_encoders);
+
+#if OPENMBOT_CONNECTED
+static mp_obj_t core_monotonic_us(void) {
+    return mp_obj_new_int_from_ll(esp_timer_get_time());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_monotonic_us_obj, core_monotonic_us);
+
+static mp_obj_t core_radio_state(void) {
+    core_wire_snapshot_t snap;
+    openmbot_core_wire_snapshot(&snap);
+    mp_obj_t sequences[MBUILD_SENSOR_COUNT], values[MBUILD_SENSOR_COUNT], ages[MBUILD_SENSOR_COUNT];
+    for (unsigned i = 0; i < MBUILD_SENSOR_COUNT; ++i) {
+        sequences[i] = mp_obj_new_int_from_uint(snap.sequences[i]);
+        values[i] = mp_obj_new_int(snap.values[i]);
+        ages[i] = MP_OBJ_NEW_SMALL_INT(snap.ages_ms[i]);
+    }
+    mp_obj_t items[] = {
+        mp_obj_new_int_from_ull(snap.time_us),
+        mp_obj_new_tuple(MBUILD_SENSOR_COUNT, sequences),
+        mp_obj_new_tuple(MBUILD_SENSOR_COUNT, values),
+        mp_obj_new_tuple(MBUILD_SENSOR_COUNT, ages),
+        MP_OBJ_NEW_SMALL_INT(snap.status),
+    };
+    return mp_obj_new_tuple(MP_ARRAY_SIZE(items), items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_radio_state_obj, core_radio_state);
+
+enum { RADIO_MAC_BYTES = 16, RADIO_HASH_BYTES = 32, RADIO_MAX_BYTES = 249 };
+
+static void radio_hash(mp_obj_t key_obj, const byte *data, size_t length, byte output[RADIO_HASH_BYTES]) {
+    mp_buffer_info_t key;
+    mp_get_buffer_raise(key_obj, &key, MP_BUFFER_READ);
+    if ((key.len != 16 && key.len != RADIO_HASH_BYTES) || length > RADIO_MAX_BYTES) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid Connected message size or key size"));
+    }
+    if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+            key.buf, key.len, data, length, output) != 0) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Connected authentication failed"));
+    }
+}
+
+static mp_obj_t core_radio_mac(mp_obj_t key_obj, mp_obj_t data_obj) {
+    mp_buffer_info_t data;
+    mp_get_buffer_raise(data_obj, &data, MP_BUFFER_READ);
+    byte output[RADIO_HASH_BYTES];
+    radio_hash(key_obj, data.buf, data.len, output);
+    return mp_obj_new_bytes(output, sizeof(output));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(core_radio_mac_obj, core_radio_mac);
+
+static mp_obj_t core_radio_verify(mp_obj_t key_obj, mp_obj_t packet_obj) {
+    mp_buffer_info_t data;
+    mp_get_buffer_raise(packet_obj, &data, MP_BUFFER_READ);
+    if (data.len <= RADIO_MAC_BYTES || data.len > RADIO_MAX_BYTES) {
+        return mp_const_false;
+    }
+    size_t body = data.len - RADIO_MAC_BYTES;
+    byte output[RADIO_HASH_BYTES];
+    radio_hash(key_obj, data.buf, body, output);
+    return mp_obj_new_bool(mbedtls_ct_memcmp(output, (const byte *)data.buf + body, RADIO_MAC_BYTES) == 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(core_radio_verify_obj, core_radio_verify);
+#endif
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static uint32_t task_runtime(TaskHandle_t task) {
@@ -276,6 +368,12 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
+    #if OPENMBOT_CONNECTED
+    { MP_ROM_QSTR(MP_QSTR_monotonic_us), MP_ROM_PTR(&core_monotonic_us_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_state), MP_ROM_PTR(&core_radio_state_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_mac), MP_ROM_PTR(&core_radio_mac_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_verify), MP_ROM_PTR(&core_radio_verify_obj) },
+    #endif
 };
 static MP_DEFINE_CONST_DICT(core_dict, core_globals);
 const mp_obj_module_t native_core_module = {

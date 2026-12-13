@@ -21,7 +21,6 @@ enum {
     REC_GAP = 1 << 4,
     REC_LINK_DROP = 1 << 5,
 };
-enum { UNAVAILABLE, FRESH, STALE, NO_ECHO };
 
 typedef struct {
     uint64_t time_us;
@@ -61,28 +60,17 @@ static void record_task(void *arg) {
         slot += skipped;
         due += (skipped + 1) * PERIOD_US;
 
-        core_sample_t samples[MBUILD_SENSOR_COUNT];
-        openmbot_core_snapshot(MBUILD_BATTERY, MBUILD_SENSOR_COUNT, samples);
-        now = esp_timer_get_time();
-        record_t record = {.time_us = now, .slot = slot++};
+        core_wire_snapshot_t snap;
+        openmbot_core_wire_snapshot(&snap);
+        record_t record = {.time_us = snap.time_us, .slot = slot++, .status = snap.status};
+        memcpy(record.sequences, snap.sequences, sizeof(record.sequences));
+        memcpy(record.values, snap.values, sizeof(record.values));
+        memcpy(record.ages_ms, snap.ages_ms, sizeof(record.ages_ms));
         unsigned stale = 0;
         for (unsigned i = 0; i < MBUILD_SENSOR_COUNT; ++i) {
-            const core_sample_t *sample = &samples[i];
-            unsigned state = UNAVAILABLE;
-            record.sequences[i] = sample->sequence;
-            record.values[i] = sample->wire_value;
-            record.ages_ms[i] = UINT16_MAX;
-            if (sample->receipt_us) {
-                uint64_t age_ms = (now - sample->receipt_us) / 1000;
-                record.ages_ms[i] = age_ms < UINT16_MAX ? age_ms : UINT16_MAX - 1;
-                if (!openmbot_core_sample_current(i, sample, now) || sample->result == MBUILD_MISSED) {
-                    state = STALE;
-                    stale |= 1U << i;
-                } else {
-                    state = sample->result == MBUILD_NO_ECHO ? NO_ECHO : FRESH;
-                }
+            if (((snap.status >> (2 * i)) & 3) == CORE_STALE) {
+                stale |= 1U << i;
             }
-            record.status |= state << (2 * i);
         }
         record.faults = stale & ~stale_before;
         stale_before = stale;
