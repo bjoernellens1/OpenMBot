@@ -10,6 +10,8 @@ include docs/USB-LINK-SPIKE.md
 include firmware/feasibility/esp_timer_latch/micropython.cmake
 include firmware/feasibility/esp_timer_latch/native_timer_latch.c
 include firmware/feasibility/virtual_motion/main.py
+include firmware/feasibility/planar_ekf/*.c
+include firmware/feasibility/planar_ekf/*.h
 include docs/NATIVE-FEASIBILITY.md
 include firmware/feasibility/sdk_motion/main.py
 include firmware/feasibility/rust_abi/Cargo.lock

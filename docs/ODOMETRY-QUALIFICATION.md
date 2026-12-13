@@ -79,3 +79,17 @@ The held-out trajectory gate requires at least 15% lower slip-loop position RMSE
 | Sonar and Quad RGB | 37.03 mm | 2 wrong surveyed walls and 1 false marker |
 
 All three candidates failed the held-out gate. The explicit ambiguity checks rejected equidistant walls and duplicate marker codes. A separate unsurveyed echo with plausible range and quality was accepted as the surveyed wall. Range and quality alone could not distinguish that echo. Physical calibration and independent evidence for feature identity remain open.
+
+## O1 fixed-size float32 kernel
+
+On a Linux host with a C compiler and NumPy, compare the C kernel with the frozen reference:
+
+```sh
+python -m scripts.float32_ekf_replay --traces odometry-traces.json --reference odometry-f64.json
+```
+
+The kernel uses integer encoder degrees, integer gyro microradians per second and 64-bit microsecond timestamps. It subtracts timestamps before converting intervals to float32. The estimator and its matrix scratch storage are fixed-size. The benchmark reports the size of that state and verifies the wheel decisions, measurement ages, position, yaw, velocity and covariance against the existing F2 tolerances. It also checks symmetric positive semidefinite covariance and rejects a repeated timestamp.
+
+All four frozen trajectories passed. A continuous 32-loop stress run covered 63,968 updates and 639.67 simulated seconds from a timestamp above the exact integer range of float64. Its maximum position difference was 0.069 mm, with zero wheel or freshness disagreements and zero covariance failures. Host timings include the Python foreign function call.
+
+ESP-IDF 5.5.6's Xtensa compiler produced a 2,381-byte object at `-O2` with floating-point contraction disabled. A standalone ESP32 application replayed all 4,466 frozen observations in Espressif QEMU 9.2.2. It had zero wheel or freshness disagreements, stayed within the frozen tolerances and reported 408 bytes of persistent state, the same size as on the host. This application exercised the compiled kernel in isolation. Board deadlines, end-to-end profiling and estimator admission still require revision 1.0 qualification. The kernel stays outside the running Core estimator pending those checks.
