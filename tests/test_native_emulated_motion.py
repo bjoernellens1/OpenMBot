@@ -56,7 +56,10 @@ class _FixtureWire:
 
 
 def _connect(wire, **kwargs):
-    with patch("openmbot.native_robot.socket.socket", return_value=wire):
+    with (
+        patch("openmbot.native_robot.socket.AF_UNIX", create=True),
+        patch("openmbot.native_robot.socket.socket", return_value=wire),
+    ):
         return NativeRobot.connect_emulated(Path("guest.sock"), **kwargs)
 
 
@@ -96,6 +99,12 @@ class EmulatedMotionTests(unittest.TestCase):
                     with self.assertRaises(NotImplementedError):
                         robot.stop()
             self.assertEqual(wire.exchanges, [(link.HELLO, b"")])
+
+    def test_emulated_connect_requires_unix_socket_support(self):
+        with patch("openmbot.native_robot.socket", spec=("socket", "SOCK_STREAM")) as transport:
+            with self.assertRaisesRegex(NotImplementedError, "Unix-domain socket support"):
+                NativeRobot.connect_emulated("guest.sock")
+            transport.socket.assert_not_called()
 
     def test_emulated_connect_requires_motion_capability(self):
         wire = _FixtureWire(capability=0)
