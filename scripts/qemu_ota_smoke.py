@@ -1,0 +1,225 @@
+"""Verify an inactive-slot update and rollback on a disposable QEMU flash image."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from scripts.qemu_console import boot_qemu, connect_uart, read_console, read_program, send_program
+
+
+_FLASH_SIZE = 8 * 1024 * 1024
+_OTA_DATA = slice(0xD000, 0xF000)
+_SLOT_A = slice(0x10000, 0x310000)
+_SLOT_B = slice(0x310000, 0x610000)
+_BLOCK = 4096
+_INTERRUPTED_BLOCKS = 3
+_RESERVE = 32 * 1024
+
+_PARTITIONS = """import esp32, os
+P=esp32.Partition
+"""
+_A_DATA = """with open("/ota-a.txt", "rb") as f:
+    assert f.read()==b"slot A user data"
+"""
+_B_DATA = """with open("/ota-b.txt", "rb") as f:
+    assert f.read()==b"slot B user data"
+"""
+_INSTALL = r"""import hashlib
+active=P(P.RUNNING)
+target=active.get_next_update()
+assert active.info()[2:5]==(0x10000,0x300000,"ota_0")
+assert target.info()[2:5]==(0x310000,0x300000,"ota_1")
+assert P(P.BOOT).info()[4]=="ota_0"
+length=os.stat("/update.bin")[6]
+assert length==expected_bytes and 0<length<=0x300000-32768
+h=hashlib.sha256()
+with open("/update.bin","rb") as f:
+    while True:
+        chunk=f.read(4096)
+        if not chunk:
+            break
+        h.update(chunk)
+if h.digest().hex()!=expected_digest:
+    print("reject")
+else:
+    blocks=(length+4095)//4096
+    with open("/update.bin","rb") as f:
+        end=min(block_limit,blocks)
+        for index in range(0,end,16):
+            size=4096*min(16,end-index)
+            chunk=f.read(size)
+            if len(chunk)<size:
+                chunk+=b"\xff"*(size-len(chunk))
+            target.writeblocks(index,chunk)
+    if block_limit<blocks:
+        assert P(P.BOOT).info()[4]=="ota_0"
+        print("interrupted")
+    else:
+        verify=hashlib.sha256()
+        buffer=bytearray(4096)
+        for index in range(blocks):
+            target.readblocks(index,buffer)
+            n=min(4096,length-4096*index)
+            verify.update(memoryview(buffer)[:n])
+        assert verify.digest().hex()==expected_digest
+        target.set_boot()
+        assert P(P.BOOT).info()[4]=="ota_1"
+        print("activate")
+os.sync()
+"""
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def state_exists(contents, slot, state):
+    for offset in range(_OTA_DATA.start, _OTA_DATA.stop, _BLOCK):
+        sequence, status = struct.unpack_from("<I20xI", contents, offset)
+        if sequence not in (0, 0xFFFFFFFF) and (sequence - 1) % 2 == slot and status == state:
+            return True
+    return False
+
+
+def guest(qemu, directory, stage, program, *, timeout_s=15):
+    print(stage, file=sys.stderr, flush=True)
+    with boot_qemu(qemu, directory, accelerated=True) as process:
+        with connect_uart(directory / "console.sock", process) as uart:
+            read_console(uart, b">>> ", "normal boot")
+            uart.sendall(b"\x01")
+            read_console(uart, b"CTRL-B to exit\r\n>", "raw REPL entry")
+            send_program(uart, _PARTITIONS + program)
+            output = read_program(uart, stage, timeout_s=timeout_s)
+            require(output == stage, f"guest reported a different result during {stage}")
+
+
+def check_boot(qemu, directory, stage, slot, program=""):
+    guest(qemu, directory, stage,
+          f"assert P(P.RUNNING).info()[4]=={slot!r}\n{program}\nos.sync()\nprint({stage!r})\n")
+
+
+def check_install(qemu, directory, stage, image, digest, limit, *, timeout_s=15):
+    settings = f"expected_bytes={len(image)}\nexpected_digest={digest!r}\nblock_limit={limit}\n"
+    guest(qemu, directory, stage, settings + _INSTALL, timeout_s=timeout_s)
+
+
+def run(qemu, directory, base, candidate_path, candidate, report, *, candidate_on_fat=False):
+    flash = directory / "flash.bin"
+    flash.write_bytes(base)
+    filesystem = f"{flash}@@{_SLOT_B.stop}"
+    if candidate_on_fat:
+        extracted = directory / "staged-update.bin"
+        subprocess.run(["mcopy", "-i", filesystem, "::update.bin", extracted],
+                       check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        require(extracted.read_bytes() == candidate, "FAT candidate differs from the reference image")
+    else:
+        subprocess.run(["mcopy", "-i", filesystem, candidate_path, "::update.bin"],
+                       check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    check_boot(qemu, directory, "start", "ota_0", """assert P(P.BOOT).info()[4]=="ota_0"
+assert "ota-a.txt" not in os.listdir("/") and "ota-b.txt" not in os.listdir("/")
+with open("/ota-a.txt","wb") as f:
+    f.write(b"slot A user data")
+""")
+    require(state_exists(base, 0, 2), "slot A must start confirmed")
+
+    check_install(qemu, directory, "reject", candidate, "0" * 64, 0)
+    current = flash.read_bytes()
+    require(current[_OTA_DATA] == base[_OTA_DATA] and current[_SLOT_B] == base[_SLOT_B],
+            "rejected update modified OTA metadata or slot B")
+    report["bad_digest_rejected_without_writes"] = True
+
+    digest = hashlib.sha256(candidate).hexdigest()
+    check_install(qemu, directory, "interrupted", candidate, digest, _INTERRUPTED_BLOCKS)
+    current = flash.read_bytes()
+    prefix_size = _INTERRUPTED_BLOCKS * _BLOCK
+    start = _SLOT_B.start
+    require(current[_OTA_DATA] == base[_OTA_DATA]
+            and current[start:start + prefix_size] == candidate[:prefix_size]
+            and current[start + prefix_size:_SLOT_B.stop] == base[start + prefix_size:_SLOT_B.stop],
+            "unexpected flash changes at the interrupted write boundary")
+    check_boot(qemu, directory, "restart-after-interruption", "ota_0", _A_DATA)
+    report["interrupted_blocks"] = _INTERRUPTED_BLOCKS
+
+    print("Writing and reading back the candidate can take several minutes.", file=sys.stderr)
+    check_install(qemu, directory, "activate", candidate, digest, 0x300000 // _BLOCK, timeout_s=900)
+    current = flash.read_bytes()
+    end = start + len(candidate)
+    require(current[start:end] == candidate and current[end:_SLOT_B.stop] == base[end:_SLOT_B.stop],
+            "host readback does not match the candidate in slot B")
+    require(current[_SLOT_A] == base[_SLOT_A] and state_exists(current, 1, 0),
+            "slot A changed or slot B did not become the next boot")
+    report["inactive_readback_matches"] = True
+
+    check_boot(qemu, directory, "unconfirmed-boot", "ota_1", _A_DATA + """with open("/ota-b.txt","wb") as f:
+    f.write(b"slot B user data")
+""")
+    require(state_exists(flash.read_bytes(), 1, 1), "slot B was not pending verification")
+    check_boot(qemu, directory, "rolled-back", "ota_0", _A_DATA + _B_DATA)
+    current = flash.read_bytes()
+    require(state_exists(current, 1, 4) and state_exists(current, 0, 2),
+            "bootloader did not roll back to confirmed slot A")
+    report["rollback_before_confirmation"] = True
+
+    check_boot(qemu, directory, "select-again", "ota_0", _A_DATA + _B_DATA + 'P("ota_1").set_boot()\n')
+    check_boot(qemu, directory, "confirmed-boot", "ota_1", _A_DATA + _B_DATA
+               + "P.mark_app_valid_cancel_rollback()\n")
+    check_boot(qemu, directory, "persisted-after-reboot", "ota_1", _A_DATA + _B_DATA)
+    current = flash.read_bytes()
+    require(current[_SLOT_A] == base[_SLOT_A] and state_exists(current, 1, 2),
+            "slot A changed or confirmed B did not persist")
+    report["confirmed_boot_persisted"] = True
+
+    vfs = directory / "vfs.img"
+    vfs.write_bytes(current[_SLOT_B.stop:])
+    subprocess.run(["fsck.fat", "-n", vfs], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=15)
+    report["previous_slot_unchanged"] = True
+    report["fat_consistent"] = True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--qemu", required=True, help="Espressif qemu-system-xtensa executable")
+    parser.add_argument("--flash", required=True, type=Path, help="prepared private 8 MiB emulated flash")
+    parser.add_argument("--candidate", required=True, type=Path, help="second local application .bin")
+    parser.add_argument("--candidate-on-fat", action="store_true",
+                        help="verify and reuse /update.bin already present on the image's FAT volume")
+    args = parser.parse_args()
+    report = {"passed": False}
+    try:
+        qemu = shutil.which(args.qemu)
+        require(qemu and all(shutil.which(tool) for tool in ("mcopy", "fsck.fat")),
+                "Espressif QEMU, mcopy and fsck.fat are required")
+        require(args.flash.is_file() and args.flash.stat().st_size == _FLASH_SIZE,
+                "--flash must be an 8 MiB file")
+        maximum = _SLOT_B.stop - _SLOT_B.start - _RESERVE
+        require(args.candidate.is_file() and _INTERRUPTED_BLOCKS * _BLOCK < args.candidate.stat().st_size <= maximum,
+                "--candidate must be larger than three blocks and fit the reserved slot budget")
+        base = args.flash.read_bytes()
+        candidate = args.candidate.read_bytes()
+        require(candidate[0] == 0xE9 and base[_SLOT_A.start:_SLOT_A.start + len(candidate)] != candidate,
+                "candidate must be a distinct ESP32 application image")
+        require(base[_SLOT_B] == b"\xff" * (_SLOT_B.stop - _SLOT_B.start),
+                "emulated slot B must start erased")
+        report["candidate_bytes"] = len(candidate)
+        report["candidate_source"] = "existing_fat_file" if args.candidate_on_fat else "host_copy"
+        with TemporaryDirectory(prefix="mbot-ota-") as scratch:
+            run(str(Path(qemu).resolve()), Path(scratch), base, args.candidate.resolve(), candidate, report,
+                candidate_on_fat=args.candidate_on_fat)
+        require(args.flash.read_bytes() == base, "source flash image changed")
+        report["passed"] = True
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        report["error"] = str(error)
+    print(json.dumps(report, indent=2))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
