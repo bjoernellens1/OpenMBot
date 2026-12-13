@@ -97,6 +97,19 @@ class Device:
         self._session = NO_SESSION
         self._sequence = 0
 
+    def _capabilities(self):
+        capabilities = 0
+        if self._read_battery is not None:
+            capabilities |= BATTERY_STATE
+        if self._read_encoders is not None:
+            capabilities |= ENCODER_STATE
+        if self._read_range is not None:
+            capabilities |= RANGE_STATE
+        return capabilities
+
+    def _additional_reply(self, operation, sequence, payload):
+        return None
+
     def reply(self, request):
         operation, session, sequence, payload = request
         if operation == HELLO:
@@ -107,13 +120,7 @@ class Device:
                 return None
             self._sequence = 0
             body = self._firmware_version
-            capabilities = 0
-            if self._read_battery is not None:
-                capabilities |= BATTERY_STATE
-            if self._read_encoders is not None:
-                capabilities |= ENCODER_STATE
-            if self._read_range is not None:
-                capabilities |= RANGE_STATE
+            capabilities = self._capabilities()
             if capabilities:
                 body += bytes((capabilities,))
             return encode(HELLO | REPLY, self._session, sequence, body)
@@ -141,6 +148,8 @@ class Device:
             body = b""
             self._session = NO_SESSION
         else:
-            return None
+            body = self._additional_reply(operation, sequence, payload)
+            if body is None:
+                return None
         self._sequence = sequence
         return encode(operation | REPLY, session, sequence, body)

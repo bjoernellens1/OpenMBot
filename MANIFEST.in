@@ -10,3 +10,4 @@ include docs/USB-LINK-SPIKE.md
 include firmware/feasibility/esp_timer_latch/micropython.cmake
 include firmware/feasibility/esp_timer_latch/native_timer_latch.c
 include firmware/feasibility/virtual_motion/main.py
+include firmware/feasibility/sdk_motion/main.py

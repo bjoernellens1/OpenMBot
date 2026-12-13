@@ -24,9 +24,9 @@ def read_status():
     return time.ticks_ms(), gc.mem_free()
 
 
-def serve():
+def serve(device_type=Device):
     decoder = Decoder()
-    device = Device(
+    device = device_type(
         sys.implementation.version[:3], read_status, read_battery, read_encoders, read_range,
     )
     source = sys.stdin.buffer
@@ -55,4 +55,5 @@ def serve():
         micropython.kbd_intr(3)
 
 
-serve()
+if __name__ == "__main__":
+    serve()
