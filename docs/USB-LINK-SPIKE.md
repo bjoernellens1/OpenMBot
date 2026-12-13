@@ -100,7 +100,7 @@ with socket.socket(socket.AF_UNIX) as wire:
         print(robot.read_sensors())
 ```
 
-Use `wait_for_startup=True` for a fresh guest boot. Omit it when attaching to a running Link service. The adapter owns the stream and closes it on exit or on transport and reply errors. `read_sensors()` returns the same `SensorSample` as the stock and simulator adapters. The encoder pair and range arrive in separate exchanges. The timestamp records host receipt after the last exchange, and an unavailable channel is `None`. The adapter uses the capability byte to select requests. Native motion and physical USB remain deferred.
+Use `wait_for_startup=True` for a fresh guest boot. Omit it when attaching to a running Link service. The adapter owns the stream and closes it on exit or on transport and reply errors. `read_sensors()` returns the same `SensorSample` as the stock and simulator adapters. The encoder pair and range arrive in separate exchanges. The timestamp records host receipt after the last exchange, and an unavailable channel is `None`. The adapter uses the capability byte to select requests. Physical motion and USB qualification remain deferred.
 
 Run the public SDK witness with the same locally built image used by `--link`:
 
@@ -128,6 +128,8 @@ Use `NativeRobot.connect_emulated()` with the UART0 Unix socket of the dedicated
 Call `arm()` on the current session before `command_velocity(linear_mps, angular_rps, duration_s)`. The command accepts signed velocities up to 0.4 m/s and 2 rad/s and a lifetime of 1–500 ms. The guest admits one active command at a time. `stop()`, a new HELLO and entry to maintenance clear the setpoint and disarm the session. A disconnect leaves any active lease subject to its independent timer deadline. A new connection always starts disarmed.
 
 The fixture assigns operation 6 to ARM, 7 to DRIVE and 8 to STOP. ARM and STOP carry empty payloads. DRIVE carries little-endian `int16` linear mm/s, `int16` angular mrad/s and `uint16` lifetime ms. A correlated reply carries `0x01` for admission or `0x00` for refusal. The host can issue a corrected request after a refusal. A transport or reply error closes the session without retrying the command. The guest timer preserves the full unsigned 32-bit command sequence. The QEMU witness checks expiry at the ESP32 small-integer boundary and disarm on reconnect during a live lease admitted at the final sequence.
+
+The SDK finishes an in-flight `read_sensors()` call before sending `stop()` on the same connection. A missing sonar reply returns an unavailable range after the guest's bounded UART2 read. The guest timer can expire the lease during that wait. A host exchange timeout closes the session and a waiting `stop()` reports the closed connection. The active setpoint remains subject to its timer, and reconnect starts disarmed.
 
 ## Sustained telemetry in QEMU
 
