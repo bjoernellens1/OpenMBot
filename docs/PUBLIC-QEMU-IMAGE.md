@@ -151,3 +151,7 @@ PY
 ```
 
 The runner compares the uploaded FAT file byte for byte with the host build before writing the inactive slot. The guest verifies the candidate digest before activation, and the runner checks readback, rollback and persisted user files.
+
+## Optional Rust ABI experiment
+
+The [Rust probe](../firmware/feasibility/rust_abi/README.md) uses this public Core build to exercise a minimal Rust-to-MicroPython call in QEMU.
