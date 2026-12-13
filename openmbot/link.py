@@ -12,6 +12,7 @@ STATUS = 3
 MAINTENANCE = 4
 READ_STATE = 5
 BATTERY_STATE = 0x01
+ENCODER_STATE = 0x02
 REPLY = 0x80
 NO_SESSION = bytes(8)
 MAX_PAYLOAD = 32
@@ -21,6 +22,11 @@ _HEADER = "<BB8sI"
 _HEADER_SIZE = struct.calcsize(_HEADER)
 _CRC_SIZE = 4
 _MAX_ENCODED = _HEADER_SIZE + MAX_PAYLOAD + _CRC_SIZE + 1
+_ENCODER_SELECTOR = bytes((ENCODER_STATE,))
+
+
+def _valid_angle(angle):
+    return type(angle) is int and -(1 << 31) <= angle < (1 << 31)
 
 
 def encode(operation, session, sequence, payload=b""):
@@ -80,10 +86,11 @@ class Decoder:
 class Device:
     """Serve one session of read-only operations without keeping a request queue."""
 
-    def __init__(self, firmware_version, read_status, read_battery=None):
+    def __init__(self, firmware_version, read_status, read_battery=None, read_encoders=None):
         self._firmware_version = bytes(firmware_version)
         self._read_status = read_status
         self._read_battery = read_battery
+        self._read_encoders = read_encoders
         self._session = NO_SESSION
         self._sequence = 0
 
@@ -97,8 +104,13 @@ class Device:
                 return None
             self._sequence = 0
             body = self._firmware_version
+            capabilities = 0
             if self._read_battery is not None:
-                body += bytes((BATTERY_STATE,))
+                capabilities |= BATTERY_STATE
+            if self._read_encoders is not None:
+                capabilities |= ENCODER_STATE
+            if capabilities:
+                body += bytes((capabilities,))
             return encode(HELLO | REPLY, self._session, sequence, body)
 
         if session == NO_SESSION or session != self._session or sequence <= self._sequence:
@@ -111,6 +123,11 @@ class Device:
             ticks, percent = self._read_battery()
             valid = type(percent) is int and 0 <= percent <= 100
             body = struct.pack("<IBB", ticks, valid, percent if valid else 0)
+        elif operation == READ_STATE and payload == _ENCODER_SELECTOR and self._read_encoders is not None:
+            ticks, left, right = self._read_encoders()
+            left_valid, right_valid = _valid_angle(left), _valid_angle(right)
+            mask = left_valid | (right_valid << 1)
+            body = struct.pack("<IBii", ticks, mask, left if left_valid else 0, right if right_valid else 0)
         elif operation == MAINTENANCE and not payload:
             body = b""
             self._session = NO_SESSION

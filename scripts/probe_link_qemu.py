@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 import json
+from math import radians
 import secrets
 import socket
 import struct
@@ -12,6 +13,7 @@ from openmbot import link
 
 
 _TIMEOUT_S = 10
+_ENCODER_STATE = struct.Struct("<IBii")
 
 
 class Probe:
@@ -90,6 +92,19 @@ class Probe:
             raise ValueError("invalid battery state payload")
         return {"ticks_ms": ticks, "battery_percent": percent if valid else None}
 
+    def encoder_state(self):
+        value = self.request(link.READ_STATE, bytes((link.ENCODER_STATE,)))
+        if len(value) != _ENCODER_STATE.size:
+            raise ValueError("invalid encoder state length")
+        ticks, valid, left, right = _ENCODER_STATE.unpack(value)
+        if valid & ~3 or (left and not (valid & 1)) or (right and not (valid & 2)):
+            raise ValueError("invalid encoder state payload")
+        return {
+            "ticks_ms": ticks,
+            "left_encoder_rad": radians(left) if valid & 1 else None,
+            "right_encoder_rad": radians(right) if valid & 2 else None,
+        }
+
     def ping(self, payload):
         if self.request(link.PING, payload) != payload:
             raise ValueError("unexpected PING echo")
@@ -101,6 +116,8 @@ def run_traffic(probe, rounds, report):
     report["status_before"] = probe.status()
     if probe.capabilities & link.BATTERY_STATE:
         report["battery_state"] = probe.battery_state()
+    if probe.capabilities & link.ENCODER_STATE:
+        report["encoder_state"] = probe.encoder_state()
     for offset in range(0, 256, link.MAX_PAYLOAD):
         probe.ping(bytes(range(offset, offset + link.MAX_PAYLOAD)))
     report["payload_byte_values"] = 256

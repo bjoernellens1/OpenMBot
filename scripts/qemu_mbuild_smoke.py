@@ -1,7 +1,8 @@
 """Verify the firmware mBuild driver against OpenMBot's virtual starter shield."""
 
 import argparse
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 import hashlib
 import json
 import math
@@ -12,13 +13,17 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
+from openmbot import link
 from openmbot.sim import Robot
 from openmbot.virtual_mbuild import StarterShield
+from scripts.probe_link_qemu import Probe, enter_maintenance
 
 
 _FLASH_SIZE = 8 * 1024 * 1024
 _TIMEOUT_S = 8
 _CONSOLE_LIMIT = 65536
+_BATTERY_REQUEST = bytes.fromhex("f00167077968f7")
+_ENCODER_REQUESTS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
 
 
 @contextmanager
@@ -73,9 +78,7 @@ def _read_program(console, stage):
     return response[2:-3].decode("ascii").strip()
 
 
-def _exchange(console, bus, shield, expression, expected_request, expected_value,
-              *, corrupt_checksum=False):
-    _send_program(console, f"print({expression})\n")
+def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False):
     request = bytearray()
     reply = bytearray()
     while len(request) < len(expected_request):
@@ -89,6 +92,12 @@ def _exchange(console, bus, shield, expression, expected_request, expected_value
     if corrupt_checksum:
         reply[-2] ^= 1
     bus.sendall(reply)
+
+
+def _exchange(console, bus, shield, expression, expected_request, expected_value,
+              *, corrupt_checksum=False):
+    _send_program(console, f"print({expression})\n")
+    _reply_on_bus(bus, shield, expected_request, corrupt_checksum=corrupt_checksum)
     value = json.loads(_read_program(console, expression))
     if value != expected_value:
         raise RuntimeError(f"unexpected firmware reply for {expression}")
@@ -112,24 +121,82 @@ print("%d.%d.%d" % sys.implementation.version[:3])
     report["uart"] = 2
     exchanges = report["exchanges"]
     battery_call = 'shield.call("power_get_battery_level", read_size=8)'
-    battery_request = bytes.fromhex("f00167077968f7")
     for sample, corrupt, expected in (("bad_checksum", True, 0), ("valid", False, 48)):
-        value = _exchange(console, bus, shield, battery_call, battery_request, [expected],
+        value = _exchange(console, bus, shield, battery_call, _BATTERY_REQUEST, [expected],
                           corrupt_checksum=corrupt)
         exchanges.append({"query": "battery_percent", "sample": sample, "value": value[0]})
 
-    requests = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
     for sample, angles in (("at_rest", (0, 0)), ("after_turn", (-60, 60))):
         if sample == "after_turn":
             robot.drive(0.0, math.pi / 6, 1.0)
-        for port, (request, angle) in enumerate(zip(requests, angles), start=1):
+        for port, (request, angle) in enumerate(zip(_ENCODER_REQUESTS, angles), start=1):
             expression = f'shield.call("encoder_motor_get_positon", {port}, read_size=13)'
             value = _exchange(console, bus, shield, expression, request, [port - 1, angle])
             exchanges.append({"query": "encoder_degrees", "sample": sample,
                               "port": port, "value": value[1]})
 
 
-def _run(qemu, directory, report):
+def _probe_link(console, bus, report):
+    robot = Robot()
+    shield = StarterShield(robot)
+    samples = (
+        ("at_rest", 0, 0),
+        ("after_turn", -60, 60),
+        ("corrupt_right", -60, None),
+        ("recovered", -60, 60),
+    )
+
+    def serve_shield():
+        _reply_on_bus(bus, shield, _BATTERY_REQUEST)
+        for sample, _, _ in samples:
+            left, right = _ENCODER_REQUESTS
+            _reply_on_bus(bus, shield, left)
+            _reply_on_bus(bus, shield, right, corrupt_checksum=sample == "corrupt_right")
+
+    probe = Probe(console)
+    report["uart"] = 2
+    probe.wait_for(link.STARTUP_DELIMITERS)
+    report["micropython_version"] = probe.hello()
+    report["capabilities"] = probe.capabilities
+    required = link.BATTERY_STATE | link.ENCODER_STATE
+    if (probe.capabilities & required) != required:
+        raise RuntimeError("guest Link service is missing a starter-shield capability")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        peer = pool.submit(serve_shield)
+        try:
+            battery = probe.battery_state()
+            if battery["battery_percent"] != 48:
+                raise RuntimeError("unexpected battery percentage through Link")
+            report["exchanges"].append({"query": "battery_percent", **battery})
+            for sample, left_deg, right_deg in samples:
+                if sample == "after_turn":
+                    robot.drive(0.0, math.pi / 6, 1.0)
+                state = probe.encoder_state()
+                left_rad = state["left_encoder_rad"]
+                right_rad = state["right_encoder_rad"]
+                expected_right = None if right_deg is None else math.radians(right_deg)
+                if (left_rad, right_rad) != (math.radians(left_deg), expected_right):
+                    raise RuntimeError(f"unexpected Link encoder sample {sample}: {state}")
+                report["exchanges"].append({"query": "encoders", "sample": sample, **state})
+            peer.result(timeout=_TIMEOUT_S)
+        finally:
+            if not peer.done():
+                with suppress(OSError):
+                    bus.shutdown(socket.SHUT_RDWR)
+    enter_maintenance(probe, report)
+
+
+def _stage_link(directory):
+    root = Path(__file__).resolve().parents[1]
+    volume = f"{directory / 'flash.bin'}@@0x610000"
+    for path in ("openmbot/link.py", "firmware/usb_link/main.py", "firmware/usb_link/link_shield.py"):
+        source = root / path
+        subprocess.run(["mcopy", "-o", "-i", volume, source, f"::{source.name}"],
+                       check=True, timeout=_TIMEOUT_S)
+
+
+def _run(qemu, directory, report, *, link_mode):
     command = [
         qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none",
         "-serial", "unix:console.sock,server=on,wait=on",
@@ -141,9 +208,13 @@ def _run(qemu, directory, report):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         try:
             with _connect_uart(directory / "console.sock", process) as console:
-                _read_console(console, b">>> ", "normal boot")
+                if not link_mode:
+                    _read_console(console, b">>> ", "normal boot")
                 with _connect_uart(directory / "mbuild.sock", process) as bus:
-                    _probe(console, bus, report)
+                    if link_mode:
+                        _probe_link(console, bus, report)
+                    else:
+                        _probe(console, bus, report)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -157,6 +228,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True, help="Espressif qemu-system-xtensa executable")
     parser.add_argument("--flash", required=True, type=Path, help="prepared 8 MiB emulated flash image")
+    parser.add_argument("--link", action="store_true", help="boot Link on UART0 and sample the shield on UART2")
     args = parser.parse_args()
     report = {"passed": False, "exchanges": []}
     try:
@@ -177,7 +249,9 @@ def main():
         with TemporaryDirectory(prefix="mbot-qemu-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(image)
-            _run(qemu, directory, report)
+            if args.link:
+                _stage_link(directory)
+            _run(qemu, directory, report, link_mode=args.link)
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report["error"] = str(error)

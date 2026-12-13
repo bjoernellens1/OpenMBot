@@ -1,3 +1,4 @@
+import math
 import struct
 import unittest
 from unittest.mock import Mock, patch
@@ -120,3 +121,25 @@ class LinkProbeTests(unittest.TestCase):
         self.assertEqual(probe.battery_state(), {"ticks_ms": 60, "battery_percent": None})
         with self.assertRaisesRegex(ValueError, "invalid battery state"):
             probe.battery_state()
+
+    def test_host_reports_signed_encoder_angles_in_radians_and_missing_data(self):
+        wire = Mock()
+        probe = Probe(wire)
+        probe.session = b"session1"
+        wire.recv.side_effect = [
+            link.encode(link.READ_STATE | link.REPLY, probe.session, 1, struct.pack("<IBii", 50, 3, -180, 90)),
+            link.encode(link.READ_STATE | link.REPLY, probe.session, 2, struct.pack("<IBii", 60, 1, 0, 0)),
+            link.encode(link.READ_STATE | link.REPLY, probe.session, 3, struct.pack("<IBii", 70, 1, 0, 1)),
+            link.encode(link.READ_STATE | link.REPLY, probe.session, 4, b"\x01"),
+        ]
+        self.assertEqual(probe.encoder_state(), {
+            "ticks_ms": 50, "left_encoder_rad": -math.pi, "right_encoder_rad": math.pi / 2,
+        })
+        self.assertEqual(probe.encoder_state(), {
+            "ticks_ms": 60, "left_encoder_rad": 0.0, "right_encoder_rad": None,
+        })
+        with self.assertRaisesRegex(ValueError, "invalid encoder state"):
+            probe.encoder_state()
+        with self.assertRaisesRegex(ValueError, "invalid encoder state length"):
+            probe.encoder_state()
+        wire.sendall.assert_any_call(link.encode(link.READ_STATE, probe.session, 1, bytes((link.ENCODER_STATE,))))
