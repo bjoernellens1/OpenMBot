@@ -401,7 +401,7 @@ def _stage_link(directory):
                        check=True, timeout=_TIMEOUT_S)
 
 
-def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings):
+def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings=None):
     with boot_qemu(qemu, directory, uart2=True) as process:
         with ExitStack() as connections:
             def connect_console():
