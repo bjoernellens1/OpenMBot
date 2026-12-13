@@ -84,24 +84,30 @@ The reader publishes forward-positive wheel angles in radians and sonar in metre
 
 ### Native QEMU witness
 
-Build the public USB-only image and use an isolated ROS domain with the Jazzy overlay and pySerial installed. From the repository root, set `flash` and `qemu` to the absolute paths of the public emulated flash and Espressif QEMU binary. The witness starts its own reader and virtual mBuild peer. [Public QEMU image recipe](../docs/PUBLIC-QEMU-IMAGE.md)
+On Linux, build the public USB-only image and use an isolated ROS domain with the Jazzy overlay and pySerial installed. From the repository root, set `flash` and `qemu` to the absolute paths of the public emulated flash and Espressif QEMU binary. The witness starts its own reader and virtual mBuild peer. [Public QEMU image recipe](../docs/PUBLIC-QEMU-IMAGE.md)
 
 ```bash
-native_qemu=$(mktemp -d)
-cp "$flash" "$native_qemu/flash.bin"
-python3 -c 'from pathlib import Path; import sys; from scripts.qemu_mbuild_smoke import _stage_link; _stage_link(Path(sys.argv[1]))' "$native_qemu"
 (
-  cd "$native_qemu"
-  exec "$qemu" -nographic -machine esp32 -m 4M -monitor none -nic none \
-    -serial unix:console.sock,server=on,wait=on -serial null \
-    -serial unix:mbuild.sock,server=on,wait=off \
-    -drive file=flash.bin,if=mtd,format=raw
-) > "$native_qemu/qemu.log" 2>&1 &
-qemu_pid=$!
-PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$PWD" python3 ros/openmbot_ros/test/native_qemu.py \
-  --uart0 "$native_qemu/console.sock" --uart2 "$native_qemu/mbuild.sock"
-kill "$qemu_pid"
-wait "$qemu_pid" || true
+  set -e
+  native_qemu=$(mktemp -d)
+  cp "$flash" "$native_qemu/flash.bin"
+  python3 -c 'from pathlib import Path; import sys; from scripts.qemu_mbuild_smoke import _stage_link; _stage_link(Path(sys.argv[1]))' "$native_qemu"
+  (
+    cd "$native_qemu"
+    exec "$qemu" -nographic -machine esp32 -m 4M -monitor none -nic none \
+      -serial unix:console.sock,server=on,wait=on -serial null \
+      -serial unix:mbuild.sock,server=on,wait=off \
+      -drive file=flash.bin,if=mtd,format=raw
+  ) > "$native_qemu/qemu.log" 2>&1 &
+  qemu_pid=$!
+  cleanup_qemu() {
+    kill "$qemu_pid" 2>/dev/null || true
+    wait "$qemu_pid" 2>/dev/null || true
+  }
+  trap cleanup_qemu EXIT
+  PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$PWD" python3 ros/openmbot_ros/test/native_qemu.py \
+    --uart0 "$native_qemu/console.sock" --uart2 "$native_qemu/mbuild.sock"
+)
 ```
 
 The witness checks signed wheel angles, valid and missing sonar, partial encoder replies, shared DDS timestamps, and read-only Link traffic. It detaches the virtual serial port during an outstanding request and checks that the reader exits without publishing another sample.
