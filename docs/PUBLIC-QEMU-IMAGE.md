@@ -1,0 +1,80 @@
+# Build a disposable QEMU image from public source
+
+This recipe builds a USB-only QEMU profile from the ESP32 SPIRAM variant of MicroPython 1.28.0 and adds a preformatted FAT volume. The application is 621,840 bytes and the generated flash image is 8 MiB. The same recipe with the upstream generic profile produces a 1,528,304-byte app. Both passed the read-only UART2 and native SDK smoke tests. [MicroPython ESP32 build guide](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/README.md) · [ESP-IDF 5.4.2 container](https://hub.docker.com/layers/espressif/idf/v5.4.2/images/sha256-4666cc8e769710b8f2346ba683b6ec1dd9550e2e4fe12fed5ca6e6591290f372)
+
+From an OpenMBot checkout on a Linux host with Podman, Git, Python 3, `mkfs.fat`, `mcopy` and Espressif's Xtensa QEMU, build in a private temporary directory. The first build fetches public dependencies.
+
+```bash
+umask 077
+openmbot_checkout=$(pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/openmbot-public-qemu.XXXXXX")
+idf_image=docker.io/espressif/idf@sha256:4666cc8e769710b8f2346ba683b6ec1dd9550e2e4fe12fed5ca6e6591290f372
+git clone --depth 1 --branch v1.28.0 https://github.com/micropython/micropython.git "$work/source"
+test "$(git -C "$work/source" rev-parse HEAD)" = e0e9fbb17ed6fd06bb76e266ae554784c9c80804
+git -C "$work/source" apply \
+  "$openmbot_checkout/firmware/usb_link/micropython-v1.28.0-qemu-network-free.patch"
+port="$work/source/ports/esp32"
+cat > "$port/partitions-openmbot-qemu.csv" <<'CSV'
+nvs, data, nvs, 0x9000, 0x4000
+otadata, data, ota, 0xd000, 0x2000
+phy_init, data, phy, 0xf000, 0x1000
+ota_0, app, ota_0, 0x10000, 0x300000
+ota_1, app, ota_1, 0x310000, 0x300000
+vfs, data, fat, 0x610000, 0x1f0000
+CSV
+cat >> "$port/boards/sdkconfig.spiram" <<'CONFIG'
+
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-openmbot-qemu.csv"
+CONFIG
+podman run --rm --userns=keep-id --volume "$work:/work:Z" \
+  --workdir /work/source/ports/esp32 "$idf_image" sh -ec '
+    make -C ../../mpy-cross -j 6
+    make BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM submodules
+    make -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM
+  '
+```
+
+Run the recipe with the patch step omitted to reproduce the upstream generic baseline. Keep a fresh build directory per profile to regenerate MicroPython's frozen modules. The USB-only profile retains full Newlib and hashing support. The linked binary has no Wi-Fi, lwIP, TLS or Bluetooth component contribution.
+
+Fill unallocated flash and slot B with `0xff`, then place the build artifacts and FAT12 volume at the partition offsets. The 4 KiB FAT sector size matches the MicroPython block device for `vfs`.
+
+```bash
+build="$port/build-ESP32_GENERIC-SPIRAM"
+truncate -s $((0x1f0000)) "$work/vfs.fat"
+mkfs.fat -F 12 -S 4096 "$work/vfs.fat"
+python3 - "$build" "$work/vfs.fat" "$work/flash.bin" <<'PY'
+from pathlib import Path
+import sys
+
+build, fat, output = map(Path, sys.argv[1:])
+flash = bytearray(b"\xff" * 0x800000)
+regions = (
+    (0x1000, 0x8000, build / "bootloader/bootloader.bin"),
+    (0x8000, 0x9000, build / "partition_table/partition-table.bin"),
+    (0xd000, 0xf000, build / "ota_data_initial.bin"),
+    (0x10000, 0x310000, build / "micropython.bin"),
+    (0x610000, 0x800000, fat),
+)
+for start, stop, path in regions:
+    data = path.read_bytes()
+    if not data or len(data) > stop - start:
+        raise SystemExit(f"{path.name} does not fit its flash region")
+    flash[start:start + len(data)] = data
+with output.open("xb") as file:
+    file.write(flash)
+PY
+```
+
+Pass the image to the read-only witness. It starts the generic ESP32 QEMU machine with 4 MiB PSRAM and stages the Link files on a disposable copy.
+
+```bash
+python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash "$work/flash.bin" --link
+python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
+  --flash "$work/flash.bin" --sdk
+```
+
+## Emulated update and rollback
+
+The [OTA witness](https://github.com/bjoernellens1/OpenMBot/pull/27) updated the generic public application to the 621,840-byte USB-only application on a disposable image. The test selected and confirmed the generic application in slot A, then staged the USB-only build's `micropython.bin` on the shared FAT and installed it from the guest. The witness rejected a bad digest, recovered after three written blocks, verified the completed write and rolled back the unconfirmed slot B boot. Confirming B kept it selected after a restart. Files written by both applications survived, and FAT consistency passed.
