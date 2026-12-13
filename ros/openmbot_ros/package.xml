@@ -2,7 +2,7 @@
 <package format="3">
   <name>openmbot_ros</name>
   <version>0.0.1</version>
-  <description>ROS 2 bridge for the OpenMBot simulator.</description>
+  <description>ROS 2 simulation bridge and read-only stock USB reader for OpenMBot.</description>
   <maintainer email="bjoernellens1@users.noreply.github.com">OpenMBot maintainers</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_python</buildtool_depend>
@@ -11,6 +11,7 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>python3-serial</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>rviz2</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>

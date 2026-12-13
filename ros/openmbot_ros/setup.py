@@ -12,5 +12,10 @@ setup(
         ("share/openmbot_ros/rviz", ["rviz/sim.rviz"]),
     ],
     install_requires=["setuptools"],
-    entry_points={"console_scripts": ["bridge = openmbot_ros.bridge:main"]},
+    entry_points={
+        "console_scripts": [
+            "bridge = openmbot_ros.bridge:main",
+            "stock_reader = openmbot_ros.stock:main",
+        ],
+    },
 )
