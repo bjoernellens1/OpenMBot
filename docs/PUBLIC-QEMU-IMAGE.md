@@ -67,6 +67,7 @@ PY
 ```
 
 Pass the image to the read-only witness. It starts the generic ESP32 QEMU machine with 4 MiB PSRAM and stages the Link files on a disposable copy.
+If the default temporary filesystem runs out of quota, set `TMPDIR` to a private, writable directory on a filesystem with available space before running the witnesses. On Linux, the witness clients use `/proc/self/fd` to connect when the temporary workspace has a long path.
 
 ```bash
 python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
@@ -77,7 +78,7 @@ python3 -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
 
 ## Program and recover over virtual serial
 
-The maintenance witness uses Linux pseudoterminals, `socat`, pySerial and upstream `mpremote`. Install pySerial with `python3 -m pip install '.[stock-usb]'`. The tested executable was `tools/mpremote/mpremote.py` from the pinned MicroPython checkout above. [MicroPython maintenance commands](https://docs.micropython.org/en/v1.28.0/reference/mpremote.html)
+The maintenance witness uses Linux pseudoterminals, `socat` and upstream `mpremote`. With your Python environment active, run `python3 -m pip install -r "$work/source/tools/mpremote/requirements.txt"` to install pySerial and platformdirs. The witness invokes the script from the pinned MicroPython checkout. [MicroPython maintenance commands](https://docs.micropython.org/en/v1.28.0/reference/mpremote.html)
 
 ```sh
 python3 -m scripts.qemu_maintenance_smoke --qemu /path/to/qemu-system-xtensa \

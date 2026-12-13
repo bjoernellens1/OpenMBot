@@ -20,6 +20,7 @@ from openmbot import _motion_wire as motion
 from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer
 from scripts.motion_example import exercise_turn, software_examples
+from scripts.qemu_console import local_socket_address
 from scripts.qemu_latch_monitor import LatchMonitor, word_symbol_address
 from scripts.qemu_mbuild_smoke import (
     _ENCODER_REQUESTS, _FLASH_SIZE, _RANGE_REQUEST, _TIMEOUT_S,
@@ -276,13 +277,13 @@ def _run(qemu, directory, address, report):
             while not console.is_socket():
                 _require(process.poll() is None and monotonic() < deadline, "QEMU did not open UART0")
                 sleep(0.01)
-            with ExitStack() as connections:
+            with local_socket_address(console) as console_address, ExitStack() as connections:
                 first = connections.enter_context(NativeRobot.connect_emulated(
-                    console, timeout_s=_TIMEOUT_S, wait_for_startup=True,
+                    console_address, timeout_s=_TIMEOUT_S, wait_for_startup=True,
                 ))
                 bus = connections.enter_context(_connect_uart(directory / "mbuild.sock", process))
                 monitor = connections.enter_context(LatchMonitor(directory / "monitor.sock"))
-                _exercise(console, connections, first, bus, monitor, address, report)
+                _exercise(console_address, connections, first, bus, monitor, address, report)
         finally:
             if process.poll() is None:
                 process.terminate()

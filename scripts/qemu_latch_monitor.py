@@ -5,6 +5,8 @@ import socket
 import subprocess
 from time import monotonic
 
+from scripts.qemu_console import local_socket_address
+
 
 _PROMPT = b"(qemu) "
 _TIMEOUT_S = 1.0
@@ -58,7 +60,8 @@ class LatchMonitor:
         deadline = monotonic() + _TIMEOUT_S
         try:
             wire.settimeout(_TIMEOUT_S)
-            wire.connect(self._path)
+            with local_socket_address(self._path) as address:
+                wire.connect(address)
             greeting = _read_prompt(wire, deadline)
             if not greeting.startswith(b"QEMU ") or b" monitor " not in greeting:
                 raise ValueError("expected a QEMU human monitor greeting")

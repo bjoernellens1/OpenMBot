@@ -8,6 +8,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
+from scripts.qemu_console import local_socket_address
+
 
 _STARTUP_TIMEOUT_S = 8
 _DEVPTS = Path("/dev/pts")
@@ -35,7 +37,8 @@ def maintenance_port(uart_path, directory):
     """Yield the PTY attached to a QEMU UART while the relay owns the socket."""
     with TemporaryDirectory(prefix="maint-", dir=directory) as scratch, socket.socket(socket.AF_UNIX) as uart:
         uart.settimeout(_STARTUP_TIMEOUT_S)
-        uart.connect(os.fspath(uart_path))
+        with local_socket_address(uart_path) as address:
+            uart.connect(address)
         uart.setblocking(True)
         fd = uart.fileno()
         command = ["socat", f"FD:{fd}", "PTY,link=terminal,raw,echo=0,mode=0600,wait-slave"]
