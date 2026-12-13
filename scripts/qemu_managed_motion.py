@@ -5,6 +5,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
+from math import hypot, isfinite
 from pathlib import Path
 from select import select
 import shutil
@@ -53,7 +54,7 @@ class Shield:
         self.peer = Mbot2Peer(self.model)
         self.clock = monotonic()
         self.generation = 0
-        self.feedback = True
+        self.muted_encoders = ()
         self.lock = Lock()
 
     def _advance(self):
@@ -64,13 +65,13 @@ class Shield:
     def feed(self, request):
         with self.lock:
             self._advance()
-            if request in _ENCODER_REQUESTS and not self.feedback:
+            if request in self.muted_encoders:
                 return None
             return self.peer.feed(request)
 
-    def set_feedback(self, enabled):
+    def mute_encoders(self, requests):
         with self.lock:
-            self.feedback = enabled
+            self.muted_encoders = requests
 
     def snapshot(self):
         with self.lock:
@@ -245,9 +246,9 @@ def host_cases(qemu, directory, addresses, report):
             report["host_stall"] = {"link_connected": True, "stopped_and_disarmed": True}
 
             drive(robot, observe)
-            observe.shield.set_feedback(False)
+            observe.shield.mute_encoders(_ENCODER_REQUESTS)
             observe.await_state(lambda x: x[0] == 0 and x[3] == _STALE, "missing encoder stop")
-            observe.shield.set_feedback(True)
+            observe.shield.mute_encoders(())
             report["encoder_loss"] = {"native_disarmed": True}
 
             wire.sequence = 0x3FFFFFFE
@@ -333,11 +334,82 @@ def python_case(qemu, directory, addresses, report):
             report["python_and_link"] = {"same_authority": True, "soft_reset_disarmed": True}
 
 
+def odometry_case(qemu, directory, addresses, report):
+    with fixture(qemu, directory, addresses, Room()) as (observe, initial, _):
+        with initial as robot:
+            wait_sensors(robot)
+            sleep(0.15)
+            drive(robot, observe, linear=0.1, lifetime=0.5)
+            observe.await_state(lambda x: x[0] == 0 and x[3] == _LEASE, "odometry straight segment")
+            drive(robot, observe, linear=0, angular=1.2, lifetime=0.5)
+            truth = observe.await_state(lambda x: x[0] == 0 and x[3] == _LEASE,
+                                        "odometry turn segment")[4]
+            enter_maintenance(robot._client, report)
+            console = robot._client.wire
+            console.sendall(b"\x01")
+            read_console(console, b"CTRL-B to exit\r\n>", "enter odometry diagnostics")
+
+            def sample(program="print(json.dumps(native_odom.read()))"):
+                send_program(console, program)
+                return json.loads(read_program(console, "odometry snapshot"))
+
+            fresh = sample("import json, native_core, native_odom; print(json.dumps(native_odom.read()))")
+            x, y, yaw = fresh["pose"]
+            position_error = hypot(x - truth.x_m, y - truth.y_m)
+            yaw_error = abs(yaw - truth.yaw_rad)
+            covariance = fresh["covariance"]
+            assert fresh["quality"] == "wheel_only" and fresh["forward_mps"] is not None, fresh
+            assert truth.x_m > 0.035 and truth.yaw_rad > 0.45, truth
+            assert position_error < 0.02 and yaw_error < 0.12, (position_error, yaw_error)
+            assert len(covariance) == 25 and all(isfinite(value) for value in covariance), covariance
+            assert all(covariance[i * 5 + i] >= 0 for i in range(5)), covariance
+            assert all(covariance[i * 5 + j] == covariance[j * 5 + i]
+                       for i in range(5) for j in range(i)), covariance
+
+            observe.shield.mute_encoders(_ENCODER_REQUESTS[:1])
+            sleep(0.30)
+            stale = sample()
+            assert stale["quality"] == "stale" and stale["forward_mps"] is None, stale
+            assert stale["wheel_age_us"] > 80000, stale
+            assert sample()["time_us"] == stale["time_us"], "stale encoders advanced the estimate"
+            assert sample("print(native_core.encoders()[1][2])") > stale["wheel_sequences"][1]
+
+            observe.shield.mute_encoders(())
+            sleep(0.25)
+            recovered = sample()
+            assert recovered["quality"] == "wheel_only" and recovered["time_us"] > stale["time_us"], recovered
+            assert hypot(recovered["pose"][0] - stale["pose"][0],
+                         recovered["pose"][1] - stale["pose"][1]) < 0.003, recovered
+            elapsed, before_cpu, after_cpu, free_stack = sample("""import time, gc
+start = time.ticks_ms()
+before = native_odom.read()['time_us']
+before_cpu = native_core.health().get('odometry_cpu_us')
+while time.ticks_diff(time.ticks_ms(), start) < 400:
+    garbage = [bytearray(512) for _ in range(16)]
+    gc.collect()
+after = native_core.health()
+print(json.dumps([native_odom.read()['time_us'] - before, before_cpu,
+                  after.get('odometry_cpu_us'), after.get('min_odometry_stack_bytes')]))
+""")
+            assert elapsed >= 250000, elapsed
+            report["odometry"] = {
+                "position_error_m": position_error, "yaw_error_rad": yaw_error,
+                "stale_age_us": stale["wheel_age_us"], "right_progressed_while_left_silent": True,
+                "recovered": True,
+                "advance_during_compute_and_gc_us": elapsed,
+            }
+            if before_cpu is not None:
+                cpu_us = (after_cpu - before_cpu) % (1 << 32)
+                assert cpu_us > 0 and free_stack > 0, (cpu_us, free_stack)
+                report["odometry"].update(cpu_during_workload_us=cpu_us, min_stack_bytes=free_stack)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True)
     parser.add_argument("--flash", required=True, type=Path)
     parser.add_argument("--elf", required=True, type=Path)
+    parser.add_argument("--odometry", action="store_true", help="also run the odometry case on an OPENMBOT_SIM_ODOMETRY=1 image")
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -351,7 +423,10 @@ def main():
         report["flash_sha256"] = hashlib.sha256(args.flash.read_bytes()).hexdigest()
         addresses = [word_symbol_address(args.elf, symbol) for symbol in _SYMBOLS]
         with TemporaryDirectory(prefix="mbot-motion-") as work:
-            for test in (host_cases, stall_case, python_case):
+            cases = [host_cases, stall_case, python_case]
+            if args.odometry:
+                cases.append(odometry_case)
+            for test in cases:
                 directory = Path(work) / test.__name__
                 directory.mkdir()
                 shutil.copyfile(args.flash, directory / "flash.bin")

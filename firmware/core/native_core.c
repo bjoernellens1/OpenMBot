@@ -137,6 +137,9 @@ void openmbot_micropython_main(void);
 #if OPENMBOT_SIM_RECORDING
 void openmbot_recording_start(void);
 #endif
+#if OPENMBOT_SIM_ODOMETRY
+void openmbot_odometry_start(void);
+#endif
 
 void app_main(void) {
     startup_error = ESP_ERR_INVALID_STATE;
@@ -147,6 +150,9 @@ void app_main(void) {
     }
     #if OPENMBOT_SIM_MOTION
     openmbot_motion_start();
+    #endif
+    #if OPENMBOT_SIM_ODOMETRY
+    openmbot_odometry_start();
     #endif
     #if OPENMBOT_SIM_RECORDING
     openmbot_recording_start();
@@ -267,6 +273,13 @@ static mp_obj_t core_health(void) {
         UINT(MP_QSTR_acquisition_cpu_us, task_runtime(acquisition_handle));
         UINT(MP_QSTR_min_acquisition_stack_bytes, uxTaskGetStackHighWaterMark(acquisition_handle));
     }
+    #if OPENMBOT_SIM_ODOMETRY
+    TaskHandle_t odometry_handle = xTaskGetHandle("core_odom");
+    if (odometry_handle != NULL) {
+        UINT(MP_QSTR_odometry_cpu_us, task_runtime(odometry_handle));
+        UINT(MP_QSTR_min_odometry_stack_bytes, uxTaskGetStackHighWaterMark(odometry_handle));
+    }
+    #endif
     #endif
     #undef UINT
     #undef STORE
