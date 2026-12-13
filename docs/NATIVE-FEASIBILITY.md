@@ -94,6 +94,106 @@ The checksum-verified Linux release of Espressif ESP Emulator v1.5.0 booted the 
 
 Espressif QEMU 9.0.0 maps its third serial endpoint to UART2. The dedicated MicroPython build used its default mBuild UART transport and emitted the exact starter-shield battery request in the public fixture three times. A host peripheral returned the captured 48% reply and a valid synthetic 55% reply. The actual firmware driver decoded both. A corrupt checksum was rejected and the legacy driver returned its default value. This qualifies the emulated UART2 path for the first virtual mBuild device. The result exercises byte transport and decoding in emulation. Bus timing, electrical behavior, normal application telemetry and physical sensors remain unqualified. [QEMU serial routing](https://github.com/espressif/qemu/blob/esp-develop-9.0.0-20240606/hw/xtensa/esp32.c) · [Battery fixture](../tests/fixtures/mbuild-battery-level.json)
 
+## Emulated motion and timer evidence
+
+In November QEMU 9.2.2, the installed-style CONTROL guest rejected omitted and zero lifetimes and emitted one timed two-wheel request per valid command. The virtual UART2 observer decoded 8 and 12 RPM with 50 ms and 150 ms lifetimes. No follow-up frame arrived during guest waits beyond either deadline. An explicit stop produced a separate frame. The simulator used the decoded lifetime to stop its virtual wheels. The physical starter shield's deadline enforcement remains open.
+
+The inert C timer witness uses an ESP-IDF task-dispatched one-shot. It records a timestamp and callback count while the MicroPython scheduler is locked and the interpreter task is delayed in C. The timer task and interrupts continue running. This exercises scheduler independence with a memory latch. Physical wheel stopping and target scheduling latency remain separate checks. [ESP-IDF timer dispatch](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/esp_timer.html)
+
+Activate ESP-IDF v5.4.2 with esptool available. Set `OPENMBOT` to the absolute path of this checkout and `QEMU` to Espressif's Xtensa QEMU executable. Fetch and build MicroPython v1.28.0 in a disposable directory. [MicroPython C module setup](https://docs.micropython.org/en/v1.28.0/develop/cmodules.html)
+
+```sh
+probe_dir=$(mktemp -d /tmp/openmbot-timer.XXXXXX)
+git clone --depth 1 --branch v1.28.0 https://github.com/micropython/micropython.git "$probe_dir/source"
+test "$(git -C "$probe_dir/source" rev-parse HEAD)" = e0e9fbb17ed6fd06bb76e266ae554784c9c80804
+esp32="$probe_dir/source/ports/esp32"
+make -C "$probe_dir/source/mpy-cross" -j 6
+make -C "$esp32" BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM submodules
+make -C "$esp32" -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
+  USER_C_MODULES="$OPENMBOT/firmware/feasibility/esp_timer_latch/micropython.cmake"
+(
+  cd "$esp32/build-ESP32_GENERIC-SPIRAM"
+  python -m esptool --chip esp32 merge_bin --fill-flash-size 4MB \
+    -o "$probe_dir/flash.bin" @flash_args
+)
+"$QEMU" -nographic -machine esp32 -m 4M -monitor none -serial stdio \
+  -drive "file=$probe_dir/flash.bin,if=mtd,format=raw"
+```
+
+In the emulated MicroPython console, run:
+
+```python
+from native_timer_latch import probe
+
+for deadline_ms, hold_ms in ((20, 120), (50, 150), (80, 180)):
+    start, fired, resume, count = probe(deadline_ms, hold_ms)
+    assert count == 1 and start + deadline_ms * 1000 <= fired < resume
+    print(deadline_ms, fired - start, resume - fired)
+```
+
+The last two columns are microseconds from timer start to expiry and from expiry to the end of the C hold. The timer module belongs only to the feasibility build.
+
+On November QEMU 9.2.2, the standalone module ran in a fresh 1,528,704-byte generic ESP32 SPIRAM build. Each timer fired once while the MicroPython scheduler was locked.
+
+| Deadline | Callback after start | Callback before end of C hold |
+| ---: | ---: | ---: |
+| 20 ms | 20.888 ms | 102.852 ms |
+| 50 ms | 50.151 ms | 109.155 ms |
+| 80 ms | 80.157 ms | 108.707 ms |
+
+### Command expiry across a virtual Link session
+
+The QEMU-only guest records an active command generation in memory. An ESP-IDF one-shot clears it while the MicroPython scheduler is held. The fixture uses the existing Link frame and session checks. Its test payloads live in the fixture, and the normal Link application stays read-only.
+
+Keep this watchdog checkout and the public Core build checkout separate. Prepare the MicroPython source from the Core revision using its patch and partition table. Keep the recipe's `work` and `idf_image` variables in the same shell and replace its Podman build command with the block below. [Public USB-only Core build recipe](https://github.com/bjoernellens1/OpenMBot/blob/32be9106115482f0d265f13e71df4d1ad037c3c0/docs/PUBLIC-QEMU-IMAGE.md)
+
+```sh
+timer_checkout=/absolute/path/to/OpenMBot-watchdog
+git -C "$timer_checkout" archive HEAD firmware/feasibility/esp_timer_latch |
+  tar -xf - -C "$work"
+podman run --rm --userns=keep-id --volume "$work:/work:Z" \
+  --workdir /work/source/ports/esp32 "$idf_image" sh -ec '
+    make -C ../../mpy-cross -j 6
+    make BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM submodules
+    make -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
+      USER_C_MODULES=/work/firmware/feasibility/esp_timer_latch/micropython.cmake
+  '
+```
+
+Pack the image using the public Core recipe. Fresh matched builds measured 621,840 bytes for Core and 623,344 bytes with the timer fixture, an increase of 1,504 bytes. The effective SDK configuration and partition binaries were byte-identical. From the watchdog checkout, stage the fixture on the FAT volume of a disposable copy.
+
+```sh
+scratch=$(mktemp -d /tmp/openmbot-deadline.XXXXXX)
+cp /path/to/emulated-flash.bin "$scratch/flash.bin"
+mcopy -o -i "$scratch/flash.bin@@0x610000" openmbot/link.py ::link.py
+mcopy -o -i "$scratch/flash.bin@@0x610000" firmware/feasibility/virtual_motion/main.py ::main.py
+"$QEMU" -nographic -machine esp32 -m 4M -monitor none -nic none \
+  -serial "unix:$scratch/uart0.sock,server=on,wait=on" -serial null \
+  -serial "unix:$scratch/uart2.sock,server=on,wait=off" \
+  -drive "file=$scratch/flash.bin,if=mtd,format=raw"
+```
+
+In another terminal, pass the two socket paths to `python -m scripts.qemu_virtual_motion`, with UART0 first. The JSON report checks a 300 ms command across a 420 ms scheduler hold, expiry while the host is detached, and cancellation on explicit stop, fresh HELLO and maintenance. It rejects commands while disarmed, malformed input, a duplicate sequence and a retired session. Both state snapshots bracket the hold inside C. The guest keeps UART2 quiet, and the witness measures a memory latch on the timer task. Physical actuator timing still requires bench evidence.
+
+Five fresh boots in November QEMU 9.2.2 passed all 19 state checks. Each C hold started with an active command and zero expirations and ended idle with one expiration before the scheduler resumed. The measured hold intervals spanned 428.194–428.977 ms. Each detached command added one more expiration. Explicit stop, session replacement and maintenance canceled their active commands without incrementing that count.
+
+The normal Link app on the same compiled image echoed the fixture payloads as ordinary pings. The latch remained idle with zero expirations, and UART2 stayed quiet.
+
+### Virtual wheel output from the native latch
+
+The host can observe the native latch through the local QEMU monitor and project it onto the existing `Robot` model. A nonzero generation drives both virtual wheels at a fixed forward speed. A zero generation stops them. The host samples the actual guest memory word independently of the Link console, so it can observe expiry while a C hold is in progress or after UART0 disconnects. The model's own command deadline is outside the observation window.
+
+Set the QEMU `-monitor` argument to `unix:$scratch/monitor.sock,server=on,wait=off`. Supply `readelf` and the unstripped `micropython.elf` from the exact image build.
+
+```sh
+python -m scripts.qemu_virtual_motion "$scratch/uart0.sock" "$scratch/uart2.sock" \
+  --monitor "$scratch/monitor.sock" --elf /path/to/micropython.elf
+```
+
+In three fresh QEMU runs the projected wheels advanced, then both stopped before the scheduler hold reply. They also stopped while UART0 was detached and stayed stopped through reconnect and an old-session request. Pose and both encoders held steady after each stop. The projected travel was 27.18–27.39 mm during the hold case and 29.11–29.28 mm during the disconnect case. These distances use the model's 0.1 m/s setting and host observation times. UART2 remained quiet.
+
+A separate clean public Core build with the same timer module passed all 19 checks on each of three more QEMU boots. The 300 ms lease expired during the 428.048–428.817 ms C holds while the MicroPython scheduler was still locked. Both projected wheels also stopped during detachment and stayed stopped through reconnect and a retired-session request.
+
 ## Native SDK motion in QEMU
 
 The same native SDK session reads UART2 sensor samples and sends bounded velocity and stop requests. The timer module exposes one aligned word containing the admitted signed linear and angular setpoints. The host samples that guest memory through the local QEMU monitor and uses the existing simulator for wheel kinematics and UART2 telemetry. The motor output in this fixture is a memory word.
