@@ -94,6 +94,53 @@ The checksum-verified Linux release of Espressif ESP Emulator v1.5.0 booted the 
 
 Espressif QEMU 9.0.0 maps its third serial endpoint to UART2. The dedicated MicroPython build used its default mBuild UART transport and emitted the exact starter-shield battery request in the public fixture three times. A host peripheral returned the captured 48% reply and a valid synthetic 55% reply. The actual firmware driver decoded both. A corrupt checksum was rejected and the legacy driver returned its default value. This qualifies the emulated UART2 path for the first virtual mBuild device. The result exercises byte transport and decoding in emulation. Bus timing, electrical behavior, normal application telemetry and physical sensors remain unqualified. [QEMU serial routing](https://github.com/espressif/qemu/blob/esp-develop-9.0.0-20240606/hw/xtensa/esp32.c) · [Battery fixture](../tests/fixtures/mbuild-battery-level.json)
 
+## Emulated motion and timer evidence
+
+In November QEMU 9.2.2, the installed-style CONTROL guest rejected omitted and zero lifetimes and emitted one timed two-wheel request per valid command. The virtual UART2 observer decoded 8 and 12 RPM with 50 ms and 150 ms lifetimes. No follow-up frame arrived during guest waits beyond either deadline. An explicit stop produced a separate frame. The simulator used the decoded lifetime to stop its virtual wheels. The physical starter shield's deadline enforcement remains open.
+
+The inert C timer witness uses an ESP-IDF task-dispatched one-shot. It records a timestamp and callback count while the MicroPython scheduler is locked and the interpreter task is delayed in C. The timer task and interrupts continue running. This exercises scheduler independence with a memory latch. Physical wheel stopping and target scheduling latency remain separate checks. [ESP-IDF timer dispatch](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/esp_timer.html)
+
+Activate ESP-IDF v5.4.2 with esptool available. Set `OPENMBOT` to the absolute path of this checkout and `QEMU` to Espressif's Xtensa QEMU executable. Fetch and build MicroPython v1.28.0 in a disposable directory. [MicroPython C module setup](https://docs.micropython.org/en/v1.28.0/develop/cmodules.html)
+
+```sh
+probe_dir=$(mktemp -d /tmp/openmbot-timer.XXXXXX)
+git clone --depth 1 --branch v1.28.0 https://github.com/micropython/micropython.git "$probe_dir/source"
+test "$(git -C "$probe_dir/source" rev-parse HEAD)" = e0e9fbb17ed6fd06bb76e266ae554784c9c80804
+esp32="$probe_dir/source/ports/esp32"
+make -C "$probe_dir/source/mpy-cross" -j 6
+make -C "$esp32" BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM submodules
+make -C "$esp32" -j 6 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM \
+  USER_C_MODULES="$OPENMBOT/firmware/feasibility/esp_timer_latch/micropython.cmake"
+(
+  cd "$esp32/build-ESP32_GENERIC-SPIRAM"
+  python -m esptool --chip esp32 merge_bin --fill-flash-size 4MB \
+    -o "$probe_dir/flash.bin" @flash_args
+)
+"$QEMU" -nographic -machine esp32 -m 4M -monitor none -serial stdio \
+  -drive "file=$probe_dir/flash.bin,if=mtd,format=raw"
+```
+
+In the emulated MicroPython console, run:
+
+```python
+from native_timer_latch import probe
+
+for deadline_ms, hold_ms in ((20, 120), (50, 150), (80, 180)):
+    start, fired, resume, count = probe(deadline_ms, hold_ms)
+    assert count == 1 and start + deadline_ms * 1000 <= fired < resume
+    print(deadline_ms, fired - start, resume - fired)
+```
+
+The last two columns are microseconds from timer start to expiry and from expiry to the end of the C hold. The timer module belongs only to the feasibility build.
+
+On November QEMU 9.2.2, the standalone module ran in a fresh 1,528,704-byte generic ESP32 SPIRAM build. Each timer fired once while the MicroPython scheduler was locked.
+
+| Deadline | Callback after start | Callback before end of C hold |
+| ---: | ---: | ---: |
+| 20 ms | 20.888 ms | 102.852 ms |
+| 50 ms | 50.151 ms | 109.155 ms |
+| 80 ms | 80.157 ms | 108.707 ms |
+
 ## Physical acceptance still open
 
 - Confirm the ultrasonic module has a working mBuild connection. Record fresh readings at two measured target distances with chassis power on.
