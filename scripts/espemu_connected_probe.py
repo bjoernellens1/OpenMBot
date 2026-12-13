@@ -169,6 +169,7 @@ def _receive(listener, context):
                 protocol = tls.version()
                 with tls.makefile("rb") as stream:
                     last_sequence = last_time = received = 0
+                    intervals = []
                     while length := stream.read(2):
                         if len(length) != 2 or int.from_bytes(length, "little") != header.size + state.size:
                             raise ValueError("unexpected TLS telemetry frame length")
@@ -181,11 +182,17 @@ def _receive(listener, context):
                                 or sequence <= last_sequence or timestamp <= last_time
                                 or data[:4] != (0,) * 4 or data[8:12] != (65535,) * 4 or data[-1] != 0):
                             raise ValueError("TLS telemetry did not preserve the native unavailable snapshot")
+                        if received:
+                            intervals.append(timestamp - last_time)
                         last_sequence, last_time = sequence, timestamp
                         received += 1
+                        if received > 2 * rate:
+                            raise ValueError("TLS telemetry exceeded the bounded sampling window")
                     if received < rate // 2:
                         raise RuntimeError(f"only {received} TLS telemetry states received at {rate} Hz")
-        runs.append({"offered_hz": rate, "received_states": received, "tls_version": protocol})
+        intervals.sort()
+        runs.append({"offered_hz": rate, "received_states": received, "tls_version": protocol,
+                     "guest_interval_p95_us": intervals[(95 * len(intervals) - 1) // 100]})
     return runs
 
 
