@@ -1,6 +1,6 @@
 # Architecture
 
-Status: target design unless marked implemented. The only implemented initial vertical slice is the small Python idealized simulator. Add actual modules when a working feature needs them.
+The diagrams describe the target design. The Python SDK runs the mBot2 simulator and a read-only stock F3 USB adapter. Software fixtures and POSIX pseudoterminal tests verify stock adapter behavior.
 
 ## 1. System context
 
@@ -9,18 +9,21 @@ flowchart TD
   Python[Python SDK] --> API[Robot API]
   ROS[ROS 2 host bridge] --> API
   Web[Web control] --> API
-  API --> Stock[Stock adapter: USB first]
-  API --> Native[Open firmware adapter]
+  API --> Stock[Stock adapter: USB serial and F3]
+  API --> Native[Open firmware adapter: OpenMBot Link proposed]
   API --> Sim[Simulator: initial slice]
   Stock --> Vendor[CyberPiOS]
   Native --> Runtime[Native runtime and safety]
-  MP[MicroPython] --> Runtime
+  Compatibility[Optional mBlock and Python compatibility] --> Runtime
+  MP[MicroPython maintenance and development] --> Runtime
   Runtime --> Drivers[Hardware drivers]
   Drivers --> Robot[mBot2 and mBuild]
   Vendor --> Robot
 ```
 
 Host ROS 2 bridge first, no ROS dependency in the portable core. Use standard messages, REP-103/105 frames, a single publisher for each TF edge and the same motion safety path. Future micro-ROS is optional, assessed against host bridge for memory, jitter and value. Future Blockly generates SDK code or integrates upstream visual tools.
+
+The dedicated firmware uses ESP-IDF boot selection between two OpenMBot application slots with a shared rollback-compatible filesystem. OpenMBot Link and explicitly selected Makeblock compatibility use the same runtime and safety authority. The [roadmap recovery gate](../ROADMAP.md#recovery-gate) governs the change from the bench layout.
 
 ## 2. Allowed dependencies (target)
 
@@ -34,7 +37,7 @@ flowchart TD
   Runtime --> Protocol
 ```
 
-Core must not depend on transports, specific boards, UI, ROS, Python or ML frameworks. F3 talks to stock CyberPiOS; mBuild talks to peripherals; do not conflate them. Start with Python and introduce portable Rust/native crates only for real reuse, resource/safety constraints or measured benefit. Keep ESP-IDF and MicroPython upstream; qualify Xtensa linkage on the original silicon. Prefer existing upstream runtime where it fits. C adapter fallback is permitted. No empty crates or binding packages.
+Core must not depend on transports, specific boards, UI, ROS, Python or ML frameworks. F3 talks to stock CyberPiOS and mBuild talks to peripherals. OpenMBot Link is proposed for application traffic over the existing serial link on open firmware. Standard MicroPython tools remain available for maintenance. See the [roadmap](../ROADMAP.md#usb-communication-and-native-protocol) for the spike and its qualification. Start with Python and introduce portable Rust/native crates only for real reuse, resource/safety constraints or measured benefit. Keep ESP-IDF and MicroPython upstream and qualify Xtensa linkage on the original silicon. Prefer the existing upstream runtime where it fits. A C adapter is permitted as a fallback. No empty crates or binding packages.
 
 The [OpenMBot Link spike](USB-LINK-SPIKE.md) exercises the open-firmware UART with a standalone MicroPython startup script and read-only requests. The managed runtime remains the integration target.
 
@@ -62,7 +65,25 @@ SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from hos
 
 ## First slice
 
-The Python example models an ideal planar differential-drive robot and one wall. It performs finite simulated commands with no actual I/O. It is not a hardware safety implementation, physics model or final public API. The next interface change must be justified by the physical stock slice.
+The Python example uses one planar differential-drive model in a rectangular room. A finite velocity command and explicit clock steps drive the pose, both wheel encoders, yaw rate and ideal lateral acceleration. A five-ray sonar beam reports the nearest modeled return within 3 m, with `None` for a missing echo. Wall contact stops the modeled circular chassis and both wheels. These are software fixtures with illustrative dimensions. Hardware timing and safety require their own physical evidence.
+
+G1 uses upstream stock command evidence and reproducible OpenMBot fixtures to qualify the stock USB reader and the simulated motion contract. Physical stock validation remains a separate release decision. [Stock verification issue](https://github.com/bjoernellens1/OpenMBot/issues/3)
+
+The virtual robot target shares one world model between the fast SDK simulator and firmware peripherals. The emulator runs the actual bootloader and firmware, while the virtual peripheral bridge converts UART traffic to the same wheel and sensor state used in direct simulation. The [virtual mBot2 roadmap](../ROADMAP.md#virtual-mbot2) defines the UART2 gate and the order for adding devices and interactive views.
+
+```mermaid
+flowchart LR
+  Tests[SDK contracts and fixtures] --> Fast[Fast simulator]
+  Tests --> Serial[Virtual serial]
+  Serial --> ESP[ESP32 emulator and firmware]
+  ESP --> Devices[Virtual mBuild and board devices]
+  Devices --> World[Shared robot and room model]
+  Fast --> World
+```
+
+The stock F3 session owns one serial port and sends one request at a time. A caller supplies a reply prefix with a fresh correlation value and a body size limit for the operation. A write failure, read failure, missing reply or oversized reply header retires the session. Reconnect starts a new session and sends only explicit new requests. A request that times out may have already reached the device. Host timeout and reconnect rules leave device-side command expiry to physical qualification. The [stock read-only contract](STOCK-F3-CONTRACT.md) describes how the Live Mode adapter verifies readiness and reads sensors.
+
+`openmbot.virtual_serial.VirtualSerial` provides a headless serial endpoint for protocol fixtures. A test peer schedules raw reply chunks and disconnects relative to each request. Reads advance the virtual clock shared with `F3Session(clock=port.monotonic)`. Deadline and stale-reply checks run without wall-clock sleeps. The envelope tests use opaque payloads. The stock adapter fixtures exercise upstream-grounded Live Mode exchanges, and a Linux pseudoterminal exercises the SDK through pySerial.
 
 ## Donor boundaries
 
