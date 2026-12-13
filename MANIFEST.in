@@ -7,3 +7,7 @@ include firmware/usb_link/link_shield.py
 include firmware/usb_link/micropython-v1.28.0-qemu-network-free.patch
 include docs/PUBLIC-QEMU-IMAGE.md
 include docs/USB-LINK-SPIKE.md
+include firmware/feasibility/esp_timer_latch/micropython.cmake
+include firmware/feasibility/esp_timer_latch/native_timer_latch.c
+include firmware/feasibility/virtual_motion/main.py
+include docs/NATIVE-FEASIBILITY.md

@@ -2,11 +2,11 @@
 
 from collections.abc import Callable
 from math import isfinite
-import os
 from secrets import randbits
 from threading import Lock
 from time import monotonic, sleep
 
+from ._usb import open_port, validate_device
 from .f3 import F3Session
 from .sensors import SensorSample
 from .stock import _REQUEST_IDS, _request_index, _start_live_session, _validate_startup_timeout
@@ -49,8 +49,7 @@ class StockRobot:
         boot_wait_s: float = 0.0, startup_timeout_s: float = USB_STARTUP_TIMEOUT_S,
     ) -> "StockRobot":
         """Open a local port, optionally let the board boot, then start Live Mode."""
-        if not isinstance(device, str) or not device.strip() or "://" in device or "\0" in device:
-            raise ValueError("Provide an explicit local serial port name")
+        validate_device(device)
         if not isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("F3 timeout must be finite and positive")
         if not isfinite(boot_wait_s) or boot_wait_s < 0:
@@ -60,23 +59,8 @@ class StockRobot:
             request_id = randbits(16)
         _request_index(request_id)
 
+        port = open_port(device, timeout_s)
         try:
-            import serial
-        except ModuleNotFoundError as error:
-            if error.name != "serial":
-                raise
-            raise ImportError("USB support requires pySerial: python -m pip install '.[stock-usb]'") from error
-
-        port = serial.Serial(
-            port=None, baudrate=115200, bytesize=serial.EIGHTBITS, parity=serial.PARITY_NONE,
-            stopbits=serial.STOPBITS_ONE, timeout=min(0.05, timeout_s), write_timeout=timeout_s,
-            xonxoff=False, rtscts=False, dsrdtr=False, exclusive=True if os.name == "posix" else None,
-        )
-        port.port = device
-        port.rts = False
-        port.dtr = False
-        try:
-            port.open()
             if boot_wait_s:
                 sleep(boot_wait_s)
             return cls.connect(
