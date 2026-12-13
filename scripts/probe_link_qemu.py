@@ -22,6 +22,7 @@ class Probe:
         self.session = link.NO_SESSION
         self.sequence = 0
         self.discarded_before_hello = 0
+        self.capabilities = 0
 
     def _read(self, deadline):
         remaining = deadline - monotonic()
@@ -68,10 +69,11 @@ class Probe:
 
     def hello(self, *, resync=False):
         token, version = self._exchange(link.HELLO, link.NO_SESSION, secrets.randbits(32), resync=resync)
-        if token in (link.NO_SESSION, self.session) or len(version) != 3:
+        if token in (link.NO_SESSION, self.session) or len(version) not in (3, 4):
             raise ValueError("invalid HELLO session or version")
         self.session, self.sequence = token, 0
-        return ".".join(map(str, version))
+        self.capabilities = version[3] if len(version) == 4 else 0
+        return ".".join(map(str, version[:3]))
 
     def request(self, operation, payload=b""):
         self.sequence += 1
@@ -82,6 +84,12 @@ class Probe:
         ticks, heap = struct.unpack("<II", self.request(link.STATUS))
         return {"ticks_ms": ticks, "gc_free_bytes": heap}
 
+    def battery_state(self):
+        ticks, valid, percent = struct.unpack("<IBB", self.request(link.READ_STATE))
+        if valid not in (0, 1) or percent > 100 or (not valid and percent):
+            raise ValueError("invalid battery state payload")
+        return {"ticks_ms": ticks, "battery_percent": percent if valid else None}
+
     def ping(self, payload):
         if self.request(link.PING, payload) != payload:
             raise ValueError("unexpected PING echo")
@@ -91,6 +99,8 @@ def run_traffic(probe, rounds, report):
     probe.wait_for(link.STARTUP_DELIMITERS)
     report["micropython_version"] = probe.hello()
     report["status_before"] = probe.status()
+    if probe.capabilities & link.BATTERY_STATE:
+        report["battery_state"] = probe.battery_state()
     for offset in range(0, 256, link.MAX_PAYLOAD):
         probe.ping(bytes(range(offset, offset + link.MAX_PAYLOAD)))
     report["payload_byte_values"] = 256
@@ -140,6 +150,7 @@ def connect(path):
 
 def reconnect(probe, connections, path, report, *, partial):
     previous_ticks = probe.status()["ticks_ms"]
+    capabilities = probe.capabilities
     stale_session, sequence = probe.session, probe.sequence + 1
     pending = link.encode(link.PING, stale_session, sequence, b"before detach")
     probe.wire.sendall(pending[:len(pending) // 2] if partial else pending)
@@ -147,8 +158,8 @@ def reconnect(probe, connections, path, report, *, partial):
     start = monotonic()
     probe = Probe(connections.enter_context(connect(path)))
     probe.session = stale_session
-    if probe.hello(resync=True) != report["micropython_version"]:
-        raise ValueError("firmware version changed after reconnect")
+    if probe.hello(resync=True) != report["micropython_version"] or probe.capabilities != capabilities:
+        raise ValueError("firmware version or capabilities changed after reconnect")
     probe.wire.sendall(link.encode(link.PING, stale_session, sequence + 1, b"stale session"))
     status = probe.status()
     if status["ticks_ms"] <= previous_ticks:
