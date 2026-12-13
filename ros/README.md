@@ -38,6 +38,8 @@ Run the smoke from the repository root in the second terminal while the bridge i
 python3 ros/openmbot_ros/test/smoke.py
 ```
 
+The installed bridge passed this smoke in the OSRF Jazzy Desktop container with local DDS discovery. RViz received and displayed the occupancy grid under Xvfb with Mesa software rendering. [ROS Jazzy container images](https://discourse.openrobotics.org/t/ros-jazzy-docker-images/37879)
+
 The stock F3 read-only SDK has separate fixture coverage for wheel encoders, range, missing echoes and error handling. Run it from the repository root with `python3 -m unittest discover -s tests -p 'test_f3_stock_robot.py' -v`. G2’s ROS launch uses simulation. Physical operation, ROS with stock or native firmware, Nav2, ros2_control and micro-ROS are outside this demonstration.
 
 ## ROS contract

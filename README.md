@@ -16,7 +16,7 @@ Early foundation. The default executable example runs the simulator. The stock U
 | Stock CyberPi USB | Read-only SDK and command-line probe, verified with software fixtures |
 | Autonomous sonar mapping | Planned |
 | Open firmware / MicroPython | Feasibility gate |
-| ROS 2 | Host adapter planned |
+| ROS 2 | [Jazzy simulator bridge and RViz demo](ros/README.md) |
 | Blockly / micro-ROS | Unscheduled |
 
 ## Try the first slice
