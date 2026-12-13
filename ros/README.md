@@ -65,6 +65,23 @@ python3 ros/openmbot_ros/test/stock_pty.py
 
 The installed witness passed on Jazzy with pySerial 3.5. It uses a synthetic F3 peer over a POSIX pseudoterminal. It checks read-only requests, signed wheel angles, valid and missing sonar, shared timestamps and nonzero exit after serial detachment. Physical stock qualification stays in the deferred bench work.
 
+## Read-only native telemetry
+
+Install the SDK with the same `stock-usb` extra and build the ROS overlay as above. With a native OpenMBot Link peer ready on a local serial endpoint, run the native reader.
+
+```bash
+ros2 run openmbot_ros native_reader --ros-args -p port:=/path/to/virtual-serial
+```
+
+In another terminal on the same ROS domain, inspect the sensor topics.
+
+```bash
+ros2 topic echo /openmbot_native/joint_states
+ros2 topic echo /openmbot_native/sonar/front
+```
+
+The reader publishes forward-positive wheel angles in radians and sonar in metres. Both messages share a timestamp derived from host receipt. An unavailable sensor publishes `NaN` in its field, including when its peer lacks that sensor. An exchange failure ends the session. Restart the reader explicitly to reconnect. Use the public QEMU firmware and virtual mBuild peripherals for the emulated run. [Public QEMU image recipe](../docs/PUBLIC-QEMU-IMAGE.md)
+
 ## ROS contract
 
 | Topic | Type | Rate | Frame |
