@@ -23,6 +23,8 @@ python -I -m openmbot.explore replay exploration.json
 
 The isolated `-I` examples import the installed SDK. The first example prints `SIMULATION ONLY`. The two motion examples report zero wheel rates after stop. Replay prints `Replayed 97 observations` and reproduces the rendered map and trajectory from the run. The checkout supplies the tests and hardware-free fixture scripts. CI additionally runs them outside the checkout against a wheel built from the source distribution. [Host CI](https://github.com/bjoernellens1/OpenMBot/actions/workflows/ci.yml)
 
+A separate Linux run used CPython 3.15.3 and `build==1.6.1` to build the source distribution and install its wheel in a fresh environment. All 139 host tests, the motion example and the 97-observation simulator replay passed. The previous `build==1.3.0` pin failed before packaging on Python 3.15.3 because its CLI passed the removed `color` argument to `argparse.HelpFormatter`. [Packaging frontend](https://pypi.org/project/build/1.6.1/) · [CPython changelog](https://docs.python.org/3.15/whatsnew/changelog.html)
+
 ## Tested environments
 
 | Path | Environment | Verified behavior and limits |
