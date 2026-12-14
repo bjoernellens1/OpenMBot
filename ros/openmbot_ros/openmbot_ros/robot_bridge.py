@@ -17,11 +17,11 @@ from tf2_ros import TransformBroadcaster
 from openmbot.native_robot import NativeRobot
 
 from openmbot_ros.bridge import _diagonal, _UNOBSERVED
-from openmbot_ros.twin_core import DiffDriveOdometry, MotionGovernor
+from openmbot_ros.twin_core import DiffDriveOdometry, LinkSupervisor, MotionGovernor
 
 
 class RobotBridge(Node):
-    def __init__(self, robot=None):
+    def __init__(self, robot=None, connect=None):
         super().__init__("openmbot_bridge")
         self.declare_parameter("host", "")
         self.declare_parameter("port", 7447)
@@ -30,16 +30,21 @@ class RobotBridge(Node):
         self.declare_parameter("base_frame", "base_footprint")
         self._allow_motion = self.get_parameter("allow_motion").value
         self._base = self.get_parameter("base_frame").value
-        if robot is None:
-            key = os.path.expanduser(self.get_parameter("key").value)
-            robot = NativeRobot.connect_tcp(
+        key = os.path.expanduser(self.get_parameter("key").value)
+
+        def open_link(timeout_s):
+            return NativeRobot.connect_tcp(
                 self.get_parameter("host").value, self.get_parameter("port").value,
-                key, timeout_s=3.0, allow_motion=self._allow_motion,
+                key, timeout_s=timeout_s, allow_motion=self._allow_motion,
             )
-        self._robot = robot
-        self._clock = Clock(clock_type=ClockType.STEADY_TIME)
+
+        self._connect = connect or open_link
+        self._robot = robot if robot is not None else self._connect(3.0)
+        # NOTE: never name this `_clock`: rclpy.Node.get_clock() returns Node._clock.
+        self._steady = Clock(clock_type=ClockType.STEADY_TIME)
+        self._link = LinkSupervisor(backoff_s=1.0)
         self._odom_state = DiffDriveOdometry()
-        self._governor = MotionGovernor(robot) if self._allow_motion else None
+        self._governor = MotionGovernor(self._robot) if self._allow_motion else None
 
         self._joints = self.create_publisher(JointState, "joint_states", 10)
         self._odom = self.create_publisher(Odometry, "odom", 10)
@@ -49,13 +54,13 @@ class RobotBridge(Node):
         self.create_subscription(TwistStamped, "cmd_vel", self._on_stamped, best_effort)
         self.create_subscription(Twist, "cmd_vel_unstamped", self._on_twist, best_effort)
         self.create_service(Trigger, "~/stop", self._stop)
-        self.create_timer(0.05, self._publish, clock=self._clock)
+        self.create_timer(0.05, self._publish, clock=self._steady)
         self.get_logger().info(
             "Robot backend connected; motion %s" % ("ENABLED" if self._allow_motion else "disabled"),
         )
 
     def _now_s(self):
-        return self._clock.now().nanoseconds / 1e9
+        return self._steady.now().nanoseconds / 1e9
 
     def _on_stamped(self, msg):
         self._command(msg.twist)
@@ -64,14 +69,40 @@ class RobotBridge(Node):
         self._command(msg)
 
     def _command(self, twist):
-        if self._governor is None:
+        if self._governor is None or not self._link.connected:
             return
         try:
             self._governor.command(twist.linear.x, twist.angular.z, self._now_s())
-        except Exception as error:  # link failure: keep publishing, report once per command
-            self.get_logger().error("Command failed: %s" % error)
+        except Exception as error:  # link failure: the publish tick reconnects
+            self._link_lost("Command failed: %s" % error)
+
+    def _link_lost(self, reason):
+        if self._link.lost(self._now_s()):
+            self.get_logger().error("Link lost (%s); reconnecting every 1 s" % reason)
+
+    def _reconnect(self):
+        now = self._now_s()
+        if not self._link.attempt_due(now):
+            return False
+        try:
+            robot = self._connect(1.0)
+        except Exception as error:
+            if self._link.attempt_failed(self._now_s()):
+                self.get_logger().warning("Reconnect failed: %s; retrying every 1 s" % error)
+            return False
+        self._robot = robot
+        # Fresh governor: disarmed; motion resumes only on a new nonzero command.
+        self._governor = MotionGovernor(robot) if self._allow_motion else None
+        self._odom_state.relatch()
+        self._link.restored()
+        self.get_logger().info("Link reconnected; motion disarmed until a new command")
+        return True
 
     def _stop(self, _, response):
+        if not self._link.connected:
+            response.success = False
+            response.message = "Link down"
+            return response
         try:
             if self._governor is not None:
                 self._governor.stop()
@@ -83,15 +114,18 @@ class RobotBridge(Node):
         return response
 
     def _publish(self):
+        if not self._link.connected and not self._reconnect():
+            return
         if self._governor is not None:
             try:
                 self._governor.tick(self._now_s())
             except Exception as error:
-                self.get_logger().error("Stop failed: %s" % error)
+                self._link_lost("Stop failed: %s" % error)
+                return
         try:
             sample = self._robot.read_sensors()
         except Exception as error:
-            self.get_logger().error("Sensor read failed: %s" % error)
+            self._link_lost("Sensor read failed: %s" % error)
             return
         stamp = self.get_clock().now().to_msg()
         if sample.left_encoder_rad is not None and sample.right_encoder_rad is not None:
