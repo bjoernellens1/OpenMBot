@@ -91,6 +91,10 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
     return MBUILD_SAMPLE;
 }
 
+bool mbuild_write_motor(const uint8_t *frame, size_t length) {
+    return uart_write_bytes(MBUILD_UART, frame, length) == (int)length;
+}
+
 mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_reply_t *reply) {
     const query_t *query = &queries[sensor];
     if (uart_flush_input(MBUILD_UART) != ESP_OK

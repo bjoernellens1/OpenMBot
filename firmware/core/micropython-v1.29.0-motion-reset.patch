@@ -6,7 +6,7 @@ index feabdd4..90d16af 100644
  #if defined(OPENMBOT_NATIVE_LINK)
  #include "native_link.h"
  #endif
-+#if OPENMBOT_SIM_MOTION
++#if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 +#include "motion.h"
 +#endif
  #include "usb.h"
@@ -16,7 +16,7 @@ index feabdd4..90d16af 100644
      }
 
  soft_reset_exit:
-+    #if OPENMBOT_SIM_MOTION
++    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 +    openmbot_motion_disarm(MOTION_VM_RESET);
 +    #endif
 

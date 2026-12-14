@@ -28,3 +28,9 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear_mm_s,
                            int32_t angular_mrad_s, uint32_t lifetime_ms);
 void openmbot_motion_disarm(motion_stop_t reason);
 void openmbot_motion_set_maintenance(bool blocked);
+
+#if OPENMBOT_MOTION
+// UART2 owner only. Returns true with wheel rpm for a fresh lease; *stop reports and clears a
+// pending stop. A pending stop suppresses the drive request.
+bool openmbot_motion_wheel_request(float *left_rpm, float *right_rpm, bool *stop, int64_t now_us);
+#endif

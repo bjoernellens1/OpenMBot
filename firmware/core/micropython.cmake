@@ -2,6 +2,7 @@ add_library(usermod_openmbot_core INTERFACE)
 target_sources(usermod_openmbot_core INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/native_core.c
     ${CMAKE_CURRENT_LIST_DIR}/mbuild.c
+    ${CMAKE_CURRENT_LIST_DIR}/mbuild_frames.c
     ${CMAKE_CURRENT_LIST_DIR}/native_link.c
 )
 target_compile_definitions(usermod_openmbot_core INTERFACE
@@ -25,6 +26,16 @@ if("$ENV{OPENMBOT_SIM_ODOMETRY}" STREQUAL "1")
     )
     target_include_directories(usermod_openmbot_core INTERFACE ${openmbot_ekf_dir})
     set_source_files_properties(${openmbot_ekf_dir}/planar_ekf.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
+if("$ENV{OPENMBOT_MOTION}" STREQUAL "1" AND "$ENV{OPENMBOT_SIM_MOTION}" STREQUAL "1")
+    message(FATAL_ERROR "OPENMBOT_MOTION and OPENMBOT_SIM_MOTION are mutually exclusive")
+endif()
+
+# Physical profile: motion.c drives the shield through the UART2 acquisition task.
+if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_MOTION=1)
+    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/motion.c)
 endif()
 
 # This profile only exports a memory setpoint for the QEMU witness.

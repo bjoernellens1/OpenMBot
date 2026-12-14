@@ -85,6 +85,18 @@ python -m scripts.qemu_managed_motion --qemu /path/to/qemu-system-xtensa \
 
 ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The control task subscribes to the task watchdog. The witness deliberately triggers both watchdogs in disarmed QEMU maintenance, checks each reset cause, and verifies a disarmed Link session after recovery. The 9 s RTC watchdog covers boot and releases ownership before the app starts. Keeping it active during application execution and sleep needs a separate supervised evaluation. Physical shield expiry and measured elevated-wheel stopping remain required for a hardware motion profile. [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/wdts.html)
 
+## Physical wheel output (H2 candidate)
+
+Set `OPENMBOT_MOTION=1` (mutually exclusive with `OPENMBOT_SIM_MOTION`; CMake fails if both are set) and apply the motion-reset patch. The same authority, Link commands and `native_motion` binding then drive the real shield. The memory fixture stays simulator-only. HELLO advertises motion as in the simulator profile; host code must opt in with `NativeRobot.connect_usb(..., allow_motion=True)`.
+
+- UART2 keeps one owner. The acquisition task writes motor frames between sensor reads: `car_spd_mode_apiece` (0x05, left rpm, right rpm, duration 150 ms, reserved 0, ramp 0) at most every 50 ms while a lease is fresh, and `car_stop` (0x09) twice on any disarm. It also sends one `car_stop` at startup. No speed frame is sent for an expired or disarmed lease. The shield is not waited on for replies.
+- Frame encoding is in `mbuild_frames.c` and checked byte-for-byte by `tests/test_mbuild_motor_frames.py`.
+- Port 2 is mirrored: forward is +port 1 and -port 2.
+- The 150 ms shield duration is the shield-side expiry bridge between repeats. It is UNVERIFIED on hardware.
+- Geometry is UNCALIBRATED nominal: wheel radius 32.5 mm, half track 56 mm. Wheel speed is clamped to 60 rpm (ratio preserved) for this first profile. The stall check threshold is the 20 rpm equivalent (69 mm/s).
+- Stop paths (all set a pending stop): lease expiry, explicit stop, new Link session, maintenance, watchdog failure, wheel stall, stale encoder, VM reset.
+- Provenance: envelope and encoding from Makeblock neuron-engine (MIT); command IDs, rpm units and mirroring are from the owner's bench notes and await bench capture.
+
 ## C5 live odometry trial
 
 Set `OPENMBOT_SIM_ODOMETRY=1` together with `OPENMBOT_SIM_MOTION=1` in the Core build environment to run the frozen float32 estimator on a single native task. It reads the existing UART2 encoder cache. Both samples must be fresh, from new sequences, and within 25 ms of one another. Each pair uses the newer receipt timestamp. The trial uses the virtual robot's 30 mm wheel radius and 120 mm track. The virtual peer supplies no gyro samples.

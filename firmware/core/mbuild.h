@@ -37,4 +37,6 @@ typedef struct {
 enum { MBUILD_RX_CAPACITY = 256 };
 
 esp_err_t mbuild_init(void);
+// Write one complete motor frame; only the acquisition task (UART2 owner) may call this.
+bool mbuild_write_motor(const uint8_t *frame, size_t length);
 mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_reply_t *reply);

@@ -71,6 +71,7 @@ class NativeRobot:
     @classmethod
     def connect_usb(
         cls, device: str, *, timeout_s: float = 10.0, wait_for_startup: bool = False,
+        allow_motion: bool = False,
     ) -> "NativeRobot":
         """Open a local USB port using pySerial and negotiate a read-only Link session.
 
@@ -81,9 +82,16 @@ class NativeRobot:
         if not isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("Link timeout must be finite and positive")
         port = open_port(device, timeout_s)
-        return cls.connect(
+        robot = cls.connect(
             _SerialLinkWire(port, timeout_s), timeout_s=timeout_s, wait_for_startup=wait_for_startup,
         )
+        if allow_motion:
+            # Physical wheels move: opt in explicitly and only when the peer advertises motion.
+            if not robot._client.capabilities & _motion_wire.CAPABILITY:
+                robot.close()
+                raise NotImplementedError("Native Link peer does not advertise motion")
+            robot._emulated_motion = True
+        return robot
 
     @classmethod
     def connect_emulated(
