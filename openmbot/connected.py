@@ -32,6 +32,7 @@ class Peer:
 
     def __init__(self, new_epoch):
         self._new_epoch = new_epoch
+        self.expired_proofs = 0
         self.reset()
 
     def reset(self):
@@ -56,6 +57,7 @@ class Peer:
     def _expire(self, now):
         if self._proof is not None and now - self._proof[0] >= _PROOF_US:
             self.reset()
+            self.expired_proofs += 1
 
     def probe(self, now):
         self._expire(now)
@@ -68,11 +70,13 @@ class Peer:
 
     def offset_bounds(self, now):
         """Return the lower and upper remote-minus-local offsets in microseconds."""
-        self._expire(now)
         if self._proof is None:
             return None
         start, lower, upper = self._proof
-        padding = _margin_us(now - start)
+        elapsed = now - start
+        if elapsed >= _PROOF_US:
+            return None
+        padding = _margin_us(elapsed)
         return lower - padding, upper + padding
 
     def outgoing(self, kind, now, payload, *, captured=None):

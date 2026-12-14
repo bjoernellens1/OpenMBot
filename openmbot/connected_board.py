@@ -5,13 +5,15 @@ import struct
 
 # MicroPython freezes these modules at the top level. CPython uses the package.
 if __name__ == "connected_board":
-    from connected import Peer, Telemetry
+    from connected import EVENT, PROBE, PROBE_REPLY, STATE, Peer, Telemetry
 else:
-    from .connected import Peer, Telemetry
+    from .connected import EVENT, PROBE, PROBE_REPLY, STATE, Peer, Telemetry
 
 
 CHANNEL = 6
 _TAG_BYTES = 16
+_PACKET_NAMES = {PROBE: "probe", PROBE_REPLY: "probe_reply", STATE: "state", EVENT: "event"}
+_DRIVER_COUNTERS = ("tx_packets", "tx_responses", "tx_failures", "rx_packets", "rx_dropped_packets")
 
 
 def _client_context(ca):
@@ -116,6 +118,10 @@ class Connected:
         self._next_channel_check = 0
         self.send_failures = 0
         self.rejected_packets = 0
+        self._foreign_packets = 0
+        self._queued = dict.fromkeys(_PACKET_NAMES, 0)
+        self._accepted = {STATE: 0, EVENT: 0}
+        self._decisions = {}
         radio = espnow.ESPNow()
         if radio.active():
             raise RuntimeError("another ESP-NOW program already owns the radio")
@@ -125,6 +131,7 @@ class Connected:
             radio.add_peer(self._peer_mac, lmk=lmk, channel=CHANNEL, ifidx=network.WLAN.IF_STA, encrypt=True)
             if radio.peer_count() != (1, 1):
                 raise RuntimeError("encrypted Connected peer was not installed")
+            self._driver_start = radio.stats()
         except Exception:
             radio.active(False)
             raise
@@ -137,7 +144,10 @@ class Connected:
                 sent = self._radio.send(self._peer_mac, packet + tag, False)
             except OSError:
                 sent = False
-            self.send_failures += not sent
+            if sent:
+                self._queued[packet[1]] += 1
+            else:
+                self.send_failures += 1
 
     def step(self, observe=None):
         if self._radio is None:
@@ -154,20 +164,56 @@ class Connected:
             source, data = self._radio.irecv(0)
             if source is None:
                 break
-            if source == self._peer_mac:
-                if not self._core.radio_verify(self._message_key, data):
-                    self.rejected_packets += 1
-                    continue
-                reply, update, _ = self._session.receive(data[:-_TAG_BYTES], self._core.monotonic_us())
-                self._send(reply)
-                if update is not None and observe is not None:
+            if source != self._peer_mac:
+                self._foreign_packets += 1
+                continue
+            if not self._core.radio_verify(self._message_key, data):
+                self.rejected_packets += 1
+                continue
+            reply, update, decision = self._session.receive(data[:-_TAG_BYTES], self._core.monotonic_us())
+            self._decisions[decision] = self._decisions.get(decision, 0) + 1
+            self._send(reply)
+            if update is not None:
+                self._accepted[update[0]] += 1
+                if observe is not None:
                     observe(update)
         for packet in self._telemetry.publish(self._core.monotonic_us(), self._core.radio_state, self._observer):
             self._send(packet)
 
+    def health(self):
+        """Return a low-rate snapshot of delivery, validation and clock proof."""
+        radio = self._radio
+        active = radio is not None and radio.active()
+        now = self._core.monotonic_us()
+        driver = None
+        bounds = None
+        if radio is not None:
+            driver = {key: (value - start) & 0xFFFFFFFF
+                      for key, value, start in zip(_DRIVER_COUNTERS, radio.stats(), self._driver_start)}
+        if active:
+            bounds = self._session.offset_bounds(now)
+        return {
+            "time_us": now,
+            "rate_hz": 1_000_000 // self._telemetry.period_us,
+            "radio_active": active,
+            "clock_offset_us": bounds,
+            "expired_clock_proofs": self._session.expired_proofs,
+            "queued_packets": {_PACKET_NAMES[kind]: count for kind, count in self._queued.items()},
+            "queue_failures": self.send_failures,
+            "driver": driver,
+            "accepted_packets": {_PACKET_NAMES[kind]: count for kind, count in self._accepted.items()},
+            "receive_decisions": dict(self._decisions),
+            "rejected_tags": self.rejected_packets,
+            "foreign_packets": self._foreign_packets,
+            "skipped_samples": self._telemetry.skipped,
+            "tls_drops": None if self._mirror is None else self._mirror.dropped,
+        }
+
     def close(self):
         radio, self._radio = self._radio, None
-        if radio is not None:
-            radio.active(False)
-        if self._mirror is not None:
-            self._mirror.close()
+        try:
+            if radio is not None:
+                radio.active(False)
+        finally:
+            if self._mirror is not None:
+                self._mirror.close()

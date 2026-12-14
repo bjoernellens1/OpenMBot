@@ -107,7 +107,7 @@ The [virtual mBuild peer](../openmbot/virtual_mbuild.py) answers battery, encode
 
 The optional Core recorder copies the native acquisition cache into a bounded PSRAM ring. The sampler runs below acquisition and Link. Link maintenance supports cursor-based host export and a bounded on-device snapshot on the shared FAT volume. Both use the same offline replay format. [Core recording trial](../firmware/core/README.md#c6-recording-trial)
 
-The optional Connected profile publishes the same source cache to one encrypted ESP-NOW peer. The trial can mirror state and event packets to an authenticated TLS endpoint. Peer timing and session handling are separate from the local motion authority. [Connected telemetry](CONNECTED-TELEMETRY.md)
+The optional Connected profile publishes the same source cache to one encrypted ESP-NOW peer. The trial can mirror state and event packets to an authenticated TLS endpoint. `Connected.health()` reports clock proof, driver queue behavior and application delivery decisions. Peer timing and session handling are separate from the local motion authority. [Connected telemetry](CONNECTED-TELEMETRY.md)
 
 The standalone board-services witness builds the GPIO33 ULP program and checks the board pin map and Himem in QEMU. An opt-in ESP Emulator run exercises SPI DMA with a virtual expander, I²S microphone input and RTC timer wake. The Core and Connected profiles stay awake during normal operation while physical wake is qualified. [Board-services trial](../firmware/feasibility/board_services/README.md)
 

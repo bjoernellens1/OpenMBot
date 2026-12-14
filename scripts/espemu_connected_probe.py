@@ -44,9 +44,19 @@ station.config(channel=CHANNEL)
 peer = Connected(station, b'\\x02\\xa0\\x00\\x00\\x00\\x01', bytes(range(1, 17)), bytes(range(17, 33)))
 radio = espnow.ESPNow()
 encrypted_count = radio.peer_count()
+peer_health = None
+if hasattr(peer, 'health'):
+    until = native_core.monotonic_us() + 650000
+    while native_core.monotonic_us() < until:
+        peer.step()
+        time.sleep_ms(2)
+    peer_health = peer.health()
 station.config(channel=CHANNEL + 1)
 try:
-    peer.step()
+    until = native_core.monotonic_us() + 600000
+    while native_core.monotonic_us() < until:
+        peer.step()
+        time.sleep_ms(10)
 except RuntimeError as error:
     channel_closed = str(error) == 'Connected station left the configured channel' and not radio.active()
 else:
@@ -119,6 +129,7 @@ if native_motion:
                'disarmed_maintenance': (control_before[5], control_before[6]) == (0, True)
                                        and (control_after[5], control_after[6]) == (0, True)}
 print(json.dumps({'encrypted_peer_count': encrypted_count, 'radio_closed_on_channel_change': channel_closed,
+                  'espnow_unpaired_health': peer_health,
                   'wifi_channel': channel, 'wrong_hostname_rejected': wrong_name,
                   'untrusted_ca_rejected': wrong_ca, 'motion_control': control, 'runs': reports}))
 """
@@ -255,6 +266,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emulator", required=True, help="Espressif ESP Emulator executable")
     parser.add_argument("--flash", required=True, type=Path, help="prepared 8 MiB emulated Connected flash")
+    parser.add_argument("--require-peer-health", action="store_true", help="require ESP-NOW peer diagnostics")
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -287,6 +299,13 @@ def main():
                 or not firmware["wrong_hostname_rejected"] or not firmware["untrusted_ca_rejected"]
                 or any(not run["drained"] for run in firmware["runs"])):
             raise RuntimeError("firmware radio configuration, certificate verification or TLS drain failed")
+        peer_health = firmware["espnow_unpaired_health"]
+        if args.require_peer_health and peer_health is None:
+            raise RuntimeError("ESP-NOW peer diagnostics are unavailable")
+        if peer_health is not None and (not peer_health["radio_active"] or peer_health["clock_offset_us"] is not None
+                                        or any(peer_health["accepted_packets"].values())
+                                        or peer_health["queued_packets"]["probe"] + peer_health["queue_failures"] < 2):
+            raise RuntimeError(f"unexpected connected diagnostics without a remote peer: {peer_health}")
         control = firmware["motion_control"]
         if control is not None and not (control["watchdog_healthy"] and control["disarmed_maintenance"] and control["ticks"] > 0):
             raise RuntimeError("motion control stopped or left disarmed maintenance during Wi-Fi telemetry")
