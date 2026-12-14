@@ -28,3 +28,6 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear_mm_s,
                            int32_t angular_mrad_s, uint32_t lifetime_ms);
 void openmbot_motion_disarm(motion_stop_t reason);
 void openmbot_motion_set_maintenance(bool blocked);
+#if OPENMBOT_SIM_STANDBY
+bool openmbot_motion_is_disarmed(void);
+#endif

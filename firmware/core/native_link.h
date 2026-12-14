@@ -14,6 +14,12 @@ typedef struct {
     uint32_t rx_high_water;
     uint32_t rx_drops;
     uint32_t tx_drops;
+    #if OPENMBOT_SIM_STANDBY
+    uint32_t standby_call_us;
+    int32_t standby_result;
+    uint8_t standby_wake;
+    bool standby_disarmed;
+    #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     uint32_t dispatches;
     uint32_t max_dispatch_us;

@@ -18,6 +18,9 @@
 #if OPENMBOT_SIM_MOTION
 #include "motion.h"
 #endif
+#if OPENMBOT_SIM_STANDBY
+#include "esp_sleep.h"
+#endif
 #if OPENMBOT_SIM_PLACEMENT
 #include "esp_intr_alloc.h"
 #endif
@@ -365,6 +368,13 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_link_rx_high_water, link.rx_high_water);
     UINT(MP_QSTR_link_rx_drops, link.rx_drops);
     UINT(MP_QSTR_link_tx_drops, link.tx_drops);
+    #if OPENMBOT_SIM_STANDBY
+    UINT(MP_QSTR_standby_call_us, link.standby_call_us);
+    STORE(MP_QSTR_standby_result, mp_obj_new_int(link.standby_result));
+    STORE(MP_QSTR_standby_disarmed, mp_obj_new_bool(link.standby_disarmed));
+    STORE(MP_QSTR_standby_wake, MP_OBJ_NEW_QSTR(link.standby_wake == ESP_SLEEP_WAKEUP_TIMER ? MP_QSTR_timer :
+          link.standby_wake == ESP_SLEEP_WAKEUP_UART ? MP_QSTR_uart : MP_QSTR_unavailable));
+    #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));
     UINT(MP_QSTR_link_dispatches, link.dispatches);

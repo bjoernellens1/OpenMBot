@@ -91,6 +91,15 @@ void openmbot_motion_set_maintenance(bool blocked) {
     portEXIT_CRITICAL(&motion_lock);
 }
 
+#if OPENMBOT_SIM_STANDBY
+bool openmbot_motion_is_disarmed(void) {
+    portENTER_CRITICAL(&motion_lock);
+    bool disarmed = authority.owner == 0 && c4_output_generation == 0;
+    portEXIT_CRITICAL(&motion_lock);
+    return disarmed;
+}
+#endif
+
 bool openmbot_motion_arm(motion_owner_t owner) {
     portENTER_CRITICAL(&motion_lock);
     bool accepted = authority.watchdog_ok && !authority.maintenance && authority.owner == 0;

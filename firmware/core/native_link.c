@@ -18,6 +18,11 @@
 #if OPENMBOT_SIM_MOTION
 #include "motion.h"
 #endif
+#if OPENMBOT_SIM_STANDBY
+#include "driver/uart.h"
+#include "esp_sleep.h"
+#include "hal/uart_ll.h"
+#endif
 
 enum {
     LINK_VERSION = 1,
@@ -33,6 +38,12 @@ enum {
     LINK_MOTION = 8,
     #endif
     LINK_REPLY = 0x80,
+    #if OPENMBOT_SIM_STANDBY
+    LINK_STANDBY_WITNESS = 0x70,
+    WAKE_TIMER_ONLY = 0,
+    WAKE_UART_WITH_TIMER = 1,
+    WAKE_FALLBACK_US = 300000,
+    #endif
     LINK_BATTERY = 1,
     LINK_ENCODERS = 2,
     LINK_SONAR = 4,
@@ -54,6 +65,7 @@ _Static_assert(RX_CAPACITY == UINT8_MAX + 1, "Link ring indices wrap at its size
 DRAM_ATTR volatile bool openmbot_link_maintenance;
 
 static const uint8_t no_session[SESSION_BYTES];
+static const uint8_t startup_delimiters[4];
 static DRAM_ATTR portMUX_TYPE rx_lock = portMUX_INITIALIZER_UNLOCKED;
 static DRAM_ATTR uint8_t ring[RX_CAPACITY];
 static DRAM_ATTR uint8_t rx_head;
@@ -251,6 +263,54 @@ static bool motion_request(uint8_t operation, const uint8_t *payload, size_t len
 }
 #endif
 
+#if OPENMBOT_SIM_STANDBY
+static void standby_witness(link_state_t *link, bool uart_wake) {
+    // The test ACK must leave the FIFO before the chip stops its clocks.
+    const int64_t drain_deadline = esp_timer_get_time() + 30000;
+    uart_dev_t *uart = UART_LL_GET_HW(UART_NUM_0);
+    while (!uart_ll_is_tx_idle(uart) && esp_timer_get_time() < drain_deadline) {
+        vTaskDelay(1);
+    }
+
+    esp_err_t result = uart_ll_is_tx_idle(uart)
+        ? esp_sleep_enable_timer_wakeup(WAKE_FALLBACK_US) : ESP_ERR_TIMEOUT;
+    if (result == ESP_OK && uart_wake) {
+        result = uart_set_wakeup_threshold(UART_NUM_0, 3);
+        if (result == ESP_OK) {
+            result = esp_sleep_enable_uart_wakeup(UART_NUM_0);
+        }
+    }
+
+    uint32_t elapsed = 0;
+    esp_sleep_wakeup_cause_t cause = ESP_SLEEP_WAKEUP_UNDEFINED;
+    if (result == ESP_OK) {
+        const int64_t start = esp_timer_get_time();
+        result = esp_light_sleep_start();
+        elapsed = esp_timer_get_time() - start;
+        if (result == ESP_OK) {
+            cause = esp_sleep_get_wakeup_cause();
+        }
+    }
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+    if (uart_wake) {
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_UART);
+    }
+
+    const bool disarmed = openmbot_motion_is_disarmed();
+    portENTER_CRITICAL(&rx_lock);
+    rx_tail = rx_head;
+    *link = (link_state_t){ .drops_seen = health.rx_drops };
+    health.standby_call_us = elapsed;
+    health.standby_result = result;
+    health.standby_wake = cause;
+    health.standby_disarmed = disarmed;
+    portEXIT_CRITICAL(&rx_lock);
+
+    openmbot_motion_set_maintenance(false);
+    openmbot_link_uart_write(startup_delimiters, sizeof(startup_delimiters));
+}
+#endif
+
 static void dispatch(link_state_t *link) {
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     int64_t dispatch_started = esp_timer_get_time();
@@ -271,6 +331,9 @@ static void dispatch(link_state_t *link) {
     uint8_t *payload = frame + HEADER_BYTES;
     uint32_t sequence = read_le32(frame + 10);
     bool maintenance = false;
+    #if OPENMBOT_SIM_STANDBY
+    int wake_mode = -1;
+    #endif
 
     if (operation == LINK_HELLO) {
         if (payload_length || memcmp(session, no_session, SESSION_BYTES) != 0) {
@@ -308,6 +371,12 @@ static void dispatch(link_state_t *link) {
             }
         } else if (operation == LINK_MAINTENANCE && payload_length == 0) {
             maintenance = true;
+        #if OPENMBOT_SIM_STANDBY
+        } else if (operation == LINK_STANDBY_WITNESS && payload_length == 1
+                && (payload[0] == WAKE_TIMER_ONLY || payload[0] == WAKE_UART_WITH_TIMER)) {
+            wake_mode = payload[0];
+            payload_length = 0;
+        #endif
         #if OPENMBOT_SIM_MOTION
         } else if (operation == LINK_ARM || operation == LINK_DRIVE || operation == LINK_STOP) {
             payload[0] = motion_request(operation, payload, payload_length);
@@ -323,7 +392,11 @@ static void dispatch(link_state_t *link) {
     end = HEADER_BYTES + payload_length;
     write_le32(frame + end, esp_rom_crc32_le(0, frame, end));
     #if OPENMBOT_SIM_MOTION
-    if (maintenance) {
+    bool block_motion = maintenance;
+    #if OPENMBOT_SIM_STANDBY
+    block_motion |= wake_mode >= 0;
+    #endif
+    if (block_motion) {
         openmbot_motion_set_maintenance(true);
     }
     #endif
@@ -339,8 +412,13 @@ static void dispatch(link_state_t *link) {
     portEXIT_CRITICAL(&rx_lock);
     #endif
     #if OPENMBOT_SIM_MOTION
-    if (maintenance && !sent) {
+    if (block_motion && !sent) {
         openmbot_motion_set_maintenance(false);
+    }
+    #endif
+    #if OPENMBOT_SIM_STANDBY
+    if (sent && wake_mode >= 0) {
+        standby_witness(link, wake_mode == WAKE_UART_WITH_TIMER);
     }
     #endif
     if (sent && maintenance) {
@@ -352,8 +430,7 @@ static void dispatch(link_state_t *link) {
 
 static void transport(void *arg) {
     link_state_t link = {0};
-    static const uint8_t startup[4];
-    openmbot_link_uart_write(startup, sizeof(startup));
+    openmbot_link_uart_write(startup_delimiters, sizeof(startup_delimiters));
     for (;;) {
         for (unsigned budget = 0; budget < RX_BUDGET; ++budget) {
             int byte = read_byte(&link);

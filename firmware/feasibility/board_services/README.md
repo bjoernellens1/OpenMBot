@@ -43,6 +43,19 @@ Both ESP-IDF 5.5.6 and 5.5.4 ran the actual SPI2 DMA writer with the virtual AW9
 
 On both toolchains the native I²S1 driver captured 256 frames of a synthetic 160 kHz, 16-bit stereo waveform with matching samples in both slots. The test used the microphone pin map and an emulated PCM source. The physical mono codec path and speaker DAC remain bench checks. A separate run woke from light sleep and deep sleep using a 50 ms RTC timer. Deep sleep rebooted the guest, preserved the RTC marker and left the loaded ULP program disarmed. [ESP Emulator peripheral support](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/FEATURES.md#chips)
 
+## Native Link wake trial
+
+Build the [Core image](../../core/README.md#build-and-run) with `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_SIM_STANDBY=1`. The latter adds a standby trigger for the disposable emulator image. The Link task revokes and blocks the emulated authority, acknowledges the request, and enters light sleep with a 300 ms timer bound. After wake it records the hardware-reported reason, checks disarm before handling another command, discards buffered input and the old session, and sends the startup delimiters. The reported sleep time is the monotonic interval around the sleep call and includes entry and exit overhead.
+
+```sh
+python -m scripts.espemu_link_standby --emulator /path/to/esp-emu \
+    --flash /path/to/standby/flash.bin
+```
+
+The witness checks a timer-only light-sleep wake and a UART0 preamble attempt with a timer fallback. In both cases an old-session PING must be ignored and a new `HELLO` must succeed. It also checks fresh Link after RTC timer deep sleep, retained RTC memory and the disarmed state after reboot. Use `--require-uart` when testing a target expected to wake from UART0 itself. The test only passes that gate when the hardware wake reason reports UART.
+
+The Core builds for ESP-IDF 5.5.6 and 5.5.4 and the 5.5.6 Connected build with radio idle passed both RTC wake stages. Each reported about 298.5 ms in the light-sleep call and answered 128 tagged pings after each light-sleep wake. The strict UART trial returned the timer wake cause on ESP Emulator v1.5.0. Its classic ESP32 model provides RTC timer wake but lacks UART wake. [ESP Emulator sleep support](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/FEATURES.md#chips)
+
 ## Supervised wake checks
 
 The existing managed-motion QEMU witness also sends the proposed UART wake preamble, sixteen `0x55` bytes followed by two frame delimiters, with the guest awake. A fresh Link `HELLO` revokes the existing emulated lease, and movement remains refused until explicitly armed. ESP32 UART light sleep can consume the wake-triggering bytes. Physical USB wake and frame recovery, RTC-held wake state, Connected standby, and whole-robot power measurement remain supervised checks. [ESP-IDF sleep modes](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/sleep_modes.html)
