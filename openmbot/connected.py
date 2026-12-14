@@ -20,11 +20,12 @@ _SYNC_US = 500_000
 _PROBE_LIMIT_US = 250_000
 _PROOF_US = 2_000_000
 _FRESH_US = 250_000
+_PPM = 1_000_000
 _DRIFT_PPM = 200
 
 
 def _margin_us(elapsed_us):
-    return 2 + (elapsed_us * _DRIFT_PPM + 999_999) // 1_000_000
+    return 2 + (elapsed_us * _DRIFT_PPM + _PPM - 1) // _PPM
 
 
 class Peer:
@@ -32,6 +33,7 @@ class Peer:
 
     def __init__(self, new_epoch):
         self._new_epoch = new_epoch
+        self.expired_proofs = 0
         self.reset()
 
     def reset(self):
@@ -56,6 +58,7 @@ class Peer:
     def _expire(self, now):
         if self._proof is not None and now - self._proof[0] >= _PROOF_US:
             self.reset()
+            self.expired_proofs += 1
 
     def probe(self, now):
         self._expire(now)
@@ -68,11 +71,13 @@ class Peer:
 
     def offset_bounds(self, now):
         """Return the lower and upper remote-minus-local offsets in microseconds."""
-        self._expire(now)
         if self._proof is None:
             return None
         start, lower, upper = self._proof
-        padding = _margin_us(now - start)
+        elapsed = now - start
+        if elapsed >= _PROOF_US:
+            return None
+        padding = _margin_us(elapsed)
         return lower - padding, upper + padding
 
     def outgoing(self, kind, now, payload, *, captured=None):
@@ -104,13 +109,20 @@ class Peer:
         if sequence <= self._received[kind]:
             return None, None, "repeated_or_reordered"
         lower, upper = self.offset_bounds(now)
-        age_lo, age_hi = now - sent + lower, now - sent + upper
-        if age_hi < 0 or age_hi > _FRESH_US:
+        remote_age_lo, remote_age_hi = now - sent + lower, now - sent + upper
+        if remote_age_hi < 0:
             return None, None, "stale"
+        # The offset at receipt gives elapsed time on the peer clock.
+        # Convert the entire interval, including time before the latest proof.
+        slow_rate = _PPM - _DRIFT_PPM
+        age_hi = (remote_age_hi * _PPM + slow_rate - 1) // slow_rate
+        if age_hi > _FRESH_US:
+            return None, None, "stale"
+        age_lo = max(0, remote_age_lo) * _PPM // (_PPM + _DRIFT_PPM)
         fields = STATE_FIELDS if kind == STATE else EVENT_FIELDS
         decoded = struct.unpack_from(fields, data, _HEADER_SIZE)
         self._received[kind] = sequence
-        return None, (kind, sequence, sent, decoded, (max(0, age_lo), age_hi)), "accepted"
+        return None, (kind, sequence, sent, decoded, (age_lo, age_hi)), "accepted"
 
     def _confirm(self, data, now, source, sequence, sent):
         original, receipt = struct.unpack_from(_TIMES, data, _HEADER_SIZE)
