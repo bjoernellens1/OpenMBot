@@ -109,7 +109,9 @@ diff --git a/ports/esp32/boards/sdkconfig.openmbot-connected b/ports/esp32/board
 new file mode 100644
 --- /dev/null
 +++ b/ports/esp32/boards/sdkconfig.openmbot-connected
-@@ -0,0 +1,3 @@
+@@ -0,0 +1,5 @@
 +CONFIG_LWIP_PPP_SUPPORT=n
 +CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
 +CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
++# 1 ms scheduler tick: shortens UART/notify timeouts and delays (measured 100 Hz before).
++CONFIG_FREERTOS_HZ=1000
