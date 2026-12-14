@@ -84,6 +84,46 @@ class FakeRobot:
     def close(self): pass
 
 
+class ReconnectingRobot:
+    """Reconnects after the robot drops the session (another client took over, reboot, Wi-Fi gap).
+
+    A reconnect never re-arms by itself: Teleop re-arms only while a key is held.
+    """
+
+    def __init__(self, connect):
+        self._connect = connect
+        self._robot = None
+        self._retry_at = 0.0
+
+    def _get(self):
+        if self._robot is None:
+            if time.monotonic() < self._retry_at:
+                raise ConnectionError("reconnecting to robot")
+            self._retry_at = time.monotonic() + 1.0
+            self._robot = self._connect()
+        return self._robot
+
+    def _call(self, name, *args):
+        try:
+            return getattr(self._get(), name)(*args)
+        except (ConnectionError, OSError, TimeoutError):
+            self.close()
+            raise
+
+    def arm(self): return self._call("arm")
+    def stop(self): return self._call("stop")
+    def command_velocity(self, *args): return self._call("command_velocity", *args)
+    def read_sensors(self): return self._call("read_sensors")
+
+    def close(self):
+        robot, self._robot = self._robot, None
+        if robot is not None:
+            try:
+                robot.close()
+            except Exception:
+                pass
+
+
 def make_handler(teleop):
     page = PAGE.replace("MAXS", str(T.MAX_SPEED)).replace("MAXT", str(T.MAX_TURN)).encode()
 
@@ -201,8 +241,8 @@ def main(argv=None):
         robot = FakeRobot()
     else:
         from openmbot.native_robot import NativeRobot
-        robot = NativeRobot.connect_tcp(args.host, args.port, key=os.path.expanduser(args.key),
-                                        timeout_s=3.0, allow_motion=True)
+        robot = ReconnectingRobot(lambda: NativeRobot.connect_tcp(
+            args.host, args.port, key=os.path.expanduser(args.key), timeout_s=3.0, allow_motion=True))
     teleop, worker, server = serve(robot, args.listen)
     print(f"OpenMBot teleop: open http://{args.listen}/  (Ctrl-C to quit)")
     try:
