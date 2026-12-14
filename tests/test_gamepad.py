@@ -342,7 +342,7 @@ def test_gamepad_mode_powers_bluetooth_off_by_default():
     off = _function(source, "static void mode_power_off(")
     assert "hci_power_control(HCI_POWER_OFF)" in off and "esp_coex_preference_set(ESP_COEX_PREFER_WIFI)" in off
     assert "scan_state = GAMEPAD_SCAN_OFF" in off and "powered = false" in off
-    assert "hci_power_control(HCI_POWER_ON)" in _function(source, "static void mode_power_on(")
+    assert "hci_power_control(HCI_POWER_ON)" in _function(source, "static void mode_power_on(void) {")
     # Default off: the stored value starts at 0 and boot powers off when the mode is off.
     start = _function(source, "void openmbot_gamepad_start(")
     assert "uint8_t stored = 0" in start and "mode_on = stored != 0" in start
@@ -360,7 +360,7 @@ def test_pairing_turns_gamepad_mode_on_and_persists():
     source = _strip(SOURCE.read_text())
     pairing = _function(source, "static void set_pairing(")
     assert "mode_on = true" in pairing and "mode_save()" in pairing and "mode_power_on()" in pairing
-    assert "nvs_set_u8(handle, NVS_KEY_MODE" in _function(source, "static void mode_save(")
+    assert "nvs_set_u8(handle, NVS_KEY_MODE" in _function(source, "static void mode_save(void) {")
     assert "mode_set(mode_request, true)" in _function(source, "static void mode_callback(")
 
 
