@@ -34,6 +34,10 @@
 #if OPENMBOT_IMU
 #include "imu.h"
 #endif
+#include "mbuild.h"
+#include "mbuild_frames.h"
+#include "quad_color.h"
+#include "ultrasonic.h"
 
 #define POWER_TASK_CORE 0
 #define POWER_TASK_PRIORITY 2  // below the acquisition task (5): a sleep decision never preempts control
@@ -42,6 +46,8 @@
 #define POWER_USB_ACTIVE_MS 3000        // a USB Link frame within this window holds the robot awake
 #define POWER_MOTION_ACTIVE_US 2000000  // an IMU wake-on-motion event within 2 s counts as activity
 #define POWER_STOP_SETTLE_MS 200        // give the acquisition loop time to send stop frames
+#define POWER_DEEP_FRAME_DRAIN_MS 50    // let the DEEP quiesce frames leave the UART before sleeping
+#define POWER_STANDBY_SONAR_PERIOD_MS 200  // STANDBY: the ultrasonic push is slowed down (boot: 30 ms)
 #define POWER_PM_MAX_MHZ 240
 #define POWER_PM_MIN_MHZ 80
 #define POWER_BATTERY_EMPTY_MV 3300
@@ -243,11 +249,48 @@ static void power_enter_deep(uint32_t deep_sleep_s) {
     if (power_hard_hold(&inputs) || pending_verify) {
         return;
     }
+    // Quiesce the peripherals before sleeping (docs/POWER.md 7): release the wheel motors (the
+    // acquisition loop's stop frames have already gone out), silence the sensor pushes and the
+    // lights, drop the IMU to low power, then wait for the frames to leave the UART. The writes
+    // go straight out (mbuild.h): the robot sleeps right after, so the acquisition task cannot
+    // schedule them on a later pass.
+    uint8_t frame[MBUILD_FRAME_MAX];
+    mbuild_write_motor(frame, mbuild_frame_encoder_release(frame, 1));
+    mbuild_write_motor(frame, mbuild_frame_encoder_release(frame, 2));
+    if (g_ultrasonic.block != 0) {
+        mbuild_write_frame(frame, mbuild_frame_report_mode(frame, g_ultrasonic.block,
+            MBUILD_TYPE_LED_ULTRASONIC, MBUILD_CMD_ULTRASONIC_REPORT, MBUILD_REPORT_OFF, 0));
+        static const uint8_t eyes_off[8] = {0};
+        mbuild_write_frame(frame, mbuild_frame_sonar_eyes(frame, g_ultrasonic.block, eyes_off));
+    }
+    if (g_quad_color.block != 0) {
+        mbuild_write_frame(frame, mbuild_frame_color_light(frame, g_quad_color.block,
+            MBUILD_TYPE_QUAD_COLOR, MBUILD_REPORT_OFF, false));
+    }
+    #if OPENMBOT_IMU
+    openmbot_imu_set_low_power(true);
+    #endif
+    vTaskDelay(pdMS_TO_TICKS(POWER_DEEP_FRAME_DRAIN_MS));
     rtc_magic = POWER_RTC_MAGIC;
     rtc_last_wake_cause = wake_cause;
     ++rtc_deep_sleep_count;
     esp_sleep_enable_timer_wakeup((uint64_t)deep_sleep_s * 1000000ULL);
     esp_deep_sleep_start();  // does not return
+}
+
+// STANDBY quiesce: the IMU stays full (estimation needs it); only the ultrasonic push is slowed
+// down (report period 200 ms) and the colour-sensor report is switched off. The driver state
+// machines send the new report-mode frames on their next acquisition pass.
+static void power_quiesce_standby(void) {
+    ultrasonic_configure(&g_ultrasonic, MBUILD_REPORT_PERIODIC, POWER_STANDBY_SONAR_PERIOD_MS);
+    quad_color_configure(&g_quad_color, MBUILD_REPORT_OFF, 0);
+}
+
+// Back from STANDBY to IDLE/ACTIVE: the boot report settings are restored (ultrasonic mode 2,
+// 30 ms push; colour report periodic).
+static void power_resume_from_standby(void) {
+    ultrasonic_configure(&g_ultrasonic, MBUILD_REPORT_PERIODIC, ULTRASONIC_DEFAULT_PERIOD_MS);
+    quad_color_configure(&g_quad_color, MBUILD_REPORT_PERIODIC, QUAD_COLOR_DEFAULT_PERIOD_MS);
 }
 
 static void power_task(void *arg) {
@@ -276,11 +319,17 @@ static void power_task(void *arg) {
         power_decision_t decision = power_policy_step(&state, &config, &inputs);
         if (decision.changed) {
             last_change_ms = inputs.now_ms;
+            const power_level_t previous = applied_level;
             applied_level = decision.level;
             if (decision.level == POWER_DEEP) {
                 power_enter_deep(decision.deep_sleep_s);
             } else {
                 power_apply_pm(decision.level);
+                if (decision.level == POWER_STANDBY) {
+                    power_quiesce_standby();
+                } else if (previous == POWER_STANDBY) {
+                    power_resume_from_standby();
+                }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(POWER_SAMPLE_PERIOD_MS));

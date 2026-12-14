@@ -35,6 +35,7 @@
 #define REG_GYRO_XOUT 0x43
 #define REG_USER_CTRL 0x6A
 #define REG_PWR_MGMT_1 0x6B
+#define REG_PWR_MGMT_2 0x6C
 #define REG_FIFO_COUNT 0x72
 #define REG_FIFO_RW 0x74
 #define REG_WHO_AM_I 0x75
@@ -50,6 +51,8 @@
 #define FIFO_OVERFLOW_BYTES 1008 // 1024-byte FIFO: reset before the chip overwrites mid-sample
 #define POLL_MS 20
 #define DIRECT_POLL_MS 10
+#define LOW_POWER_POLL_MS 200        // low power: the task polls only INT_STATUS this often
+#define PWR_MGMT_2_LOW_POWER 0x07    // gyro off, accel + WOM kept (write then read back to confirm)
 #define STACK_BYTES 4096
 #define MAX_ERRORS 25
 
@@ -66,6 +69,12 @@ static openmbot_imu_t published;
 static volatile uint16_t wom_mg_req = IMU_WOM_DEFAULT_MG;
 static volatile bool wom_dirty;
 static bool wom_on;  // configure() enabled WOM on the chip (task-owned)
+// Low-power request (power manager, before deep sleep). openmbot_imu_set_low_power() only sets
+// the flag; the task applies it between cycles so callers never touch the bus.
+static volatile bool low_power_req;
+static volatile bool low_power_dirty;
+static bool low_power;               // chip is in low power (task-owned)
+static uint32_t low_power_failures;  // failed writes / PWR_MGMT_2 read-back mismatches (health)
 
 static esp_err_t read_raw(uint8_t reg, uint8_t *out, size_t length) {
     return i2c_master_transmit_receive(dev, &reg, 1, out, length, I2C_TIMEOUT_MS);
@@ -282,6 +291,7 @@ static void imu_task(void *arg) {
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
+        low_power_dirty = low_power_req;  // a reconfigure (e.g. after a probe hold) re-applies the request
         state.ok = true;
         state.mode = mode;
         state.burst = burst_ok;
@@ -306,7 +316,32 @@ static void imu_task(void *arg) {
                 imu_clock_gap(&clock);
                 break;  // reconfigure: the probe may have changed registers
             }
-            const TickType_t period = pdMS_TO_TICKS(mode == IMU_MODE_FIFO ? POLL_MS : DIRECT_POLL_MS);
+            if (low_power_dirty) {  // applied between cycles, never from the caller's task
+                low_power_dirty = false;
+                if (low_power_req && !low_power) {
+                    // Gyro off, FIFO off, accel kept with wake-on-motion armed; the cycle below
+                    // then polls only INT_STATUS every LOW_POWER_POLL_MS.
+                    uint8_t readback = 0;
+                    if (write_reg(REG_PWR_MGMT_2, PWR_MGMT_2_LOW_POWER) == ESP_OK
+                        && write_reg(REG_FIFO_EN, 0x00) == ESP_OK
+                        && write_reg(IMU_WOM_INTEL_CTRL, IMU_WOM_INTEL_ON) == ESP_OK
+                        && write_reg(IMU_WOM_INT_ENABLE, IMU_WOM_BITS) == ESP_OK
+                        && read_raw(REG_PWR_MGMT_2, &readback, 1) == ESP_OK
+                        && readback == PWR_MGMT_2_LOW_POWER) {
+                        low_power = true;
+                    } else {
+                        ++low_power_failures;
+                    }
+                } else if (!low_power_req && low_power) {
+                    low_power = false;
+                    if (configure() != ESP_OK) {  // leaving low power restores the full 200 Hz FIFO
+                        ++state.i2c_errors;
+                        break;  // reconfigure from the outer loop
+                    }
+                }
+            }
+            const TickType_t period = pdMS_TO_TICKS(low_power ? LOW_POWER_POLL_MS
+                : (mode == IMU_MODE_FIFO ? POLL_MS : DIRECT_POLL_MS));
             if (!xTaskDelayUntil(&release, period)) {
                 release = xTaskGetTickCount();
             }
@@ -472,6 +507,11 @@ uint16_t openmbot_imu_wom_threshold(int mg) {
         wom_dirty = true;
     }
     return wom_mg_req;
+}
+
+void openmbot_imu_set_low_power(bool on) {
+    low_power_req = on;
+    low_power_dirty = true;  // request flag only: the IMU task applies it between cycles
 }
 
 void openmbot_imu_start(void) {
