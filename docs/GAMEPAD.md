@@ -14,7 +14,10 @@ and the controller reconnects by itself.
    ```sh
    python scripts/ota_wifi.py out-bt/micropython.bin        # --host 10.42.0.230 by default
    ```
-2. **Open a pairing window on the robot** (USB cable connected; the robot resets afterwards):
+2. **Turn gamepad mode on and open a pairing window on the robot.** Bluetooth is powered off by
+   default so Wi-Fi gets the whole radio; `gamepad_pair(True)` turns gamepad mode on by itself (and
+   leaves it on), or turn it on first with `native_core.gamepad_mode(True)`. USB cable connected;
+   the robot resets afterwards:
    ```sh
    python scripts/robot_repl.py "import native_core; native_core.gamepad_pair(True); import time; time.sleep(30)"
    ```
@@ -25,7 +28,10 @@ and the controller reconnects by itself.
 4. **Drive:** place the robot on the floor or a stand with free wheels, hold **L1 + R1 for 1 s**
    with the sticks centred until the lightbar turns **green** (armed), then use the left stick for
    forward/back and the right stick to turn. **Circle** stops and disarms, **PS** disarms.
-5. **Next time:** just press **PS** on the controller; it reconnects to the stored robot.
+5. **Next time:** run `native_core.gamepad_mode(True)` (the mode persists across reboots), then
+   press **PS** on the controller; it reconnects to the stored robot. Turn it off again with
+   `native_core.gamepad_mode(False)`: **Wi-Fi is fastest with gamepad mode off.** It also turns
+   itself off after 10 minutes with no controller connected.
 
 Check the connection any time with
 `python scripts/robot_repl.py "import native_core; print(native_core.gamepad(), native_core.drivers()['gamepad'])"`.
@@ -81,9 +87,14 @@ needs both sticks centred so the robot never launches on arming.
   `mode` (`armed` or `disarmed`), `buttons` (Bluepad32 bit mask: A=1, B=2 (circle), X=4, Y=8,
   L1=16, R1=32), `misc` (bit 0 = PS), `dpad`, sticks `lx ly rx ry` (-512..511, up is negative),
   `l2 r2` (0..1023) and `age_ms` since the latest report.
-- `native_core.gamepad_pair(on)` opens or closes the pairing window (auto-closes after 60 s);
+- `native_core.gamepad_mode(on=None)` returns, or with `on` sets, gamepad mode. Off (the default,
+  persisted in NVS `openmbot`/`gpmode`): the BTstack HCI is powered off (`hci_power_control`; the
+  ESP VHCI transport then disables the controller, memory stays allocated) and the coexistence
+  preference is Wi-Fi. On: HCI powered and the radio policy below. Auto-off after
+  `GAMEPAD_IDLE_OFF_MS` (10 min) without a connected controller.
+- `native_core.gamepad_pair(on)` turns gamepad mode on, then opens or closes the pairing window (auto-closes after 60 s);
   `native_core.gamepad_pairing()` returns the seconds left, 0 when closed.
-- `native_core.health()` adds `gamepad_connected`, `gamepad_rate_hz` (reports per second) and
+- `native_core.health()` adds `gamepad_mode`, `gamepad_powered` (HCI working), `gamepad_connected`, `gamepad_rate_hz` (reports per second) and
   `gamepad_drops` (silent gaps above 250 ms while connected), `gamepad_scan_state` (`pairing`,
   `page_scan` or `off`), `gamepad_pairing_left_s` and `gamepad_radio_changes` (state transitions). `native_core.drivers()` has a
   `gamepad` row with the same rate.
@@ -125,6 +136,9 @@ Measured on the ESP-IDF 5.5.6 build (not yet on the robot):
   against Wi-Fi traffic.
 
 ### Radio policy
+
+With gamepad mode off the Bluetooth host is powered off entirely and `gamepad_scan_state` is `off`;
+the table below applies only while the mode is on.
 
 Bluetooth airtime is demand-driven so that Wi-Fi, Link TCP and MAVLink stay fast with Bluetooth
 enabled. `apply_radio()` in `drivers/gamepad.c` is the only place that sets it (BTstack's own

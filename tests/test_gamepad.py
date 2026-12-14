@@ -337,6 +337,43 @@ def test_pairing_window_auto_closes_after_60_s():
     assert "apply_radio()" in _function(source, "static void platform_on_device_disconnected(")
 
 
+def test_gamepad_mode_powers_bluetooth_off_by_default():
+    source = _strip(SOURCE.read_text())
+    off = _function(source, "static void mode_power_off(")
+    assert "hci_power_control(HCI_POWER_OFF)" in off and "esp_coex_preference_set(ESP_COEX_PREFER_WIFI)" in off
+    assert "scan_state = GAMEPAD_SCAN_OFF" in off and "powered = false" in off
+    assert "hci_power_control(HCI_POWER_ON)" in _function(source, "static void mode_power_on(")
+    # Default off: the stored value starts at 0 and boot powers off when the mode is off.
+    start = _function(source, "void openmbot_gamepad_start(")
+    assert "uint8_t stored = 0" in start and "mode_on = stored != 0" in start
+    assert "NVS_KEY_MODE" in start and re.search(r'#define NVS_KEY_MODE "gpmode"', source)
+    assert re.search(r'#define NVS_NAMESPACE "openmbot"', source)
+    init = _function(source, "static void platform_on_init_complete(")
+    assert "mode_power_off()" in init and "if (mode_on)" in init
+    # The radio policy never runs while powered off.
+    assert "!mode_on" in _function(source, "static void apply_radio(")
+    # The ESP controller is only disabled by the HCI transport close, never deinitialised here.
+    assert "esp_bt_controller_deinit" not in source
+
+
+def test_pairing_turns_gamepad_mode_on_and_persists():
+    source = _strip(SOURCE.read_text())
+    pairing = _function(source, "static void set_pairing(")
+    assert "mode_on = true" in pairing and "mode_save()" in pairing and "mode_power_on()" in pairing
+    assert "nvs_set_u8(handle, NVS_KEY_MODE" in _function(source, "static void mode_save(")
+    assert "mode_set(mode_request, true)" in _function(source, "static void mode_callback(")
+
+
+def test_gamepad_mode_auto_off_when_idle():
+    source = _strip(SOURCE.read_text())
+    assert re.search(r"#define GAMEPAD_IDLE_OFF_MS 600000\b", source)
+    watchdog = _function(source, "static void watchdog_fire(")
+    assert "active == NULL" in watchdog and "GAMEPAD_IDLE_OFF_MS" in watchdog and "mode_set(false, true)" in watchdog
+    assert "idle_since_us" in _function(source, "static void platform_on_device_disconnected(")
+    header = (CORE / "drivers/gamepad.h").read_text()
+    assert "bool mode;" in header and "bool powered;" in header
+
+
 def test_motion_owner_and_arbitration():
     motion_h = (CORE / "motion.h").read_text()
     assert "MOTION_GAMEPAD" in motion_h
@@ -353,7 +390,8 @@ def test_build_wiring_and_surface():
     core = (CORE / "native_core.c").read_text()
     for name in ("MP_QSTR_gamepad)", "MP_QSTR_gamepad_pair)", "MP_QSTR_gamepad_connected", "MP_QSTR_gamepad_rate_hz",
                  "MP_QSTR_gamepad_drops", "MP_QSTR_gamepad_scan_state", "MP_QSTR_gamepad_pairing_left_s",
-                 "MP_QSTR_gamepad_pairing)", "DRV_GAMEPAD"):
+                 "MP_QSTR_gamepad_pairing)", "MP_QSTR_gamepad_mode)", "MP_QSTR_gamepad_mode,",
+                 "MP_QSTR_gamepad_powered", "DRV_GAMEPAD"):
         assert name in core, name
     patch = (CORE / "micropython-v1.29.0-gamepad.patch").read_text()
     assert "sdkconfig.openmbot-gamepad" in patch and "BTstack_project" in patch
