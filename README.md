@@ -19,7 +19,7 @@ See the [v0.1 release candidate guide](docs/RELEASE.md) for clean installation, 
 | OpenMBot Link on USB-only Core | Read-only battery, encoder and range telemetry in QEMU |
 | Wi-Fi Link and teleop (standard hardware build) | Run the robot over Wi-Fi with `scripts/teleop.py`. Provision with `scripts/provision_wifi.py`. [Link over TCP](docs/LINK-TCP.md). USB-only is the fallback build. |
 | Native QEMU motion fixture | Bounded virtual wheel commands, stop, expiry during a scheduler hold or serial detach, and disarmed reconnect |
-| ROS 2 Jazzy | Simulator bridge and RViz, with read-only stock and native telemetry readers in software tests. [ROS guide](ros/README.md) |
+| ROS 2 Jazzy | Simulator bridge and RViz, with read-only stock and native telemetry readers in software tests. [ROS guide](ros/README.md); mBot2 [digital twin](ros/README.md#digital-twin) in RViz or Foxglove. |
 | Blockly / micro-ROS | Unscheduled |
 
 ## Try the first slice
