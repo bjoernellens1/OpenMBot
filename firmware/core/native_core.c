@@ -90,8 +90,8 @@ static void acquire(void *arg) {
             int64_t now_us = esp_timer_get_time();
             if (openmbot_motion_wheel_request(&left_rpm, &right_rpm, &stop, now_us)
                     && now_us - last_motor_us >= MOTOR_REPEAT_US) {
-                // Port 2 is mounted mirrored: forward is +port 1, -port 2.
-                size_t length = mbuild_frame_car_speed(frame, left_rpm, -right_rpm, MOTOR_SHIELD_MS);
+                // car_spd_mode_apiece takes body-frame wheel speeds; the shield mirrors port 2.
+                size_t length = mbuild_frame_car_speed(frame, left_rpm, right_rpm, MOTOR_SHIELD_MS);
                 mbuild_write_motor(frame, length);
                 last_motor_us = now_us;
             } else if (stop) {

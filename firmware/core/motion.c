@@ -141,14 +141,28 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
     openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
     portENTER_CRITICAL(&motion_lock);
     int64_t now = esp_timer_get_time();
+    #if OPENMBOT_MOTION
+    // Physical teleoperation: the current owner may renew an active lease.
+    bool renewal = c4_output_generation != 0;
+    #else
+    // The QEMU shield model accepts each generation once.
+    bool renewal = false;
+    if (c4_output_generation != 0) {
+        portEXIT_CRITICAL(&motion_lock);
+        return false;
+    }
+    #endif
     bool accepted = authority.owner == owner && now < authority.deadline_us
-        && c4_output_generation == 0 && encoder_valid(0, &wheels[0], now)
-        && encoder_valid(1, &wheels[1], now);
+        && encoder_valid(0, &wheels[0], now) && encoder_valid(1, &wheels[1], now);
     if (accepted) {
         for (unsigned i = 0; i < 2; ++i) {
-            authority.wheel[i].encoder = wheels[i];
-            authority.wheel[i].last_progress_us = now;
-            authority.wheel[i].sign = progress_sign(linear, angular, i);
+            int8_t sign = progress_sign(linear, angular, i);
+            // A renewal with the same direction keeps the stall timer running.
+            if (!renewal || sign != authority.wheel[i].sign) {
+                authority.wheel[i].encoder = wheels[i];
+                authority.wheel[i].last_progress_us = now;
+                authority.wheel[i].sign = sign;
+            }
         }
         authority.deadline_us = now + lifetime * 1000;
         c4_output_setpoint = (uint16_t)linear | ((uint32_t)(uint16_t)angular << 16);

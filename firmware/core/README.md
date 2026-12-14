@@ -91,7 +91,8 @@ Set `OPENMBOT_MOTION=1` (mutually exclusive with `OPENMBOT_SIM_MOTION`; CMake fa
 
 - UART2 keeps one owner. The acquisition task writes motor frames between sensor reads: `car_spd_mode_apiece` (0x05, left rpm, right rpm, duration 150 ms, reserved 0, ramp 0) at most every 50 ms while a lease is fresh, and `car_stop` (0x09) twice on any disarm. It also sends one `car_stop` at startup. No speed frame is sent for an expired or disarmed lease. The shield is not waited on for replies.
 - Frame encoding is in `mbuild_frames.c` and checked byte-for-byte by `tests/test_mbuild_motor_frames.py`.
-- Port 2 is mirrored: forward is +port 1 and -port 2.
+- `car_spd_mode_apiece` takes body-frame wheel speeds and the shield mirrors port 2 itself (bench: a body-forward command on each wheel drove both forward only without host-side negation). Core reports the right encoder negated so forward is positive on both wheels.
+- The current owner may renew an active lease (physical profile only), so continuous driving needs no re-arm; expiry, stop and disconnect still stop the wheels.
 - The 150 ms shield duration is the shield-side expiry bridge between repeats. It is UNVERIFIED on hardware.
 - Geometry is UNCALIBRATED nominal: wheel radius 32.5 mm, half track 56 mm. Wheel speed is clamped to 60 rpm (ratio preserved) for this first profile. The stall check threshold is the 20 rpm equivalent (69 mm/s).
 - Stop paths (all set a pending stop): lease expiry, explicit stop, new Link session, maintenance, watchdog failure, wheel stall, stale encoder, VM reset.
