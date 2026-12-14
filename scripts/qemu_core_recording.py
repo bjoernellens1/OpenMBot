@@ -200,6 +200,8 @@ class ShortWrite:
         self.file.close()
     def write(self, data):
         return self.file.write(data[:64])
+
+before_short_write = rec.status()[3:5]
 open = ShortWrite
 try:
     save('/short.ombr')
@@ -212,8 +214,9 @@ finally:
 assert 'short.ombr' not in os.listdir('/')
 assert 'short.ombr.part' not in os.listdir('/')
 
-before = rec.status()[3]
+before_save = rec.status()[3:5]
 size = save('/capture.ombr')
+after_save = rec.status()[3:5]
 with open('/capture.ombr', 'rb') as saved:
     digest = hashlib.sha256(saved.read()).digest().hex()
 try:
@@ -225,7 +228,16 @@ else:
 with open('/capture.ombr', 'rb') as saved:
     assert hashlib.sha256(saved.read()).digest().hex() == digest
 assert 'capture.ombr.part' not in os.listdir('/')
-print(json.dumps([size, digest, before, rec.status()[3]]))
+print(json.dumps({
+    'bytes': size,
+    'sha256': digest,
+    'recorder': {
+        'before_short_write': before_short_write,
+        'before_save': before_save,
+        'after_save': after_save,
+        'after_verification': rec.status()[3:5],
+    },
+}))
 """)
     return json.loads(read_program(console, "save bounded snapshot", timeout_s=_FAT_TIMEOUT_S))
 
@@ -265,8 +277,10 @@ save('/interrupted.ombr', 8)
 
 
 def _readback_snapshot(qemu, directory, saved, report):
-    size, digest, before, after = saved
-    _require(size == _SNAPSHOT_BYTES and after > before, "unexpected bounded snapshot or stopped sampler")
+    size, digest = saved["bytes"], saved["sha256"]
+    recorder = saved["recorder"]
+    _require(size == _SNAPSHOT_BYTES and recorder["after_verification"][0] > recorder["before_save"][0],
+             "unexpected bounded snapshot or stopped sampler")
     with boot_qemu(qemu, directory) as process:
         with connect_uart(directory / "console.sock", process) as console:
             probe = _start_link_probe(console, {})
@@ -320,13 +334,28 @@ print(json.dumps(size))
     summary = replay(archive)
     _require(summary["records"] == 128 and summary["fault_records"] == 32 and summary["fault_mask"] & 8,
              "bounded archive lost recent frames or the fault tail")
-    _require(summary["gap_slots_at_export"] >= report["replay"]["gap_slots_at_export"],
-             "snapshot lost the cumulative gap count")
+    stages = (
+        ("ring_export", recorder["after_ring_export"]),
+        ("snapshot_preparation", recorder["before_short_write"]),
+        ("short_write_and_cleanup", recorder["before_save"]),
+        ("in_memory_snapshot", (summary["first_cursor"] + summary["records"], summary["gap_slots_at_export"])),
+        ("fat_publication", recorder["after_save"]),
+        ("verification_and_refused_overwrite", recorder["after_verification"]),
+    )
+    previous_written = report["written_at_fence"]
+    previous_gaps = report["replay"]["gap_slots_at_export"]
+    progress = {}
+    for stage, (written, gaps) in stages:
+        _require(written >= previous_written and gaps >= previous_gaps,
+                 f"recorder counters regressed during {stage}")
+        progress[stage] = {"samples": written - previous_written, "skipped_slots": gaps - previous_gaps}
+        previous_written, previous_gaps = written, gaps
     report["snapshot"] = {
         "bytes": size, "sha256": digest, "records": summary["records"], "fault_records": summary["fault_records"],
         "gap_slots_at_export": summary["gap_slots_at_export"],
         "cold_boot_readback": True, "fat_consistent": True, "short_write_removed": True, "overwrite_refused": True,
         "interrupted_prefix_bytes": 64, "interrupted_snapshot_unpublished": True, "retry_replayed": True,
+        "recorder_progress": progress,
     }
     return archive
 
@@ -386,7 +415,12 @@ print(json.dumps([before, native_core.sonar()[2], rec.status()[3]]))
                     report["snapshot_unavailable_without_recording"] = True
                     return None, None
                 archive = _record(console, initial, report, peer)
-                saved = _save_snapshot(console) if save_snapshot else None
+                saved = None
+                if save_snapshot:
+                    after_ring_export = _raw(console, "print(json.dumps(rec.status()[3:5]))",
+                                             "recorder progress after ring export")
+                    saved = _save_snapshot(console)
+                    saved["recorder"]["after_ring_export"] = after_ring_export
                 return archive, saved
             finally:
                 stop.set()
