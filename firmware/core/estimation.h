@@ -42,7 +42,18 @@ typedef struct {
     uint8_t slip_pairs;
 } openmbot_fusion_t;
 
+// Fixed-point mirror of the latest pair for the RAM history (history.c), converted once per pair
+// in the estimator task so the history writer never touches a float. Fields, in order: wheel
+// x y (mm), wheel yaw (0.1 mrad), v (mm/s), w (mrad/s), fused x y (mm), fused yaw (0.1 mrad),
+// fused w (mrad/s), flags (history_t flags: bit0 rate valid, 1 gyro fresh, 2 bias, 3 slip, 4 still).
+typedef struct {
+    bool valid;
+    uint32_t pairs;
+    int32_t field[10];
+} openmbot_pose_fixed_t;
+
 void openmbot_estimation_start(void);
+openmbot_pose_fixed_t openmbot_estimation_pose_fixed(void);
 openmbot_fusion_t openmbot_fusion_read(void);
 // Short critical section copying a few words; no allocation, safe from any task.
 openmbot_estimation_t openmbot_estimation_read(void);

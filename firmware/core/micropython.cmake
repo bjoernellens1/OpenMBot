@@ -48,7 +48,10 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_ESTIMATION=1)
         target_sources(usermod_openmbot_core INTERFACE
             ${CMAKE_CURRENT_LIST_DIR}/estimation.c
+            ${CMAKE_CURRENT_LIST_DIR}/history.c
             ${CMAKE_CURRENT_LIST_DIR}/recording.c)
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_HISTORY=1)
+        list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_HISTORY=1)
     endif()
     # CyberPi I2C bus owner and LED PWM task (docs/LED.md); on by default for hardware.
     if(NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
@@ -91,7 +94,10 @@ endif()
 
 if("$ENV{OPENMBOT_SIM_RECORDING}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_RECORDING=1)
-    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/recording.c)
+    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/recording.c
+        ${CMAKE_CURRENT_LIST_DIR}/history.c)
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_HISTORY=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_HISTORY=1)
     if("$ENV{OPENMBOT_SIM_RECORDING_ALLOC_FAIL}" STREQUAL "1")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_RECORDING_ALLOC_FAIL=1)
     endif()
