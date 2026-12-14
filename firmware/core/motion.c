@@ -131,10 +131,21 @@ bool openmbot_motion_arm(motion_owner_t owner) {
     return accepted;
 }
 
+#if OPENMBOT_MOTION
+// Physical shield: one missed poll (18 ms timeout + 80 ms retry cooldown) must not disarm. A missed
+// poll keeps the last good receipt, so the age alone bounds blind travel; 160 ms stays below the
+// 220 ms stall timeout (<= 10 cm at 0.6 m/s).
+#define ENCODER_MAX_AGE_US 160000
+static bool encoder_valid(unsigned wheel, const core_sample_t *sample, int64_t now) {
+    (void)wheel;
+    return sample->receipt_us && now - sample->receipt_us < ENCODER_MAX_AGE_US;
+}
+#else
 static bool encoder_valid(unsigned wheel, const core_sample_t *sample, int64_t now) {
     return sample->result == MBUILD_SAMPLE
         && openmbot_core_sample_current(MBUILD_LEFT_ENCODER + wheel, sample, now);
 }
+#endif
 
 static int8_t progress_sign(int32_t linear, int32_t angular, unsigned wheel) {
     int32_t scaled_turn = angular * (int32_t)HALF_TRACK_MM;
