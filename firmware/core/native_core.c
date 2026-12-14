@@ -503,6 +503,43 @@ static mp_obj_t core_mbuild_raw(mp_obj_t frame_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(core_mbuild_raw_obj, core_mbuild_raw);
 
+#if OPENMBOT_IMU
+// Bring-up IMU register probe. imu_hold(True) pauses the IMU task (no interleaved FIFO reads),
+// imu_reg(reg[, n]) reads n registers, imu_reg_write(reg, value) writes one, imu_hold(False)
+// resumes and reconfigures the chip.
+static mp_obj_t core_imu_hold(mp_obj_t on) {
+    bool ok;
+    MP_THREAD_GIL_EXIT();
+    ok = openmbot_imu_hold(mp_obj_is_true(on));
+    MP_THREAD_GIL_ENTER();
+    return mp_obj_new_bool(ok);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_imu_hold_obj, core_imu_hold);
+
+static mp_obj_t core_imu_reg(size_t n_args, const mp_obj_t *args) {
+    mp_int_t reg = mp_obj_get_int(args[0]);
+    mp_int_t count = n_args > 1 ? mp_obj_get_int(args[1]) : 1;
+    if (reg < 0 || reg > 0x7f || count < 1 || count > 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("reg 0..127, count 1..32"));
+    }
+    uint8_t out[32];
+    if (openmbot_imu_reg_read((uint8_t)reg, out, (size_t)count) != ESP_OK) {
+        return mp_const_none;
+    }
+    return mp_obj_new_bytes(out, (size_t)count);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_imu_reg_obj, 1, 2, core_imu_reg);
+
+static mp_obj_t core_imu_reg_write(mp_obj_t reg_obj, mp_obj_t value_obj) {
+    mp_int_t reg = mp_obj_get_int(reg_obj), value = mp_obj_get_int(value_obj);
+    if (reg < 0 || reg > 0x7f || value < 0 || value > 0xff) {
+        mp_raise_ValueError(MP_ERROR_TEXT("reg 0..127, value 0..255"));
+    }
+    return mp_obj_new_bool(openmbot_imu_reg_write((uint8_t)reg, (uint8_t)value) == ESP_OK);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(core_imu_reg_write_obj, core_imu_reg_write);
+#endif
+
 // mbuild_probe(frame, window_ms=60) -> bytes: send one raw frame from the acquisition task and
 // return every byte received within the window (bring-up aid; blocks the caller up to 1 s).
 static mp_obj_t core_mbuild_probe(size_t n_args, const mp_obj_t *args) {
@@ -1006,6 +1043,11 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar_eyes), MP_ROM_PTR(&core_sonar_eyes_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_raw), MP_ROM_PTR(&core_mbuild_raw_obj) },
+    #if OPENMBOT_IMU
+    { MP_ROM_QSTR(MP_QSTR_imu_hold), MP_ROM_PTR(&core_imu_hold_obj) },
+    { MP_ROM_QSTR(MP_QSTR_imu_reg), MP_ROM_PTR(&core_imu_reg_obj) },
+    { MP_ROM_QSTR(MP_QSTR_imu_reg_write), MP_ROM_PTR(&core_imu_reg_write_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_mbuild_probe), MP_ROM_PTR(&core_mbuild_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
     { MP_ROM_QSTR(MP_QSTR_modules), MP_ROM_PTR(&core_modules_obj) },

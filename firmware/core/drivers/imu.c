@@ -50,6 +50,10 @@
 #define MAX_ERRORS 25
 
 static i2c_master_dev_handle_t dev;
+// Bring-up probe: while hold is set the task stops touching the chip, so register reads/writes
+// from native_core.imu_reg() are not interleaved with FIFO reads. Release reconfigures the chip.
+static volatile bool hold_request;
+static volatile bool holding;
 static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
 static StaticTask_t task;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -260,6 +264,15 @@ static void imu_task(void *arg) {
         errors_in_row = 0;
         TickType_t release = xTaskGetTickCount();
         while (errors_in_row < MAX_ERRORS) {
+            if (hold_request) {
+                holding = true;
+                while (hold_request) {
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+                holding = false;
+                imu_clock_gap(&clock);
+                break;  // reconfigure: the probe may have changed registers
+            }
             const TickType_t period = pdMS_TO_TICKS(mode == IMU_MODE_FIFO ? POLL_MS : DIRECT_POLL_MS);
             if (!xTaskDelayUntil(&release, period)) {
                 release = xTaskGetTickCount();
@@ -371,6 +384,28 @@ static void imu_task(void *arg) {
         state.ok = false;
         vTaskDelay(pdMS_TO_TICKS(500));
     }
+}
+
+bool openmbot_imu_hold(bool on) {
+    hold_request = on;
+    for (int waited = 0; on && !holding && waited < 500; waited += 10) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return on ? holding : true;
+}
+
+esp_err_t openmbot_imu_reg_read(uint8_t reg, uint8_t *out, size_t length) {
+    if (!holding || dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return read_raw(reg, out, length);
+}
+
+esp_err_t openmbot_imu_reg_write(uint8_t reg, uint8_t value) {
+    if (!holding || dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return write_reg(reg, value);
 }
 
 void openmbot_imu_start(void) {

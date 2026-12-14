@@ -2,7 +2,10 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+
+#include "esp_err.h"
 
 // CyberPi onboard IMU (I2C 0x69, MPU-6050-compatible register map) on the board_io bus.
 // The chip does the preprocessing: DLPF, 200 Hz sample-rate divider, +/-500 dps gyro range and
@@ -31,5 +34,9 @@ typedef struct {
 } openmbot_imu_t;
 
 void openmbot_imu_start(void);
+// Bring-up probe: pause the IMU task (true) and access registers; resume with false.
+bool openmbot_imu_hold(bool on);
+esp_err_t openmbot_imu_reg_read(uint8_t reg, uint8_t *out, size_t length);
+esp_err_t openmbot_imu_reg_write(uint8_t reg, uint8_t value);
 // Short critical section copying the struct; no allocation, safe from any task.
 openmbot_imu_t openmbot_imu_read(void);
