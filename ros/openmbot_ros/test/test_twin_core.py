@@ -56,7 +56,7 @@ def test_arm_clamp_renew_timeout():
     gov = MotionGovernor(robot)
     gov.command(5.0, -9.0, 0.0)
     gov.command(0.1, 0.0, 0.1)
-    assert robot.calls == [("arm",), ("drive", 0.6, -4.0, 0.3), ("drive", 0.1, 0.0, 0.3)]
+    assert robot.calls == [("arm",), ("drive", 0.85, -4.0, 0.3), ("drive", 0.1, 0.0, 0.3)]
     gov.tick(0.3)
     assert robot.calls[-1][0] == "drive"
     gov.tick(0.41)
