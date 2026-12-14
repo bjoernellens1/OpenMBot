@@ -142,7 +142,7 @@ setInterval(async()=>{pollGamepad();
     renderConn(s.diagnostics);
   }catch(e){
     if(performance.now()-lastGood>500)document.getElementById('state').textContent='NO SERVER';
-    renderConn(null)}busy=false},50;
+    renderConn(null)}busy=false},50);
 function sourceText(){
   if(joy)return'joystick';
   if(gp&&gp.active)return'gamepad: '+gp.id;

@@ -253,3 +253,22 @@ def test_cmd_endpoint():
         assert excinfo.value.code == 400
     finally:
         teleop_web.shutdown(robot, teleop, worker, server)
+
+def test_page_javascript_parses():
+    """The page script must be valid JavaScript (a missing ')' once broke the whole app)."""
+    import re
+    import shutil
+    import subprocess
+    import tempfile
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    import teleop_web
+    script = "\n".join(re.findall(r"<script>(.*?)</script>", teleop_web.PAGE, re.S))
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as handle:
+        handle.write(script)
+    result = subprocess.run([node, "--check", handle.name], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
