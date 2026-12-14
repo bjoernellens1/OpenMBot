@@ -105,8 +105,8 @@
         },
         "robot": {
           "layerId": "foxglove.Urdf",
-          "sourceType": "topic",
-          "topic": "/robot_description",
+          "sourceType": "url",
+          "url": "http://localhost:8766/mbot2.urdf",
           "visible": true,
           "displayMode": "auto",
           "fallbackColor": "#dfe6eeff",

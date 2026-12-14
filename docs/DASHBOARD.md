@@ -91,6 +91,8 @@ automatically when `foxglove-sdk` is not installed.
 
 Two Lichtblick/Foxglove layouts live in `docs/lichtblick/`. In Lichtblick open **Layouts → Import layout** and pick the file:
 
+The 3D panels load the robot model from `http://localhost:8766/mbot2.urdf`, which the dashboard serves (CORS enabled; `--model-port 0` turns it off).
+
 - `openmbot-drive.json` — dark chase-camera 3D view that follows the robot (robot model from `/robot_description`, driven path, sonar beam), speed and range gauges, wheel-speed plot.
 - `openmbot-diagnostics.json` — top-down 3D view, wheel-speed, body-velocity and range plots, raw `/wheels` and `/odom`.
 

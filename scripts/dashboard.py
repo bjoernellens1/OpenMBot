@@ -481,6 +481,34 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
             break
 
 
+def serve_robot_model(port: int):
+    """Serve the expanded URDF at http://localhost:PORT/mbot2.urdf with CORS, for the 3D panel's URDF layer."""
+    import http.server
+    import threading
+
+    body = load_robot_description().encode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path.split("?")[0] not in ("/mbot2.urdf", "/robot_description"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/xml")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -493,6 +521,8 @@ def main(argv=None) -> int:
                         help=f"Foxglove WebSocket port (default {DEFAULT_PORT})")
     parser.add_argument("--record", metavar="OUT.MCAP",
                         help="also record the stream to an MCAP file")
+    parser.add_argument("--model-port", type=int, default=8766,
+                        help="HTTP port serving the robot URDF for the 3D panel (0 = off)")
     parser.add_argument("--rate", type=float, default=DEFAULT_RATE_HZ,
                         help=f"sample/publish rate in Hz (default {DEFAULT_RATE_HZ:g})")
     parser.add_argument("--duration", type=float, default=None,
@@ -505,6 +535,9 @@ def main(argv=None) -> int:
         source = LinkSource(args.host, args.key)
 
     sinks = open_sinks(port=args.port, record=args.record)
+    model_server = serve_robot_model(args.model_port) if args.model_port else None
+    if model_server:
+        print(f"robot model: http://localhost:{args.model_port}/mbot2.urdf", flush=True)
     print(f"OpenMBot dashboard (read-only): open ws://localhost:{args.port} "
           "in Lichtblick or Foxglove; Ctrl-C to stop", flush=True)
     try:
@@ -514,6 +547,8 @@ def main(argv=None) -> int:
     finally:
         for sink in sinks:
             sink.close()
+        if model_server:
+            model_server.shutdown()
         source.close()
     print("dashboard stopped", flush=True)
     return 0
