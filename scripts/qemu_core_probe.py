@@ -17,6 +17,8 @@ from scripts.qemu_console import read_console, read_program, send_program
 
 
 STARTUP_FAILURE = "core-startup-failure"
+UART2_REPLY_BUDGET = 256
+OVER_BUDGET_BATTERY_PERCENT = 73
 SONAR_COMPATIBILITY_CASES = (
     ("minimum", 3.0, 0.030),
     ("tie_below", 3.35, 0.034),
@@ -99,6 +101,7 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
     robot = Robot(room=Room(max_x_m=1.5))
     shield = Mbot2Peer(robot)
     zero_shield = Mbot2Peer(robot, battery_percent=0)
+    tagged_shield = Mbot2Peer(robot, battery_percent=OVER_BUDGET_BATTERY_PERCENT)
     no_echo = Mbot2Peer(Robot(room=Room(max_x_m=4)))
     late_shield = Mbot2Peer(robot, encoder_offset_deg=7200)
     battery, left, right, sonar = requests
@@ -106,10 +109,11 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
     mode = "unpowered"
     late_replies = 0
     split_replies = 0
+    over_budget_replies = 0
     sonar_override = None
 
     def serve():
-        nonlocal late_replies, split_replies
+        nonlocal late_replies, split_replies, over_budget_replies
         delayed = b""
         while not stop.is_set():
             if not select((bus,), (), (), 0.1)[0]:
@@ -120,6 +124,15 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
                 raise RuntimeError("native acquisition issued an unknown request")
             counts[request] += 1
             if current == "unpowered" or (request == battery and current == "silent"):
+                continue
+            if request == battery and current == "at_rx_budget":
+                frame = zero_shield.feed(request)
+                bus.sendall(b"\xff" * (UART2_REPLY_BUDGET - len(frame)) + frame)
+                continue
+            if request == battery and current == "over_rx_budget":
+                frame = tagged_shield.feed(request)
+                bus.sendall(b"\xff" * (UART2_REPLY_BUDGET + 1 - len(frame)) + frame)
+                over_budget_replies += 1
                 continue
             override = sonar_override
             if request == sonar and override is not None:
@@ -166,6 +179,15 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
     def snapshot(console, condition, label):
         return await_sample(console, "native_core.battery()", condition, label)
 
+    def await_link_battery(probe, percent, label):
+        deadline = monotonic() + 4
+        while monotonic() < deadline:
+            battery_state = probe.battery_state()
+            if battery_state["battery_percent"] == percent:
+                return battery_state
+            sleep(0.05)
+        raise RuntimeError(f"Link did not report {label}: {battery_state}")
+
     report.update(uart=2, correlated_pings=0, socket_reconnections=[], workloads={})
     with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as connections:
         peer = pool.submit(serve)
@@ -203,6 +225,34 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
             sleep(0.1)
             probe.ping(b"resync after overlong")
             report["overlong_frame_recovered"] = True
+
+            mode = "at_rx_budget"
+            at_budget = await_link_battery(probe, 0, "the zero battery reply at the UART2 byte limit")
+
+            mode = "over_rx_budget"
+            robot.drive(0.0, math.pi / 6, 1.0)
+            deadline = monotonic() + 4
+            while monotonic() < deadline:
+                rejected = probe.battery_state()
+                if rejected["battery_percent"] == OVER_BUDGET_BATTERY_PERCENT:
+                    raise RuntimeError("Link admitted a valid battery frame beyond the UART2 byte limit")
+                wheels = probe.encoder_state()
+                angles = wheels["left_encoder_rad"], wheels["right_encoder_rad"]
+                if (rejected["battery_percent"] is None and over_budget_replies >= 2
+                        and angles == (-math.pi / 3, math.pi / 3)):
+                    break
+                sleep(0.05)
+            else:
+                raise RuntimeError("Link did not report battery unavailability and encoder progress during UART2 noise")
+            probe.ping(b"UART2 receive budget")
+            mode = "normal"
+            robot.drive(0.0, -math.pi / 6, 1.0)
+            rx_recovered = await_link_battery(probe, 48, "the recovered battery after UART2 noise")
+            report["uart2_receive_budget"] = {
+                "at_limit": at_budget, "beyond_limit": rejected, "encoders_during_noise": wheels,
+                "over_budget_replies_sent": over_budget_replies,
+                "ping_during_noise": True, "recovered": rx_recovered,
+            }
 
             robot.drive(0.0, math.pi / 6, 1.0)
             deadline = monotonic() + 4
@@ -379,6 +429,8 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
             if any(report["health"][k] != v for k, v in
                    (("startup_error", 0), ("acquisition_core", 0), ("vm_core", 1))):
                 raise RuntimeError("Core initialization or CPU placement differs from S1")
+            if report["health"].get("rx_budget_exhausted") == 0:
+                raise RuntimeError("UART2 noise did not exercise the receive budget")
             _check_profile(report["health"], pings)
         finally:
             stop.set()
