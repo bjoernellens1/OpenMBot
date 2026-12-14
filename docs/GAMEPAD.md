@@ -7,6 +7,14 @@ ESP32 controller exposed through VHCI. MicroPython's own `bluetooth` module stay
 
 ## Quick start: connect a PS4 controller
 
+> **Decision (2026-12-14): use either the gamepad or Wi-Fi teleop, not both at once.** Gamepad mode is
+> off by default and Wi-Fi then performs like the Wi-Fi-only image (ping ~18 ms). With gamepad mode on,
+> ESP-IDF's Wi-Fi/Bluetooth coexistence puts Wi-Fi into modem sleep, so Wi-Fi round trips spike to
+> ~100-380 ms (one or more hotspot DTIM intervals). The DS4 drives directly over Bluetooth and is not
+> affected; web/terminal teleop, MAVLink streaming and OTA are meant for gamepad mode off. An access
+> point with DTIM 1 would shrink the Wi-Fi penalty.
+
+
 You need a gamepad build on the robot once (see [Build](#build)); after that pairing takes a minute
 and the controller reconnects by itself.
 
