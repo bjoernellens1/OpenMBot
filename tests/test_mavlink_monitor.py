@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import io
+import re
 import socket
+import struct
 import sys
 import threading
 import time
@@ -16,6 +19,7 @@ pytest.importorskip("pymavlink")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+from pymavlink import mavutil
 from pymavlink.dialects.v20 import common as mavlink2
 
 import mavlink_monitor as mm
@@ -106,6 +110,123 @@ def _free_udp_port() -> int:
         s.close()
 
 
+# ---------------------------------------------------------------------------
+# TlogWriter
+# ---------------------------------------------------------------------------
+
+def _read_tlog(path):
+    conn = mavutil.mavlink_connection(str(path))
+    msgs = []
+    while True:
+        msg = conn.recv_match(blocking=False)
+        if msg is None:
+            break
+        msgs.append(msg)
+    return msgs
+
+
+def test_tlog_writer_roundtrip_reads_back_same_messages(tmp_path):
+    path = tmp_path / "out.tlog"
+    mav = _mav()
+    heartbeat = mav.heartbeat_encode(
+        mavlink2.MAV_TYPE_QUADROTOR, mavlink2.MAV_AUTOPILOT_PX4, 0, 0,
+        mavlink2.MAV_STATE_ACTIVE,
+    )
+    bufs = [heartbeat.pack(mav) for _ in range(3)]
+    t0 = 1_700_000_000_000_000  # microseconds
+
+    writer = mm.TlogWriter(path)
+    for i, buf in enumerate(bufs):
+        writer.write(buf, t0 + i * 1_000_000)
+    writer.close()
+
+    assert writer.packets == 3
+    assert writer.nbytes == sum(len(b) for b in bufs)
+
+    # Raw on-disk format: 8-byte big-endian microsecond timestamp + packet.
+    raw = path.read_bytes()
+    for i, buf in enumerate(bufs):
+        rec = raw[i * (8 + len(buf)):(i + 1) * (8 + len(buf))]
+        (t_us,) = struct.unpack(">Q", rec[:8])
+        assert t_us == t0 + i * 1_000_000
+        assert rec[8:] == buf
+
+    msgs = _read_tlog(path)
+    assert len(msgs) == 3
+    assert all(m.get_type() == "HEARTBEAT" for m in msgs)
+    for msg, buf in zip(msgs, bufs):
+        assert msg.get_msgbuf() == buf
+
+
+def test_tlog_writer_buffers_until_flush(tmp_path):
+    path = tmp_path / "buf.tlog"
+    mav = _mav()
+    heartbeat = mav.heartbeat_encode(
+        mavlink2.MAV_TYPE_QUADROTOR, mavlink2.MAV_AUTOPILOT_PX4, 0, 0,
+        mavlink2.MAV_STATE_ACTIVE,
+    )
+    buf = heartbeat.pack(mav)
+
+    writer = mm.TlogWriter(path, flush_interval=60.0)
+    writer.write(buf, 1_700_000_000_000_000)
+    assert path.read_bytes() == b""  # buffered, no flush within interval
+    writer.flush()
+    assert len(path.read_bytes()) == 8 + len(buf)
+    writer.close()
+
+
+def test_resolve_log_path_default_none_and_log_dir(tmp_path):
+    args = mm.build_parser().parse_args([])
+    assert mm._resolve_log_path(args) is None
+
+    args = mm.build_parser().parse_args(["--log", "/tmp/x.tlog"])
+    assert mm._resolve_log_path(args) == "/tmp/x.tlog"
+
+    d = tmp_path / "logs"
+    args = mm.build_parser().parse_args(["--log-dir", str(d)])
+    got = mm._resolve_log_path(args)
+    assert re.fullmatch(r"openmbot-\d{8}-\d{6}\.tlog", Path(got).name)
+    assert Path(got).parent == d
+
+
+# ---------------------------------------------------------------------------
+# --replay
+# ---------------------------------------------------------------------------
+
+def test_replay_reports_expected_message_types(tmp_path):
+    path = tmp_path / "in.tlog"
+    mav = _mav()
+    heartbeat = mav.heartbeat_encode(
+        mavlink2.MAV_TYPE_QUADROTOR, mavlink2.MAV_AUTOPILOT_PX4, 0, 0,
+        mavlink2.MAV_STATE_ACTIVE,
+    ).pack(mav)
+    sys_status = mav.sys_status_encode(
+        0, 0, 0, 0, 11500, 0, 42, 0, 0, 0, 0, 0, 0
+    ).pack(mav)
+
+    writer = mm.TlogWriter(path)
+    t0 = 1_700_000_000_000_000
+    # All within the same integer-second bucket.
+    writer.write(heartbeat, t0 + 0)
+    writer.write(sys_status, t0 + 100_000)
+    writer.write(heartbeat, t0 + 300_000)
+    writer.write(heartbeat, t0 + 600_000)
+    writer.close()
+
+    out = io.StringIO()
+    records = mm.replay(["--replay", str(path)], out=out)
+    assert records, "replay returned no records"
+    types = records[0]["types"]
+    assert types["HEARTBEAT"]["rate_hz"] == pytest.approx(3.0)
+    assert types["SYS_STATUS"]["rate_hz"] == pytest.approx(1.0)
+    text = out.getvalue()
+    assert "HEARTBEAT" in text and "SYS_STATUS" in text
+
+
+# ---------------------------------------------------------------------------
+# Loopback through the real receive loop
+# ---------------------------------------------------------------------------
+
 def test_loopback_reports_heartbeat():
     port = _free_udp_port()
     results: list = []
@@ -137,3 +258,33 @@ def test_loopback_reports_heartbeat():
     records = results[0]
     assert isinstance(records, list) and records
     assert any(row["types"].get("HEARTBEAT", {}).get("rate_hz", 0) > 0 for row in records)
+
+
+def test_loopback_writes_tlog(tmp_path):
+    port = _free_udp_port()
+    log_path = tmp_path / "live.tlog"
+
+    mav = _mav()
+    heartbeat = mav.heartbeat_encode(
+        mavlink2.MAV_TYPE_GCS, mavlink2.MAV_AUTOPILOT_INVALID, 0, 0,
+        mavlink2.MAV_STATE_STANDBY,
+    )
+    packet = heartbeat.pack(mav)
+
+    def run():
+        mm.main(["--listen", f"udpin:127.0.0.1:{port}",
+                 "--seconds", "2", "--json", "--log", str(log_path)])
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    time.sleep(0.5)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        for _ in range(3):
+            sender.sendto(packet, ("127.0.0.1", port))
+            time.sleep(0.2)
+    t.join(timeout=3)
+    assert not t.is_alive(), "monitor loop did not stop within deadline"
+    assert log_path.exists()
+
+    msgs = _read_tlog(log_path)
+    assert any(m.get_type() == "HEARTBEAT" for m in msgs)

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import struct
 import sys
 import time
 from collections import deque
@@ -85,6 +87,61 @@ def summarize(msg) -> str:
     return ""
 
 
+class TlogWriter:
+    """Append MAVLink packets to a QGroundControl/pymavlink .tlog file.
+
+    Each record is an 8-byte big-endian microsecond UNIX timestamp
+    followed by the raw packet bytes, matching pymavlink's own log
+    format (see mavutil.py: struct.pack('>Q', usec) + msg.get_msgbuf()).
+    Writes are buffered and flushed at most once per ``flush_interval``
+    seconds (or on :meth:`flush`/:meth:`close`).
+    """
+
+    def __init__(self, path, flush_interval: float = 1.0):
+        self.path = str(path)
+        self.flush_interval = flush_interval
+        self.packets = 0
+        self.nbytes = 0
+        self._buf = bytearray()
+        self._f = open(self.path, "ab")
+        self._last_flush = time.monotonic()
+
+    def write(self, msg_bytes, t_us: int) -> None:
+        """Append one packet (raw bytes) stamped with microsecond UNIX time."""
+        data = bytes(msg_bytes)
+        self._buf += struct.pack(">Q", int(t_us)) + data
+        self.packets += 1
+        self.nbytes += len(data)
+        now = time.monotonic()
+        if now - self._last_flush >= self.flush_interval:
+            self._flush_buf()
+
+    def flush(self) -> None:
+        self._flush_buf()
+
+    def _flush_buf(self) -> None:
+        if self._buf:
+            self._f.write(bytes(self._buf))
+            self._buf.clear()
+        self._f.flush()
+        self._last_flush = time.monotonic()
+
+    def close(self) -> None:
+        self._flush_buf()
+        self._f.close()
+
+
+def _resolve_log_path(args) -> str | None:
+    """Return the .tlog path for --log / --log-dir, or None if not logging."""
+    if args.log:
+        return args.log
+    if args.log_dir:
+        os.makedirs(args.log_dir, exist_ok=True)
+        name = "openmbot-" + time.strftime("%Y%m%d-%H%M%S") + ".tlog"
+        return os.path.join(args.log_dir, name)
+    return None
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="MAVLink telemetry monitor")
     p.add_argument("--listen", default="udpin:0.0.0.0:14550",
@@ -93,6 +150,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="stop after N seconds (default: run forever)")
     p.add_argument("--json", action="store_true", dest="as_json",
                    help="print one JSON object per second instead of text")
+    p.add_argument("--log", default=None, metavar="PATH.tlog",
+                   help="append all received packets to a .tlog file")
+    p.add_argument("--log-dir", default=None, metavar="DIR",
+                   help="write openmbot-YYYYmmdd-HHMMSS.tlog in DIR")
+    p.add_argument("--replay", default=None, metavar="PATH.tlog",
+                   help="inspect a .tlog file offline instead of listening")
     return p
 
 
@@ -124,6 +187,12 @@ def monitor(argv=None, out=None):
     args = build_parser().parse_args(argv)
     out = out if out is not None else sys.stdout
 
+    log_path = _resolve_log_path(args)
+    writer = None
+    if log_path is not None:
+        writer = TlogWriter(log_path)
+        print(f"logging MAVLink packets to {log_path}", file=out, flush=True)
+
     mav = mavutil.mavlink_connection(
         args.listen, source_system=GCS_SYS_ID, source_component=GCS_COMP_ID
     )
@@ -151,6 +220,8 @@ def monitor(argv=None, out=None):
                 name = msg.get_type()
                 tracker.add(name, time.monotonic())
                 last_msgs[name] = msg
+                if writer is not None:
+                    writer.write(msg.get_msgbuf(), int(time.time() * 1e6))
             now = time.monotonic()
             if now - last_emit >= 1.0:
                 if args.as_json:
@@ -173,12 +244,78 @@ def monitor(argv=None, out=None):
         pass
     finally:
         mav.close()
+        if writer is not None:
+            writer.close()
+            print(
+                f"logged {writer.packets} packets, {writer.nbytes} bytes",
+                file=out, flush=True,
+            )
 
     return records
 
 
+def replay(argv=None, out=None):
+    """Inspect a .tlog file offline and print per-second rate summaries.
+
+    Uses the recorded timestamps (no real-time waiting). Returns a list
+    of per-second records: {"elapsed_s": float, "types": {name: {"rate_hz":
+    float, "summary": str}}}.
+    """
+    args = build_parser().parse_args(argv)
+    out = out if out is not None else sys.stdout
+    mav = mavutil.mavlink_connection(args.replay)
+
+    counts: dict = {}
+    last_msgs: dict = {}
+    first_t = None
+    total = 0
+    while True:
+        try:
+            msg = mav.recv_match(blocking=False)
+        except mavlink2.MAVError:
+            break
+        if msg is None:
+            break
+        name = msg.get_type()
+        if name == "BAD_DATA":
+            continue
+        t = getattr(msg, "_timestamp", None)
+        if t is None:
+            continue
+        if first_t is None:
+            first_t = t
+        key = (int(t), name)
+        counts[key] = counts.get(key, 0) + 1
+        last_msgs[name] = msg
+        total += 1
+    mav.close()
+
+    records = []
+    if counts:
+        first_bucket = min(b for (b, _) in counts)
+        last_bucket = max(b for (b, _) in counts)
+        for bucket in range(first_bucket, last_bucket + 1):
+            types = {}
+            for (b, name), n in sorted(counts.items()):
+                if b != bucket:
+                    continue
+                entry = {"rate_hz": float(n)}  # 1-second bucket
+                if name in last_msgs:
+                    entry["summary"] = summarize(last_msgs[name])
+                types[name] = entry
+            record = {"elapsed_s": float(bucket - first_bucket + 1),
+                      "types": types}
+            records.append(record)
+            _emit_text({n: e["rate_hz"] for n, e in types.items()}, last_msgs, out)
+        print(f"replayed {total} packets", file=out, flush=True)
+    return records
+
+
 def main(argv=None):
-    """Run the CLI and return any records from a bounded JSON run."""
+    """Run the CLI: --replay inspects a .tlog offline, else monitor live."""
+    args = build_parser().parse_args(argv)
+    if args.replay:
+        return replay(argv)
     return monitor(argv)
 
 
