@@ -15,6 +15,7 @@
 #include "py/runtime.h"
 
 #include "core_state.h"
+#include "debug_gates.h"
 #include "estimation.h"
 #include "imu.h"
 
@@ -204,7 +205,7 @@ static void estimate(void *arg) {
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
         const int64_t now = esp_timer_get_time();
-        bool usable = true;
+        bool usable = debug_gate_open(DEBUG_GATE_ESTIMATION);
         for (unsigned i = 0; i < 2; ++i) {
             usable = usable && wheels[i].sequence != sequences[i] && wheels[i].result == MBUILD_SAMPLE
                 && openmbot_core_sample_current(MBUILD_LEFT_ENCODER + i, &wheels[i], now);
