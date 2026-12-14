@@ -27,21 +27,22 @@ owner holds the LEDs or the bus task is not ready. `health()` adds `board_io_fra
 ## Hardware and driver notes
 
 - Two AW9523B expanders on I2C (SCL GPIO18, SDA GPIO19): 0x58 is the constant-current rail (also carries the
-  LCD D/C, RESET and backlight on P1_4/5/7), 0x5B sinks one die channel per pin (low = lit).
-- The AW9523B DIM and GCR registers do not dim these LEDs (measured on a CyberPi). Dimming is software PWM
-  of the 0x5B outputs. Done from Python at about 125 Hz it flickers visibly, hence the native task.
+  LCD D/C, RESET and backlight on P1_4/5/7), 0x5B carries the LED cathodes, one die channel per pin.
+- Hardware dimming (measured on the robot 2026-12-14): putting a 0x5B pin in LED mode (register 0x12 for P0 /
+  0x13 for P1; bit = 0 means LED mode) makes it a constant-current sink and the LED brightness is that pin's
+  DIM register (0..255): smooth, flicker-free, 256 levels. The old software PWM / bit-plane design is gone.
+- The DIM mapping is not linear: channels 0..7 (P0) use 0x24..0x2B, channels 8..11 (P1_0..P1_3) use
+  0x20..0x23, channels 12..15 (P1_4..P1_7) use 0x2C..0x2F. Channel map (camera-verified): LED1 R8 G9 B10,
+  LED2 R11 G0 B1, LED3 R2 G3 B4, LED4 R5 G6 B7, LED5 R12 G13 B14; channel 15 is unused and never enters LED mode.
 - The native task owns the bus (ESP-IDF `i2c_master`, 400 kHz). Python must not open SoftI2C on 18/19; the
   status display falls back to SoftI2C only when `native_core` has no `leds`/`lcd_pins` (QEMU, old images).
-- PWM: binary code modulation. Four bit planes of 1, 2, 4 and 8 units (unit 125 us) make a 1.875 ms frame
-  (about 533 Hz) with 16 duty levels (0..15, 15 = fully on). At most four plane changes per frame, so a late
-  write stretches one plane instead of jittering every slot (the first equal-slot design flickered: the
-  I2C driver stalled up to 2.2 ms). The FreeRTOS tick is 100 Hz, so a 1 MHz GPTimer is re-armed per plane
-  from its own alarm callback (absolute time, clamped and counted when already past). Only the sink register
-  whose byte changed is written (P0 0x02, P1 0x03, separate 2-byte transactions; a 3-byte auto-increment write
-  did not update P1 on hardware). When all duties are 0 or 15 the timer stops and there is no bus traffic.
-- No lock is shared with the task: `leds()` publishes a plane table that the task adopts at a frame boundary;
-  `lcd_pins()` publishes the wanted P1 value and waits (at most 100 ms) until the task has written it between
-  planes, so D/C is on the bus before Python starts the SPI transfer.
-- 8-bit input, brightness scaling, then gamma 2 (`v*v`) to 16 levels (0..15); any non-zero value stays at least level 1.
-- Task: CPU0, priority 4 (below acquisition 5 and control 6), mutex shared with `lcd_pins`. Achieved rate and
-  worst transaction are in `native_core.health()`; check them on hardware, they are estimates until measured.
+- The task waits for a notification, takes the newest published 15 brightness values and writes only the DIM
+  registers whose value changed (one 2-byte transaction each). No timer, no bus traffic when idle.
+- No lock is shared with the task: `leds()` publishes a brightness table under a spinlock that the task adopts;
+  `lcd_pins()` publishes the wanted P1 value and waits (at most 100 ms) until the task has written it, so D/C
+  is on the bus before Python starts the SPI transfer.
+- 8-bit gamma then brightness: `out = (v*v + 127) // 255`, scaled by `brightness/100`; any non-zero input
+  gives at least 1.
+- Task: CPU1, priority 4 (below acquisition 5 and control 6), mutex shared with `lcd_pins`. `health()` reports
+  `board_io_frame_hz` (DIM update rate), `board_io_i2c_errors`, `board_io_max_slot_us` (longest DIM write
+  batch) and `board_io_late` (always 0 now).

@@ -1,23 +1,23 @@
-// CyberPi board I/O and LED PWM. Design notes (also docs/LED.md):
-//  - Binary code modulation: 4 bit planes of 1,2,4,8 units (UNIT_US = 125 us, frame 1.875 ms,
-//    about 533 Hz). Duty 0..15 per channel; plane p is lit when bit p of the duty is set.
-//    At most 4 plane changes per frame, so a late write mostly stretches one plane.
-//  - FreeRTOS tick is 100 Hz, so a 1 MHz GPTimer is rescheduled per plane from its own
-//    alarm callback (absolute alarm = previous alarm + plane duration; if that is already
-//    past it is clamped and counted as late). The callback only notifies the task.
-//  - The PWM task is the only code touching the I2C bus after init. It writes only the
-//    sink register (P0 0x02 / P1 0x03) whose byte changed, one 2-byte transaction each.
-//    There is no mutex shared with the task: leds()/brightness publish a prepared plane
-//    table under a spinlock and the task adopts it at a frame boundary; lcd_pins() publishes
-//    a target and waits (bounded) for the task to apply it between planes.
+// CyberPi board I/O and LED hardware dimming. Design notes (also docs/LED.md):
+//  - The LED cathodes are on the 0x5B sink chip. In LED mode (register 0x12 for P0 / 0x13 for
+//    P1; bit = 0 means LED mode) a pin is a constant-current sink and the LED brightness is the
+//    pin's DIM register, 0..255: smooth, flicker-free, 256 levels (measured on the robot
+//    2026-12-14, P0_3 with DIM register 0x27). The old software PWM is gone.
+//  - The DIM mapping is not linear: DIM0..DIM3 (0x20..0x23) = P1_0..P1_3, DIM4..DIM11
+//    (0x24..0x2B) = P0_0..P0_7, DIM12..DIM15 (0x2C..0x2F) = P1_4..P1_7. Channel 15 (P1_7) is
+//    unused and never enters LED mode.
+//  - The dim task is the only code touching the I2C bus after init. It waits for a notification,
+//    adopts the newest published brightness table under a spinlock and writes only the DIM
+//    registers whose value changed (one 2-byte transaction each), then applies any pending 0x58
+//    P1 (LCD) request. There is no mutex shared with the task: leds()/brightness publish a
+//    prepared table under a spinlock; lcd_pins() publishes a target and waits (bounded) for the
+//    task to apply it.
 //  - Task priority 4: below acquisition (5) and control (6).
 #include "board_io.h"
 
 #include <string.h>
 
-#include "driver/gptimer.h"
 #include "driver/i2c_master.h"
-#include "esp_attr.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -31,25 +31,21 @@
 #define SCL_GPIO 18
 #define I2C_HZ 400000
 #define I2C_TIMEOUT_MS 10
-#define UNIT_US 250  // a 2-byte i2c_master write takes > 125 us on hardware (late planes every frame)
-#define MIN_ALARM_US 20
 #define LCD_WAIT_MS 100
 #define STATS_WINDOW_US 1000000
-#define FULL_DUTY BOARD_IO_LEVELS
+#define LED_CHANNELS 15  // channels 0..14 of 0x5B; channel 15 (P1_7) is unused
 
 #define ADDR_RAIL 0x58
 #define ADDR_SINK 0x5B
 #define LCD_MASK ((1 << 4) | (1 << 5) | (1 << 7))
-#define SINK_MASK 0x7FFFu  // channel 15 unused (channel 8 is LED1 red)
+#define LED_MODE_MASK 0x7FFFu  // channels 0..14 go to LED mode; channel 15 stays in GPIO mode
 #define RAIL_MASK (0xFFFFu & ~((1u << 12) | (1u << 13) | (1u << 15)))
-#define ALL_HIGH 0xFFFFu
 
 // (R, G, B) sink channels of LED1..LED5 (matches status_display._DIE); channel n = P0_n, n<8, else P1_(n-8).
 static const uint8_t die[BOARD_IO_LEDS][3] = {
     {8, 9, 10}, {11, 0, 1}, {2, 3, 4}, {5, 6, 7}, {12, 13, 14},  // camera-verified; channel 15 unused
 };
 static const uint8_t rail_dim[] = {0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2E};
-static const uint8_t plane_units[BOARD_IO_PLANES] = {1, 2, 4, 8};
 
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t dev_rail, dev_sink;
@@ -60,18 +56,13 @@ static StaticSemaphore_t lcd_done_storage;
 static StaticTask_t task_storage;
 static StackType_t task_stack[BOARD_IO_STACK_BYTES / sizeof(StackType_t)];
 static TaskHandle_t task;
-static gptimer_handle_t timer;
 static portMUX_TYPE pending_lock = portMUX_INITIALIZER_UNLOCKED;
 
 // Published by API callers under pending_lock, adopted by the task.
-static uint16_t pending_words[BOARD_IO_PLANES];
-static bool pending_dynamic;
+static uint8_t pending_dim[LED_CHANNELS];
 static bool pending_valid;
 static uint8_t lcd_target;
 
-static volatile uint32_t cur_plane;  // plane that started at the last alarm (written by the ISR)
-static volatile uint32_t isr_frames;
-static volatile uint32_t isr_late;
 static volatile bool is_ready;
 static volatile uint8_t lcd_applied;  // task-owned shadow of 0x58 P1 output
 static bool owner_app;
@@ -79,7 +70,8 @@ static uint8_t brightness = 100;
 static uint8_t last_rgb[BOARD_IO_LEDS * 3];
 static bool have_rgb;
 
-static volatile uint32_t stat_frame_hz, stat_errors, stat_max_slot_us, stat_missed;
+static volatile uint32_t stat_dim_writes, stat_errors, stat_max_slot_us;
+static uint32_t stat_frame_hz;
 
 static esp_err_t write_regs(i2c_master_dev_handle_t dev, uint8_t reg, const uint8_t *data, size_t length) {
     uint8_t frame[3];
@@ -108,6 +100,17 @@ static esp_err_t rmw(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t mask, boo
     return write_reg(dev, reg, value);
 }
 
+// DIM register of channel n (P0_n for n<8, P1_(n-8) otherwise); the AW9523B mapping is not linear.
+static uint8_t dim_reg(uint8_t channel) {
+    if (channel < 8) {
+        return (uint8_t)(0x24 + channel);  // P0_0..P0_7
+    }
+    if (channel < 12) {
+        return (uint8_t)(0x20 + (channel - 8));  // P1_0..P1_3
+    }
+    return (uint8_t)(0x2C + (channel - 12));  // P1_4..P1_6 (P1_7, channel 15, is unused)
+}
+
 static esp_err_t configure(void) {
     i2c_master_bus_config_t config = {
         .i2c_port = I2C_NUM_0,
@@ -133,15 +136,17 @@ static esp_err_t configure(void) {
     if ((error = i2c_master_bus_add_device(bus, &device, &dev_sink)) != ESP_OK) {
         return error;
     }
-    // 0x5B die sinks: GPIO mode, push-pull, outputs, all high (dark).
-    if ((error = rmw(dev_sink, 0x12, SINK_MASK & 0xFF, true)) != ESP_OK
-        || (error = rmw(dev_sink, 0x13, SINK_MASK >> 8, true)) != ESP_OK
-        || (error = write_reg(dev_sink, 0x11, 0x10)) != ESP_OK
-        || (error = rmw(dev_sink, 0x04, SINK_MASK & 0xFF, false)) != ESP_OK
-        || (error = rmw(dev_sink, 0x05, SINK_MASK >> 8, false)) != ESP_OK
-        || (error = write_reg(dev_sink, 0x02, 0xFF)) != ESP_OK
-        || (error = write_reg(dev_sink, 0x03, 0xFF)) != ESP_OK) {
+    // 0x5B LED channels: LED mode on channels 0..14 (bit 0 = LED mode, constant-current sink).
+    // Channel 15 (P1_7) is unused and keeps its GPIO-mode bit. DIM 0 -> all LEDs off.
+    if ((error = rmw(dev_sink, 0x12, LED_MODE_MASK & 0xFF, false)) != ESP_OK
+        || (error = rmw(dev_sink, 0x13, LED_MODE_MASK >> 8, false)) != ESP_OK
+        || (error = write_reg(dev_sink, 0x11, 0x10)) != ESP_OK) {
         return error;
+    }
+    for (uint8_t ch = 0; ch < LED_CHANNELS; ++ch) {
+        if ((error = write_reg(dev_sink, dim_reg(ch), 0)) != ESP_OK) {
+            return error;
+        }
     }
     // 0x58 rail: LED mode only on the non-LCD channels, full DIM.
     const uint16_t rail = (uint16_t)RAIL_MASK;
@@ -167,149 +172,80 @@ static esp_err_t configure(void) {
     return ESP_OK;
 }
 
-static bool IRAM_ATTR on_plane(gptimer_handle_t handle, const gptimer_alarm_event_data_t *event, void *arg) {
-    uint32_t next = (cur_plane + 1) % BOARD_IO_PLANES;
-    cur_plane = next;
-    if (next == 0) {
-        ++isr_frames;
-    }
-    uint64_t target = event->alarm_value + (uint64_t)plane_units[next] * UNIT_US;
-    uint64_t now = 0;
-    gptimer_get_raw_count(handle, &now);
-    if (target < now + MIN_ALARM_US) {
-        target = now + MIN_ALARM_US;  // already past: a one-shot alarm in the past would never fire
-        ++isr_late;
-    }
-    gptimer_alarm_config_t alarm = {.alarm_count = target};
-    gptimer_set_alarm_action(handle, &alarm);
-    BaseType_t woken = pdFALSE;
-    vTaskNotifyGiveFromISR(task, &woken);
-    return woken == pdTRUE;
-}
-
-static void timer_begin(void) {
-    gptimer_alarm_config_t alarm = {.alarm_count = (uint64_t)plane_units[0] * UNIT_US};
-    cur_plane = 0;
-    gptimer_set_raw_count(timer, 0);
-    gptimer_set_alarm_action(timer, &alarm);
-    gptimer_start(timer);
-}
-
-// PWM task loop: no allocation, no formatting, no floating point, no lock shared with callers.
-static void pwm_task(void *arg) {
+// Dim task loop: no allocation, no formatting, no floating point, no lock shared with callers.
+static void dim_task(void *arg) {
     (void)arg;
-    uint16_t words[BOARD_IO_PLANES];
-    uint8_t shadow[2] = {0xFF, 0xFF};  // sink output registers as last written
-    bool running = false;
-    uint32_t window_frames = 0;
-    int64_t window_start = esp_timer_get_time();
-    for (size_t i = 0; i < BOARD_IO_PLANES; ++i) {
-        words[i] = ALL_HIGH;
+    uint8_t shadow[LED_CHANNELS];  // DIM registers as last written (init wrote 0)
+    for (size_t i = 0; i < LED_CHANNELS; ++i) {
+        shadow[i] = 0;
     }
+    uint32_t window_writes = 0;
+    int64_t window_start = esp_timer_get_time();
     for (;;) {
-        uint32_t wakes = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
-        if (wakes > 1 && running) {
-            stat_missed += wakes - 1;
-        }
-        uint32_t plane = running ? cur_plane : 0;
-        if (!running || plane == 0) {
-            bool adopt, dynamic;
-            portENTER_CRITICAL(&pending_lock);
-            adopt = pending_valid;
-            dynamic = pending_dynamic;
-            if (adopt) {
-                for (size_t i = 0; i < BOARD_IO_PLANES; ++i) {
-                    words[i] = pending_words[i];
-                }
-                pending_valid = false;
-            }
-            portEXIT_CRITICAL(&pending_lock);
-            if (adopt) {
-                if (dynamic && !running) {
-                    timer_begin();
-                    running = true;
-                    plane = 0;
-                } else if (!dynamic && running) {
-                    gptimer_stop(timer);
-                    running = false;
-                    plane = 0;
-                }
-            }
-        }
-        int64_t start = esp_timer_get_time();
-        uint16_t word = words[plane];
-        for (size_t half = 0; half < 2; ++half) {
-            uint8_t byte = (uint8_t)(word >> (8 * half));
-            if (byte != shadow[half]) {
-                if (write_reg(dev_sink, (uint8_t)(0x02 + half), byte) == ESP_OK) {
-                    shadow[half] = byte;
-                } else {
-                    ++stat_errors;
-                    shadow[half] = (uint8_t)~byte;  // force a rewrite
-                }
-            }
-        }
-        uint8_t target;
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+        bool adopt;
+        uint8_t values[LED_CHANNELS];
+        uint8_t lcd;
         portENTER_CRITICAL(&pending_lock);
-        target = lcd_target;
-        portEXIT_CRITICAL(&pending_lock);
-        if (target != lcd_applied) {
-            if (write_reg(dev_rail, 0x03, target) == ESP_OK) {
-                lcd_applied = target;
-            } else {
-                ++stat_errors;
+        adopt = pending_valid;
+        if (adopt) {
+            for (size_t i = 0; i < LED_CHANNELS; ++i) {
+                values[i] = pending_dim[i];
             }
-            xSemaphoreGive(lcd_done);
+            pending_valid = false;
+        }
+        lcd = lcd_target;
+        portEXIT_CRITICAL(&pending_lock);
+        int64_t start = esp_timer_get_time();
+        if (adopt) {
+            for (size_t ch = 0; ch < LED_CHANNELS; ++ch) {
+                if (values[ch] != shadow[ch]) {
+                    if (write_reg(dev_sink, dim_reg((uint8_t)ch), values[ch]) == ESP_OK) {
+                        shadow[ch] = values[ch];
+                        ++stat_dim_writes;
+                    } else {
+                        ++stat_errors;
+                        shadow[ch] = (uint8_t)~values[ch];  // force a rewrite
+                    }
+                }
+            }
         }
         uint32_t took = (uint32_t)(esp_timer_get_time() - start);
         if (took > stat_max_slot_us) {
             stat_max_slot_us = took;
         }
-        if (running) {
-            int64_t now = esp_timer_get_time();
-            if (now - window_start >= STATS_WINDOW_US) {
-                uint32_t frames = isr_frames;
-                stat_frame_hz = (uint32_t)((uint64_t)(frames - window_frames) * 1000000u
-                    / (uint64_t)(now - window_start));
-                window_frames = frames;
-                window_start = now;
+        if (lcd != lcd_applied) {
+            if (write_reg(dev_rail, 0x03, lcd) == ESP_OK) {
+                lcd_applied = lcd;
+            } else {
+                ++stat_errors;
             }
-        } else {
-            stat_frame_hz = 0;
-            window_frames = isr_frames;
-            window_start = esp_timer_get_time();
+            xSemaphoreGive(lcd_done);
+        }
+        int64_t now = esp_timer_get_time();
+        if (now - window_start >= STATS_WINDOW_US) {
+            stat_frame_hz = (uint32_t)((uint64_t)(stat_dim_writes - window_writes) * 1000000u
+                / (uint64_t)(now - window_start));
+            window_writes = stat_dim_writes;
+            window_start = now;
         }
     }
 }
 
 static void init_task(void *arg) {
-    esp_err_t error = configure();
-    if (error == ESP_OK) {
-        gptimer_config_t timer_config = {
-            .clk_src = GPTIMER_CLK_SRC_DEFAULT,
-            .direction = GPTIMER_COUNT_UP,
-            .resolution_hz = 1000000,
-        };
-        gptimer_event_callbacks_t callbacks = {.on_alarm = on_plane};
-        if (gptimer_new_timer(&timer_config, &timer) != ESP_OK
-            || gptimer_register_event_callbacks(timer, &callbacks, NULL) != ESP_OK
-            || gptimer_enable(timer) != ESP_OK) {
-            error = ESP_FAIL;
-        }
-    }
-    if (error != ESP_OK) {
+    if (configure() != ESP_OK) {
         ++stat_errors;
         vTaskSuspend(NULL);
     }
     is_ready = true;
-    pwm_task(arg);
+    dim_task(arg);
 }
 
 void board_io_start(void) {
     api_lock = xSemaphoreCreateMutexStatic(&api_lock_storage);
     lcd_done = xSemaphoreCreateBinaryStatic(&lcd_done_storage);
-    for (size_t i = 0; i < BOARD_IO_PLANES; ++i) {
-        pending_words[i] = ALL_HIGH;
+    for (size_t i = 0; i < LED_CHANNELS; ++i) {
+        pending_dim[i] = 0;
     }
     task = xTaskCreateStaticPinnedToCore(init_task, "board_io", sizeof(task_stack), NULL,
         BOARD_IO_TASK_PRIORITY, task_stack, &task_storage, BOARD_IO_CORE);
@@ -319,41 +255,26 @@ bool board_io_ready(void) {
     return is_ready;
 }
 
-// duty 0..15 from an 8-bit value: brightness scale, then gamma 2 (v^2), rounded.
-static uint8_t duty_of(uint8_t value, uint8_t percent) {
-    uint32_t v = ((uint32_t)value * percent + 50) / 100;
-    if (v == 0) {
+// 8-bit gamma (v^2, rounded) then global brightness scaling; any non-zero input gives at least 1.
+static uint8_t dim_of(uint8_t value, uint8_t percent) {
+    if (value == 0) {
         return 0;
     }
-    uint32_t duty = (v * v * FULL_DUTY + 32512) / 65025;
-    return duty ? duty : 1;
+    uint32_t out = ((uint32_t)value * value + 127) / 255;
+    out = (out * percent + 50) / 100;
+    return out ? (uint8_t)out : 1;
 }
 
-// Caller holds api_lock. Builds the plane table and publishes it for the task.
+// Caller holds api_lock. Builds the brightness table and publishes it for the task.
 static void publish_locked(const uint8_t *rgb) {
-    uint16_t table[BOARD_IO_PLANES];
-    bool dynamic = false;
-    for (size_t plane = 0; plane < BOARD_IO_PLANES; ++plane) {
-        table[plane] = ALL_HIGH;
-    }
+    uint8_t table[LED_CHANNELS];
     for (size_t led = 0; led < BOARD_IO_LEDS; ++led) {
         for (size_t colour = 0; colour < 3; ++colour) {
-            uint8_t duty = duty_of(rgb[led * 3 + colour], brightness);
-            if (duty > 0 && duty < FULL_DUTY) {
-                dynamic = true;
-            }
-            for (size_t plane = 0; plane < BOARD_IO_PLANES; ++plane) {
-                if (duty & (1u << plane)) {
-                    table[plane] &= (uint16_t)~(1u << die[led][colour]);
-                }
-            }
+            table[die[led][colour]] = dim_of(rgb[led * 3 + colour], brightness);
         }
     }
     portENTER_CRITICAL(&pending_lock);
-    for (size_t plane = 0; plane < BOARD_IO_PLANES; ++plane) {
-        pending_words[plane] = table[plane];
-    }
-    pending_dynamic = dynamic;
+    memcpy(pending_dim, table, sizeof(table));
     pending_valid = true;
     portEXIT_CRITICAL(&pending_lock);
     xTaskNotifyGive(task);
@@ -431,10 +352,10 @@ bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask) {
 
 board_io_health_t board_io_health(void) {
     board_io_health_t health = {
-        .frame_hz = stat_frame_hz,
+        .frame_hz = stat_frame_hz,  // DIM register writes per second
         .i2c_errors = stat_errors,
-        .max_slot_us = stat_max_slot_us,
-        .late = isr_late + stat_missed,
+        .max_slot_us = stat_max_slot_us,  // longest DIM write batch in the task
+        .late = 0,  // hardware dimming: no bit planes, no late writes
         .ready = is_ready,
     };
     return health;
