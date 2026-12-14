@@ -136,6 +136,7 @@ layer works without `native_core`; first match wins):
 | battery < 20 % (`native_core.battery()` mV) | `sad` |
 | sonar range < 0.25 m (`native_core.sonar()`, metres, may be `None`) | `alert` |
 | driving (`native_core.status()['driving']`), yaw rate w > 0.3 / w < -0.3 / else | `look_left` / `look_right` / `happy` |
+| wake-on-motion event within the last 1.5 s (`native_core.motion_event()` count changed; not while driving) | `alert`; also resets the idle timer |
 | idle for more than 60 s | `sleepy` |
 | otherwise | `idle` |
 

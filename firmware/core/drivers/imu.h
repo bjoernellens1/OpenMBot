@@ -30,6 +30,10 @@ typedef struct {
     int32_t period_ns;      // tracked sample period (chip clock drift corrected); sample k back: sample_us - k * period_ns / 1000
     uint32_t stamp_jitter_us;  // slow mean |phase correction| per batch: stamp noise estimate
     uint32_t clock_clamps;  // phase corrections applied by the tracker (diagnostic)
+    uint32_t wom_count;     // debounced wake-on-motion events since boot (imu_wom.h, provisional semantics)
+    int64_t wom_last_us;    // esp_timer time of the last counted event (0 = none)
+    uint8_t wom_axes;       // axes of the last counted event: bit0 X, bit1 Y, bit2 Z
+    uint16_t wom_mg;        // active threshold, mg (4 mg register LSB)
     uint32_t fifo_overflows, fifo_misaligned, i2c_errors, reinits;
 } openmbot_imu_t;
 
@@ -38,5 +42,8 @@ void openmbot_imu_start(void);
 bool openmbot_imu_hold(bool on);
 esp_err_t openmbot_imu_reg_read(uint8_t reg, uint8_t *out, size_t length);
 esp_err_t openmbot_imu_reg_write(uint8_t reg, uint8_t value);
+// Wake-on-motion threshold in mg: mg > 0 sets it (applied by the IMU task), 0 only reads. Returns the
+// requested value after rounding to the 4 mg register LSB.
+uint16_t openmbot_imu_wom_threshold(int mg);
 // Short critical section copying the struct; no allocation, safe from any task.
 openmbot_imu_t openmbot_imu_read(void);

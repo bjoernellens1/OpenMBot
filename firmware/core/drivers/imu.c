@@ -16,6 +16,7 @@
 #include "board_io.h"
 #include "imu.h"
 #include "imu_clock.h"
+#include "imu_wom.h"
 #include "../stamp.h"
 
 #define ADDR_IMU 0x69
@@ -58,6 +59,10 @@ static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
 static StaticTask_t task;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_imu_t published;
+// Wake-on-motion threshold request (mg); the task applies it, so API callers never touch the bus.
+static volatile uint16_t wom_mg_req = IMU_WOM_DEFAULT_MG;
+static volatile bool wom_dirty;
+static bool wom_on;  // configure() enabled WOM on the chip (task-owned)
 
 static esp_err_t read_raw(uint8_t reg, uint8_t *out, size_t length) {
     return i2c_master_transmit_receive(dev, &reg, 1, out, length, I2C_TIMEOUT_MS);
@@ -123,6 +128,21 @@ static esp_err_t fifo_count(uint16_t *count) {
     esp_err_t error = read_regs(REG_FIFO_COUNT, raw, 2, false);
     *count = (uint16_t)((raw[0] & 0x1F) << 8 | raw[1]);
     return error;
+}
+
+// Writes the three thresholds, then enables the interrupt bits and the intel comparator.
+// Best effort: a chip that rejects it still delivers the FIFO.
+static esp_err_t wom_apply(uint16_t mg) {
+    const uint8_t reg = imu_wom_mg_to_reg(mg);
+    esp_err_t error;
+    if ((error = write_reg(IMU_WOM_THR_X, reg)) != ESP_OK
+        || (error = write_reg(IMU_WOM_THR_Y, reg)) != ESP_OK
+        || (error = write_reg(IMU_WOM_THR_Z, reg)) != ESP_OK
+        || (error = write_reg(IMU_WOM_INT_ENABLE, IMU_WOM_BITS)) != ESP_OK
+        || (error = write_reg(IMU_WOM_INTEL_CTRL, IMU_WOM_INTEL_ON)) != ESP_OK) {
+        return error;
+    }
+    return ESP_OK;
 }
 
 // Runs once (and after repeated I2C errors). Returns ESP_OK when a mode is selected.
@@ -194,6 +214,10 @@ static esp_err_t configure(void) {
             }
         }
     }
+    wom_on = wom_apply(wom_mg_req) == ESP_OK;
+    wom_dirty = false;
+    uint8_t stale;
+    read_raw(IMU_WOM_INT_STATUS, &stale, 1);  // drop anything latched before WOM was armed
     if (mode == IMU_MODE_FIFO) {
         return fifo_reset();
     }
@@ -348,6 +372,25 @@ static void imu_task(void *arg) {
                     add(&batch, &s);
                 }
             }
+            // WOM: one single-byte INT_STATUS read per cycle. Reading it clears the WOM bits whether
+            // the INT pin is latched or pulsed, so no INT_PIN_CFG change is needed.
+            if (!failed && wom_on) {
+                uint8_t status;
+                if (read_raw(IMU_WOM_INT_STATUS, &status, 1) == ESP_OK) {
+                    const uint8_t axes = imu_wom_axes(status);
+                    const int64_t event_us = esp_timer_get_time();
+                    if (axes != 0 && imu_wom_accept(event_us, state.wom_last_us)) {
+                        ++state.wom_count;
+                        state.wom_last_us = event_us;
+                        state.wom_axes = axes;
+                    }
+                }
+                if (wom_dirty) {
+                    wom_dirty = false;
+                    wom_apply(wom_mg_req);
+                }
+            }
+            state.wom_mg = (uint16_t)imu_wom_reg_to_mg(imu_wom_mg_to_reg(wom_mg_req));
             errors_in_row = failed ? errors_in_row + 1 : 0;
             if (failed) {
                 ++state.i2c_errors;
@@ -406,6 +449,14 @@ esp_err_t openmbot_imu_reg_write(uint8_t reg, uint8_t value) {
         return ESP_ERR_INVALID_STATE;
     }
     return write_reg(reg, value);
+}
+
+uint16_t openmbot_imu_wom_threshold(int mg) {
+    if (mg > 0) {
+        wom_mg_req = (uint16_t)imu_wom_reg_to_mg(imu_wom_mg_to_reg((uint32_t)mg));
+        wom_dirty = true;
+    }
+    return wom_mg_req;
 }
 
 void openmbot_imu_start(void) {

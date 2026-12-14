@@ -54,6 +54,8 @@ static SemaphoreHandle_t api_lock;  // serialises API callers only; the task nev
 static StaticSemaphore_t api_lock_storage;
 static SemaphoreHandle_t lcd_done;
 static StaticSemaphore_t lcd_done_storage;
+static SemaphoreHandle_t inputs_done;
+static StaticSemaphore_t inputs_done_storage;
 static StaticTask_t task_storage;
 static StackType_t task_stack[BOARD_IO_STACK_BYTES / sizeof(StackType_t)];
 static TaskHandle_t task;
@@ -63,6 +65,10 @@ static portMUX_TYPE pending_lock = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t pending_dim[LED_CHANNELS];
 static bool pending_valid;
 static uint8_t lcd_target;
+// Input port read request (bring-up probe): the task fills inputs_value for 0x58 P0/P1, 0x5B P0/P1.
+static volatile bool inputs_request;
+static uint8_t inputs_value[4];
+static volatile bool inputs_ok;
 
 static volatile bool is_ready;
 static volatile uint8_t lcd_applied;  // task-owned shadow of 0x58 P1 output
@@ -223,6 +229,18 @@ static void dim_task(void *arg) {
             }
             xSemaphoreGive(lcd_done);
         }
+        if (inputs_request) {
+            bool ok = read_reg(dev_rail, 0x00, &inputs_value[0]) == ESP_OK
+                && read_reg(dev_rail, 0x01, &inputs_value[1]) == ESP_OK
+                && read_reg(dev_sink, 0x00, &inputs_value[2]) == ESP_OK
+                && read_reg(dev_sink, 0x01, &inputs_value[3]) == ESP_OK;
+            if (!ok) {
+                ++stat_errors;
+            }
+            inputs_ok = ok;
+            inputs_request = false;
+            xSemaphoreGive(inputs_done);
+        }
         int64_t now = esp_timer_get_time();
         if (now - window_start >= STATS_WINDOW_US) {
             stat_frame_hz = (uint32_t)((uint64_t)(stat_dim_writes - window_writes) * 1000000u
@@ -245,6 +263,7 @@ static void init_task(void *arg) {
 void board_io_start(void) {
     api_lock = xSemaphoreCreateMutexStatic(&api_lock_storage);
     lcd_done = xSemaphoreCreateBinaryStatic(&lcd_done_storage);
+    inputs_done = xSemaphoreCreateBinaryStatic(&inputs_done_storage);
     for (size_t i = 0; i < LED_CHANNELS; ++i) {
         pending_dim[i] = 0;
     }
@@ -353,6 +372,25 @@ bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask) {
     } else {
         drivers_note_error(DRV_LCD_PINS);
     }
+    return ok;
+}
+
+// Reads the AW9523B input port registers (0x00 P0, 0x01 P1) of 0x58 and 0x5B through the task; no pin
+// configuration is changed. out = {p0_58, p1_58, p0_5b, p1_5b}. Bounded wait.
+bool board_io_expander_inputs(uint8_t out[4]) {
+    if (!is_ready) {
+        return false;
+    }
+    xSemaphoreTake(api_lock, portMAX_DELAY);
+    xSemaphoreTake(inputs_done, 0);
+    inputs_ok = false;
+    inputs_request = true;
+    xTaskNotifyGive(task);
+    bool ok = xSemaphoreTake(inputs_done, pdMS_TO_TICKS(LCD_WAIT_MS)) == pdTRUE && inputs_ok;
+    if (ok) {
+        memcpy(out, inputs_value, sizeof(inputs_value));
+    }
+    xSemaphoreGive(api_lock);
     return ok;
 }
 

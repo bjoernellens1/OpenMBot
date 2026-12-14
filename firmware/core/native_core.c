@@ -503,7 +503,53 @@ static mp_obj_t core_mbuild_raw(mp_obj_t frame_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(core_mbuild_raw_obj, core_mbuild_raw);
 
+#if OPENMBOT_BOARD_IO
+// expander_inputs() -> (p0_58, p1_58, p0_5b, p1_5b) AW9523B input ports, or None on a bus error.
+static mp_obj_t core_expander_inputs(void) {
+    uint8_t values[4];
+    bool ok;
+    MP_THREAD_GIL_EXIT();
+    ok = board_io_expander_inputs(values);
+    MP_THREAD_GIL_ENTER();
+    if (!ok) {
+        return mp_const_none;
+    }
+    mp_obj_t items[4];
+    for (int i = 0; i < 4; ++i) {
+        items[i] = MP_OBJ_NEW_SMALL_INT(values[i]);
+    }
+    return mp_obj_new_tuple(4, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_expander_inputs_obj, core_expander_inputs);
+#endif
+
 #if OPENMBOT_IMU
+// motion_event() -> (count, last_us, axes): debounced wake-on-motion events (imu_wom.h; last_us is the
+// esp_timer time of the last one, 0 = none; axes bit0 X, bit1 Y, bit2 Z).
+static mp_obj_t core_motion_event(void) {
+    openmbot_imu_t imu = openmbot_imu_read();
+    mp_obj_t items[3] = {
+        mp_obj_new_int_from_uint(imu.wom_count),
+        mp_obj_new_int_from_ll(imu.wom_last_us),
+        MP_OBJ_NEW_SMALL_INT(imu.wom_axes),
+    };
+    return mp_obj_new_tuple(3, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_motion_event_obj, core_motion_event);
+
+// wom_threshold(mg=None) -> mg: read, or set (4 mg steps, applied by the IMU task within one cycle).
+static mp_obj_t core_wom_threshold(size_t n_args, const mp_obj_t *args) {
+    mp_int_t mg = 0;
+    if (n_args > 0 && args[0] != mp_const_none) {
+        mg = mp_obj_get_int(args[0]);
+        if (mg < 1 || mg > 1020) {
+            mp_raise_ValueError(MP_ERROR_TEXT("mg 1..1020"));
+        }
+    }
+    return MP_OBJ_NEW_SMALL_INT(openmbot_imu_wom_threshold((int)mg));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_wom_threshold_obj, 0, 1, core_wom_threshold);
+
 // Bring-up IMU register probe. imu_hold(True) pauses the IMU task (no interleaved FIFO reads),
 // imu_reg(reg[, n]) reads n registers, imu_reg_write(reg, value) writes one, imu_hold(False)
 // resumes and reconfigures the chip.
@@ -908,6 +954,8 @@ static mp_obj_t core_health(void) {
     STORE(MP_QSTR_imu_rate_hz, mp_obj_new_float(imu.rate_hz));
     STORE(MP_QSTR_imu_odr_hz_est, mp_obj_new_float(imu.period_ns > 0 ? 1e9f / (float)imu.period_ns : 0.0f));
     UINT(MP_QSTR_imu_stamp_jitter_us, imu.stamp_jitter_us);
+    UINT(MP_QSTR_imu_wom_count, imu.wom_count);
+    STORE(MP_QSTR_imu_wom_last_ms_ago, imu.wom_last_us ? mp_obj_new_int_from_ll((esp_timer_get_time() - imu.wom_last_us) / 1000) : mp_const_none);
     STORE(MP_QSTR_gyro_bias, mp_obj_new_float(fusion.bias_rps * 57.29577951308232f));
     STORE(MP_QSTR_gyro_bias_valid, mp_obj_new_bool(fusion.bias_valid));
     STORE(MP_QSTR_stationary, mp_obj_new_bool(fusion.stationary));
@@ -1047,6 +1095,8 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_imu_hold), MP_ROM_PTR(&core_imu_hold_obj) },
     { MP_ROM_QSTR(MP_QSTR_imu_reg), MP_ROM_PTR(&core_imu_reg_obj) },
     { MP_ROM_QSTR(MP_QSTR_imu_reg_write), MP_ROM_PTR(&core_imu_reg_write_obj) },
+    { MP_ROM_QSTR(MP_QSTR_motion_event), MP_ROM_PTR(&core_motion_event_obj) },
+    { MP_ROM_QSTR(MP_QSTR_wom_threshold), MP_ROM_PTR(&core_wom_threshold_obj) },
     #endif
     { MP_ROM_QSTR(MP_QSTR_mbuild_probe), MP_ROM_PTR(&core_mbuild_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
@@ -1073,6 +1123,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_leds_owner), MP_ROM_PTR(&core_leds_owner_obj) },
     { MP_ROM_QSTR(MP_QSTR_leds_brightness), MP_ROM_PTR(&core_leds_brightness_obj) },
     { MP_ROM_QSTR(MP_QSTR_lcd_pins), MP_ROM_PTR(&core_lcd_pins_obj) },
+    { MP_ROM_QSTR(MP_QSTR_expander_inputs), MP_ROM_PTR(&core_expander_inputs_obj) },
     #endif
     #if OPENMBOT_GAMEPAD
     { MP_ROM_QSTR(MP_QSTR_gamepad), MP_ROM_PTR(&core_gamepad_obj) },

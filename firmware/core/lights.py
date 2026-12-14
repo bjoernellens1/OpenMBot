@@ -352,6 +352,7 @@ _CHAR_TAU = 0.12         # per-segment smoothing time constant, seconds
 _CHAR_ALERT_M = 0.25     # sonar range (m) that means 'alert'
 _CHAR_TURN_W = 0.3       # |yaw rate| that means turning
 _CHAR_IDLE_S = 60.0      # seconds without driving before 'sleepy'
+_CHAR_MOTION_S = 1.5     # seconds of 'alert' after a wake-on-motion event
 _char = None             # running character state dict, or None
 
 
@@ -389,6 +390,14 @@ def _yaw_rate(core):
     return 0.0
 
 
+def _motion_count(core):
+    """Wake-on-motion event count from native_core.motion_event(), None when unavailable."""
+    try:
+        return core.motion_event()[0]
+    except (AttributeError, TypeError, IndexError, OSError):
+        return None
+
+
 def _pick_expression(core, state):
     """Expression for this tick from robot state; every read is guarded so the layer
     also works without native_core or with stale/unavailable sensors."""
@@ -405,6 +414,13 @@ def _pick_expression(core, state):
         percent = _battery_percent(core)
     except (AttributeError, KeyError, TypeError, OSError):
         percent = None
+    motion = _motion_count(core)
+    if motion is not None:
+        previous = state.get("motion_n")
+        state["motion_n"] = motion
+        if previous is not None and motion != previous:  # tapped or moved: wake up and look
+            state["idle_since"] = now
+            state["motion_until"] = now + _CHAR_MOTION_S
     if percent is not None and percent < 20:
         return "sad"
     if rng is not None and rng < _CHAR_ALERT_M:
@@ -416,6 +432,8 @@ def _pick_expression(core, state):
         if w < -_CHAR_TURN_W:
             return "look_right"
         return "happy"
+    if now < state.get("motion_until", 0.0):
+        return "alert"
     if now - state["idle_since"] > _CHAR_IDLE_S:
         return "sleepy"
     return "idle"
