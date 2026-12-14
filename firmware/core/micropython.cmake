@@ -54,6 +54,13 @@ if("$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_LINK_TCP=1)
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_LINK_TCP=1)
     target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/native_link_tcp.c)
+
+    # MAVLink 2 M1 telemetry over UDP (docs/MAVLINK.md); on with Link TCP, OPENMBOT_MAVLINK=0 disables.
+    if(NOT "$ENV{OPENMBOT_MAVLINK}" STREQUAL "0")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_MAVLINK=1)
+        list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_MAVLINK=1)
+        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/native_mavlink.c)
+    endif()
 endif()
 
 if("$ENV{OPENMBOT_SIM_RECORDING}" STREQUAL "1")

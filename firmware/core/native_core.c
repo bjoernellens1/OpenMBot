@@ -11,6 +11,9 @@
 
 #include "core_state.h"
 #include "native_link.h"
+#if OPENMBOT_MAVLINK
+#include "native_mavlink.h"
+#endif
 #include "mbuild_frames.h"
 #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 #include "motion.h"
@@ -273,6 +276,18 @@ static mp_obj_t core_link_tcp_start(mp_obj_t port_obj, mp_obj_t key_obj) {
 static MP_DEFINE_CONST_FUN_OBJ_2(core_link_tcp_start_obj, core_link_tcp_start);
 #endif
 
+#if OPENMBOT_MAVLINK
+static mp_obj_t core_mavlink_start(size_t n_args, const mp_obj_t *args) {
+    mp_int_t port = n_args > 0 ? mp_obj_get_int(args[0]) : 14550;
+    if (port < 1 || port > UINT16_MAX) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid port"));
+    }
+    openmbot_mavlink_start(port);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_mavlink_start_obj, 0, 1, core_mavlink_start);
+#endif
+
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static uint32_t task_runtime(TaskHandle_t task) {
     TaskStatus_t status;
@@ -306,6 +321,13 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_link_tcp_auth_failures, tcp.auth_failures);
     UINT(MP_QSTR_link_tcp_link_lost, tcp.link_lost);
     UINT(MP_QSTR_link_tcp_stack_free, openmbot_link_tcp_stack_free());
+    #endif
+    #if OPENMBOT_MAVLINK
+    openmbot_mavlink_health_t mav = openmbot_mavlink_health();
+    UINT(MP_QSTR_mavlink_tx, mav.tx);
+    UINT(MP_QSTR_mavlink_rx, mav.rx);
+    STORE(MP_QSTR_mavlink_peer, mp_obj_new_bool(mav.peer));
+    UINT(MP_QSTR_mavlink_stack_free, mav.stack_free);
     #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));
@@ -371,6 +393,9 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
     #if OPENMBOT_LINK_TCP
     { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },
+    #endif
+    #if OPENMBOT_MAVLINK
+    { MP_ROM_QSTR(MP_QSTR_mavlink_start), MP_ROM_PTR(&core_mavlink_start_obj) },
     #endif
 };
 static MP_DEFINE_CONST_DICT(core_dict, core_globals);

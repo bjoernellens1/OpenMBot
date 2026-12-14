@@ -36,6 +36,11 @@ def _start():
 
     native_core.link_tcp_start(7447, key)
     print("wifi-link: tcp 7447 on", wlan.ifconfig()[0])
+    try:
+        native_core.mavlink_start(14550)
+        print("wifi-link: mavlink udp 14550")
+    except AttributeError:
+        pass
 
 
 try:
