@@ -31,7 +31,9 @@ python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
     --flash /path/to/flash.bin --native-core
 ```
 
-The witness checks telemetry via native Link, 10,000 correlated pings, 20 new sessions, UART2 ownership, Python compute and GC, a held MicroPython scheduler, and progress through failed startup and soft reset. It exercises unpowered devices, corrupt and missing replies, late replies across wheel ports, valid battery zero, and sonar no-echo recovery. It runs on a disposable flash copy. UART2 replies have no transaction identifier. The native task discards pending bytes before a new request and rejects reads after the deadline. Each wheel reply must echo the requested port. After a missed query, the scheduler waits 80 ms before retrying that address, command and port. Other devices remain eligible. Physical validation must bound delayed identical replies beyond that guard.
+The witness checks telemetry via native Link, 10,000 correlated pings, 20 new sessions, UART2 ownership, Python compute and GC, a held MicroPython scheduler, and progress through failed startup and soft reset. It exercises unpowered devices, corrupt and missing replies, valid battery zero, and sonar no-echo recovery. A left encoder reply arrives without its terminator. The fixture sends the missing terminator and a complete left reply while the right encoder query is active. The right encoder must keep updating, and the left must stay stale until a later query receives both fragments within its deadline. With profiling enabled, `partial_reply_deadline_misses` counts deadlines reached with an unfinished matching address and command and, for an encoder, the matching port.
+
+The witness runs on a disposable flash copy. UART2 replies have no transaction identifier. The native task discards pending bytes before a new request and rejects reads after the deadline. Each wheel reply must echo the requested port. After a missed query, the scheduler waits 80 ms before retrying that address, command and port. Other devices remain eligible. Physical validation must bound delayed identical replies beyond that guard.
 
 ## C1 QEMU evidence
 

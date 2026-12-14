@@ -100,14 +100,16 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
     shield = Mbot2Peer(robot)
     zero_shield = Mbot2Peer(robot, battery_percent=0)
     no_echo = Mbot2Peer(Robot(room=Room(max_x_m=4)))
+    late_shield = Mbot2Peer(robot, encoder_offset_deg=7200)
     battery, left, right, sonar = requests
     counts = dict.fromkeys(requests, 0)
     mode = "unpowered"
     late_replies = 0
+    split_replies = 0
     sonar_override = None
 
     def serve():
-        nonlocal late_replies
+        nonlocal late_replies, split_replies
         delayed = b""
         while not stop.is_set():
             if not select((bus,), (), (), 0.1)[0]:
@@ -128,19 +130,26 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
                 else:
                     sent.set()
                 continue
+            if request == left and current == "late_left":
+                delayed = late_shield.feed(request)
+                bus.sendall(delayed[:-1])
+                continue
+            if request == right and delayed:
+                # The right query sees the late terminator and a complete
+                # left frame with the same address and command.
+                bus.sendall(delayed[-1:] + delayed)
+                delayed = b""
+                late_replies += 1
             peer = zero_shield if current == "zero" else no_echo if current == "no_echo" else shield
             reply = bytearray(peer.feed(request))
             if not reply:
                 raise RuntimeError("fixture could not answer a native acquisition request")
-            if request == left and current == "late_left":
-                delayed = reply
+            if request == left and current == "split_left":
+                bus.sendall(reply[:-1])
+                sleep(0.002)
+                bus.sendall(reply[-1:])
+                split_replies += 1
                 continue
-            if request == right and delayed:
-                # The owner is already waiting on the other encoder. This
-                # valid left frame carries the same address and command.
-                bus.sendall(delayed)
-                delayed = b""
-                late_replies += 1
             if request == battery and current == "corrupt":
                 reply[-2] ^= 1
             bus.sendall(reply)
@@ -299,8 +308,10 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
             mode = "normal"
             initial = await_sample(console, "native_core.encoders()",
                                    lambda pair: all(w[3] == "fresh" for w in pair), "both encoders")
-            mode = "late_left"
+            profile_before = _raw(console, "print(json.dumps(native_core.health()))",
+                                  "profile before late terminators")
             late_start = late_replies
+            mode = "late_left"
             stale_pair = await_sample(console, "native_core.encoders()",
                                       lambda pair: pair[0][3] == "stale", "left encoder timeout")
             robot.drive(0.0, math.pi / 6, 1.0)
@@ -315,9 +326,21 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
             if not math.isclose(isolated[1][0], math.pi / 3, abs_tol=1e-6):
                 raise RuntimeError("right encoder was not normalized to forward-positive radians")
 
-            mode = "normal"
+            partial_deadlines = {}
+            if "deadline_misses" in profile_before:
+                profile_after = _raw(console, "print(json.dumps(native_core.health()))",
+                                     "profile during late terminators")
+                field = "partial_reply_deadline_misses"
+                delta = (profile_after.get(field, 0) - profile_before.get(field, 0)) & 0xFFFFFFFF
+                total = (profile_after["deadline_misses"] - profile_before["deadline_misses"]) & 0xFFFFFFFF
+                if not 0 < delta <= total:
+                    raise RuntimeError(f"no matching partial reply reached its deadline: {delta} of {total}")
+                partial_deadlines = {"partial_reply_deadline_misses_during_injection": delta}
+            injected_replies = late_replies - late_start
+            mode = "split_left"
             recovered_pair = await_sample(console, "native_core.encoders()",
-                                          lambda pair: pair[0][4] == -60, "left encoder recovery")
+                                          lambda pair: split_replies > 0 and pair[0][4] == -60,
+                                          "left encoder recovery with a split reply")
             if recovered_pair[0][2] <= stale_pair[0][2]:
                 raise RuntimeError("a fresh left encoder frame failed to advance its sequence")
             mode = "no_echo"
@@ -335,7 +358,9 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
                 "encoders_at_rest": initial,
                 "left_missing_right_progressed": isolated,
                 "left_recovered": recovered_pair,
-                "late_left_frames_sent": late_replies - late_start,
+                "late_left_frames_sent": injected_replies,
+                "split_left_frames_sent": split_replies,
+                **partial_deadlines,
                 "no_echo": empty,
                 "echo_recovered": ranged,
             }

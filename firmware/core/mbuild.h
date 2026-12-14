@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,6 +31,7 @@ typedef struct {
     size_t max_rx_buffered;
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     uint32_t uart_read_wait_us;
+    bool partial_frame;
     #endif
 } mbuild_reply_t;
 

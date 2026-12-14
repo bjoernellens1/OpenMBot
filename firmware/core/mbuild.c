@@ -153,5 +153,10 @@ mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_
             in_frame = false;
         }
     }
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
+    reply->partial_frame = in_frame && length >= 4 && memcmp(body, query->bytes + 1, 4) == 0
+        && (!encoder || (length >= 5 && body[4] == sensor - MBUILD_LEFT_ENCODER));
+    #endif
     return MBUILD_MISSED;
 }

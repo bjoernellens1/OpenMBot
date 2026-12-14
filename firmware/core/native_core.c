@@ -60,6 +60,7 @@ static struct {
     uint32_t attempts;
     uint32_t misses;
     uint32_t deadline_misses;
+    uint32_t partial_reply_deadline_misses;
     uint32_t rx_budget_exhausted;
     uint32_t max_rx_buffered;
     uint32_t max_start_lateness_us;
@@ -145,9 +146,11 @@ static void acquire(void *arg) {
             ++sample->sequence;
         }
         #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        bool deadline_missed = result == MBUILD_MISSED && end_us >= deadline_us;
         ++profile.attempts;
         profile.misses += result == MBUILD_MISSED;
-        profile.deadline_misses += result == MBUILD_MISSED && end_us >= deadline_us;
+        profile.deadline_misses += deadline_missed;
+        profile.partial_reply_deadline_misses += deadline_missed && reply.partial_frame;
         profile.rx_budget_exhausted += reply.examined == MBUILD_RX_CAPACITY
             && result == MBUILD_MISSED;
         uint32_t transaction_us = end_us - start_us;
@@ -425,6 +428,7 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_attempts, health.attempts);
     UINT(MP_QSTR_misses, health.misses);
     UINT(MP_QSTR_deadline_misses, health.deadline_misses);
+    UINT(MP_QSTR_partial_reply_deadline_misses, health.partial_reply_deadline_misses);
     UINT(MP_QSTR_rx_budget_exhausted, health.rx_budget_exhausted);
     UINT(MP_QSTR_max_rx_buffered, health.max_rx_buffered);
     UINT(MP_QSTR_max_start_lateness_us, health.max_start_lateness_us);
