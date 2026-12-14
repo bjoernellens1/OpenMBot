@@ -30,68 +30,174 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 import teleop as T  # noqa: E402
 from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
+from openmbot.mapping import Calibration  # noqa: E402
+
+_CAL = Calibration()
 
 DEADMAN_S = 0.3
 TOKEN_CHARS = string.ascii_letters + string.digits
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
 <title>OpenMBot teleop</title><style>
-body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px;user-select:none;touch-action:none}
-#state{font-size:44px;font-weight:700;padding:10px 16px;border-radius:10px;background:#444;display:inline-block}
-#connbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:10px 0;font-size:16px;font-variant-numeric:tabular-nums}
-#cdot{width:14px;height:14px;border-radius:50%;background:#888;flex:0 0 auto}
-#dbg{margin-top:16px;font-size:14px;color:#ccc;max-width:760px}
-#dbg summary{cursor:pointer;font-size:16px}
-#dbg table{border-collapse:collapse;margin-top:8px}
-#dbg td{padding:1px 14px 1px 0;vertical-align:top;font-variant-numeric:tabular-nums}
-.row{font-size:22px;margin:6px 0;font-variant-numeric:tabular-nums}
-#pad{display:grid;grid-template-columns:repeat(3,110px);gap:10px;margin:18px 0}
-#pad button{height:110px;font-size:40px;border:0;border-radius:14px;background:#2a2a2a;color:#eee}
-#pad button.on{background:#2e7d32}#pad #stop{background:#8b1e1e;font-size:22px}
-label{display:block;font-size:20px;margin-top:10px}input[type=range]{width:340px;max-width:90vw}
-.hint{color:#999;font-size:15px;margin-top:14px}
-#joy{display:flex;justify-content:center;margin:26px 0}
-#joybase{width:220px;height:220px;border-radius:50%;background:#1c1c1c;border:3px solid #555;position:relative;touch-action:none}
-#knob{width:88px;height:88px;border-radius:50%;background:#2e7d32;position:absolute;left:66px;top:66px;touch-action:none;pointer-events:none}
+:root{--bg:#0b0f14;--panel:#141b24;--panel2:#1b2430;--line:#2b3746;--fg:#eef3f8;--mut:#9fb0c3;--cmd:#4cc9f0;--meas:#ffb703;
+ --ok:#2fbf71;--warn:#f59e0b;--bad:#ef4444;--idle:#5b6877;--maint:#a78bfa;--js:min(60vh,90vw,560px)}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(1200px 700px at 30% 0,#142030 0,var(--bg) 60%);color:var(--fg);
+ font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none;
+ touch-action:none;overflow:hidden;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+header{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:#0e141bcc;flex-wrap:wrap}
+.brand{font-weight:700;font-size:20px;letter-spacing:.2px}.brand small{color:var(--mut);font-weight:500;margin-left:6px}
+#state{margin:0 auto 0 8px;padding:6px 22px;border-radius:999px;font-weight:800;font-size:26px;letter-spacing:1px;background:var(--idle);color:#fff;
+ display:flex;align-items:center;gap:10px;min-width:200px;justify-content:center;transition:background .15s}
+#state::before{content:"";width:12px;height:12px;border-radius:50%;background:#fff;opacity:.9}
+#state[data-s=driving]{background:var(--ok);color:#04210f}#state[data-s=driving]::before{background:#04210f}
+#state[data-s=refused]{background:var(--warn);color:#2a1800}#state[data-s=refused]::before{background:#2a1800}
+#state[data-s=nolink]{background:var(--bad)}#state[data-s=maint]{background:var(--maint);color:#150a33}#state[data-s=maint]::before{background:#150a33}
+.meta{display:flex;align-items:center;gap:18px;flex-wrap:wrap;color:var(--mut);font-size:15px}
+.meta b{color:var(--fg);font-weight:600}
+#cdot{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--idle);margin-right:7px;vertical-align:-1px}
+.bat{display:inline-flex;align-items:center;gap:6px}
+.batic{width:30px;height:15px;border:2px solid var(--mut);border-radius:3px;position:relative;padding:1px}
+.batic::after{content:"";position:absolute;right:-5px;top:3px;width:3px;height:5px;background:var(--mut);border-radius:0 2px 2px 0}
+#batfill{height:100%;width:0;background:var(--ok);border-radius:1px}
+main{display:grid;grid-template-columns:1fr 440px;height:calc(100% - 64px);min-height:0}
+#stage{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:14px;min-height:0}
+#joybase{width:var(--js);height:var(--js);border-radius:50%;position:relative;touch-action:none;cursor:grab;
+ background:radial-gradient(circle,#1a2431 0,#111821 62%,#0d131a 100%);border:3px solid var(--line);
+ box-shadow:inset 0 0 40px #0008,0 0 0 0 #0000;transition:border-color .15s,box-shadow .15s}
+#joybase::before,#joybase::after{content:"";position:absolute;left:50%;top:50%;border-radius:50%;transform:translate(-50%,-50%);border:1px dashed #2f3d4e}
+#joybase::before{width:66%;height:66%}#joybase::after{width:33%;height:33%}
+#joybase[data-s=driving]{border-color:var(--ok);box-shadow:inset 0 0 40px #0008,0 0 28px #2fbf7155}
+.ax{position:absolute;color:#6f8196;font-size:calc(var(--js)*.07);font-weight:700;pointer-events:none}
+.ax.n{left:50%;top:4%;transform:translateX(-50%)}.ax.s{left:50%;bottom:4%;transform:translateX(-50%)}
+.ax.w{left:5%;top:50%;transform:translateY(-50%)}.ax.e{right:5%;top:50%;transform:translateY(-50%)}
+#vec{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#knob{width:26%;height:26%;border-radius:50%;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;
+ background:radial-gradient(circle at 35% 30%,#7be3a6,#2fbf71 55%,#1b7a47);box-shadow:0 6px 18px #000a,0 0 0 4px #ffffff18}
 #knob.back{transition:transform .15s ease-out}
-@media (max-width:700px), (pointer:coarse){#pad{display:none}#state{font-size:34px}}
+#joybase[data-s=idle] #knob{background:radial-gradient(circle at 35% 30%,#a8b6c6,#66758a 55%,#46515f)}
+#stop{width:var(--js);max-width:100%;height:clamp(64px,11vh,96px);border:0;border-radius:18px;background:#c62828;color:#fff;
+ font-size:clamp(26px,4.5vh,40px);font-weight:800;letter-spacing:3px;box-shadow:0 6px 0 #7f1717;cursor:pointer}
+#stop:active,#stop.flash{transform:translateY(4px);box-shadow:0 2px 0 #7f1717;background:#e53935}
+.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;color:var(--mut);font-size:14px}
+kbd{display:inline-block;min-width:28px;text-align:center;padding:2px 8px;border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;
+ background:var(--panel);color:var(--fg);font:600 13px system-ui;transition:background .1s}
+kbd.on{background:var(--ok);color:#04210f;border-color:var(--ok)}
+#panel{background:#0e141b;border-left:1px solid var(--line);padding:14px;overflow:auto;display:flex;flex-direction:column;gap:12px;touch-action:pan-y}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.card h2{margin:0 0 8px;font-size:13px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--mut)}
+.g{margin:6px 0 10px}.g .top{display:flex;justify-content:space-between;align-items:baseline;font-size:15px}
+.g .top b{font-size:22px}.g .top span{color:var(--mut)}
+.bar{position:relative;height:16px;border-radius:8px;background:#0b1118;border:1px solid var(--line);overflow:hidden}
+.bar .mid{position:absolute;left:50%;top:0;bottom:0;width:2px;background:#46566a}
+.bar .cf{position:absolute;top:2px;bottom:2px;background:var(--cmd);border-radius:4px;opacity:.85}
+.bar .mk{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:var(--meas);box-shadow:0 0 6px var(--meas);left:50%}
+.lg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut)}.lg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+#chart{width:100%;height:150px;display:block;border-radius:8px;background:#0b1118;border:1px solid var(--line)}
+.sl{display:block;margin:8px 0}.sl .t{display:flex;justify-content:space-between;font-size:15px}
+input[type=range]{width:100%;height:34px;accent-color:var(--cmd);touch-action:pan-y}
+.pre{display:flex;gap:8px;margin:4px 0 10px}
+.pre button{flex:1;padding:9px 0;border-radius:10px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;font-weight:600}
+.pre button[aria-pressed=true]{background:var(--cmd);color:#021a24;border-color:var(--cmd)}
+#gpad{color:#8fd3ff;font-size:14px}#err{color:#ff8a8a;font-size:14px;margin-top:4px;word-break:break-word}
+#dbg{font-size:13px;color:#c5d0dc}#dbg summary{cursor:pointer;font-size:14px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--mut)}
+#dbg table{border-collapse:collapse;margin-top:8px;width:100%}#dbg td{padding:1px 10px 1px 0;vertical-align:top;word-break:break-all}
+#drawerbtn{display:none}
+@media (max-width:900px), (pointer:coarse){
+ header{padding:8px 12px;gap:8px}.brand small{display:none}.brand{font-size:16px}
+ #state{font-size:22px;min-width:0;padding:5px 16px;order:3;margin:0 auto}.meta{gap:10px;font-size:13px}
+ main{display:block;height:calc(100% - 96px)}
+ #stage{height:100%;padding:8px 12px}.chips{display:none}
+ #panel{position:fixed;left:0;right:0;bottom:0;max-height:78%;border-radius:18px 18px 0 0;border:1px solid var(--line);z-index:5;
+  transform:translateY(105%);transition:transform .2s;padding-bottom:calc(60px + env(safe-area-inset-bottom))}
+ body.drawer #panel{transform:none}
+ #drawerbtn{display:block;position:fixed;right:12px;bottom:12px;z-index:6;padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;font-weight:600}
+}
+@media (max-height:520px) and (orientation:landscape){
+ header{padding:4px 12px}.brand{display:none}#state{font-size:18px;padding:3px 14px;order:0;margin:0}.meta{font-size:12px;gap:8px}
+ main{height:calc(100% - 44px)}
+ #stage{flex-direction:row;gap:28px}
+ #joybase{--js:min(78vh,50vw)}
+ #stop{width:min(34vw,300px);height:min(60vh,220px);font-size:34px}
+ #drawerbtn{bottom:8px;right:8px;padding:6px 12px}
+ #panel{left:auto;width:min(60vw,520px);top:44px;bottom:0;max-height:none;border-radius:14px 0 0 0;transform:translateX(105%)}
+ body.drawer #panel{transform:none}
+}
 </style></head><body>
-<div id="state">CONNECTING</div>
-<div id="connbar"><span id="cdot"></span><span id="ctext"></span><span id="cinfo"></span></div>
-<div class="row" id="vel"></div><div class="row" id="enc"></div><div class="row" id="gpad" style="color:#8cf"></div><div class="row" id="err" style="color:#f88"></div>
-<div id="pad">
-<button data-d="1,1">&#8598;</button><button data-d="1,0">&#8593;</button><button data-d="1,-1">&#8599;</button>
-<button data-d="0,1">&#8592;</button><button id="stop">STOP</button><button data-d="0,-1">&#8594;</button>
-<button data-d="-1,-1">&#8601;</button><button data-d="-1,0">&#8595;</button><button data-d="-1,1">&#8600;</button>
+<header>
+<div class="brand">OpenMBot<small>teleop</small></div>
+<div id="state" data-s="stopped" role="status" aria-live="polite" aria-label="Robot state">CONNECTING</div>
+<div class="meta">
+ <span title="Link state" id="conn"><span id="cdot"></span><b id="ctext">connecting</b> <span id="rtt"></span></span>
+ <span class="bat" id="bat" title="Battery"><span class="batic" aria-hidden="true"><div id="batfill"></div></span><b id="batpct">--</b></span>
+ <span id="age" title="Sensor sample age"></span>
 </div>
-<div id="joy"><div id="joybase"><div id="knob"></div></div></div>
-<label>max speed <b id="sv"></b> m/s<br><input id="speed" type="range" min="0.02" max="MAXS" step="0.01" value="0.12"></label>
-<label>turn rate <b id="tv"></b> rad/s<br><input id="turn" type="range" min="0.1" max="MAXT" step="0.05" value="0.8"></label>
-<div class="hint">Hold arrows / WASD (combine to blend) or the pad. Gamepad: left stick drive, right stick turn, RT full speed, B stop. Phone: drag the joystick. Release = stop. Space = stop.</div>
-<details id="dbg"><summary>Debug</summary><table id="dbgt"></table></details>
+</header>
+<main>
+<section id="stage" aria-label="Drive controls">
+ <div id="joybase" role="application" aria-label="Drive joystick: drag up to go forward, left or right to turn" data-s="idle">
+  <span class="ax n">FWD</span><span class="ax s">REV</span><span class="ax w">L</span><span class="ax e">R</span>
+  <svg id="vec" viewBox="0 0 100 100" aria-hidden="true"><line id="vline" x1="50" y1="50" x2="50" y2="50" stroke="#4cc9f0" stroke-width="1.2" stroke-linecap="round" opacity=".8"/></svg>
+  <div id="knob"></div>
+ </div>
+ <button id="stop" aria-label="Stop the robot">STOP</button>
+ <div class="chips" aria-label="Keyboard shortcuts"><span><kbd data-k="w">W</kbd><kbd data-k="a">A</kbd><kbd data-k="s">S</kbd><kbd data-k="d">D</kbd></span>
+  <span><kbd data-k="ArrowLeft">&#8592;</kbd><kbd data-k="ArrowUp">&#8593;</kbd><kbd data-k="ArrowDown">&#8595;</kbd><kbd data-k="ArrowRight">&#8594;</kbd> drive</span>
+  <span><kbd data-k=" ">Space</kbd><kbd data-k="Escape">Esc</kbd> stop</span></div>
+</section>
+<aside id="panel" aria-label="Telemetry and settings">
+ <div class="card"><h2>Velocity</h2>
+  <div class="g"><div class="top"><span>Linear</span><b id="vlin">0.00 m/s</b></div>
+   <div class="bar" role="img" aria-label="Linear velocity commanded and measured"><div class="mid"></div><div class="cf" id="cl"></div><div class="mk" id="ml"></div></div></div>
+  <div class="g"><div class="top"><span>Turn</span><b id="vang">0.00 rad/s</b></div>
+   <div class="bar" role="img" aria-label="Turn rate commanded and measured"><div class="mid"></div><div class="cf" id="ca"></div><div class="mk" id="ma"></div></div></div>
+  <div class="lg"><span><i style="background:var(--cmd)"></i>commanded</span><span><i style="background:var(--meas)"></i>measured</span><span id="enc"></span></div>
+ </div>
+ <div class="card"><h2>Speed, last 10 s</h2><canvas id="chart" width="400" height="150" aria-label="Commanded versus measured speed over the last 10 seconds"></canvas></div>
+ <div class="card"><h2>Limits</h2>
+  <div class="pre" role="group" aria-label="Presets"><button data-p="0.25,0.35" aria-pressed="false">Slow</button><button data-p="0.5,0.55" aria-pressed="false">Normal</button><button data-p="1,1" aria-pressed="false">Fast</button></div>
+  <label class="sl"><span class="t"><span>Max speed</span><b><span id="sv"></span> m/s</b></span><input id="speed" type="range" min="0.02" max="MAXS" step="0.01" value="0.12" aria-label="Maximum speed in metres per second"></label>
+  <label class="sl"><span class="t"><span>Turn rate</span><b><span id="tv"></span> rad/s</b></span><input id="turn" type="range" min="0.1" max="MAXT" step="0.05" value="0.8" aria-label="Maximum turn rate in radians per second"></label>
+ </div>
+ <div class="card"><h2>Input</h2><div id="gpad">Gamepad: none (left stick drive, right stick turn, RT full speed, B stop)</div><div id="err" role="alert"></div></div>
+ <details id="dbg" class="card"><summary>Debug</summary><table id="dbgt"></table></details>
+</aside>
+</main>
+<button id="drawerbtn" aria-expanded="false" aria-controls="panel">Settings</button>
 <script>
 const keys=new Set(), K={ArrowUp:[1,0],w:[1,0],ArrowDown:[-1,0],s:[-1,0],ArrowLeft:[0,1],a:[0,1],ArrowRight:[0,-1],d:[0,-1]};
-let pad=null,joy=null,gp=null;
+let joy=null,gp=null,stopHeld=false;
+const $=id=>document.getElementById(id);
 const clamp=v=>Math.max(-1,Math.min(1,v));
-addEventListener('keydown',e=>{if(e.key===' '){keys.clear();pad=null;joy=null;resetKnob();e.preventDefault();return}
-  const k=e.key.length==1?e.key.toLowerCase():e.key; if(K[k]){keys.add(k);e.preventDefault()}});
-addEventListener('keyup',e=>{const k=e.key.length==1?e.key.toLowerCase():e.key;keys.delete(k)});
-const clear=()=>{keys.clear();pad=null;joy=null;resetKnob();mark()};
+function chips(){document.querySelectorAll('kbd[data-k]').forEach(k=>k.classList.toggle('on',keys.has(k.dataset.k.toLowerCase())||keys.has(k.dataset.k)))}
+function keyOf(e){return e.key.length==1?e.key.toLowerCase():e.key}
+addEventListener('keydown',e=>{if(e.key===' '||e.key==='Escape'){keys.clear();joy=null;resetKnob();chips();flashStop();e.preventDefault();return}
+  if(e.target&&e.target.tagName==='INPUT'&&e.key.startsWith('Arrow'))return;
+  const k=keyOf(e);if(K[k]){keys.add(k);chips();e.preventDefault()}});
+addEventListener('keyup',e=>{keys.delete(keyOf(e));chips()});
+const clear=()=>{keys.clear();joy=null;stopHeld=false;resetKnob();chips()};
 addEventListener('blur',clear);document.addEventListener('visibilitychange',()=>{if(document.hidden)clear()});
-function mark(){document.querySelectorAll('#pad button[data-d]').forEach(b=>b.classList.toggle('on',pad===b.dataset.d))}
-document.querySelectorAll('#pad button').forEach(b=>{
-  b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);pad=b.dataset.d||null;mark()});
-  ['pointerup','pointercancel','lostpointercapture'].forEach(t=>b.addEventListener(t,()=>{pad=null;mark()}));});
-// touch joystick (narrow screens): pointer events, knob springs back to zero on release
-const joybase=document.getElementById('joybase'),knob=document.getElementById('knob'),JR=66;
+// STOP: always zero while pressed; also drops every other input source
+const stopBtn=$('stop');
+function flashStop(){stopBtn.classList.add('flash');setTimeout(()=>stopBtn.classList.remove('flash'),180)}
+stopBtn.addEventListener('pointerdown',e=>{stopHeld=true;keys.clear();joy=null;resetKnob();chips();stopBtn.setPointerCapture(e.pointerId)});
+['pointerup','pointercancel','lostpointercapture'].forEach(t=>stopBtn.addEventListener(t,()=>{stopHeld=false}));
+// joystick: pointer events (mouse + touch), knob springs back to zero on release
+const joybase=$('joybase'),knob=$('knob'),vline=$('vline');
 let joyId=null;
-function resetKnob(){knob.classList.add('back');knob.style.transform='translate(0px,0px)'}
-function joyMove(e){const r=joybase.getBoundingClientRect();
+function setKnob(dx,dy){knob.style.transform=`translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px))`;
+  const r=joybase.getBoundingClientRect().width/2||1;vline.setAttribute('x2',50+dx/r*50);vline.setAttribute('y2',50+dy/r*50)}
+function resetKnob(){knob.classList.add('back');setKnob(0,0);joybase.dataset.s='idle'}
+function joyMove(e){const r=joybase.getBoundingClientRect(),JR=(r.width-knob.getBoundingClientRect().width)/2;
   let dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);
   const m=Math.hypot(dx,dy);if(m>JR){dx*=JR/m;dy*=JR/m}
-  knob.classList.remove('back');knob.style.transform=`translate(${dx}px,${dy}px)`;
+  knob.classList.remove('back');setKnob(dx,dy);joybase.dataset.s='driving';
   joy={f:clamp(-dy/JR),t:clamp(-dx/JR)}}
 joybase.addEventListener('pointerdown',e=>{joyId=e.pointerId;joybase.setPointerCapture(joyId);joyMove(e);e.preventDefault()});
 joybase.addEventListener('pointermove',e=>{if(e.pointerId===joyId){joyMove(e);e.preventDefault()}});
@@ -108,25 +214,76 @@ function pollGamepad(){gp=null;
     gp={f:f,t:t,boost:!!(bt[7]&&((bt[7].value||0)>0.05||bt[7].pressed)),stop:!!(bt[1]&&bt[1].pressed),
         id:p.id,active:Math.abs(f)>0.001||Math.abs(t)>0.001};
     break}}
-const sp=document.getElementById('speed'),tr=document.getElementById('turn');
+const sp=$('speed'),tr=$('turn');
 const TOKEN=new URLSearchParams(location.search).get('token');
-const dbgEl=document.getElementById('dbg'),cdot=document.getElementById('cdot'),
-      ctext=document.getElementById('ctext'),cinfo=document.getElementById('cinfo'),
-      dbgt=document.getElementById('dbgt');
-let sends=0,sendWin=performance.now(),sendHz=0,lastRtt=null,lastGood=performance.now();
+const dbgEl=$('dbg'),cdot=$('cdot'),ctext=$('ctext'),dbgt=$('dbgt');
+let sends=0,sendWin=performance.now(),sendHz=0,lastRtt=null,lastGood=performance.now(),prevRef=null;
 const num=(v,u='')=>v==null?'--':v+u;
-const DOT={connected:'#2e7d32',reconnecting:'#b8860b',connecting:'#b8860b',disconnected:'#c62828',sim:'#3949ab'};
+const DOT={connected:'#2fbf71',reconnecting:'#f59e0b',connecting:'#f59e0b',disconnected:'#ef4444',sim:'#2fbf71'};
+const WR=WHEELR,TRK=WHEELT;   // wheel radius and track (m): Calibration defaults
 function cmd(){let f=0,t=0,speed=+sp.value;
+  if(stopHeld)return{forward:0,turn:0,speed:speed,turnrate:+tr.value};
   if(joy){f=joy.f;t=joy.t}
   else if(gp&&gp.active){f=gp.f;t=gp.t;if(gp.stop){f=0;t=0}speed=+sp.value*(gp.boost?1:0.6)}
-  else{for(const k of keys){f+=K[k][0];t+=K[k][1]}
-    if(pad){const p=pad.split(',').map(Number);f+=p[0];t+=p[1]}}
+  else{for(const k of keys){f+=K[k][0];t+=K[k][1]}}
   return{forward:clamp(f),turn:clamp(t),speed:speed,turnrate:+tr.value}}
+// presets
+document.querySelectorAll('.pre button').forEach(b=>b.addEventListener('click',()=>{
+  const [a,c]=b.dataset.p.split(',').map(Number);
+  sp.value=Math.max(+sp.min,a*+sp.max);tr.value=Math.max(+tr.min,c*+tr.max);presets()}));
+function presets(){document.querySelectorAll('.pre button').forEach(b=>{const [a,c]=b.dataset.p.split(',').map(Number);
+  b.setAttribute('aria-pressed',Math.abs(+sp.value-Math.max(+sp.min,a*+sp.max))<0.006&&Math.abs(+tr.value-Math.max(+tr.min,c*+tr.max))<0.03)})}
+sp.addEventListener('input',presets);tr.addEventListener('input',presets);presets();
+$('drawerbtn').addEventListener('click',()=>{const o=document.body.classList.toggle('drawer');$('drawerbtn').setAttribute('aria-expanded',o);$('drawerbtn').textContent=o?'Close':'Settings'});
+// measured velocity from encoder deltas over a >=200 ms window
+const enc=[];let measLin=null,measAng=null;
+function encUpdate(l,r){const now=performance.now();
+  if(l==null||r==null){measLin=measAng=null;enc.length=0;return}
+  const last=enc[enc.length-1];if(!last||last.l!==l||last.r!==r)enc.push({t:now,l:l,r:r});
+  while(enc.length>2&&now-enc[1].t>400)enc.shift();
+  const a=enc[0],b=enc[enc.length-1];
+  if(enc.length>1&&b.t-a.t>=100&&now-b.t<400){const dt=(b.t-a.t)/1000,rad=Math.PI/180;
+    const vl=(b.l-a.l)*rad*WR/dt,vr=(b.r-a.r)*rad*WR/dt;measLin=(vl+vr)/2;measAng=(vr-vl)/TRK}
+  else if(now-b.t>=400){measLin=0;measAng=0}}
+function bar(fill,mk,cv,mv,max){const c=Math.max(-1,Math.min(1,cv/max))*50;
+  fill.style.left=(50+Math.min(0,c))+'%';fill.style.width=Math.abs(c)+'%';
+  if(mv==null){mk.style.display='none'}else{mk.style.display='';mk.style.left=(50+Math.max(-1,Math.min(1,mv/max))*50)+'%'}}
+// chart: last 10 s of commanded vs measured speed
+const cv=$('chart'),cx=cv.getContext('2d'),hist=[];
+function chart(now,c,m){hist.push({t:now,c:c,m:m});while(hist.length&&now-hist[0].t>10000)hist.shift();
+  const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+  cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,w,h);
+  const mx=Math.max(0.05,+sp.value*1.2),Y=v=>h/2-v/mx*(h/2-8);
+  cx.strokeStyle='#26323f';cx.lineWidth=1;cx.fillStyle='#7d8da0';cx.font='11px system-ui';
+  for(const v of[-mx*0.8,0,mx*0.8]){cx.beginPath();cx.moveTo(0,Y(v));cx.lineTo(w,Y(v));cx.stroke();cx.fillText(v.toFixed(2),4,Y(v)-3)}
+  const line=(key,col,wd)=>{cx.beginPath();let st=false;cx.strokeStyle=col;cx.lineWidth=wd;
+    for(const p of hist){if(p[key]==null){st=false;continue}const x=w-(now-p.t)/10000*w,y=Y(p[key]);if(st)cx.lineTo(x,y);else{cx.moveTo(x,y);st=true}}cx.stroke()};
+  line('c','#4cc9f0',2);line('m','#ffb703',2)}
+function setState(key,text){const st=$('state');st.dataset.s=key;st.textContent=text}
+let lastErr=null;
+function render(s,d){
+  const err=s.error||(d&&d.last_error)||'';
+  const maint=/maintenance/i.test(err+' '+s.status);
+  const nolink=(d&&(d.state==='disconnected'||d.state==='reconnecting'))||/LINK ERROR/.test(s.status);
+  let key='stopped',txt='STOPPED';
+  if(maint){key='maint';txt='MAINTENANCE'}
+  else if(nolink){key='nolink';txt='NO LINK'}
+  else if(s.status.startsWith('REF')||(s.error&&!s.status.startsWith('DRIV'))){key='refused';txt='REFUSED'}
+  else if(s.status.startsWith('DRIV')){key='driving';txt='DRIVING'}
+  setState(key,txt);$('state').title=s.status;
+  $('vlin').textContent=s.linear.toFixed(2)+' m/s';$('vang').textContent=s.angular.toFixed(2)+' rad/s';
+  encUpdate(s.left_deg,s.right_deg);
+  const ml=Math.max(+sp.value,0.05),ma=Math.max(+tr.value,0.1);
+  bar($('cl'),$('ml'),s.linear,measLin,ml);bar($('ca'),$('ma'),s.angular,measAng,ma);
+  $('enc').textContent=s.left_deg==null?'encoders --':`L ${s.left_deg.toFixed(0)}° R ${s.right_deg.toFixed(0)}°`;
+  $('err').textContent=s.error||'';
+  chart(performance.now(),s.linear,measLin);
+  renderConn(d)}
 let busy=false;
 setInterval(async()=>{pollGamepad();
-  document.getElementById('sv').textContent=(+sp.value).toFixed(2);
-  document.getElementById('tv').textContent=(+tr.value).toFixed(2);
-  document.getElementById('gpad').textContent=gp?('Gamepad: '+gp.id):'';
+  $('sv').textContent=(+sp.value).toFixed(2);$('tv').textContent=(+tr.value).toFixed(2);
+  $('gpad').textContent=gp?('Gamepad: '+gp.id):'Gamepad: none (left stick drive, right stick turn, RT full speed, B stop)';
   const nowMs=performance.now();
   if(nowMs-sendWin>=1000){sendHz=sends*1000/(nowMs-sendWin);sends=0;sendWin=nowMs}
   if(busy)return;busy=true;
@@ -134,28 +291,26 @@ setInterval(async()=>{pollGamepad();
   const t0=performance.now();
   try{const r=await fetch('/cmd',{method:'POST',body:JSON.stringify(body)});const s=await r.json();
     lastRtt=performance.now()-t0;lastGood=performance.now();sends++;
-    const st=document.getElementById('state');st.textContent=s.status;
-    st.style.background=s.status.startsWith('DRIV')?'#2e7d32':s.status.startsWith('REF')||s.error?'#b26a00':'#444';
-    document.getElementById('vel').textContent=`linear ${s.linear.toFixed(2)} m/s   turn ${s.angular.toFixed(2)} rad/s   refusals ${s.refusals}`;
-    document.getElementById('enc').textContent=s.left_deg==null?'encoders --':`encoders  L ${s.left_deg.toFixed(0)}°   R ${s.right_deg.toFixed(0)}°`;
-    document.getElementById('err').textContent=s.error||'';
-    renderConn(s.diagnostics);
+    render(s,s.diagnostics);
   }catch(e){
-    if(performance.now()-lastGood>500)document.getElementById('state').textContent='NO SERVER';
-    renderConn(null)}busy=false},50);
+    if(performance.now()-lastGood>500){setState('nolink','NO SERVER');ctext.textContent='no server';cdot.style.background=DOT.disconnected}}
+  busy=false},50);
 function sourceText(){
+  if(stopHeld)return'stop button';
   if(joy)return'joystick';
   if(gp&&gp.active)return'gamepad: '+gp.id;
   if(keys.size)return'keys';
-  if(pad)return'pad';
   return'none'}
 function renderConn(d){
   if(!d)return;
-  ctext.textContent=d.state;
-  ctext.style.color=DOT[d.state]||'#888';cdot.style.background=DOT[d.state]||'#888';
-  cinfo.textContent=`rtt ${d.rtt_ms==null?'--':d.rtt_ms.toFixed(0)+' ms'}  sample ${d.sample_age_ms==null?'--':d.sample_age_ms.toFixed(0)+' ms'}  bat ${num(d.battery_percent,'%')}  up ${d.uptime_s==null?'--':d.uptime_s.toFixed(0)+' s'}  rec ${d.reconnects}  ref ${d.refusals}`;
+  ctext.textContent=d.state==='sim'?'sim/fake':d.state;
+  cdot.style.background=DOT[d.state]||'#888';
+  $('rtt').textContent=d.rtt_ms==null?'':d.rtt_ms.toFixed(0)+' ms';
+  const p=d.battery_percent;$('batpct').textContent=p==null?'--':p+'%';
+  const f=$('batfill');f.style.width=(p==null?0:Math.max(0,Math.min(100,p)))+'%';f.style.background=p==null?'#5b6877':p<20?'#ef4444':p<40?'#f59e0b':'#2fbf71';
+  $('age').textContent=d.sample_age_ms==null?'':'sample '+d.sample_age_ms.toFixed(0)+' ms';
   if(!dbgEl.open)return;
-  const reach=performance.now()-lastGood>500?'<b style="color:#c62828">NO SERVER</b>':'ok';
+  const reach=performance.now()-lastGood>500?'<b style="color:#ef4444">NO SERVER</b>':'ok';
   const rows=[...Object.entries(d).map(([k,v])=>[k,v==null?'--':typeof v==='object'?JSON.stringify(v):v]),
     ['control source',sourceText()],['cmd rate Hz',sendHz.toFixed(1)],
     ['last /cmd RTT ms',lastRtt==null?'--':lastRtt.toFixed(1)],['server',reach]];
@@ -172,7 +327,8 @@ class AnalogTeleop(T.Teleop):
 
     def __init__(self, robot, diagnostics=None):
         super().__init__(robot)
-        self.diagnostics = diagnostics if diagnostics is not None else LinkDiagnostics(robot)
+        self.diagnostics = diagnostics if diagnostics is not None else LinkDiagnostics(
+            None if isinstance(robot, FakeRobot) else robot)
         self.analog = None  # (forward, turn, deadline) with forward/turn in [-1, 1]
 
     def target(self, now):
@@ -268,7 +424,8 @@ def clamp_axis(value):
 
 
 def make_handler(teleop, token=None):
-    page = PAGE.replace("MAXS", str(T.MAX_SPEED)).replace("MAXT", str(T.MAX_TURN)).encode()
+    page = (PAGE.replace("MAXS", str(T.MAX_SPEED)).replace("MAXT", str(T.MAX_TURN))
+            .replace("WHEELR", str(_CAL.wheel_radius_m)).replace("WHEELT", str(_CAL.wheel_track_m)).encode())
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -415,7 +572,7 @@ def main(argv=None):
         return selftest()
     if args.fake:
         robot = FakeRobot()
-        diagnostics = None
+        diagnostics = LinkDiagnostics(None)  # state "sim"
     else:
         from openmbot.native_robot import NativeRobot
         robot = ReconnectingRobot(lambda: NativeRobot.connect_tcp(
