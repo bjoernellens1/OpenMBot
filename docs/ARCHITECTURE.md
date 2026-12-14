@@ -142,6 +142,8 @@ The test verifies a bad digest leaves the selector and inactive slot unchanged, 
 
 The confirmation interruption runs on another copy. The host stops QEMU after ESP-IDF erases the candidate's selector sector and checks that every byte outside it still matches the pre-confirmation image. The witness then cold-boots confirmed slot A and checks both user files, both application slots and the FAT volume. The original copy verifies ordinary rollback, completed confirmation and persistent boot selection. The JSON report records each passed check. A full-size application can take several minutes to write in QEMU. Physical update and restoration trials need separate bench evidence. [ESP-IDF selector rewrite](https://github.com/espressif/esp-idf/blob/v5.5.6/components/app_update/esp_ota_ops.c#L498-L510)
 
+Add `--return-candidate /path/to/third-app.bin` to continue on the same emulated device after confirming B. This third application must run native Link. The witness overwrites the now-inactive slot A, verifies that an interrupted write and an unconfirmed boot both recover to B, then confirms A and reboots it through a fresh Link session. It checks readback of the new application, the unchanged slot B image and all three saved user files.
+
 ## Donor boundaries
 
 Internal prototypes provide firmware/protocol knowledge, sensing, safety, odometry, mapping, calibration, exploration and simulation evidence. University-owned code and vendor artifacts are not assumed redistributable. Keep exact approved revisions, files and rights in the [provenance record](PROVENANCE.md). Keep private source details private. Use independent tests and permitted code. Research autonomy and large CAD assets remain outside the required production runtime.

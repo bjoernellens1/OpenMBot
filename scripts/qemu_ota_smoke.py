@@ -34,13 +34,11 @@ _A_DATA = """with open("/ota-a.txt", "rb") as f:
 _B_DATA = """with open("/ota-b.txt", "rb") as f:
     assert f.read()==b"slot B user data"
 """
-_UPDATE_TARGET = """active=P(P.RUNNING)
-target=active.get_next_update()
-assert active.info()[2:5]==(0x10000,0x300000,"ota_0")
-assert target.info()[2:5]==(0x310000,0x300000,"ota_1")
-assert P(P.BOOT).info()[4]=="ota_0"
+_RETURN_DATA = """with open("/ota-return.txt", "rb") as f:
+    assert f.read()==b"second update user data"
 """
-_INSTALL = "import hashlib\n" + _UPDATE_TARGET + r"""length=os.stat("/update.bin")[6]
+_INSTALL = r"""import hashlib
+length=os.stat("/update.bin")[6]
 assert length==expected_bytes and 0<length<=0x300000-32768
 h=hashlib.sha256()
 with open("/update.bin","rb") as f:
@@ -62,7 +60,7 @@ else:
                 chunk+=b"\xff"*(size-len(chunk))
             target.writeblocks(index,chunk)
     if block_limit<blocks:
-        assert P(P.BOOT).info()[4]=="ota_0"
+        assert P(P.BOOT).info()[4]==active.info()[4]
         print("interrupted")
     else:
         verify=hashlib.sha256()
@@ -73,11 +71,11 @@ else:
             verify.update(memoryview(buffer)[:n])
         assert verify.digest().hex()==expected_digest
         target.set_boot()
-        assert P(P.BOOT).info()[4]=="ota_1"
+        assert P(P.BOOT).info()[4]==target.info()[4]
         print("activate")
 os.sync()
 """
-_WRITE_ONE_SECTOR = _UPDATE_TARGET + """with open("/update.bin","rb") as f:
+_WRITE_ONE_SECTOR = """with open("/update.bin","rb") as f:
     data=f.read(4096)
 assert len(data)==4096
 target.writeblocks(0,data)
@@ -87,6 +85,19 @@ target.writeblocks(0,data)
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def update_target(active_slot):
+    def info(slot):
+        region = (_SLOT_A, _SLOT_B)[slot]
+        return region.start, region.stop - region.start, f"ota_{slot}"
+
+    return f"""active=P(P.RUNNING)
+target=active.get_next_update()
+assert active.info()[2:5]=={info(active_slot)!r}
+assert target.info()[2:5]=={info(1 - active_slot)!r}
+assert P(P.BOOT).info()[4]==active.info()[4]
+"""
 
 
 def state_offset(contents, slot, state):
@@ -132,9 +143,19 @@ def check_boot(qemu, directory, stage, slot, program="", *, native_link=False):
           native_link=native_link)
 
 
-def check_install(qemu, directory, stage, image, digest, limit, *, timeout_s=15, native_link=False):
+def check_install(qemu, directory, stage, image, digest, limit, *,
+                  timeout_s=15, native_link=False, active_slot=0):
     settings = f"expected_bytes={len(image)}\nexpected_digest={digest!r}\nblock_limit={limit}\n"
-    guest(qemu, directory, stage, settings + _INSTALL, timeout_s=timeout_s, native_link=native_link)
+    guest(qemu, directory, stage, settings + update_target(active_slot) + _INSTALL,
+          timeout_s=timeout_s, native_link=native_link)
+
+
+def check_slot_write(before, after, slot, previous, payload):
+    image = payload + b"\xff" * (-len(payload) % _BLOCK)
+    end = slot.start + len(image)
+    require(after[slot.start:end] == image and after[end:slot.stop] == before[end:slot.stop]
+            and after[previous] == before[previous],
+            "slot readback differs from the intended write or the previous slot changed")
 
 
 def check_fat(directory, contents):
@@ -167,7 +188,7 @@ def check_power_cut(qemu, directory, staged, candidate, *, native_link_base):
             "power-cut trial requires an erased target sector")
 
     with maintenance_console(qemu, directory, "cut-during-sector", native_link=native_link_base) as (process, uart):
-        cut_after_flash_change(process, uart, flash, _SLOT_B.start, erased, _WRITE_ONE_SECTOR)
+        cut_after_flash_change(process, uart, flash, _SLOT_B.start, erased, update_target(0) + _WRITE_ONE_SECTOR)
 
     cut = flash.read_bytes()
     end = _SLOT_B.start + _BLOCK
@@ -234,8 +255,53 @@ def check_confirmation_cut(qemu, directory, activated, *, native_link_base, nati
     check_fat(directory, recovered)
 
 
+def update_from_b(qemu, directory, confirmed, path, candidate, *, native_link_b):
+    flash = directory / "flash.bin"
+    filesystem = f"{flash}@@{_SLOT_B.stop}"
+    subprocess.run(["mcopy", "-o", "-i", filesystem, path, "::update.bin"],
+                   check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    digest = hashlib.sha256(candidate).hexdigest()
+    files = _A_DATA + _B_DATA
+    check_install(qemu, directory, "return-interrupted", candidate, digest, _INTERRUPTED_BLOCKS,
+                  native_link=native_link_b, active_slot=1)
+    interrupted = flash.read_bytes()
+    check_slot_write(confirmed, interrupted, _SLOT_A, _SLOT_B, candidate[:_INTERRUPTED_BLOCKS * _BLOCK])
+    require(interrupted[_OTA_DATA] == confirmed[_OTA_DATA], "interrupted return update changed the selector")
+    check_boot(qemu, directory, "boot-b-after-return-interruption", "ota_1", files, native_link=native_link_b)
+
+    check_install(qemu, directory, "return-activate", candidate, digest, 0x300000 // _BLOCK,
+                  timeout_s=900, native_link=native_link_b, active_slot=1)
+    activated = flash.read_bytes()
+    check_slot_write(confirmed, activated, _SLOT_A, _SLOT_B, candidate)
+    require(state_exists(activated, 0, 0) and state_exists(activated, 1, 2),
+            "slot A was not selected or confirmed slot B was lost")
+    check_boot(qemu, directory, "return-unconfirmed-boot", "ota_0", files + """with open("/ota-return.txt", "wb") as f:
+    f.write(b"second update user data")
+""", native_link=True)
+    require(state_exists(flash.read_bytes(), 0, 1), "return candidate was not pending verification")
+    files += _RETURN_DATA
+    check_boot(qemu, directory, "return-rolled-back", "ota_1", files, native_link=native_link_b)
+    rolled_back = flash.read_bytes()
+    require(state_exists(rolled_back, 0, 4) and state_exists(rolled_back, 1, 2),
+            "return candidate was not retired or slot B lost confirmation")
+
+    check_boot(qemu, directory, "return-select-again", "ota_1", files + 'P("ota_0").set_boot()\n',
+               native_link=native_link_b)
+    check_boot(qemu, directory, "return-confirmed", "ota_0", files + "P.mark_app_valid_cancel_rollback()\n",
+               native_link=True)
+    check_boot(qemu, directory, "return-persisted-after-reboot", "ota_0", files, native_link=True)
+    persisted = flash.read_bytes()
+    require(persisted[_SLOT_A] == activated[_SLOT_A] and persisted[_SLOT_B] == confirmed[_SLOT_B]
+            and state_exists(persisted, 0, 2), "return confirmation changed an image or did not persist")
+    check_fat(directory, persisted)
+    return {"candidate_bytes": len(candidate), "interrupted_blocks": _INTERRUPTED_BLOCKS,
+            "recovery_slot": "ota_1", "confirmed_slot": "ota_0", "previous_slot_unchanged": True,
+            "user_data_preserved": True, "fat_consistent": True}
+
+
 def run(qemu, directory, base, candidate_path, candidate, report, *,
-        candidate_on_fat=False, native_link_base=False, native_link_candidate=False):
+        candidate_on_fat=False, native_link_base=False, native_link_candidate=False,
+        return_path=None, return_candidate=None):
     flash = directory / "flash.bin"
     flash.write_bytes(base)
     filesystem = f"{flash}@@{_SLOT_B.stop}"
@@ -274,11 +340,8 @@ with open("/ota-a.txt","wb") as f:
                   native_link=native_link_base)
     current = flash.read_bytes()
     prefix_size = _INTERRUPTED_BLOCKS * _BLOCK
-    start = _SLOT_B.start
-    require(current[_OTA_DATA] == base[_OTA_DATA]
-            and current[start:start + prefix_size] == candidate[:prefix_size]
-            and current[start + prefix_size:_SLOT_B.stop] == base[start + prefix_size:_SLOT_B.stop],
-            "unexpected flash changes at the interrupted write boundary")
+    check_slot_write(base, current, _SLOT_B, _SLOT_A, candidate[:prefix_size])
+    require(current[_OTA_DATA] == base[_OTA_DATA], "interrupted write changed the selector")
     check_boot(qemu, directory, "restart-after-interruption", "ota_0", _A_DATA, native_link=native_link_base)
     report["interrupted_blocks"] = _INTERRUPTED_BLOCKS
 
@@ -286,11 +349,8 @@ with open("/ota-a.txt","wb") as f:
     check_install(qemu, directory, "activate", candidate, digest, 0x300000 // _BLOCK,
                   timeout_s=900, native_link=native_link_base)
     current = flash.read_bytes()
-    end = start + len(candidate)
-    require(current[start:end] == candidate and current[end:_SLOT_B.stop] == base[end:_SLOT_B.stop],
-            "host readback does not match the candidate in slot B")
-    require(current[_SLOT_A] == base[_SLOT_A] and state_exists(current, 1, 0),
-            "slot A changed or slot B did not become the next boot")
+    check_slot_write(base, current, _SLOT_B, _SLOT_A, candidate)
+    require(state_exists(current, 1, 0), "slot B did not become the next boot")
     report["inactive_readback_matches"] = True
 
     check_damaged_candidate(qemu, directory / "damaged-candidate", current, native_link_base=native_link_base)
@@ -335,6 +395,9 @@ with open("/ota-a.txt","wb") as f:
     check_fat(directory, current)
     report["previous_slot_unchanged"] = True
     report["fat_consistent"] = True
+    if return_path is not None:
+        report["return_update"] = update_from_b(qemu, directory, current, return_path, return_candidate,
+                                                 native_link_b=native_link_candidate)
 
 
 def main():
@@ -348,6 +411,8 @@ def main():
                         help="enter base maintenance over native Link when booting slot A")
     parser.add_argument("--native-link-candidate", action="store_true",
                         help="enter candidate maintenance over native Link when booting slot B")
+    parser.add_argument("--return-candidate", type=Path,
+                        help="distinct native Link image to install in slot A after confirming slot B")
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -365,13 +430,23 @@ def main():
                 "candidate must be a distinct ESP32 application image")
         require(base[_SLOT_B] == b"\xff" * (_SLOT_B.stop - _SLOT_B.start),
                 "emulated slot B must start erased")
+        return_candidate = None
+        if args.return_candidate is not None:
+            require(args.return_candidate.is_file() and
+                    _INTERRUPTED_BLOCKS * _BLOCK < args.return_candidate.stat().st_size <= maximum,
+                    "--return-candidate must be larger than three blocks and fit the reserved slot budget")
+            return_candidate = args.return_candidate.read_bytes()
+            original = base[_SLOT_A.start:_SLOT_A.start + len(return_candidate)]
+            require(return_candidate[0] == 0xE9 and return_candidate not in (original, candidate),
+                    "--return-candidate must be an ESP32 application distinct from both earlier images")
         report["candidate_bytes"] = len(candidate)
         report["candidate_source"] = "existing_fat_file" if args.candidate_on_fat else "host_copy"
         report["native_link"] = {"ota_0": args.native_link_base, "ota_1": args.native_link_candidate}
         with TemporaryDirectory(prefix="mbot-ota-") as scratch:
             run(str(Path(qemu).resolve()), Path(scratch), base, args.candidate.resolve(), candidate, report,
                 candidate_on_fat=args.candidate_on_fat, native_link_base=args.native_link_base,
-                native_link_candidate=args.native_link_candidate)
+                native_link_candidate=args.native_link_candidate, return_path=args.return_candidate,
+                return_candidate=return_candidate)
         require(args.flash.read_bytes() == base, "source flash image changed")
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
