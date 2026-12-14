@@ -34,7 +34,7 @@ from openmbot import _motion_wire  # noqa: E402
 from openmbot.native_robot import NativeRobot  # noqa: E402
 
 # keys 1-9, 0: ten speed limits (m/s, rad/s); level 10 is near the firmware's 180 rpm wheel clamp
-PRESETS = tuple((round(0.06 * n, 2), round(0.4 * n, 1)) for n in range(1, 11))  # level 10 = 0.60 m/s, 4.0 rad/s
+PRESETS = tuple((round(0.085 * n, 3), round(0.4 * n, 1)) for n in range(1, 11))  # level 10 = 0.85 m/s, 4.0 rad/s
 MAX_SPEED = _motion_wire.MAX_LINEAR_MM_S / 1000
 MAX_TURN = _motion_wire.MAX_ANGULAR_MRAD_S / 1000           # host caps; the firmware clamps wheel rpm on top
 ACCEL = 0.6                              # m/s^2 linear ramp, for a smooth feel

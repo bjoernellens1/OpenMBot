@@ -94,7 +94,7 @@ Set `OPENMBOT_MOTION=1` (mutually exclusive with `OPENMBOT_SIM_MOTION`; CMake fa
 - `car_spd_mode_apiece` takes body-frame wheel speeds and the shield mirrors port 2 itself (bench: a body-forward command on each wheel drove both forward only without host-side negation). Core reports the right encoder negated so forward is positive on both wheels.
 - The current owner may renew an active lease (physical profile only), so continuous driving needs no re-arm; expiry, stop and disconnect still stop the wheels.
 - The 150 ms shield duration is the shield-side expiry bridge between repeats. It is UNVERIFIED on hardware.
-- Geometry is UNCALIBRATED nominal: wheel radius 32.5 mm, half track 56 mm. Wheel speed is clamped to 180 rpm (ratio preserved; shield max 200). Link limits: 0.6 m/s, 4 rad/s. The stall check threshold is the 20 rpm equivalent (69 mm/s).
+- Geometry is UNCALIBRATED nominal: wheel radius 32.5 mm, half track 56 mm. Wheel speed is clamped to 250 rpm (ratio preserved; free-spinning motors saturate near 265 rpm, measured). Link limits: 0.85 m/s, 4 rad/s. The stall check threshold is the 20 rpm equivalent (69 mm/s).
 - Stop paths (all set a pending stop): lease expiry, explicit stop, new Link session, maintenance, watchdog failure, wheel stall, stale encoder, VM reset.
 - Provenance: envelope and encoding from Makeblock neuron-engine (MIT); command IDs, rpm units and mirroring are from the owner's bench notes and await bench capture.
 
