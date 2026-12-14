@@ -54,6 +54,8 @@ static uint16_t udp_port;
 static volatile uint32_t tx_count;
 static volatile uint32_t rx_count;
 static volatile bool have_peer;
+static int64_t last_peer_us;  // last valid packet from the ground station
+#define PEER_TIMEOUT_US 5000000  // GCS heartbeats arrive at 1 Hz
 
 static int sock = -1;
 static struct sockaddr_in peer;
@@ -239,6 +241,7 @@ static void receive(void) {
         ++rx_count;
         peer = from;
         have_peer = true;
+        last_peer_us = esp_timer_get_time();
         if (in_message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
             mavlink_timesync_t request;
             mavlink_msg_timesync_decode(&in_message, &request);
@@ -310,8 +313,21 @@ static void serve(void *arg) {
         }
         receive();
         int64_t now_us = esp_timer_get_time();
+        if (have_peer && now_us - last_peer_us > PEER_TIMEOUT_US) {
+            // Ground station gone: back to the broadcast heartbeat only.
+            have_peer = false;
+            peer.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+            peer.sin_port = htons(udp_port);
+        }
         if (due(&heartbeat, now_us)) {
             send_heartbeat();
+        }
+        if (!have_peer) {
+            // Wi-Fi sends broadcasts at the lowest basic rate; streaming ~150 packets/s as
+            // broadcast starved the link (ping 300-760 ms, Link TCP leases expiring). Only the
+            // 1 Hz heartbeat is broadcast until a ground station talks to us; streams are unicast.
+            vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+            continue;
         }
         if (due(&status, now_us)) {
             send_battery(now_us, true, true);
