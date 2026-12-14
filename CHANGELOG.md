@@ -6,5 +6,6 @@
 - Added differential-drive simulation, sonar occupancy mapping, bounded exploration, manual stop, and deterministic replay of recorded observations and calibration.
 - Added a ROS 2 Jazzy simulator bridge and RViz configuration, plus read-only stock and native telemetry readers for wheel angles and range.
 - Added a public-source USB-only MicroPython recipe for Espressif QEMU, virtual UART2 peripherals, and a separate bounded-motion witness. The serial maintenance and A/B firmware tests cover script recovery, interrupted updates, rollback, and shared FAT persistence in QEMU.
+- Added audio: native I2S speaker and microphone drivers with a C tone synthesizer, `/audio.py` (beeps, emoji sounds, recording), pin and microphone probes, and host-side speech (`robot.say`, `scripts/say.py`) over an authenticated TCP 7449 stream. Pins are unconfirmed on hardware; see [Audio](docs/AUDIO.md).
 
 The [release candidate guide](docs/RELEASE.md) records the verified environments, provenance, and deferred physical qualification.
