@@ -1,6 +1,6 @@
 # Native Core acquisition witness
 
-The USB-only QEMU candidate starts native acquisition on CPU 0 before starting MicroPython on CPU 1. The service exclusively owns UART2 on GPIO15/21 at the fixture's 115200 baud. ESP-IDF installs the UART interrupt from CPU 0. This baud rate applies to the virtual shield. The installed CyberPi's mBuild bus uses its own hardware settings.
+The USB-only QEMU candidate starts native acquisition on CPU 0 before starting MicroPython on CPU 1. The service exclusively owns UART2 on GPIO15/21 at the mBot2 shield's 921600 baud. ESP-IDF installs the UART interrupt from CPU 0. The virtual shield uses a local socket. USB Link on UART0 stays at 115200 baud.
 
 `native_core.battery()` returns `(permille, receipt_us, sequence, validity)`. The source is the starter shield's battery command. Calibration is identity on the shield's reported percentage, converted to dimensionless parts per thousand. The timestamp is the CyberPi's monotonic receipt time because the shield supplies no acquisition clock. The sequence advances only on a valid reply. Before the first valid reply the reading is unavailable. A failed poll, or a cached value older than one second, leaves the previous receipt and sequence intact and reports stale with no value. A valid zero stays distinct. Link keeps its existing integer percentage and millisecond tick representation.
 
@@ -44,6 +44,10 @@ On Espressif QEMU 9.2.2, the ESP-IDF 5.5.6 profile passed 10,000 tagged Link pin
 The 5.5.6 application used 626,640 bytes with profiling and 624,640 bytes without it, including the scheduler-hold fixture in both builds. A paired test alternated build order across three runs per build on the same host CPU set. Each run performed 256 timed Link pings and the same workload and recovery checks. Median per-run p50/p95/p99/max wall RTT in milliseconds was 9.992/10.593/10.877/11.098 with profiling and 9.995/10.670/11.017/11.169 without it. These QEMU timings establish a functional regression baseline. Profiling overhead on revision 1.0 remains a physical bench gate.
 
 The 623,920-byte ESP-IDF 5.5.4 build also passed the workload and recovery checks with 128 pings and 20 reconnects. Both builds retain the SPIRAM cache workaround, the two 3 MiB application slots and the 1,984 KiB shared FAT volume. The 5.5.6 build is the C1 candidate. The earlier 623,808-byte MicroPython 1.28.0 / ESP-IDF 5.4.2 witness remains available as the v0.1 reference.
+
+## Dedicated A/B image
+
+Generate [the dedicated partition table](partitions-openmbot.csv) with the build's ESP-IDF partition generator. Assemble an erased 8 MiB image with its matching bootloader at `0x1000`, the generated table at `0x8000`, the initial OTA metadata at `0xd000` and the read-only app at `0x10000`. Leave the second 3 MiB app slot and the 1,984 KiB `vfs` partition erased. MicroPython formats `vfs` as LittleFS v2 on first boot. The [update witness](../../docs/ARCHITECTURE.md#emulated-update-and-rollback) boots the same layout with two distinct compatible apps. Use a supervised verified stock restore before the first physical installation.
 
 ## C2 scheduled acquisition
 

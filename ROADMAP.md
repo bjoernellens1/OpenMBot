@@ -78,7 +78,7 @@ For mBuild, derive compact embedded command tables and host documentation from o
 
 ## Dedicated OpenMBot installation
 
-Use the full 8 MiB for one OpenMBot firmware with A/B updates, a shared filesystem and standard ESP-IDF boot recovery. The existing dual-boot setup stays available as a separate recovery image. Restoring genuine CyberPiOS on hardware requires the recovery gate below. Continue the stock USB SDK and offline read-only Link work independently of the installation gate. [Native issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7)
+Use the full 8 MiB for one OpenMBot firmware with A/B updates, a shared filesystem and standard ESP-IDF boot recovery. The existing dual-boot setup stays available as a separate recovery image. Restoring genuine CyberPiOS on hardware requires the recovery gate below. Finish the remaining stock USB checks during the supervised restore, then continue development on native firmware and OpenMBot Link. [Native issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7)
 
 ### Recovery gate
 
@@ -90,32 +90,22 @@ Keep factory and current full-flash images private and tied to the device. Retai
 | Current dual-boot flash | Retain a separate 8 MiB backup that matches the current device readback and its SHA-256. Refresh the backup if flash changes before installation. |
 | OpenMBot releases | Keep versioned images, checksums and layout metadata for clean install and recovery. |
 
-Store verified stock and dual-boot backups in two independent private locations. The archive-to-device match and both retained image digests have been checked offline. Before repartitioning, perform a supervised genuine stock restoration on a spare with its own backup or on the approved target. Use standard esptool and verify readback before boot. Confirm CyberPiOS boots, mBlock detects it and a simple non-actuating program runs. A dual-boot backup or a boot from its existing stock slot leaves this gate open. [Recovery evidence](docs/NATIVE-FEASIBILITY.md#dedicated-layout-validation) · [esptool readback and verification](https://docs.espressif.com/projects/esptool/en/latest/esp32/esptool/advanced-commands.html#verify-flash-data-verify-flash)
+Retain the verified factory image and a fresh verified pre-install dual-boot image in private storage. Before repartitioning, perform a supervised genuine stock restoration on a spare with its own backup or on the approved target. Use standard esptool and verify readback before boot. Confirm CyberPiOS boots, mBlock detects it and a simple non-actuating program runs. A dual-boot backup or a boot from its existing stock slot leaves this gate open. [Recovery evidence](docs/NATIVE-FEASIBILITY.md#dedicated-layout-validation) · [esptool readback and verification](https://docs.espressif.com/projects/esptool/en/latest/esp32/esptool/advanced-commands.html#verify-flash-data-verify-flash)
 
 ### Proposed 8 MiB layout
 
-The first 64 KiB holds boot and configuration data. Each OpenMBot slot has 3 MiB and the shared FAT `vfs` has 1,984 KiB. Keep the 1.50 MiB lean firmware target. Budget 256 KiB for compatibility and future features, leaving 1,280 KiB of raw space per slot and 1,248 KiB after the 32 KiB reserve.
+The first 64 KiB holds boot and configuration data. Each OpenMBot slot has 3 MiB and the shared LittleFS v2 `vfs` has 1,984 KiB. Keep the 1.50 MiB lean firmware target. Budget 256 KiB for compatibility and future features, leaving 1,280 KiB of raw space per slot and 1,248 KiB after the 32 KiB reserve.
 
-```csv
-# Name, Type, SubType, Offset, Size
-nvs,      data, nvs,   0x9000, 0x4000
-otadata,  data, ota,   0xd000, 0x2000
-phy_init, data, phy,   0xf000, 0x1000
-ota_0,    app,  ota_0, 0x10000, 0x300000
-ota_1,    app,  ota_1, 0x310000, 0x300000
-vfs,      data, fat,   0x610000, 0x1F0000
-```
-
-Validate the build with the pinned ESP-IDF partition generator. Provision FAT explicitly on first install because MicroPython 1.28.0 initializes a blank `vfs` as LittleFS. Verify that MicroPython mounts the intended filesystem and preserve it during application updates. Update the inactive application slot, retain the previous known-good slot and enable bootloader rollback. Mark the new slot healthy after startup and data checks. Prove that a failed update returns to the previous firmware and its saved user data. Shared filesystem migrations must remain readable after rollback. [MicroPython filesystem initialization](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/modules/inisetup.py) · [ESP-IDF OTA rollback](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/ota.html)
+Use the [dedicated partition table](firmware/core/partitions-openmbot.csv) with the pinned ESP-IDF partition generator. Leave the `vfs` partition erased on clean installation. MicroPython formats it as LittleFS v2 on first boot. Verify the mount and preserve it during application updates. Update the inactive application slot, retain the previous known-good slot and enable bootloader rollback. Mark the new slot healthy after startup and data checks. Prove that a failed update returns to the previous firmware and its saved user data. Shared filesystem migrations must remain readable after rollback. [MicroPython filesystem initialization](https://github.com/micropython/micropython/blob/v1.29.0/ports/esp32/modules/inisetup.py) · [ESP-IDF OTA rollback](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/system/ota.html)
 
 | Stage | Acceptance |
 | --- | --- |
 | 1. Verify factory backup | Match the exact device, original layout and digest. |
-| 2. Preserve the current installation | Keep a verified independent dual-boot backup. |
+| 2. Preserve the current installation | Keep a fresh verified pre-install dual-boot image in private storage. |
 | 3. Prove stock restoration | Deferred hardware gate. Verify full readback before boot, then confirm non-actuating mBlock operation. |
 | 4. Build the dedicated image | Use the standard bootloader, validated table and measured flash budget. |
 | 5. Qualify installation | Verify first boot, filesystem, virtual serial and peripheral communication in emulation. Hardware installation follows the recovery gate. |
-| 6. Qualify rollback | Recover the previous application and readable user data after a failed update in emulation. The emulator passed virtual UART delivery, guest programming, rollback and confirmed boot. Hardware rollback stays in the deferred bench work. [Evidence](docs/NATIVE-FEASIBILITY.md#guest-written-update-and-rollback) |
+| 6. Qualify rollback | Recover the previous application and readable user data after a failed update in emulation. Verify guest programming, rollback and confirmed boot with LittleFS v2. The earlier FAT witness also verified virtual UART delivery. Hardware rollback stays in the deferred bench work. [Evidence](docs/NATIVE-FEASIBILITY.md#guest-written-update-and-rollback) |
 | 7. Qualify OpenMBot Link | Verify stable normal-operation communication under the USB criteria above. |
 | 8. Qualify the compatibility shim | Demonstrate mBlock connection and basic compatible programs. |
 

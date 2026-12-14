@@ -23,7 +23,9 @@ _SLOT_A = slice(0x10000, 0x310000)
 _SLOT_B = slice(0x310000, 0x610000)
 _BLOCK = 4096
 _INTERRUPTED_BLOCKS = 3
+_HASH_TIMEOUT_S = 120
 _RESERVE = 32 * 1024
+_VFS = slice(_SLOT_B.stop, _FLASH_SIZE)
 
 _PARTITIONS = """import esp32, os
 P=esp32.Partition
@@ -145,7 +147,7 @@ def check_boot(qemu, directory, stage, slot, program="", *, native_link=False):
 
 
 def check_install(qemu, directory, stage, image, digest, limit, *,
-                  timeout_s=15, native_link=False, active_slot=0, outcome=None):
+                  timeout_s=_HASH_TIMEOUT_S, native_link=False, active_slot=0, outcome=None):
     settings = f"expected_bytes={len(image)}\nexpected_digest={digest!r}\nblock_limit={limit}\n"
     guest(qemu, directory, stage, settings + update_target(active_slot) + _INSTALL,
           timeout_s=timeout_s, native_link=native_link, outcome=outcome)
@@ -159,11 +161,57 @@ def check_slot_write(before, after, slot, previous, payload):
             "slot readback differs from the intended write or the previous slot changed")
 
 
-def check_fat(directory, contents):
+def filesystem_kind(contents):
+    for offset in range(0x8000, 0x9000, 32):
+        magic, kind, subtype, start, size, label, _ = struct.unpack_from("<HBBII16sI", contents, offset)
+        if magic != 0x50AA:
+            break
+        if label.rstrip(b"\x00") == b"vfs":
+            require(kind == 1 and start == _VFS.start and start + size == _VFS.stop,
+                    "unexpected shared vfs partition geometry")
+            require(subtype in (0x81, 0x83), "unsupported shared vfs partition subtype")
+            return "littlefs2" if subtype == 0x83 else "fat"
+    raise RuntimeError("the boot partition table has no shared vfs partition")
+
+
+def check_filesystem(directory, contents):
+    if filesystem_kind(contents) == "littlefs2":
+        require(b"littlefs" in contents[_VFS.start:_VFS.start + 2 * _BLOCK],
+                "LittleFS v2 superblock signature is missing")
+        return {"littlefs_superblock_present": True}
     vfs = directory / "vfs.img"
-    vfs.write_bytes(contents[_SLOT_B.stop:])
+    vfs.write_bytes(contents[_VFS])
     subprocess.run(["fsck.fat", "-n", vfs], check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=15)
+    return {"fat_consistent": True}
+
+
+def stage_update(directory, kind, path):
+    flash = directory / "flash.bin"
+    if kind == "fat":
+        subprocess.run(["mcopy", "-o", "-i", f"{flash}@@{_VFS.start}", path, "::update.bin"],
+                       check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    try:
+        from littlefs import LittleFS, LittleFSError, UserContext
+    except ImportError as error:
+        raise RuntimeError("the LittleFS v2 witness requires littlefs-python") from error
+    volume_size = _VFS.stop - _VFS.start
+    context = UserContext(volume_size)
+    with flash.open("r+b") as image:
+        image.seek(_VFS.start)
+        context.buffer[:] = image.read(volume_size)
+        fs = LittleFS(context=context, mount=False, block_size=_BLOCK, block_count=volume_size // _BLOCK,
+                      read_size=32, prog_size=32, cache_size=128, lookahead_size=32, block_cycles=100)
+        try:
+            fs.mount()
+            with path.open("rb") as candidate, fs.open("/update.bin", "wb") as staged:
+                shutil.copyfileobj(candidate, staged)
+            fs.unmount()
+        except LittleFSError as error:
+            raise RuntimeError(f"could not stage the update on the guest-formatted LittleFS volume: {error}") from error
+        image.seek(_VFS.start)
+        image.write(context.buffer)
 
 
 def cut_after_flash_change(process, uart, flash, offset, before, program):
@@ -204,7 +252,7 @@ def check_power_cut(qemu, directory, staged, candidate, *, native_link_base):
     recovered = flash.read_bytes()
     require(recovered[_OTA_DATA] == staged[_OTA_DATA] and recovered[_SLOT_A] == staged[_SLOT_A]
             and recovered[_SLOT_B] == cut[_SLOT_B], "recovery changed OTA metadata or either application slot")
-    check_fat(directory, recovered)
+    check_filesystem(directory, recovered)
     return prefix
 
 
@@ -224,7 +272,7 @@ def check_damaged_candidate(qemu, directory, activated, *, native_link_base):
             "confirmed slot A did not remain selected or damaged slot B was not retired")
     require(recovered[_SLOT_A] == activated[_SLOT_A] and recovered[_SLOT_B] == damaged[_SLOT_B],
             "bootloader recovery changed the application slots")
-    check_fat(directory, recovered)
+    check_filesystem(directory, recovered)
 
 
 def check_confirmation_cut(qemu, directory, activated, *, native_link_base, native_link_candidate):
@@ -253,14 +301,12 @@ def check_confirmation_cut(qemu, directory, activated, *, native_link_base, nati
     require(recovered[_OTA_DATA] == cut[_OTA_DATA] and recovered[_SLOT_A] == pending[_SLOT_A]
             and recovered[_SLOT_B] == pending[_SLOT_B],
             "confirmation recovery changed OTA metadata or either application slot")
-    check_fat(directory, recovered)
+    check_filesystem(directory, recovered)
 
 
-def update_from_b(qemu, directory, confirmed, path, candidate, *, native_link_b):
+def update_from_b(qemu, directory, confirmed, path, candidate, *, native_link_b, kind):
     flash = directory / "flash.bin"
-    filesystem = f"{flash}@@{_SLOT_B.stop}"
-    subprocess.run(["mcopy", "-o", "-i", filesystem, path, "::update.bin"],
-                   check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    stage_update(directory, kind, path)
     digest = hashlib.sha256(candidate).hexdigest()
     files = _A_DATA + _B_DATA
     check_install(qemu, directory, "return-interrupted", candidate, digest, _INTERRUPTED_BLOCKS,
@@ -294,10 +340,9 @@ def update_from_b(qemu, directory, confirmed, path, candidate, *, native_link_b)
     persisted = flash.read_bytes()
     require(persisted[_SLOT_A] == activated[_SLOT_A] and persisted[_SLOT_B] == confirmed[_SLOT_B]
             and state_exists(persisted, 0, 2), "return confirmation changed an image or did not persist")
-    check_fat(directory, persisted)
     return {"candidate_bytes": len(candidate), "interrupted_blocks": _INTERRUPTED_BLOCKS,
             "recovery_slot": "ota_1", "confirmed_slot": "ota_0", "previous_slot_unchanged": True,
-            "user_data_preserved": True, "fat_consistent": True}
+            "user_data_preserved": True, **check_filesystem(directory, persisted)}
 
 
 def run(qemu, directory, base, candidate_path, candidate, report, *,
@@ -305,21 +350,33 @@ def run(qemu, directory, base, candidate_path, candidate, report, *,
         return_path=None, return_candidate=None):
     flash = directory / "flash.bin"
     flash.write_bytes(base)
-    filesystem = f"{flash}@@{_SLOT_B.stop}"
+    kind = filesystem_kind(base)
+    report["shared_filesystem"] = kind
+    was_blank = kind == "littlefs2" and all(byte == 0xff for byte in base[_VFS])
+    if kind == "fat":
+        require(state_exists(base, 0, 2), "slot A must start confirmed")
     if candidate_on_fat:
+        filesystem = f"{flash}@@{_VFS.start}"
         extracted = directory / "staged-update.bin"
         subprocess.run(["mcopy", "-i", filesystem, "::update.bin", extracted],
                        check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         require(extracted.read_bytes() == candidate, "FAT candidate differs from the reference image")
-    else:
-        subprocess.run(["mcopy", "-i", filesystem, candidate_path, "::update.bin"],
-                       check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif kind == "fat":
+        stage_update(directory, kind, candidate_path)
     check_boot(qemu, directory, "start", "ota_0", """assert P(P.BOOT).info()[4]=="ota_0"
 assert "ota-a.txt" not in os.listdir("/") and "ota-b.txt" not in os.listdir("/")
 with open("/ota-a.txt","wb") as f:
     f.write(b"slot A user data")
 """, native_link=native_link_base)
-    require(state_exists(base, 0, 2), "slot A must start confirmed")
+    started = flash.read_bytes()
+    require(state_exists(started, 0, 2), "slot A must start confirmed")
+    require(started[_SLOT_A] == base[_SLOT_A] and started[_SLOT_B] == base[_SLOT_B],
+            "first boot changed an application slot")
+    filesystem_report = check_filesystem(directory, started)
+    if kind == "littlefs2":
+        report["littlefs_formatted_on_first_boot"] = was_blank
+        stage_update(directory, kind, candidate_path)
+    base = started
 
     check_install(qemu, directory, "reject", candidate, "0" * 64, 0, native_link=native_link_base)
     current = flash.read_bytes()
@@ -333,7 +390,7 @@ with open("/ota-a.txt","wb") as f:
         "sector_bytes": _BLOCK,
         "recovery_slot": "ota_0",
         "user_data_preserved": True,
-        "fat_consistent": True,
+        **filesystem_report,
     }
 
     digest = hashlib.sha256(candidate).hexdigest()
@@ -361,7 +418,7 @@ with open("/ota-a.txt","wb") as f:
         "second_boot": "ota_0",
         "ota_1_state_after_reboot": "aborted",
         "user_data_preserved": True,
-        "fat_consistent": True,
+        **filesystem_report,
     }
 
     check_boot(qemu, directory, "unconfirmed-boot", "ota_1", _A_DATA + """with open("/ota-b.txt","wb") as f:
@@ -382,7 +439,7 @@ with open("/ota-a.txt","wb") as f:
         "erased_selector_bytes": _BLOCK,
         "recovery_slot": "ota_0",
         "user_data_preserved": True,
-        "fat_consistent": True,
+        **filesystem_report,
     }
     check_boot(qemu, directory, "confirmed-boot", "ota_1", _A_DATA + _B_DATA
                + "P.mark_app_valid_cancel_rollback()\n", native_link=native_link_candidate)
@@ -393,12 +450,11 @@ with open("/ota-a.txt","wb") as f:
             "slot A changed or confirmed B did not persist")
     report["confirmed_boot_persisted"] = True
 
-    check_fat(directory, current)
     report["previous_slot_unchanged"] = True
-    report["fat_consistent"] = True
+    report.update(check_filesystem(directory, current))
     if return_path is not None:
         report["return_update"] = update_from_b(qemu, directory, current, return_path, return_candidate,
-                                                 native_link_b=native_link_candidate)
+                                                 native_link_b=native_link_candidate, kind=kind)
 
 
 def main():
@@ -418,14 +474,19 @@ def main():
     report = {"passed": False}
     try:
         qemu = shutil.which(args.qemu)
-        require(qemu and all(shutil.which(tool) for tool in ("mcopy", "fsck.fat")),
-                "Espressif QEMU, mcopy and fsck.fat are required")
+        require(qemu, "Espressif QEMU is required")
         require(args.flash.is_file() and args.flash.stat().st_size == _FLASH_SIZE,
                 "--flash must be an 8 MiB file")
         maximum = _SLOT_B.stop - _SLOT_B.start - _RESERVE
         require(args.candidate.is_file() and _INTERRUPTED_BLOCKS * _BLOCK < args.candidate.stat().st_size <= maximum,
                 "--candidate must be larger than three blocks and fit the reserved slot budget")
         base = args.flash.read_bytes()
+        kind = filesystem_kind(base)
+        if kind == "fat":
+            require(all(shutil.which(tool) for tool in ("mcopy", "fsck.fat")),
+                    "the FAT witness requires mcopy and fsck.fat")
+        elif args.candidate_on_fat:
+            raise RuntimeError("--candidate-on-fat requires a FAT image")
         candidate = args.candidate.read_bytes()
         require(candidate[0] == 0xE9 and base[_SLOT_A.start:_SLOT_A.start + len(candidate)] != candidate,
                 "candidate must be a distinct ESP32 application image")
@@ -441,7 +502,8 @@ def main():
             require(return_candidate[0] == 0xE9 and return_candidate not in (original, candidate),
                     "--return-candidate must be an ESP32 application distinct from both earlier images")
         report["candidate_bytes"] = len(candidate)
-        report["candidate_source"] = "existing_fat_file" if args.candidate_on_fat else "host_copy"
+        report["candidate_source"] = ("existing_fat_file" if args.candidate_on_fat else
+                                      "host_littlefs_copy" if kind == "littlefs2" else "host_copy")
         report["native_link"] = {"ota_0": args.native_link_base, "ota_1": args.native_link_candidate}
         with TemporaryDirectory(prefix="mbot-ota-") as scratch:
             run(str(Path(qemu).resolve()), Path(scratch), base, args.candidate.resolve(), candidate, report,
