@@ -35,6 +35,8 @@ def main(argv=None):
     ap.add_argument("--password-file", required=True)
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--generate-key", action="store_true", help="create the key file (mode 0600) if absent")
+    ap.add_argument("--startup", default=str(Path(__file__).resolve().parents[1] / "firmware/core/main_wifi.py"),
+                    help="startup script installed as /main.py (empty string to skip)")
     args = ap.parse_args(argv)
     psk = Path(args.password_file).read_text().rstrip("\r\n")
     key = load_key(args.key_file, args.generate_key)
@@ -72,7 +74,10 @@ def main(argv=None):
     port.write(b"\r\x01")
     read_until(b"raw REPL; CTRL-B to exit\r\n>")
     run("import os, binascii")
-    for name, data in (("/wifi.json", wifi), ("/link.key", key)):
+    files = [("/wifi.json", wifi), ("/link.key", key)]
+    if args.startup:
+        files.append(("/main.py", Path(args.startup).read_bytes()))
+    for name, data in files:
         run("f=open(%r,'wb')" % name)
         for i in range(0, len(data), CHUNK):
             run("f.write(binascii.a2b_base64(%r))" % base64.b64encode(data[i:i + CHUNK]).decode())
@@ -81,7 +86,7 @@ def main(argv=None):
     port.write(b"import machine\nmachine.reset()\x04")
     time.sleep(0.3)
     port.close()
-    print("provisioned /wifi.json and /link.key; robot reset")
+    print("provisioned " + ", ".join(n for n, _ in files) + "; robot reset")
 
 
 if __name__ == "__main__":
