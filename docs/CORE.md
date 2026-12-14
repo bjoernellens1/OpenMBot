@@ -1,6 +1,6 @@
 # OpenMBot Core — native robotics operating layer
 
-**Status — v0.2 architecture with runtime candidates in open pull requests.** [ROADMAP.md](../ROADMAP.md) governs the v0.1 software preview and its release gates. [Issue #61](https://github.com/bjoernellens1/OpenMBot/issues/61) tracks the later supervised hardware qualification.
+**Status — v0.2 architecture with runtime candidates in open pull requests.** [ROADMAP.md](../ROADMAP.md) owns the current delivery goal, and [CONTRIBUTING.md](../CONTRIBUTING.md) defines change-proportionate testing and evidence reuse. Detailed profiling, qualification and sensor-ablation experiments below are design/reference methods, not mandatory reruns for each change. [Issue #61](https://github.com/bjoernellens1/OpenMBot/issues/61) tracks physical qualification.
 
 ## Boundary
 

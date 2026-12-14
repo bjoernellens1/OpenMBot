@@ -1,8 +1,8 @@
 # GitHub project management
 
-ROADMAP.md is authoritative; issues, milestone and Project board reflect its gates. One active release milestone (v0.1), one current gate, at most two substantive workstreams. Use GitHub Discussions for non-binding proposals. Keep the Project board simple: built-in Status (Todo / In Progress / Done), milestone, gate labels and assignee; no parallel planning system.
+[ROADMAP.md](../ROADMAP.md) owns goals; [CONTRIBUTING.md](../CONTRIBUTING.md) owns the validation policy. Keep one current release goal, one issue queue and at most two substantive implementation PRs/workstreams. Group dependent work into coherent main-based PRs and land promptly. Keep the board simple: Status (Todo / In Progress / Done), milestone, gate labels and assignee. Use Discussions for non-binding proposals; no duplicate plan.
 
-The GitHub connector cannot create Projects, milestones, custom labels, Discussions settings, Wiki writes or branch protections. The repository owner can finish initial setup with the GitHub CLI:
+The initial owner setup was verified in #1. Run this only for a new repository or missing management configuration, not as routine development:
 
 ```sh
 gh auth login
@@ -14,7 +14,7 @@ Run from a clone using an account authorized for this repository. The script cre
 
 After CI succeeds on main, configure a main ruleset in Settings: require PRs and the Host tests status check; block force pushes and deletion. Require independent review for critical changes when reviewers are available; avoid locking a solo maintainer out. Keep squash merge and delete merged branches enabled. Enable Dependabot/secret scanning as available; do not add untrusted secrets. Use GitHub Releases only for actually qualified tags, with changelog and supported hardware.
 
-Verify the project board is linked, issues are assigned to v0.1, gate labels show, Discussions is enabled, and ruleset protects main. See #1. Link PRs with Fixes #N only when all issue criteria are met; otherwise use Refs #N. Update status/evidence at each gate. Do not close an issue without its acceptance evidence.
+The initial board and ruleset evidence is in #1; no recurring setup audit is required. Link PRs with Fixes #N only when acceptance is met, otherwise Refs #N. Record each result once; link rather than copy evidence. Close superseded PRs only after their changes are accounted for. Do not close an issue without its acceptance evidence.
 
 ## Wiki
 
