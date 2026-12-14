@@ -41,8 +41,9 @@ ACCEL = 0.6                              # m/s^2 linear ramp, for a smooth feel
 ANGULAR_ACCEL = 8.0                      # rad/s^2
 LEASE_S = 0.3
 TICK_S = 0.05
-NUDGE_S = 0.12                           # a single tap moves for this long, then stops
+NUDGE_S = 0.6                            # fallback mode: first press is held through the auto-repeat delay
 REPEAT_DELAY_S = 0.7                     # a second press within this counts as auto-repeat (hold)
+RELEASE_GRACE_S = 0.12                   # release debounce in key-release mode
 RELEASE_S = 0.15                         # held after the latest auto-repeat
 
 TWIST = {  # teleop_twist_keyboard layout, plus arrows and WASD
@@ -77,7 +78,7 @@ class Teleop:
         self.first_press = 0.0
         self.last_press = 0.0
         self.repeating = False
-        self.held = None  # set of held directions when the terminal reports key releases
+        self.held = None  # direction -> release deadline, when the terminal reports releases
         self.linear = self.angular = 0.0
         self.armed = False
         self.refusals = 0
@@ -99,8 +100,10 @@ class Teleop:
     def key(self, direction, down):
         with self.lock:
             if self.held is None:
-                self.held = set()
-            (self.held.add if down else self.held.discard)(direction)
+                self.held = {}
+            # Some terminals/multiplexers turn auto-repeat into press/release pairs: a release only
+            # takes effect if no new press follows within RELEASE_GRACE_S.
+            self.held[direction] = math.inf if down else time.monotonic() + RELEASE_GRACE_S
 
     def scale(self, key):
         """teleop_twist_keyboard scaling: q/z both, w/x linear, e/c angular (+/-10%); 1-9,0 speed limit 1-10."""
@@ -126,8 +129,9 @@ class Teleop:
     def target(self, now):
         with self.lock:
             if self.held is not None:
-                forward = sum(d[0] for d in self.held)
-                turn = sum(d[1] for d in self.held)
+                active = [d for d, until in self.held.items() if until > now]
+                forward = sum(d[0] for d in active)
+                turn = sum(d[1] for d in active)
                 return (max(-1, min(1, forward)) * self.speed,
                         max(-1, min(1, turn)) * self.turn)
             held = (now - self.last_press <= RELEASE_S) if self.repeating else (now - self.first_press <= NUDGE_S)
@@ -254,9 +258,7 @@ def ui_kitty(teleop, title, fd):
                 data = os.read(fd, 1024)
                 log("input", data)
                 for key, event in kitty_events(data):
-                    if event == 2:
-                        continue
-                    down = event == 1
+                    down = event != 3  # press or repeat
                     if key in KITTY_ARROWS:
                         teleop.key(KITTY_ARROWS[key], down)
                     elif key in KITTY_KEYS:
