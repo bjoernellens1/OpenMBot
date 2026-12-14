@@ -5,6 +5,8 @@
     python scripts/teleop.py --usb /dev/ttyUSB0
 
 Hold Up/W forward, Down/S backward, Left/A turn left, Right/D turn right; release to stop.
+In terminals with the kitty keyboard protocol (ghostty, kitty, WezTerm, foot) real key releases are
+used and forward+turn can be held together; elsewhere a timing fallback is used.
 1-5 pick the speed level, Space stops immediately, Q quits.
 
 Terminals report key presses and auto-repeats, not releases. A single tap is a short nudge
@@ -16,6 +18,10 @@ import argparse
 import curses
 import math
 import os
+import re
+import select
+import termios
+import tty
 import sys
 import threading
 import time
@@ -54,6 +60,7 @@ class Teleop:
         self.first_press = 0.0
         self.last_press = 0.0
         self.repeating = False
+        self.held = None  # set of held directions when the terminal reports key releases
         self.linear = self.angular = 0.0
         self.armed = False
         self.status = "STOPPED"
@@ -71,13 +78,26 @@ class Teleop:
                 self.direction, self.first_press, self.repeating = direction, now, False
             self.last_press = now
 
+    def key(self, direction, down):
+        with self.lock:
+            if self.held is None:
+                self.held = set()
+            (self.held.add if down else self.held.discard)(direction)
+
     def halt(self):
         with self.lock:
+            if self.held is not None:
+                self.held.clear()
             self.direction = (0, 0)
             self.linear = self.angular = 0.0
 
     def target(self, now):
         with self.lock:
+            if self.held is not None:
+                forward = sum(d[0] for d in self.held)
+                turn = sum(d[1] for d in self.held)
+                return (max(-1, min(1, forward)) * SPEEDS[self.level],
+                        max(-1, min(1, turn)) * TURNS[self.level])
             held = (now - self.last_press <= RELEASE_S) if self.repeating else (now - self.first_press <= NUDGE_S)
             if self.direction == (0, 0) or not held:
                 self.direction = (0, 0)
@@ -150,6 +170,100 @@ def ui(screen, teleop, title):
         worker.join(timeout=1.0)
 
 
+KITTY_ARROWS = {"A": (1, 0), "B": (-1, 0), "C": (0, -1), "D": (0, 1)}
+KITTY_KEYS = {119: (1, 0), 115: (-1, 0), 97: (0, 1), 100: (0, -1)}
+
+
+def kitty_supported(fd):
+    """Ask the terminal for kitty keyboard protocol support (CSI ? u)."""
+    os.write(fd, b"\x1b[?u\x1b[c")
+    reply = b""
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline and not reply.endswith(b"c"):
+        ready, _, _ = select.select([fd], [], [], 0.05)
+        if ready:
+            reply += os.read(fd, 64)
+    return re.search(rb"\x1b\[\?\d+u", reply) is not None
+
+
+def kitty_events(data):
+    """Yield (name_or_code, event) from kitty-protocol input; event 1 press, 2 repeat, 3 release."""
+    for match in re.finditer(rb"\x1b\[([\d:;]*)([ABCDu~])", data):
+        params, final = match.group(1).decode(), match.group(2).decode()
+        fields = params.split(";") if params else []
+        event = 1
+        if len(fields) > 1 and ":" in fields[1]:
+            event = int(fields[1].split(":")[1] or 1)
+        if final == "u":
+            code = int(fields[0].split(":")[0]) if fields and fields[0] else 0
+            yield code, event
+        elif final in KITTY_ARROWS:
+            yield final, event
+
+
+def ui_kitty(teleop, title, fd):
+    worker = threading.Thread(target=teleop.loop, daemon=True)
+    worker.start()
+    teleop.key((0, 0), True)  # enter held-set mode
+    try:
+        while True:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if ready:
+                for key, event in kitty_events(os.read(fd, 1024)):
+                    if event == 2:
+                        continue
+                    down = event == 1
+                    if key in KITTY_ARROWS:
+                        teleop.key(KITTY_ARROWS[key], down)
+                    elif key in KITTY_KEYS:
+                        teleop.key(KITTY_KEYS[key], down)
+                    elif not down:
+                        continue
+                    elif key in (113, 81):
+                        return
+                    elif 49 <= key <= 53:
+                        teleop.level = key - 49
+                    elif key == 3:  # Ctrl-C arrives as a key event in this mode
+                        return
+                    else:
+                        teleop.halt()
+                        teleop.key((0, 0), True)
+            draw_plain(teleop, title)
+    finally:
+        teleop.halt()
+        time.sleep(2 * TICK_S)
+        teleop.running = False
+        worker.join(timeout=1.0)
+
+
+def draw_plain(teleop, title):
+    sys.stdout.write("\x1b[H\x1b[2J" + "\r\n".join(status_lines(teleop, title + "  (hold/release keys)")) + "\r\n")
+    sys.stdout.flush()
+
+
+def status_lines(teleop, title):
+    s = teleop.sample
+    lines = [
+        f"OpenMBot teleop  {title}",
+        "",
+        f"  STATE   {teleop.status}",
+        f"  level   {teleop.level + 1}/5 = {SPEEDS[teleop.level]:.2f} m/s, turn {TURNS[teleop.level]:.2f} rad/s",
+        f"  linear  {teleop.linear:+.2f} m/s",
+        f"  turn    {teleop.angular:+.2f} rad/s",
+        "",
+        "  encoders  left {:+9.1f} deg   right {:+9.1f} deg".format(
+            math.degrees(s.left_encoder_rad), math.degrees(s.right_encoder_rad))
+        if s and s.left_encoder_rad is not None and s.right_encoder_rad is not None else "  encoders  --",
+        f"  range     {s.range_m:.2f} m" if s and s.range_m is not None else "  range     --",
+        "",
+        "  HOLD Up/W Down/S Left/A Right/D to drive (combine forward+turn), release to stop",
+        "  1-5 speed level    SPACE stop    Q quit",
+    ]
+    if teleop.error:
+        lines.append(f"  ! {teleop.error}")
+    return lines
+
+
 def draw(screen, teleop, title):
     screen.erase()
     s = teleop.sample
@@ -194,7 +308,26 @@ def main(argv=None):
                                         timeout_s=3.0, allow_motion=True)
         title = f"Wi-Fi {args.host}:{args.port}"
     with robot:
-        curses.wrapper(ui, Teleop(robot), title)
+        teleop = Teleop(robot)
+        fd = sys.stdin.fileno()
+        saved = termios.tcgetattr(fd)
+        kitty = False
+        try:
+            tty.setraw(fd)
+            kitty = kitty_supported(fd)
+            if kitty:
+                os.write(fd, b"\x1b[>11u\x1b[?25l")  # report press/repeat/release for all keys
+        finally:
+            if not kitty:
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        if kitty:
+            try:
+                ui_kitty(teleop, title, fd)
+            finally:
+                os.write(fd, b"\x1b[<u\x1b[?25h\x1b[2J\x1b[H")
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        else:
+            curses.wrapper(ui, teleop, title)
         try:
             robot.stop()
         except Exception:
