@@ -85,9 +85,8 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
     if (!(centimeters >= 3.0f && centimeters < 300.0f)) {
         return MBUILD_MISSED;
     }
-    // Compute the wire value from the decoded binary32 sample without
-    // introducing another rounding step before the legacy ties-to-even rule.
-    int32_t mm = (int32_t)nearbyint((double)centimeters * 10.0);
+    // Match ESP32 MicroPython: multiply in binary32, then round ties to even.
+    int32_t mm = (int32_t)nearbyintf(centimeters * 10.0f);
     reply->wire_value = mm < 3000 ? mm : 2999;
     return MBUILD_SAMPLE;
 }

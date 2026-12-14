@@ -2,6 +2,7 @@
 
 import json
 import math
+import struct
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from select import select
@@ -10,9 +11,37 @@ from time import monotonic, sleep
 
 from openmbot import link
 from openmbot.sim import Robot, Room
-from openmbot.virtual_mbuild import Mbot2Peer
+from openmbot.virtual_mbuild import Mbot2Peer, _pack_7bit_u32
 from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_traffic
 from scripts.qemu_console import read_console, read_program, send_program
+
+
+SONAR_COMPATIBILITY_CASES = (
+    ("minimum", 3.0, 0.030),
+    ("tie_below", 3.35, 0.034),
+    ("tie_above", 3.45, 0.034),
+    ("second_tie_below", 3.55, 0.036),
+    ("second_tie_above", 3.65, 0.036),
+    ("below_minimum", 2.99, None),
+    ("upper_clamp", 299.97, 2.999),
+    ("no_echo", 300.0, None),
+)
+
+
+def sonar_reply(request, centimetres):
+    bits, = struct.unpack("<I", struct.pack("<f", centimetres))
+    body = request[1:-2] + _pack_7bit_u32(bits)
+    return b"\xf0" + body + bytes((sum(body) & 0x7f, 0xf7))
+
+
+def check_sonar_compatibility(report, read):
+    actual = report["sonar_compatibility"] = {}
+    for label, centimetres, _ in SONAR_COMPATIBILITY_CASES:
+        actual[label] = read(centimetres)["range_m"]
+    differences = {label: {"got": actual[label], "expected": expected}
+                   for label, _, expected in SONAR_COMPATIBILITY_CASES if actual[label] != expected}
+    if differences:
+        raise RuntimeError(f"sonar range differed from the ESP32 Python Link fixture: {differences}")
 
 
 def _raw(console, program, stage):
@@ -53,6 +82,7 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
     counts = dict.fromkeys(requests, 0)
     mode = "unpowered"
     late_replies = 0
+    sonar_override = None
 
     def serve():
         nonlocal late_replies
@@ -66,6 +96,15 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
                 raise RuntimeError("native acquisition issued an unknown request")
             counts[request] += 1
             if current == "unpowered" or (request == battery and current == "silent"):
+                continue
+            override = sonar_override
+            if request == sonar and override is not None:
+                frame, sent, repeated = override
+                bus.sendall(frame)
+                if sent.is_set():
+                    repeated.set()
+                else:
+                    sent.set()
                 continue
             peer = zero_shield if current == "zero" else no_echo if current == "no_echo" else shield
             reply = bytearray(peer.feed(request))
@@ -146,6 +185,21 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
                 raise RuntimeError("Link lost the valid sonar echo")
             report["signed_encoder_link"] = turning
             robot.drive(0.0, -math.pi / 6, 1.0)
+
+            def read_sonar_case(centimetres):
+                nonlocal sonar_override
+                repeated = Event()
+                sonar_override = sonar_reply(sonar, centimetres), Event(), repeated
+                # The next sonar request proves the prior reply has had its
+                # transaction window, including when a bad sample was rejected.
+                if not repeated.wait(2):
+                    raise RuntimeError("no repeated UART2 sonar request for the compatibility check")
+                return probe.range_state()
+
+            try:
+                check_sonar_compatibility(report, read_sonar_case)
+            finally:
+                sonar_override = None
 
             connections.callback(console.close)
             for attempt in range(20):

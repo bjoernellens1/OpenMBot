@@ -64,4 +64,6 @@ For A/B recovery from the confirmed v0.1 image, use the public OTA recipe with `
 
 On ESP-IDF 5.5.6, the 630,432-byte application passed 10,000 tagged Link pings, 20 reconnects, and signed encoder and sonar parity. An overlong stream saturated the 255-byte usable RX ring. The witness observed 259 dropped bytes, zero TX drops, and a valid reply after resynchronization. The installed SDK path preserved the host receipt clock on both connections. The 627,744-byte ESP-IDF 5.5.4 build passed the native smoke with 128 pings and 20 reconnects.
 
+The `--native-core` and Python fixture `--link` witnesses send the same eight sonar payloads through UART2. The cases cover binary32 rounding on both sides of ties, valid range boundaries, a below-minimum echo and the no-echo sentinel. The fixture and native paths return the same millimetres and validity after each reply has entered its respective acquisition path.
+
 The mpremote witness verified the uploaded file and observed ten native Link responses during a 2.25-second Python compute and GC workload after hard reset. The retired session stayed quiet and Ctrl-C worked in maintenance. The final 5.5.6 binary passed bad-digest rejection, an interrupted write after three blocks, full readback, rollback, confirmed boot, and FAT persistence.
