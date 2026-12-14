@@ -343,6 +343,19 @@ static mp_obj_t core_sonar_eyes(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_sonar_eyes_obj, 1, 2, core_sonar_eyes);
 
+// mbuild_raw(frame): queue one complete mBuild frame (F0 .. F7) on the sonar light slot.
+// Bring-up aid for probing module commands; sent between sensor reads like the lights.
+static mp_obj_t core_mbuild_raw(mp_obj_t frame_obj) {
+    mp_buffer_info_t info;
+    mp_get_buffer_raise(frame_obj, &info, MP_BUFFER_READ);
+    const uint8_t *bytes = info.buf;
+    if (info.len < 4 || info.len > MBUILD_FRAME_MAX || bytes[0] != 0xF0 || bytes[info.len - 1] != 0xF7) {
+        mp_raise_ValueError(MP_ERROR_TEXT("frame F0..F7, max length"));
+    }
+    return queue_light(LIGHT_SONAR, bytes, info.len);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_mbuild_raw_obj, core_mbuild_raw);
+
 // color_light(mode, block=1, model=0x6320, rgb=False): mode 0..127 for the colour sensor's
 // set_light_color (or set_rgb_color when rgb is true). model is 0x6320 (quad) or 0x6311 (dual).
 static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
@@ -587,6 +600,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar_eyes), MP_ROM_PTR(&core_sonar_eyes_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mbuild_raw), MP_ROM_PTR(&core_mbuild_raw_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light), MP_ROM_PTR(&core_color_light_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
