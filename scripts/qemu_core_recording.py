@@ -216,6 +216,29 @@ finally:
     open = real_open
 assert 'short.ombr' not in os.listdir('/')
 assert 'short.ombr.part' not in os.listdir('/')
+after_short_write = recorder_counts()
+
+block_size, _, _, free_blocks, *_ = os.statvfs('/')
+assert free_blocks > 0
+filled_bytes = free_blocks * block_size
+with open('/filler.bin', 'xb') as filler:
+    # FatFs allocates clusters when a writable file is extended by seeking.
+    assert filler.seek(filled_bytes) == filled_bytes
+os.sync()
+assert os.statvfs('/')[3] == 0
+try:
+    save('/capture.ombr')
+except OSError as error:
+    assert error.args[0] == errno.ENOSPC
+else:
+    raise AssertionError('snapshot was accepted on a full FAT volume')
+paths = os.listdir('/')
+assert 'capture.ombr' not in paths
+assert 'capture.ombr.part' not in paths
+assert os.stat('/filler.bin')[6] == filled_bytes
+os.remove('/filler.bin')
+os.sync()
+assert os.statvfs('/')[3] == free_blocks
 
 before_save = recorder_counts()
 size = save('/capture.ombr')
@@ -234,8 +257,16 @@ assert 'capture.ombr.part' not in os.listdir('/')
 print(json.dumps({
     'bytes': size,
     'sha256': digest,
+    'fat_pressure': {
+        'block_bytes': block_size,
+        'filled_bytes': filled_bytes,
+        'free_bytes_at_save': 0,
+        'error': 'ENOSPC',
+        'staging_removed': True,
+    },
     'recorder': {
         'before_short_write': before_short_write,
+        'after_short_write': after_short_write,
         'before_save': before_save,
         'after_save': after_save,
         'after_verification': recorder_counts(),
@@ -359,7 +390,8 @@ print(json.dumps(size))
     stages = (
         ("ring_export", recorder["after_ring_export"]),
         ("snapshot_preparation", recorder["before_short_write"]),
-        ("short_write_and_cleanup", recorder["before_save"]),
+        ("short_write_and_cleanup", recorder["after_short_write"]),
+        ("fat_pressure_and_cleanup", recorder["before_save"]),
         ("snapshot_capture_fence", (summary["first_cursor"] + summary["records"],
                                     summary["gap_slots_at_export"], snapshot_fault_end)),
         ("snapshot_copy_and_fat_publication", recorder["after_save"]),
@@ -380,6 +412,7 @@ print(json.dumps(size))
         "gap_slots_at_export": summary["gap_slots_at_export"],
         "cold_boot_readback": True, "fat_consistent": True, "short_write_removed": True, "overwrite_refused": True,
         "interrupted_prefix_bytes": 64, "interrupted_snapshot_unpublished": True, "retry_replayed": True,
+        "fat_pressure": saved["fat_pressure"],
         "recorder_progress": progress,
         "overlapping_fault_records": overlapping_faults,
         "retired_fault_records": ring["fault_records"] - overlapping_faults,
