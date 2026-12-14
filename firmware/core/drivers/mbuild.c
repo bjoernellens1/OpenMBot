@@ -215,7 +215,7 @@ void mbuild_enumerate(mbuild_module_t *table, size_t capacity) {
             frame[4] = 0x01;
             frame[5] = frame_checksum(frame + 1, 4);
             frame[6] = 0xf7;
-            if (ask_frame(frame, 7, reply, sizeof(reply), esp_timer_get_time() + 25000)
+            if (ask_frame(frame, 7, reply, sizeof(reply), esp_timer_get_time() + 250000)  // a range reading takes tens of ms (measured: no reply within 80 ms, reply within 250 ms)
                     && reply[1] == 0x63 && reply[2] == 0x0f && reply[3] == 0x01) {
                 table[found].type = MBUILD_TYPE_LED_ULTRASONIC;
                 table[found].block = block;
@@ -226,7 +226,7 @@ void mbuild_enumerate(mbuild_module_t *table, size_t capacity) {
             frame[3] = 0x20;
             frame[4] = 0x04;
             frame[5] = frame_checksum(frame + 1, 4);
-            if (ask_frame(frame, 7, reply, sizeof(reply), esp_timer_get_time() + 25000)
+            if (ask_frame(frame, 7, reply, sizeof(reply), esp_timer_get_time() + 250000)
                     && reply[1] == 0x63 && reply[2] == 0x20 && reply[3] == 0x04) {
                 table[found].type = MBUILD_TYPE_QUAD_COLOR;
                 table[found].block = block;

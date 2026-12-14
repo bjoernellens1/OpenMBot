@@ -200,11 +200,22 @@ static void acquire(void *arg) {
                 esp_timer_get_time() + (int64_t)probe.window_ms * 1000);
             probe.state = 2;
         }
-        if (enum_state == 1) {
+        static int64_t next_enum_retry_us;
+        bool modules_missing = mbuild_block_for_type(MBUILD_TYPE_LED_ULTRASONIC) == 0
+            && mbuild_block_for_type(MBUILD_TYPE_QUAD_COLOR) == 0;
+        #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
+        modules_missing = modules_missing && !openmbot_motion_status().driving;
+        #endif
+        if (enum_state == 1 || (modules_missing && esp_timer_get_time() >= next_enum_retry_us)) {
+            // Modules may answer late after a reset; retry discovery every 5 s until found.
+            bool requested = enum_state == 1;
             enum_state = 0;
             mbuild_module_t modules[MBUILD_ENUM_MAX];
             mbuild_enumerate(modules, MBUILD_ENUM_MAX);
-            enum_state = 2;
+            next_enum_retry_us = esp_timer_get_time() + 5000000;
+            if (requested) {
+                enum_state = 2;
+            }
         }
         mbuild_sensor_t sensor = MBUILD_BATTERY;
         for (unsigned candidate = 1; candidate < MBUILD_SENSOR_COUNT; ++candidate) {
