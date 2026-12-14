@@ -20,7 +20,9 @@ from openmbot import NativeRobot, link
 from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
 from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_traffic
-from scripts.qemu_core_probe import STARTUP_FAILURE, run_core
+from scripts.qemu_core_probe import (
+    SONAR_COMPATIBILITY_CASES, STARTUP_FAILURE, check_sonar_compatibility, run_core, sonar_reply,
+)
 from scripts.qemu_console import (
     boot_qemu, connect_uart as _connect_uart, read_console as _read_console,
     read_program as _read_program, send_program as _send_program,
@@ -195,6 +197,11 @@ def _probe_link(console, bus, reopen_console, report):
                 corrupt_checksum=sample == "bad_checksum", silent=sample == "no_reply",
                 fragmented=sample == "nearer",
             )
+        for _, centimetres, _ in SONAR_COMPATIBILITY_CASES:
+            request = _read_mbuild_query(bus)
+            if request != _RANGE_REQUEST:
+                raise RuntimeError("unexpected UART2 request in sonar compatibility check")
+            bus.sendall(sonar_reply(request, centimetres))
 
     probe = _start_link_probe(console, report)
     probe = _check_readonly_reconnect(probe, bus, reopen_console, robot, report)
@@ -227,6 +234,7 @@ def _probe_link(console, bus, reopen_console, report):
                 report["exchanges"].append({
                     "query": "range", "sample": sample, "fragmented_reply": sample == "nearer", **state,
                 })
+            check_sonar_compatibility(report, lambda _cm: probe.range_state())
             peer.result(timeout=_TIMEOUT_S)
         finally:
             if not peer.done():
