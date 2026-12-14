@@ -1,0 +1,89 @@
+# Browser dashboard (no ROS)
+
+`scripts/dashboard.py` is a standalone adapter that streams the mBot2 into any
+Foxglove-compatible viewer — **Lichtblick** (the open fork of Foxglove Studio,
+web or desktop) or **Foxglove** — over a plain Foxglove WebSocket. No ROS
+installation is required: it uses only the Python `openmbot` package, the ROS
+package's pure `twin_core` odometry, and the `foxglove-sdk` pip package.
+
+**The dashboard is read-only.** The real-robot session always connects with
+`allow_motion=False`; the adapter only reads encoder and range sensors and never
+arms or drives the robot.
+
+## Requirements
+
+```bash
+python3 -m pip install foxglove-sdk   # provides foxglove + foxglove.messages
+```
+
+(`pymavlink` is not needed by this adapter.)
+
+## Running
+
+Simulated robot (drives a slow circle so the 3D view moves):
+
+```bash
+python scripts/dashboard.py --sim
+```
+
+Real robot over Link TCP (read-only; `--key` defaults to
+`~/.config/openmbot/link.key`, the 32-byte Link key file):
+
+```bash
+python scripts/dashboard.py --host 10.42.0.230 --key ~/.config/openmbot/link.key
+```
+
+Options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--sim` / `--host HOST` | — | simulated vs. real robot (mutually exclusive, one required) |
+| `--key PATH` | `~/.config/openmbot/link.key` | Link key file for `--host` |
+| `--port PORT` | `8765` | Foxglove WebSocket port |
+| `--record OUT.mcap` | — | also write the stream to an MCAP file (via `foxglove.open_mcap`) alongside the live server |
+| `--rate HZ` | `20` | sample and publish rate |
+
+Stop with Ctrl-C; shutdown is clean (server, MCAP file and robot session are closed).
+
+## Opening it
+
+- **Lichtblick (web):** open the Lichtblick URL you serve, choose
+  *Open connection* → *Foxglove WebSocket* → `ws://localhost:8765`.
+- **Lichtblick (desktop) / Foxglove (desktop):** *Open
+  connection...* → *Foxglove WebSocket* → `ws://localhost:8765`.
+
+Then add a **3D panel** (shows the robot model driven by `/tf` plus the `/path`
+trail) and **JSON** or raw-text panels for `/wheels` and `/range`.
+
+## Topics
+
+| Topic | Schema | Contents |
+| --- | --- | --- |
+| `/tf` | `FrameTransforms` | `odom → base_footprint` from `DiffDriveOdometry` (imported from `ros/openmbot_ros/openmbot_ros/twin_core.py`, wheel radius 0.0325 m, half track 0.056 m), `base_footprint → base_link` (one wheel radius up), `base_link → {left_wheel, right_wheel}` rotating about +Y with the encoder angles, and `sonar_link`, `caster_link`, `imu_link` fixed to `base_link` |
+| `/odom` | `PoseInFrame` (frame `odom`) | current pose |
+| `/path` | `PosesInFrame` (frame `odom`) | trail of the last 500 poses |
+| `/wheels` | JSON | `{"left_rad", "right_rad", "left_rpm", "right_rpm"}`; RPM from encoder deltas between samples |
+| `/range` | JSON | `{"range_m"}`, `null` when the sonar saw no echo |
+| `/scene` | `SceneUpdate` | a beam line and a small cone marker in `sonar_link`, published while an echo is present |
+| `/robot_description` | JSON | `{"urdf": "<the mBot2 URDF text>"}` |
+
+### URDF expansion
+
+`mbot2.urdf.xacro` needs the `xacro` tool to expand in ROS. So the dashboard
+ships a tiny built-in expander (`dashboard.expand_xacro`) that handles exactly
+the constructs used by that file — `<xacro:property>` definitions,
+`<xacro:macro>` definitions and calls, and `${...}` arithmetic evaluated in a
+restricted namespace (the properties plus a few `math` helpers like `pi`). It
+runs at startup on `ros/openmbot_ros/urdf/mbot2.urdf.xacro` and publishes the
+resulting plain URDF text, so no `xacro` install is required.
+
+## Tests
+
+```bash
+python3 -m pytest -q -p no:cacheprovider tests/test_dashboard.py
+```
+
+The pure helpers (odometry → transforms, wheel RPM, path ring buffer, URDF
+expansion) and the dashboard loop run without hardware or the Foxglove SDK.
+The end-to-end `--sim` run that records a non-empty MCAP file is skipped
+automatically when `foxglove-sdk` is not installed.
