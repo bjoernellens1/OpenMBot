@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Keyboard teleoperation for a native OpenMBot robot over Wi-Fi (or USB).
+"""Hold-to-drive keyboard teleoperation for a native OpenMBot robot over Wi-Fi (or USB).
 
-    python scripts/teleop.py --host 10.42.0.230 --key ~/.config/openmbot/link.key
+    python scripts/teleop.py                     # Wi-Fi, 10.42.0.230, ~/.config/openmbot/link.key
     python scripts/teleop.py --usb /dev/ttyUSB0
 
-Keys: Up/W faster forward, Down/S slower/backward, Left/A turn left, Right/D turn right,
-Space or any other key = STOP, +/- change step size, Q quit.
-The command is latched; the host renews a 300 ms lease at 10 Hz. If this program dies or the link
-drops, the robot stops on its own within about 0.3 s.
+Hold Up/W forward, Down/S backward, Left/A turn left, Right/D turn right; release to stop.
+1-5 pick the speed level, Space stops immediately, Q quits.
+
+Terminals report key presses and auto-repeats, not releases. A key counts as held while repeats
+keep arriving; after the first press it is held through the keyboard's auto-repeat delay
+(REPEAT_DELAY_S). Releasing a key therefore stops the robot within RELEASE_S once repeats were
+seen. The host renews a 300 ms lease at 20 Hz; if this program dies or the link drops, the robot
+stops on its own within about 0.3 s.
 """
 import argparse
 import curses
@@ -21,18 +25,37 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from openmbot.native_robot import NativeRobot  # noqa: E402
 
-MAX_LINEAR = 0.20   # m/s, under the firmware's 60 rpm wheel clamp
-MAX_ANGULAR = 2.0   # rad/s
+SPEEDS = (0.04, 0.08, 0.12, 0.16, 0.20)  # m/s; 0.20 is under the firmware's 60 rpm wheel clamp
+TURN_PER_SPEED = 8.0                     # rad/s per m/s for in-place turns
+ACCEL = 0.6                              # m/s^2 linear ramp, for a smooth feel
+ANGULAR_ACCEL = 8.0                      # rad/s^2
 LEASE_S = 0.3
-RENEW_S = 0.1
+TICK_S = 0.05
+REPEAT_DELAY_S = 0.7                     # held after the first press (covers typical 250-660 ms delay)
+RELEASE_S = 0.15                         # held after the latest auto-repeat
+REPEAT_GAP_S = 0.2                       # presses closer than this are auto-repeats
+
+DIRECTIONS = {
+    curses.KEY_UP: (1, 0), ord("w"): (1, 0), ord("W"): (1, 0),
+    curses.KEY_DOWN: (-1, 0), ord("s"): (-1, 0), ord("S"): (-1, 0),
+    curses.KEY_LEFT: (0, 1), ord("a"): (0, 1), ord("A"): (0, 1),
+    curses.KEY_RIGHT: (0, -1), ord("d"): (0, -1), ord("D"): (0, -1),
+}
+
+
+def approach(current, target, step):
+    return target if abs(target - current) <= step else current + math.copysign(step, target - current)
 
 
 class Teleop:
     def __init__(self, robot):
         self.robot = robot
-        self.linear = 0.0
-        self.angular = 0.0
-        self.step = 0.02
+        self.level = 1
+        self.direction = (0, 0)
+        self.first_press = 0.0
+        self.last_press = 0.0
+        self.repeating = False
+        self.linear = self.angular = 0.0
         self.armed = False
         self.status = "STOPPED"
         self.sample = None
@@ -40,79 +63,91 @@ class Teleop:
         self.lock = threading.Lock()
         self.running = True
 
-    def set(self, linear, angular):
+    def press(self, direction):
+        now = time.monotonic()
         with self.lock:
-            self.linear = max(-MAX_LINEAR, min(MAX_LINEAR, linear))
-            self.angular = max(-MAX_ANGULAR, min(MAX_ANGULAR, angular))
+            if direction == self.direction and now - self.last_press < REPEAT_GAP_S:
+                self.repeating = True
+            elif direction != self.direction or now - self.last_press >= REPEAT_DELAY_S:
+                self.direction, self.first_press, self.repeating = direction, now, False
+            self.last_press = now
 
-    def stop(self):
+    def halt(self):
         with self.lock:
+            self.direction = (0, 0)
             self.linear = self.angular = 0.0
+
+    def target(self, now):
+        with self.lock:
+            hold = RELEASE_S if self.repeating else REPEAT_DELAY_S
+            if self.direction == (0, 0) or now - self.last_press > hold:
+                self.direction = (0, 0)
+                return 0.0, 0.0
+            speed = SPEEDS[self.level]
+            return self.direction[0] * speed, self.direction[1] * speed * TURN_PER_SPEED
 
     def loop(self):
         while self.running:
-            t = time.monotonic()
+            start = time.monotonic()
+            linear, angular = self.target(start)
             with self.lock:
-                linear, angular = self.linear, self.angular
+                self.linear = approach(self.linear, linear, ACCEL * TICK_S) if linear else 0.0
+                self.angular = approach(self.angular, angular, ANGULAR_ACCEL * TICK_S) if angular else 0.0
+                command = (self.linear, self.angular)
             try:
-                if abs(linear) < 1e-3 and abs(angular) < 1e-3:
+                if command == (0.0, 0.0):
                     if self.armed:
-                        self.robot.stop()
+                        self.robot.stop()  # release = immediate stop, no ramp down
                         self.armed = False
-                    self.status = "STOPPED"
+                    if not self.status.startswith("STOPPED by"):
+                        self.status = "STOPPED"
                 else:
                     if not self.armed:
                         self.robot.arm()
                         self.armed = True
                     try:
-                        self.robot.command_velocity(linear, angular, LEASE_S)
+                        self.robot.command_velocity(command[0], command[1], LEASE_S)
                         self.status = "DRIVING"
                     except RuntimeError:
-                        # The robot dropped the lease (link gap, stall or stop). Never resume on
-                        # our own: latch STOP until the operator presses a drive key again.
-                        self.stop()
+                        # The robot dropped the lease (link gap, stall). Never resume on our own:
+                        # wait for a fresh key press.
+                        self.halt()
                         self.armed = False
-                        self.status = "STOPPED by robot - press a key to drive again"
+                        self.status = "STOPPED by robot - release and press again"
                 self.sample = self.robot.read_sensors()
                 self.error = ""
             except Exception as error:  # keep the UI alive; the robot stops on its own
                 self.armed = False
                 self.status = "LINK ERROR"
                 self.error = f"{type(error).__name__}: {error}"[:70]
-            time.sleep(max(0.0, RENEW_S - (time.monotonic() - t)))
+            time.sleep(max(0.0, TICK_S - (time.monotonic() - start)))
 
 
 def ui(screen, teleop, title):
     curses.curs_set(0)
     screen.nodelay(True)
-    screen.timeout(50)
     worker = threading.Thread(target=teleop.loop, daemon=True)
     worker.start()
     try:
         while True:
             key = screen.getch()
-            with teleop.lock:
-                linear, angular, step = teleop.linear, teleop.angular, teleop.step
-            if key in (ord("q"), ord("Q")):
-                break
-            elif key in (curses.KEY_UP, ord("w"), ord("W")):
-                teleop.set(linear + step, angular)
-            elif key in (curses.KEY_DOWN, ord("s"), ord("S")):
-                teleop.set(linear - step, angular)
-            elif key in (curses.KEY_LEFT, ord("a"), ord("A")):
-                teleop.set(linear, angular + 10 * step)
-            elif key in (curses.KEY_RIGHT, ord("d"), ord("D")):
-                teleop.set(linear, angular - 10 * step)
-            elif key in (ord("+"), ord("=")):
-                teleop.step = min(0.05, step + 0.01)
-            elif key in (ord("-"), ord("_")):
-                teleop.step = max(0.01, step - 0.01)
-            elif key != -1:
-                teleop.stop()
+            while key != -1:
+                if key in (ord("q"), ord("Q")):
+                    return
+                if key in DIRECTIONS:
+                    if teleop.status.startswith("STOPPED by") and teleop.direction == (0, 0):
+                        teleop.status = "STOPPED"
+                    teleop.press(DIRECTIONS[key])
+                elif ord("1") <= key <= ord("5"):
+                    teleop.level = key - ord("1")
+                else:
+                    teleop.halt()
+                key = screen.getch()
             draw(screen, teleop, title)
+            time.sleep(0.02)
     finally:
-        teleop.stop()
-        time.sleep(2 * RENEW_S)
+        teleop.halt()
+        time.sleep(2 * TICK_S)
         teleop.running = False
         worker.join(timeout=1.0)
 
@@ -124,17 +159,17 @@ def draw(screen, teleop, title):
         f"OpenMBot teleop  {title}",
         "",
         f"  STATE   {teleop.status}",
-        f"  linear  {teleop.linear:+.2f} m/s   (max {MAX_LINEAR:.2f})",
-        f"  turn    {teleop.angular:+.2f} rad/s (max {MAX_ANGULAR:.1f})",
-        f"  step    {teleop.step:.2f} m/s",
+        f"  speed   level {teleop.level + 1}/5 = {SPEEDS[teleop.level]:.2f} m/s",
+        f"  linear  {teleop.linear:+.2f} m/s",
+        f"  turn    {teleop.angular:+.2f} rad/s",
         "",
         "  encoders  left {:+9.1f} deg   right {:+9.1f} deg".format(
             math.degrees(s.left_encoder_rad), math.degrees(s.right_encoder_rad))
         if s and s.left_encoder_rad is not None and s.right_encoder_rad is not None else "  encoders  --",
         f"  range     {s.range_m:.2f} m" if s and s.range_m is not None else "  range     --",
         "",
-        "  Up/W Down/S  speed    Left/A Right/D  turn",
-        "  SPACE (any other key) STOP    +/- step    Q quit",
+        "  HOLD Up/W Down/S Left/A Right/D to drive, release to stop",
+        "  1-5 speed level    SPACE stop    Q quit",
     ]
     if teleop.error:
         lines.append(f"  ! {teleop.error}")
