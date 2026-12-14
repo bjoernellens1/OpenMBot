@@ -18,6 +18,7 @@ from openmbot import NativeRobot, _motion_wire as motion, link
 from openmbot.sim import Robot, Room, _BODY_RADIUS_M
 from openmbot.virtual_mbuild import Mbot2Peer
 from scripts.probe_link_qemu import Probe, enter_maintenance
+from scripts.qemu_ota_smoke import filesystem_kind, guest, stage_file
 from scripts.qemu_console import (
     boot_qemu, connect_uart, local_socket_address, read_console, read_program, send_program,
 )
@@ -234,6 +235,15 @@ def host_cases(qemu, directory, addresses, report):
             assert elapsed[0] == 0
             report["lost_stop_delivery"] = {"virtual_shield_expired": True}
 
+            drive(robot, observe, lifetime=0.3)
+            stalled = observe.await_state(
+                lambda x: x[0] == 0 and x[3] == _LEASE and x[4].linear_mps == 0,
+                "lease expiry while the host leaves Link connected",
+            )
+            assert stalled[4].left_wheel_rad_s == stalled[4].right_wheel_rad_s == 0
+            refused(lambda: robot.command_velocity(0.1, 0, 0.3))
+            report["host_stall"] = {"link_connected": True, "stopped_and_disarmed": True}
+
             drive(robot, observe)
             observe.shield.set_feedback(False)
             observe.await_state(lambda x: x[0] == 0 and x[3] == _STALE, "missing encoder stop")
@@ -306,8 +316,11 @@ def stall_case(qemu, directory, addresses, report):
 def python_case(qemu, directory, addresses, report):
     path = directory / "program.py"
     path.write_text(_PYTHON_PROGRAM, encoding="utf-8")
-    flash = f"{directory / 'flash.bin'}@@0x610000"
-    subprocess.run(["mcopy", "-i", flash, path, "::main.py"], check=True, timeout=8)
+    kind = filesystem_kind((directory / "flash.bin").read_bytes())
+    if kind == "littlefs2":
+        guest(qemu, directory, "provision shared filesystem",
+              "os.sync()\nprint('ready')\n", native_link=True, outcome="ready")
+    stage_file(directory, kind, path, "main.py")
     with fixture(qemu, directory, addresses, Room()) as (observe, initial, _):
         with initial as robot:
             active = observe.await_state(lambda x: x[0] != 0, "Python command", timeout=5)
