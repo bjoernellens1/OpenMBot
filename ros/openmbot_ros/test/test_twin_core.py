@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "openmbot_ros"))
 
-from twin_core import HALF_TRACK_M, MotionGovernor, WHEEL_RADIUS_M, DiffDriveOdometry  # noqa: E402
+from twin_core import HALF_TRACK_M, LinkSupervisor, MotionGovernor, WHEEL_RADIUS_M, DiffDriveOdometry  # noqa: E402
 
 
 class FakeRobot:
@@ -79,3 +79,28 @@ def test_refusal_rearms_once_on_next_command():
     gov.command(0.2, 0, 0)  # refused
     gov.command(0.2, 0, 0.1)  # re-arm then succeed
     assert [c[0] for c in robot.calls] == ["arm", "drive", "arm", "drive"]
+
+
+def test_link_supervisor_backoff_and_log_once():
+    link = LinkSupervisor(backoff_s=1.0)
+    assert link.connected and not link.attempt_due(0.0)
+    assert link.lost(10.0) is True
+    assert link.lost(10.05) is False  # same outage
+    assert not link.attempt_due(10.9)
+    assert link.attempt_due(11.0)
+    assert link.attempt_failed(11.0) is True
+    assert not link.attempt_due(11.5) and link.attempt_due(12.0)
+    assert link.attempt_failed(12.0) is False  # logged once per outage
+    link.restored()
+    assert link.connected
+    assert link.lost(20.0) is True and link.attempt_failed(21.0) is True  # new outage logs again
+
+
+def test_odometry_relatch_keeps_pose_and_skips_jump():
+    odom = DiffDriveOdometry()
+    odom.update(0.0, 0.0, 0.0)
+    odom.update(1.0, 1.0, 1.0)
+    x = odom.x
+    odom.relatch()
+    odom.update(50.0, 50.0, 5.0)
+    assert odom.x == x

@@ -28,6 +28,11 @@ class DiffDriveOdometry:
         self._last = None
         self._last_t = None
 
+    def relatch(self):
+        """Drop the encoder baseline (after a reconnect); the pose is kept."""
+        self._last = self._last_t = None
+        self.linear = self.angular = 0.0
+
     def update(self, left_rad, right_rad, t_s):
         """Advance the pose; the first call only latches the encoder baseline."""
         if self._last is not None:
@@ -91,3 +96,35 @@ class MotionGovernor:
         except RuntimeError:
             pass
         self._armed = False
+
+
+class LinkSupervisor:
+    """Connection state and fixed back-off for a single-client link (steady-clock seconds)."""
+
+    def __init__(self, backoff_s=1.0):
+        self._backoff = backoff_s
+        self.connected = True
+        self._next_attempt = 0.0
+        self._announced = False
+
+    def lost(self, now_s):
+        """Record a link failure; returns True only for the first failure of an outage."""
+        first = self.connected
+        if first:
+            self.connected = False
+            self._next_attempt = now_s + self._backoff
+        return first
+
+    def attempt_due(self, now_s):
+        return not self.connected and now_s >= self._next_attempt
+
+    def attempt_failed(self, now_s):
+        """Schedule the next attempt; returns True only for the first failure (log once)."""
+        self._next_attempt = now_s + self._backoff
+        first = not self._announced
+        self._announced = True
+        return first
+
+    def restored(self):
+        self.connected = True
+        self._announced = False
