@@ -1,9 +1,11 @@
 # OpenMBot module lights for the mBuild modules on the mBot2 shield. Install as /lights.py.
 # Docs: docs/LED.md ("Module lights"). Eye brightness was measured on the robot: the
-# module's native scale is 0..100 (0 = off, 30 = clearly lit) and is sent verbatim.
+# module's native scale is 0..100 (0 = off, 60 clearly lit, 100 full; camera-verified)
+# and is sent verbatim.
 # All functions raise ValueError on bad input and return True when the frame was queued.
 
 import _thread
+import math
 import time
 
 _COLOURS = {
@@ -62,6 +64,7 @@ def eyes(level, block=None):
         value = _percent(level)
     if block is None:
         block = _default_block("ultrasonic")
+    _pause_character()
     return _core().sonar_eyes(value, _block(block))
 
 
@@ -92,8 +95,8 @@ def color_light_off(block=None, dual=False):
 
 
 # Eye presets for eyes_play. Each generator yields (delay_ms, eight levels).
-# Index map (ASSUMED, to be verified on the robot): 0-3 the left eye ring, 4-7 the
-# right eye ring, order around each ring unknown.
+# Eye segments: 0-3 the robot's right eye (left eye as seen from the front), 4-7 the
+# other; see EYE_SEGMENTS below for the provisional order around each ring.
 def _gen_blink():
     while True:
         yield 2700, [_BRIGHT] * 8
@@ -175,6 +178,7 @@ def eyes_play(name, seconds=None):
     if seconds is not None and (type(seconds) not in (int, float) or seconds <= 0):
         raise ValueError("seconds must be a positive number or None")
     eyes_stop()
+    _pause_character()
     stop = [False]
     _player = stop
     _thread.start_new_thread(_run_preset, (name, seconds, stop))
@@ -188,3 +192,308 @@ def eyes_stop():
     if player is not None:
         player[0] = True
     eyes_off()
+
+
+# --- Eye "character" layer ---------------------------------------------------------
+# Expressions are pure frame functions (name, t in seconds) -> 8 ints 0..100;
+# character(on) runs a 20 Hz _thread that picks an expression from robot state,
+# smooths it per segment and sends only changed frames. MicroPython-compatible:
+# math, time and _thread only.
+
+# Segment map, camera-verified on the robot: values 0-3 drive the robot's RIGHT eye
+# (the left eye as seen from the front), 4-7 the other eye; index 0 is the upper-left
+# quarter of that ring as seen from the front. The order of 1-3 / 5-7 around the ring
+# is not mapped yet, so this ONE table assumes clockwise as seen from the front
+# starting top-left: 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left (same for
+# 4-7). PROVISIONAL -- keep every expression reading the map from here.
+EYE_SEGMENTS = {
+    "right": (0, 1, 2, 3),
+    "left": (4, 5, 6, 7),
+}
+_UPPER = tuple(s for segs in EYE_SEGMENTS.values() for s in segs[:2])
+_LOWER = tuple(s for segs in EYE_SEGMENTS.values() for s in segs[2:])
+
+
+def _clamp(value):
+    """Float -> int 0..100, rounding to nearest."""
+    if value < 0:
+        return 0
+    if value > 100:
+        return 100
+    return int(value + 0.5)
+
+
+def _rand(n):
+    """Seeded LCG (glibc constants): n -> 0.0..1.0, pure and deterministic."""
+    return ((n * 1103515245 + 12345) & 0x7FFFFFFF) / 2147483648.0
+
+
+def _tri(phase, width):
+    """Smooth 0 -> 1 -> 0 closure over [0, width), else 0."""
+    if 0.0 <= phase < width:
+        return math.sin(math.pi * phase / width)
+    return 0.0
+
+
+def _idle_blink(t):
+    """Closure 0..1 of the idle blink: one short blink per 5 s slot at an LCG-seeded
+    time and width, so a blink always falls inside any 7 s window."""
+    slot = int(t / 5.0)
+    start = slot * 5.0 + 0.5 * _rand(slot + 91)
+    return _tri(t - start, 0.12 + 0.08 * _rand(slot + 577))
+
+
+def _halves(upper, lower):
+    frame = [0] * 8
+    for i in _UPPER:
+        frame[i] = upper
+    for i in _LOWER:
+        frame[i] = lower
+    return frame
+
+
+def _frame_idle(t):
+    base = 22.5 + 12.5 * math.sin(2.0 * math.pi * t / 4.0)
+    level = _clamp(base * (1.0 - 0.92 * _idle_blink(t)))
+    return [level] * 8
+
+
+def _frame_blink(t):
+    level = _clamp(70.0 * (1.0 - 0.95 * _tri(t % 3.0, 0.25)))
+    return [level] * 8
+
+
+def _frame_happy(t):
+    bounce = 0.5 + 0.5 * math.sin(2.0 * math.pi * 1.2 * t)
+    return _halves(_clamp(70.0 + 30.0 * bounce), _clamp(25.0 + 15.0 * bounce))
+
+
+def _frame_sleepy(t):
+    slow = 0.5 + 0.5 * math.sin(2.0 * math.pi * t / 7.0)
+    return _halves(_clamp(5.0 * slow), _clamp(10.0 + 12.0 * slow))
+
+
+def _frame_curious(t):
+    side = math.sin(2.0 * math.pi * t / 3.0)
+    right = _clamp(50.0 - 38.0 * side)
+    left = _clamp(50.0 + 38.0 * side)
+    frame = [0] * 8
+    for i in EYE_SEGMENTS["right"]:
+        frame[i] = right
+    for i in EYE_SEGMENTS["left"]:
+        frame[i] = left
+    return frame
+
+
+def _frame_alert(t):
+    phase = t % 1.6
+    close = _tri(phase, 0.12)
+    second = _tri(phase - 0.22, 0.12)
+    if second > close:
+        close = second
+    return [_clamp(100.0 - 92.0 * close)] * 8
+
+
+def _frame_look_left(t):
+    frame = [15] * 8
+    for i in EYE_SEGMENTS["right"]:
+        frame[i] = 90
+    return frame
+
+
+def _frame_look_right(t):
+    frame = [15] * 8
+    for i in EYE_SEGMENTS["left"]:
+        frame[i] = 90
+    return frame
+
+
+def _frame_sad(t):
+    fade = 0.5 + 0.5 * math.cos(2.0 * math.pi * t / 8.0)
+    return _halves(_clamp(3.0 * fade), _clamp(5.0 + 20.0 * fade))
+
+
+def _frame_wink(t):
+    close = _tri(t % 1.2, 0.5)
+    off = _clamp(85.0 * (1.0 - 0.95 * close))
+    frame = [0] * 8
+    for i in EYE_SEGMENTS["right"]:
+        frame[i] = 85
+    for i in EYE_SEGMENTS["left"]:
+        frame[i] = off
+    return frame
+
+
+_EXPRESSIONS = {
+    "idle": _frame_idle,
+    "blink": _frame_blink,
+    "happy": _frame_happy,
+    "sleepy": _frame_sleepy,
+    "curious": _frame_curious,
+    "alert": _frame_alert,
+    "look_left": _frame_look_left,
+    "look_right": _frame_look_right,
+    "sad": _frame_sad,
+    "wink": _frame_wink,
+}
+
+
+def expression_frame(name, t):
+    """Pure character frame: an expression name and time `t` in seconds -> 8 ints 0..100."""
+    try:
+        gen = _EXPRESSIONS[name]
+    except KeyError:
+        raise ValueError("unknown expression: " + repr(name))
+    return gen(t)
+
+
+_CHAR_PERIOD = 0.05      # behaviour tick, 20 Hz
+_CHAR_TAU = 0.12         # per-segment smoothing time constant, seconds
+_CHAR_ALERT_M = 0.25     # sonar range (m) that means 'alert'
+_CHAR_TURN_W = 0.3       # |yaw rate| that means turning
+_CHAR_IDLE_S = 60.0      # seconds without driving before 'sleepy'
+_char = None             # running character state dict, or None
+
+
+def _battery_percent(core):
+    """Battery percent from native_core.battery() (mV tuple), or None if not fresh."""
+    sample = core.battery()
+    if sample is None or len(sample) < 4 or sample[3] != "fresh" or not sample[0]:
+        return None
+    percent = (sample[0] - 3300) // 9
+    return 0 if percent < 0 else 100 if percent > 100 else percent
+
+
+def _sonar_metres(core):
+    """Sonar range in metres from native_core.sonar(), None when unavailable."""
+    try:
+        sample = core.sonar()
+    except (AttributeError, OSError):
+        return None
+    if sample is None:
+        return None
+    return sample[0]
+
+
+def _yaw_rate(core):
+    """Fused (else wheel-only) yaw rate from native_core.odometry(), 0.0 on any gap."""
+    try:
+        odo = core.odometry()
+        estimate = odo.get("fused")
+        if estimate is None:
+            estimate = odo.get("wheel_only")
+        if estimate is not None:
+            return estimate[4]
+    except (AttributeError, KeyError, TypeError, IndexError, OSError):
+        pass
+    return 0.0
+
+
+def _pick_expression(core, state):
+    """Expression for this tick from robot state; every read is guarded so the layer
+    also works without native_core or with stale/unavailable sensors."""
+    driving = False
+    try:
+        driving = bool(core.status().get("driving"))
+    except (AttributeError, KeyError, TypeError, OSError):
+        pass
+    rng = _sonar_metres(core)
+    now = state["t"]
+    if driving or (rng is not None and rng < _CHAR_ALERT_M):
+        state["idle_since"] = now
+    try:
+        percent = _battery_percent(core)
+    except (AttributeError, KeyError, TypeError, OSError):
+        percent = None
+    if percent is not None and percent < 20:
+        return "sad"
+    if rng is not None and rng < _CHAR_ALERT_M:
+        return "alert"
+    if driving:
+        w = _yaw_rate(core)
+        if w > _CHAR_TURN_W:
+            return "look_left"
+        if w < -_CHAR_TURN_W:
+            return "look_right"
+        return "happy"
+    if now - state["idle_since"] > _CHAR_IDLE_S:
+        return "sleepy"
+    return "idle"
+
+
+def _eyes_raw(levels):
+    """Send eight levels without pausing character mode (the behaviour loop's own path)."""
+    try:
+        block = _default_block("ultrasonic")
+    except (OSError, ValueError):
+        block = 1
+    return _core().sonar_eyes(tuple(levels), block)
+
+
+def _character_tick(state, dt):
+    """One behaviour tick: pick the expression, smooth per segment (tau ~120 ms) and
+    send only when the quantised frame changed. Returns the frame on the LEDs now."""
+    state["t"] += dt
+    target = expression_frame(_pick_expression(_core(), state), state["t"])
+    levels = state["levels"]
+    if levels is None:
+        levels = state["levels"] = [0.0] * 8
+    alpha = 1.0 - math.exp(-dt / _CHAR_TAU) if dt > 0 else 0.0
+    for i in range(8):
+        levels[i] += (target[i] - levels[i]) * alpha
+    frame = tuple(_clamp(v) for v in levels)
+    if frame != state["last_sent"]:
+        state["last_sent"] = frame
+        _eyes_raw(frame)
+    return frame
+
+
+def _character_loop(state):
+    last_ms = None
+    while not state["stop"][0]:
+        now = time.ticks_ms()
+        if last_ms is None:
+            dt = _CHAR_PERIOD
+        else:
+            dt = time.ticks_diff(now, last_ms) / 1000.0
+            if dt > 0.5:
+                dt = 0.5
+            elif dt < 0.0:
+                dt = 0.0
+        last_ms = now
+        if not state["paused"]:
+            try:
+                _character_tick(state, dt)
+            except Exception:
+                pass
+        time.sleep_ms(int(_CHAR_PERIOD * 1000))
+
+
+def _pause_character():
+    """Manual eye calls pause behaviour mode until character(True) again."""
+    if _char is not None:
+        _char["paused"] = True
+
+
+def character(on=True):
+    """Expressive eye behaviour mode.
+
+    `character(True)` starts a 20 Hz background thread that picks an expression from
+    robot state each tick (driving turns, close sonar, idling, low battery) and sends
+    smoothed eye frames only when they change. `eyes()` / `eyes_play()` calls pause it
+    until the next `character(True)`. `character(False)` stops the thread and turns
+    the eyes off. Returns True."""
+    global _char
+    if on:
+        if _char is None:
+            _char = {"stop": [False], "paused": False, "levels": None,
+                     "last_sent": None, "t": 0.0, "idle_since": 0.0}
+            _thread.start_new_thread(_character_loop, (_char,))
+        else:
+            _char["paused"] = False
+        return True
+    state, _char = _char, None
+    if state is not None:
+        state["stop"][0] = True
+    eyes_off()
+    return True

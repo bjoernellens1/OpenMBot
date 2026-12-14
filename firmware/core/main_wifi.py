@@ -48,6 +48,12 @@ try:
     import status_display
 
     status_display.start()
+    try:
+        import lights
+
+        lights.character(True)  # expressive eyes driven by robot state
+    except Exception:
+        pass
 except Exception:
     pass
 

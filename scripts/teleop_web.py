@@ -45,11 +45,11 @@ body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;paddin
 #pad button.on{background:#2e7d32}#pad #stop{background:#8b1e1e;font-size:22px}
 label{display:block;font-size:20px;margin-top:10px}input[type=range]{width:340px;max-width:90vw}
 .hint{color:#999;font-size:15px;margin-top:14px}
-#joy{display:none;justify-content:center;margin:26px 0}
+#joy{display:flex;justify-content:center;margin:26px 0}
 #joybase{width:220px;height:220px;border-radius:50%;background:#1c1c1c;border:3px solid #555;position:relative;touch-action:none}
 #knob{width:88px;height:88px;border-radius:50%;background:#2e7d32;position:absolute;left:66px;top:66px;touch-action:none;pointer-events:none}
 #knob.back{transition:transform .15s ease-out}
-@media (max-width:700px){#pad{display:none}#joy{display:flex}#state{font-size:34px}}
+@media (max-width:700px), (pointer:coarse){#pad{display:none}#state{font-size:34px}}
 </style></head><body>
 <div id="state">CONNECTING</div>
 <div class="row" id="vel"></div><div class="row" id="enc"></div><div class="row" id="gpad" style="color:#8cf"></div><div class="row" id="err" style="color:#f88"></div>

@@ -9,9 +9,28 @@ class FakeCore:
     def __init__(self, modules=None):
         self.calls = []
         self._modules = {} if modules is None else modules
+        # Robot-state reads used by the character layer (defaults: everything calm).
+        self.driving = False
+        self.yaw = 0.0
+        self.rng = None
+        self.battery_mv = None
 
     def modules(self):
         return dict(self._modules)
+
+    def status(self):
+        return {"driving": self.driving}
+
+    def odometry(self):
+        estimate = (0.0, 0.0, 0.0, 0.0, self.yaw)  # (x, y, yaw, v, w)
+        return {"fused": estimate, "wheel_only": estimate}
+
+    def sonar(self):
+        validity = "fresh" if self.rng is not None else "no_echo"
+        return (self.rng, 0, 0, validity, None)
+
+    def battery(self):
+        return (self.battery_mv, 0, 0, "fresh")
 
     def sonar_eyes(self, levels, block=1):
         self.calls.append(("eyes", levels, block))
@@ -20,6 +39,14 @@ class FakeCore:
     def color_light(self, mode, block=1, model=0x6320, rgb=False):
         self.calls.append(("color", mode, block, model))
         return True
+
+
+def robot_core(modules=None, **attrs):
+    """A FakeCore with the given robot-state attributes set."""
+    core = FakeCore(modules)
+    for key, value in attrs.items():
+        setattr(core, key, value)
+    return core
 
 
 class FakeThread:
@@ -151,6 +178,149 @@ class EyesPresetTests(unittest.TestCase):
 
     def test_eyes_stop_without_player_still_blanks(self):
         self.lights.eyes_stop()
+        self.assertEqual(self.core.calls, [("eyes", 0, 3)])
+
+
+EXPRESSION_NAMES = (
+    "idle", "blink", "happy", "sleepy", "curious", "alert",
+    "look_left", "look_right", "sad", "wink",
+)
+
+
+def char_state(lights):
+    """A fresh behaviour state, with the lights module's fake core attached."""
+    return {"stop": [False], "paused": False, "levels": None,
+            "last_sent": None, "t": 0.0, "idle_since": 0.0}
+
+
+class ExpressionTests(unittest.TestCase):
+    def setUp(self):
+        self.lights, self.core, self.thread = load({"ultrasonic": 3, "quad_color": 4})
+
+    def test_every_expression_returns_eight_ints_0_100(self):
+        times = (0.0, 0.07, 0.5, 1.6, 2.9, 4.0, 4.95, 7.0, 11.3, 30.0, 61.0)
+        for name in EXPRESSION_NAMES:
+            for t in times:
+                frame = self.lights.expression_frame(name, t)
+                self.assertEqual(len(frame), 8, (name, t))
+                for value in frame:
+                    self.assertIs(type(value), int, (name, t))
+                    self.assertGreaterEqual(value, 0)
+                    self.assertLessEqual(value, 100)
+
+    def test_expression_names_match_the_table(self):
+        self.assertEqual(sorted(self.lights._EXPRESSIONS), sorted(EXPRESSION_NAMES))
+        with self.assertRaises(ValueError):
+            self.lights.expression_frame("anger", 1.0)
+
+    def test_idle_blinks_within_seven_seconds(self):
+        frames = [self.lights.expression_frame("idle", t)[0]
+                  for t in (i * 0.02 for i in range(int(7.0 / 0.02)))]
+        self.assertLessEqual(min(frames), 5)  # a blink really closes the eyes
+        self.assertLessEqual(max(frames), 35)  # calm breathing stays <= 35
+
+    def test_idle_blink_lands_in_each_five_second_slot(self):
+        # Blink windows are seeded but always inside [slot*5, slot*5+0.7].
+        for slot in range(5):
+            dip = min(self.lights.expression_frame("idle", slot * 5.0 + i * 0.01)[0]
+                      for i in range(71))
+            self.assertLessEqual(dip, 5, slot)
+
+    def test_look_expressions_use_the_segment_table(self):
+        bright_right = set(self.lights.EYE_SEGMENTS["right"])
+        bright_left = set(self.lights.EYE_SEGMENTS["left"])
+        frame = self.lights.expression_frame("look_left", 0.0)
+        self.assertTrue(all(frame[i] > frame[j]
+                            for i in bright_right for j in bright_left))
+        frame = self.lights.expression_frame("look_right", 0.0)
+        self.assertTrue(all(frame[i] > frame[j]
+                            for i in bright_left for j in bright_right))
+
+
+class CharacterBehaviourTests(unittest.TestCase):
+    def setUp(self):
+        self.lights, self.core, self.thread = load({"ultrasonic": 3, "quad_color": 4})
+
+    def pick(self, core, t=10.0, idle_since=0.0):
+        state = {"t": t, "idle_since": idle_since}
+        return self.lights._pick_expression(core, state)
+
+    def test_picks_expression_from_robot_state(self):
+        self.assertEqual(
+            self.pick(robot_core({"ultrasonic": 3}, driving=True, yaw=1.0)), "look_left")
+        self.assertEqual(
+            self.pick(robot_core({"ultrasonic": 3}, driving=True, yaw=-1.0)), "look_right")
+        self.assertEqual(
+            self.pick(robot_core({"ultrasonic": 3}, driving=True, yaw=0.0)), "happy")
+        self.assertEqual(
+            self.pick(robot_core({"ultrasonic": 3}, rng=0.1)), "alert")
+        self.assertEqual(
+            self.pick(robot_core({"ultrasonic": 3}, battery_mv=3400)), "sad")
+        self.assertEqual(self.pick(robot_core({"ultrasonic": 3}), t=10.0), "idle")
+        self.assertEqual(
+            self.pick(robot_core({"ultrasonic": 3}), t=70.0), "sleepy")
+        # Driving resets the idle timer.
+        state = {"t": 70.0, "idle_since": 0.0}
+        self.assertEqual(self.lights._pick_expression(
+            robot_core({"ultrasonic": 3}, driving=True, yaw=0.0), state), "happy")
+        self.assertEqual(state["idle_since"], 70.0)
+
+    def test_picks_survive_missing_sensors(self):
+        class PartialCore(FakeCore):
+            pass  # no status/odometry/sonar/battery at all
+        self.assertEqual(self.pick(PartialCore({"ultrasonic": 3})), "idle")
+
+    def test_smoothing_converges_to_the_target(self):
+        self.core.rng = 0.1  # 'alert' = 100
+        state = char_state(self.lights)
+        frame = None
+        for _ in range(50):  # 2.5 s at 20 Hz; well past the last double-blink dip
+            frame = self.lights._character_tick(state, 0.05)
+        self.assertEqual(len(frame), 8)
+        for value in frame:
+            self.assertGreaterEqual(value, 95)
+
+    def test_unchanged_frames_are_not_resent(self):
+        self.core.rng = 0.1
+        state = char_state(self.lights)
+        self.lights._character_tick(state, 0.05)
+        sent = len(self.core.calls)
+        self.assertEqual(sent, 1)
+        self.assertEqual(self.core.calls[0][2], 3)  # discovered ultrasonic block
+        # Same time and state: identical quantised frame, nothing re-sent.
+        self.lights._character_tick(state, 0.0)
+        self.assertEqual(len(self.core.calls), sent)
+        # Change the world: the frame moves and new ones go out.
+        self.core.rng = None
+        for _ in range(5):
+            self.lights._character_tick(state, 0.05)
+        self.assertGreater(len(self.core.calls), sent)
+
+    def test_character_on_spawns_the_loop_and_off_blanks(self):
+        self.assertTrue(self.lights.character(True))
+        self.assertEqual(len(self.thread.spawned), 1)
+        function, args = self.thread.spawned[0]
+        self.assertIs(function, self.lights._character_loop)
+        state = args[0]
+        self.assertFalse(state["stop"][0])
+        self.assertTrue(self.lights.character(False))
+        self.assertTrue(state["stop"][0])
+        self.assertIsNone(self.lights._char)
+        self.assertEqual(self.core.calls, [("eyes", 0, 3)])
+
+    def test_manual_eyes_pause_until_character_true_again(self):
+        self.lights.character(True)
+        state = self.thread.spawned[0][1][0]
+        self.lights.eyes(50)
+        self.assertTrue(state["paused"])
+        self.lights.eyes_play("scan")
+        self.assertTrue(state["paused"])
+        self.assertTrue(self.lights.character(True))
+        self.assertFalse(state["paused"])
+        self.assertEqual(len(self.thread.spawned), 2)  # character loop not respawned
+
+    def test_character_off_without_running_is_safe(self):
+        self.assertTrue(self.lights.character(False))
         self.assertEqual(self.core.calls, [("eyes", 0, 3)])
 
 
