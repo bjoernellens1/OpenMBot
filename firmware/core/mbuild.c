@@ -28,7 +28,7 @@ static const query_t queries[MBUILD_SENSOR_COUNT] = {
 esp_err_t mbuild_init(void) {
     // Interrupt allocation happens on the task's pinned core.
     const uart_config_t config = {
-        .baud_rate = 115200,
+        .baud_rate = 921600,
         .data_bits = UART_DATA_8_BITS,
         .parity = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,
@@ -147,5 +147,10 @@ mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_
             in_frame = false;
         }
     }
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
+    reply->partial_frame = in_frame && length >= 4 && memcmp(body, query->bytes + 1, 4) == 0
+        && (!encoder || (length >= 5 && body[4] == sensor - MBUILD_LEFT_ENCODER));
+    #endif
     return MBUILD_MISSED;
 }

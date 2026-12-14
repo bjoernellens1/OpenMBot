@@ -16,6 +16,9 @@ from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_tra
 from scripts.qemu_console import read_console, read_program, send_program
 
 
+STARTUP_FAILURE = "core-startup-failure"
+UART2_REPLY_BUDGET = 256
+OVER_BUDGET_BATTERY_PERCENT = 73
 SONAR_COMPATIBILITY_CASES = (
     ("minimum", 3.0, 0.030),
     ("tie_below", 3.35, 0.034),
@@ -77,15 +80,19 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
     robot = Robot(room=Room(max_x_m=1.5))
     shield = Mbot2Peer(robot)
     zero_shield = Mbot2Peer(robot, battery_percent=0)
+    tagged_shield = Mbot2Peer(robot, battery_percent=OVER_BUDGET_BATTERY_PERCENT)
     no_echo = Mbot2Peer(Robot(room=Room(max_x_m=4)))
+    late_shield = Mbot2Peer(robot, encoder_offset_deg=7200)
     battery, left, right, sonar = requests
     counts = dict.fromkeys(requests, 0)
     mode = "unpowered"
     late_replies = 0
+    split_replies = 0
+    over_budget_replies = 0
     sonar_override = None
 
     def serve():
-        nonlocal late_replies
+        nonlocal late_replies, split_replies, over_budget_replies
         delayed = b""
         while not stop.is_set():
             if not select((bus,), (), (), 0.1)[0]:
@@ -97,6 +104,15 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
             counts[request] += 1
             if current == "unpowered" or (request == battery and current == "silent"):
                 continue
+            if request == battery and current == "at_rx_budget":
+                frame = zero_shield.feed(request)
+                bus.sendall(b"\xff" * (UART2_REPLY_BUDGET - len(frame)) + frame)
+                continue
+            if request == battery and current == "over_rx_budget":
+                frame = tagged_shield.feed(request)
+                bus.sendall(b"\xff" * (UART2_REPLY_BUDGET + 1 - len(frame)) + frame)
+                over_budget_replies += 1
+                continue
             override = sonar_override
             if request == sonar and override is not None:
                 frame, sent, repeated = override
@@ -106,19 +122,26 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
                 else:
                     sent.set()
                 continue
+            if request == left and current == "late_left":
+                delayed = late_shield.feed(request)
+                bus.sendall(delayed[:-1])
+                continue
+            if request == right and delayed:
+                # The right query sees the late terminator and a complete
+                # left frame with the same address and command.
+                bus.sendall(delayed[-1:] + delayed)
+                delayed = b""
+                late_replies += 1
             peer = zero_shield if current == "zero" else no_echo if current == "no_echo" else shield
             reply = bytearray(peer.feed(request))
             if not reply:
                 raise RuntimeError("fixture could not answer a native acquisition request")
-            if request == left and current == "late_left":
-                delayed = reply
+            if request == left and current == "split_left":
+                bus.sendall(reply[:-1])
+                sleep(0.002)
+                bus.sendall(reply[-1:])
+                split_replies += 1
                 continue
-            if request == right and delayed:
-                # The owner is already waiting on the other encoder. This
-                # valid left frame carries the same address and command.
-                bus.sendall(delayed)
-                delayed = b""
-                late_replies += 1
             if request == battery and current == "corrupt":
                 reply[-2] ^= 1
             bus.sendall(reply)
@@ -134,6 +157,15 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
 
     def snapshot(console, condition, label):
         return await_sample(console, "native_core.battery()", condition, label)
+
+    def await_link_battery(probe, percent, label):
+        deadline = monotonic() + 4
+        while monotonic() < deadline:
+            battery_state = probe.battery_state()
+            if battery_state["battery_percent"] == percent:
+                return battery_state
+            sleep(0.05)
+        raise RuntimeError(f"Link did not report {label}: {battery_state}")
 
     report.update(uart=2, correlated_pings=0, socket_reconnections=[], workloads={})
     with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as connections:
@@ -172,6 +204,34 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
             sleep(0.1)
             probe.ping(b"resync after overlong")
             report["overlong_frame_recovered"] = True
+
+            mode = "at_rx_budget"
+            at_budget = await_link_battery(probe, 0, "the zero battery reply at the UART2 byte limit")
+
+            mode = "over_rx_budget"
+            robot.drive(0.0, math.pi / 6, 1.0)
+            deadline = monotonic() + 4
+            while monotonic() < deadline:
+                rejected = probe.battery_state()
+                if rejected["battery_percent"] == OVER_BUDGET_BATTERY_PERCENT:
+                    raise RuntimeError("Link admitted a valid battery frame beyond the UART2 byte limit")
+                wheels = probe.encoder_state()
+                angles = wheels["left_encoder_rad"], wheels["right_encoder_rad"]
+                if (rejected["battery_percent"] is None and over_budget_replies >= 2
+                        and angles == (-math.pi / 3, math.pi / 3)):
+                    break
+                sleep(0.05)
+            else:
+                raise RuntimeError("Link did not report battery unavailability and encoder progress during UART2 noise")
+            probe.ping(b"UART2 receive budget")
+            mode = "normal"
+            robot.drive(0.0, -math.pi / 6, 1.0)
+            rx_recovered = await_link_battery(probe, 48, "the recovered battery after UART2 noise")
+            report["uart2_receive_budget"] = {
+                "at_limit": at_budget, "beyond_limit": rejected, "encoders_during_noise": wheels,
+                "over_budget_replies_sent": over_budget_replies,
+                "ping_during_noise": True, "recovered": rx_recovered,
+            }
 
             robot.drive(0.0, math.pi / 6, 1.0)
             deadline = monotonic() + 4
@@ -264,8 +324,10 @@ print(json.dumps(hits))
             mode = "normal"
             initial = await_sample(console, "native_core.encoders()",
                                    lambda pair: all(w[3] == "fresh" for w in pair), "both encoders")
-            mode = "late_left"
+            profile_before = _raw(console, "print(json.dumps(native_core.health()))",
+                                  "profile before late terminators")
             late_start = late_replies
+            mode = "late_left"
             stale_pair = await_sample(console, "native_core.encoders()",
                                       lambda pair: pair[0][3] == "stale", "left encoder timeout")
             robot.drive(0.0, math.pi / 6, 1.0)
@@ -280,9 +342,21 @@ print(json.dumps(hits))
             if not math.isclose(isolated[1][0], math.pi / 3, abs_tol=1e-6):
                 raise RuntimeError("right encoder was not normalized to forward-positive radians")
 
-            mode = "normal"
+            partial_deadlines = {}
+            if "deadline_misses" in profile_before:
+                profile_after = _raw(console, "print(json.dumps(native_core.health()))",
+                                     "profile during late terminators")
+                field = "partial_reply_deadline_misses"
+                delta = (profile_after.get(field, 0) - profile_before.get(field, 0)) & 0xFFFFFFFF
+                total = (profile_after["deadline_misses"] - profile_before["deadline_misses"]) & 0xFFFFFFFF
+                if not 0 < delta <= total:
+                    raise RuntimeError(f"no matching partial reply reached its deadline: {delta} of {total}")
+                partial_deadlines = {"partial_reply_deadline_misses_during_injection": delta}
+            injected_replies = late_replies - late_start
+            mode = "split_left"
             recovered_pair = await_sample(console, "native_core.encoders()",
-                                          lambda pair: pair[0][4] == -60, "left encoder recovery")
+                                          lambda pair: split_replies > 0 and pair[0][4] == -60,
+                                          "left encoder recovery with a split reply")
             if recovered_pair[0][2] <= stale_pair[0][2]:
                 raise RuntimeError("a fresh left encoder frame failed to advance its sequence")
             mode = "no_echo"
@@ -300,19 +374,18 @@ print(json.dumps(hits))
                 "encoders_at_rest": initial,
                 "left_missing_right_progressed": isolated,
                 "left_recovered": recovered_pair,
-                "late_left_frames_sent": late_replies - late_start,
+                "late_left_frames_sent": injected_replies,
+                "split_left_frames_sent": split_replies,
+                **partial_deadlines,
                 "no_echo": empty,
                 "echo_recovered": ranged,
             }
-            before_reset = _raw(console, """with open('main.py', 'w') as f:
- f.write("raise RuntimeError('core-startup-failure')\\n")
-print(native_core.battery()[2])
-""", "stage failed startup")
+            before_reset = _raw(console, "print(native_core.battery()[2])", "read sequence before soft reset")
             console.sendall(b"\x02")
             read_console(console, b">>> ", "friendly REPL")
             console.sendall(b"\x04")
             boot = read_console(console, b">>> ", "soft reset")
-            if b"RuntimeError: core-startup-failure" not in boot:
+            if f"RuntimeError: {STARTUP_FAILURE}".encode() not in boot:
                 raise RuntimeError("soft reset failed to run the intentionally broken startup")
             _enter_raw(console)
             after_reset = snapshot(console, lambda s: s[2] > before_reset, "progress after soft reset")
@@ -322,6 +395,8 @@ print(native_core.battery()[2])
             if any(report["health"][k] != v for k, v in
                    (("startup_error", 0), ("acquisition_core", 0), ("vm_core", 1))):
                 raise RuntimeError("Core initialization or CPU placement differs from S1")
+            if report["health"].get("rx_budget_exhausted") == 0:
+                raise RuntimeError("UART2 noise did not exercise the receive budget")
         finally:
             stop.set()
             peer.result(timeout=3)

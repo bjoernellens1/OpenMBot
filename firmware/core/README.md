@@ -1,6 +1,6 @@
 # Native Core acquisition witness
 
-The USB-only QEMU candidate starts native acquisition on CPU 0 before starting MicroPython on CPU 1. The service exclusively owns UART2 on GPIO15/21 at the fixture's 115200 baud. ESP-IDF installs the UART interrupt from CPU 0. This baud rate applies to the virtual shield. The installed CyberPi's mBuild bus uses its own hardware settings.
+The USB-only Core starts native acquisition on CPU 0 before starting MicroPython on CPU 1. The service owns UART2 on GPIO15/21 at the mBot2 shield's 921600 baud. ESP-IDF installs the UART interrupt from CPU 0. USB Link stays at 115200 baud. QEMU attaches the virtual shield to an unpaced socket.
 
 `native_core.battery()` returns `(permille, receipt_us, sequence, validity)`. The source is the starter shield's battery command. Calibration is identity on the shield's reported percentage, converted to dimensionless parts per thousand. The timestamp is the CyberPi's monotonic receipt time because the shield supplies no acquisition clock. The sequence advances only on a valid reply. Before the first valid reply the reading is unavailable. A failed poll, or a cached value older than one second, leaves the previous receipt and sequence intact and reports stale with no value. A valid zero stays distinct. Link keeps its existing integer percentage and millisecond tick representation.
 
@@ -10,10 +10,10 @@ The USB-only QEMU candidate starts native acquisition on CPU 0 before starting M
 
 Use the [public QEMU recipe](../../docs/PUBLIC-QEMU-IMAGE.md) with these changes:
 
-1. Check out MicroPython tag `v1.29.0` at commit `0fd6c573ea815774668bbb16b8e197c8822368b2` and apply [the Core patch](micropython-v1.29.0-qemu-core.patch) followed by [the UART0 ownership patch](micropython-v1.29.0-native-link.patch). Put the dedicated partition CSV in the same location and apply the 8 MiB and custom table settings to `boards/sdkconfig.spiram_esp32`. Append `CONFIG_ESP32_REV_MIN_0=y` and `CONFIG_FREERTOS_USE_TICKLESS_IDLE=n`. Keep the upstream SPIRAM cache workaround.
-2. Build with the ESP-IDF 5.5.6 or 5.5.4 container from the table below. Mount a writable cache at `/opt/esp/root_managed_components` if building as your user. After building `mpy-cross`, set `MICROPY_MPYCROSS` to its absolute path inside the container before building the ESP32 port. This keeps mpy-cross out of the ESP32 build directory if you pass `BUILD=`.
+1. Check out MicroPython tag `v1.29.0` at commit `0fd6c573ea815774668bbb16b8e197c8822368b2` and apply [the Core patch](micropython-v1.29.0-qemu-core.patch) followed by [the UART0 ownership patch](micropython-v1.29.0-native-link.patch). Copy [the LittleFS partition CSV](partitions-openmbot.csv) into the ESP32 port as `partitions-openmbot-qemu.csv` and apply the 8 MiB and custom table settings to `boards/sdkconfig.spiram_esp32`. Append `CONFIG_ESP32_REV_MIN_0=y` and `CONFIG_FREERTOS_USE_TICKLESS_IDLE=n`. Keep the upstream SPIRAM cache workaround.
+2. Use the ESP-IDF 5.5.6 container below. Keep 5.5.4 as the fallback. Mount a writable cache at `/opt/esp/root_managed_components` if building as your user. After building `mpy-cross`, set `MICROPY_MPYCROSS` to its absolute path inside the container before building the ESP32 port. This keeps mpy-cross out of the ESP32 build directory if you pass `BUILD=`.
 3. Mount the OpenMBot checkout into the container. Pass an absolute `USER_C_MODULES` path to a CMake file that includes `firmware/core/micropython.cmake` and, for the QEMU scheduler-hold check, `firmware/feasibility/esp_timer_latch/micropython.cmake`. C1 uses the existing timer fixture for the scheduler-hold witness.
-4. For the profiling build add `CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y` and `CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y`. For the control, use a separate build directory and omit these two settings. Assemble each 8 MiB image with its own bootloader and partition table and a prepared FAT volume.
+4. Assemble the 8 MiB image with its own bootloader, partition table, initial OTA data and slot A application. Leave the shared LittleFS volume erased for first-boot provisioning. Skip the FAT creation step in the public QEMU recipe. Install `littlefs-python` for host staging on disposable LittleFS copies. For the optional profiling build, use a separate build directory and enable `CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS` with `CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER`.
 
 | ESP-IDF | Docker Hub manifest digest |
 | --- | --- |
@@ -27,7 +27,7 @@ python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
     --flash /path/to/flash.bin --native-core
 ```
 
-The witness checks telemetry via native Link, 10,000 correlated pings, 20 new sessions, UART2 ownership, Python compute and GC, a held MicroPython scheduler, and progress through failed startup and soft reset. It exercises unpowered devices, corrupt and missing replies, late replies across wheel ports, valid battery zero, and sonar no-echo recovery. It runs on a disposable flash copy. UART2 replies have no transaction identifier. The native task discards pending bytes before a new request and rejects reads after the deadline. Each wheel reply must echo the requested port. After a missed query, the scheduler waits 80 ms before retrying that address, command and port. Other devices remain eligible. Physical validation must bound delayed identical replies beyond that guard.
+The witness checks telemetry via native Link, 10,000 correlated pings, 20 new sessions, UART2 ownership, Python compute and GC, a held MicroPython scheduler, and progress through failed startup and soft reset. It exercises unpowered devices, corrupt and missing replies, in-deadline and late UART2 fragments, encoder-port isolation, the receive budget, valid battery zero and sonar no-echo recovery. The optional profile counts matching partial replies whose deadline expired. It runs on a disposable flash copy. UART2 replies have no transaction identifier. The native task discards pending bytes before a new request and rejects reads after the deadline. Each wheel reply must echo the requested port. After a missed query, the scheduler waits 80 ms before retrying that address, command and port. Other devices remain eligible. Physical validation must bound delayed identical replies beyond that guard.
 
 ## C1 QEMU evidence
 
@@ -49,7 +49,7 @@ The pinned QEMU device inventory has generic I²C devices and no compatible Cybe
 
 The UART0 interrupt feeds the native Link ring in managed mode. The transport task on CPU 0 has lower priority than acquisition and processes bounded batches. It reads cached acquisition state, keeps the v1 COBS/CRC/session/sequence format, and reports queue occupancy and drops in `native_core.health()`. The UART0 ISR stays on CPU 1 because MicroPython initializes it there. The STATUS GC field is the latest snapshot published by the VM at startup or after the user startup script returns.
 
-A successful `MAINTENANCE` reply hands subsequent bytes to the upstream MicroPython REPL. Keep the console in maintenance during ordinary mpremote soft resets. Use `mpremote reset` for a hard reset that restores native Link and requires a fresh `HELLO`. Native Link owns UART0 on normal boot, so the C3 witness boots an unmodified FAT volume and the v0.1 Python Link program remains the legacy fixture.
+A successful `MAINTENANCE` reply hands subsequent bytes to the upstream MicroPython REPL. Keep the console in maintenance during ordinary mpremote soft resets. Use `mpremote reset` for a hard reset that restores native Link and requires a fresh `HELLO`. Native Link owns UART0 on normal boot and the witness boots a clean shared filesystem. The v0.1 Python Link program remains the legacy fixture.
 
 With upstream mpremote installed, verify handover, upload and restart:
 
@@ -58,7 +58,9 @@ python -m scripts.qemu_maintenance_smoke --qemu /path/to/qemu-system-xtensa \
     --flash /path/to/flash.bin --mpremote /path/to/mpremote --native-core
 ```
 
-For A/B recovery from the confirmed v0.1 image, use the public OTA recipe with `--native-link-candidate` and the C3 application as slot B. The witness enters Link maintenance before reading and confirming slot B through MicroPython.
+Pass `--mpy-cross` to exercise portable bytecode with the upstream tool from the same MicroPython source. The witness interrupts a busy Python startup through Link maintenance, repairs it and verifies the workload file survived reboot. [Matched build evidence](https://github.com/bjoernellens1/OpenMBot/pull/100)
+
+For A/B recovery, follow the [update witness](../../docs/ARCHITECTURE.md#emulated-update-and-rollback). The runner enters Link maintenance to stage, inspect and confirm the candidate. [LittleFS and hardware-rate QEMU evidence](https://github.com/bjoernellens1/OpenMBot/pull/122)
 
 ### C3 QEMU evidence
 

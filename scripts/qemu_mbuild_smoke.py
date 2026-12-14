@@ -21,12 +21,13 @@ from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
 from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_traffic
 from scripts.qemu_core_probe import (
-    SONAR_COMPATIBILITY_CASES, check_sonar_compatibility, run_core, sonar_reply,
+    SONAR_COMPATIBILITY_CASES, STARTUP_FAILURE, check_sonar_compatibility, run_core, sonar_reply,
 )
 from scripts.qemu_console import (
     boot_qemu, connect_uart as _connect_uart, read_console as _read_console,
     read_program as _read_program, send_program as _send_program,
 )
+from scripts.qemu_ota_smoke import filesystem_kind, guest, stage_file
 
 
 _FLASH_SIZE = 8 * 1024 * 1024
@@ -416,6 +417,16 @@ def _stage_link(directory):
                        check=True, timeout=_TIMEOUT_S)
 
 
+def _stage_core_startup(qemu, directory, image):
+    kind = filesystem_kind(image)
+    if kind == "littlefs2":
+        guest(qemu, directory, "provision shared filesystem",
+              "os.sync()\nprint('ready')\n", native_link=True, outcome="ready")
+    startup = directory / "main.py"
+    startup.write_text(f"raise RuntimeError({STARTUP_FAILURE!r})\n", encoding="ascii")
+    stage_file(directory, kind, startup, "main.py")
+
+
 def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soak_pings=None, core_pings=None):
     with boot_qemu(qemu, directory, uart2=True) as process:
         with ExitStack() as connections:
@@ -484,6 +495,8 @@ def main():
             (directory / "flash.bin").write_bytes(image)
             if args.link or args.sdk or args.telemetry_samples or args.link_soak:
                 _stage_link(directory)
+            elif args.native_core is not None:
+                _stage_core_startup(qemu, directory, image)
             _run(qemu, directory, report, link_mode=args.link, sdk_mode=args.sdk,
                  telemetry_samples=args.telemetry_samples, soak_pings=args.link_soak, core_pings=args.native_core)
         report["passed"] = True
