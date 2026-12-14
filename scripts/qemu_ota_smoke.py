@@ -130,11 +130,12 @@ def maintenance_console(qemu, directory, stage, *, native_link=False):
             yield process, uart
 
 
-def guest(qemu, directory, stage, program, *, timeout_s=15, native_link=False):
+def guest(qemu, directory, stage, program, *, timeout_s=15, native_link=False, outcome=None):
     with maintenance_console(qemu, directory, stage, native_link=native_link) as (_, uart):
         send_program(uart, _PARTITIONS + program)
         output = read_program(uart, stage, timeout_s=timeout_s)
-        require(output == stage, f"guest reported a different result during {stage}")
+        require(output == (stage if outcome is None else outcome),
+                f"guest reported an unexpected result during {stage}: {output!r}")
 
 
 def check_boot(qemu, directory, stage, slot, program="", *, native_link=False):
@@ -144,10 +145,10 @@ def check_boot(qemu, directory, stage, slot, program="", *, native_link=False):
 
 
 def check_install(qemu, directory, stage, image, digest, limit, *,
-                  timeout_s=15, native_link=False, active_slot=0):
+                  timeout_s=15, native_link=False, active_slot=0, outcome=None):
     settings = f"expected_bytes={len(image)}\nexpected_digest={digest!r}\nblock_limit={limit}\n"
     guest(qemu, directory, stage, settings + update_target(active_slot) + _INSTALL,
-          timeout_s=timeout_s, native_link=native_link)
+          timeout_s=timeout_s, native_link=native_link, outcome=outcome)
 
 
 def check_slot_write(before, after, slot, previous, payload):
@@ -263,14 +264,14 @@ def update_from_b(qemu, directory, confirmed, path, candidate, *, native_link_b)
     digest = hashlib.sha256(candidate).hexdigest()
     files = _A_DATA + _B_DATA
     check_install(qemu, directory, "return-interrupted", candidate, digest, _INTERRUPTED_BLOCKS,
-                  native_link=native_link_b, active_slot=1)
+                  native_link=native_link_b, active_slot=1, outcome="interrupted")
     interrupted = flash.read_bytes()
     check_slot_write(confirmed, interrupted, _SLOT_A, _SLOT_B, candidate[:_INTERRUPTED_BLOCKS * _BLOCK])
     require(interrupted[_OTA_DATA] == confirmed[_OTA_DATA], "interrupted return update changed the selector")
     check_boot(qemu, directory, "boot-b-after-return-interruption", "ota_1", files, native_link=native_link_b)
 
     check_install(qemu, directory, "return-activate", candidate, digest, 0x300000 // _BLOCK,
-                  timeout_s=900, native_link=native_link_b, active_slot=1)
+                  timeout_s=900, native_link=native_link_b, active_slot=1, outcome="activate")
     activated = flash.read_bytes()
     check_slot_write(confirmed, activated, _SLOT_A, _SLOT_B, candidate)
     require(state_exists(activated, 0, 0) and state_exists(activated, 1, 2),
