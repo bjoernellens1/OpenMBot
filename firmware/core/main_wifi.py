@@ -34,8 +34,12 @@ def _start():
         return
     import native_core
 
-    native_core.link_tcp_start(7447, key, 7448)
-    print("wifi-link: tcp 7447, ota 7448 on", wlan.ifconfig()[0])
+    try:
+        native_core.link_tcp_start(7447, key, 7448, 7449)  # 7449: authenticated speech stream (docs/AUDIO.md)
+        print("wifi-link: tcp 7447, ota 7448, speech 7449 on", wlan.ifconfig()[0])
+    except TypeError:  # firmware without audio
+        native_core.link_tcp_start(7447, key, 7448)
+        print("wifi-link: tcp 7447, ota 7448 on", wlan.ifconfig()[0])
     try:
         native_core.mavlink_start(14550)
         print("wifi-link: mavlink udp 14550")

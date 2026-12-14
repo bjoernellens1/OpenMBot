@@ -125,6 +125,7 @@ class NativeRobot:
             sock.close()
             raise
         robot = cls.connect(wire, timeout_s=timeout_s, wait_for_startup=False)
+        robot._tcp_peer = (host, bytes(key))  # for say(): the speech stream reuses host and key
         if allow_motion:
             if not robot._client.capabilities & _motion_wire.CAPABILITY:
                 robot.close()
@@ -242,6 +243,19 @@ class NativeRobot:
                 except OSError:
                     pass
                 raise
+
+    def say(self, text: str, *, wait: bool = True, backend=None, voice=None, wpm=None,
+            port: int = 7449) -> float:
+        """Speak `text` on the robot: host-side TTS (espeak-ng or piper) streamed to the speaker.
+
+        Needs a robot connected with connect_tcp (the speech stream reuses its host and key).
+        Returns the audio length in seconds. See docs/AUDIO.md.
+        """
+        peer = getattr(self, "_tcp_peer", None)
+        if peer is None:
+            raise RuntimeError("say() needs a robot connected with NativeRobot.connect_tcp")
+        from . import speech
+        return speech.say(peer[0], peer[1], text, backend=backend, port=port, wait=wait, voice=voice, wpm=wpm)
 
     def reboot(self) -> None:
         """Ask the robot to restart (Link TCP only, accepted while disarmed). Closes the session."""
