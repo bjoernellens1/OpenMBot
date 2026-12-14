@@ -89,12 +89,16 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def state_exists(contents, slot, state):
+def state_offset(contents, slot, state):
     for offset in range(_OTA_DATA.start, _OTA_DATA.stop, _BLOCK):
         sequence, status = struct.unpack_from("<I20xI", contents, offset)
         if sequence not in (0, 0xFFFFFFFF) and (sequence - 1) % 2 == slot and status == state:
-            return True
-    return False
+            return offset
+    return None
+
+
+def state_exists(contents, slot, state):
+    return state_offset(contents, slot, state) is not None
 
 
 @contextmanager
@@ -140,6 +144,20 @@ def check_fat(directory, contents):
                    stderr=subprocess.DEVNULL, timeout=15)
 
 
+def cut_after_flash_change(process, uart, flash, offset, before, program):
+    with flash.open("rb", buffering=0) as backing:
+        send_program(uart, _PARTITIONS + program)
+        deadline = monotonic() + 15
+        while process.poll() is None and monotonic() < deadline:
+            backing.seek(offset)
+            if backing.read(len(before)) != before:
+                process.kill()
+                process.wait(timeout=5)
+                return
+            sleep(0.0005)
+    raise RuntimeError(f"no change to flash at {offset:#x} before the cut")
+
+
 def check_power_cut(qemu, directory, staged, candidate, *, native_link_base):
     directory.mkdir()
     flash = directory / "flash.bin"
@@ -149,18 +167,7 @@ def check_power_cut(qemu, directory, staged, candidate, *, native_link_base):
             "power-cut trial requires an erased target sector")
 
     with maintenance_console(qemu, directory, "cut-during-sector", native_link=native_link_base) as (process, uart):
-        with flash.open("rb", buffering=0) as backing:
-            send_program(uart, _PARTITIONS + _WRITE_ONE_SECTOR)
-            deadline = monotonic() + 15
-            while process.poll() is None and monotonic() < deadline:
-                backing.seek(_SLOT_B.start)
-                if backing.read(_BLOCK) != erased:
-                    process.kill()
-                    process.wait(timeout=5)
-                    break
-                sleep(0.0005)
-            else:
-                raise RuntimeError("no sector programming reached the emulated flash before the cut")
+        cut_after_flash_change(process, uart, flash, _SLOT_B.start, erased, _WRITE_ONE_SECTOR)
 
     cut = flash.read_bytes()
     end = _SLOT_B.start + _BLOCK
@@ -195,6 +202,35 @@ def check_damaged_candidate(qemu, directory, activated, *, native_link_base):
             "confirmed slot A did not remain selected or damaged slot B was not retired")
     require(recovered[_SLOT_A] == activated[_SLOT_A] and recovered[_SLOT_B] == damaged[_SLOT_B],
             "bootloader recovery changed the application slots")
+    check_fat(directory, recovered)
+
+
+def check_confirmation_cut(qemu, directory, activated, *, native_link_base, native_link_candidate):
+    directory.mkdir()
+    flash = directory / "flash.bin"
+    flash.write_bytes(activated)
+    erased = b"\xff" * _BLOCK
+    with maintenance_console(qemu, directory, "cut-during-confirmation",
+                             native_link=native_link_candidate) as (process, uart):
+        pending = flash.read_bytes()
+        selector = state_offset(pending, 1, 1)
+        require(selector is not None and state_exists(pending, 0, 2),
+                "confirmation cut requires pending slot B and confirmed slot A")
+        end = selector + _BLOCK
+        cut_after_flash_change(process, uart, flash, selector, pending[selector:end],
+                               'assert P(P.RUNNING).info()[4]=="ota_1"\n'
+                               'P.mark_app_valid_cancel_rollback()\n')
+
+    cut = flash.read_bytes()
+    require(cut[selector:end] == erased, "confirmation cut did not leave the selector sector erased")
+    require(cut[:selector] == pending[:selector] and cut[end:] == pending[end:],
+            "confirmation cut changed flash outside the candidate's selector sector")
+    check_boot(qemu, directory, "rollback-after-confirmation-cut", "ota_0", _A_DATA + _B_DATA,
+               native_link=native_link_base)
+    recovered = flash.read_bytes()
+    require(recovered[_OTA_DATA] == cut[_OTA_DATA] and recovered[_SLOT_A] == pending[_SLOT_A]
+            and recovered[_SLOT_B] == pending[_SLOT_B],
+            "confirmation recovery changed OTA metadata or either application slot")
     check_fat(directory, recovered)
 
 
@@ -279,6 +315,14 @@ with open("/ota-a.txt","wb") as f:
 
     check_boot(qemu, directory, "select-again", "ota_0", _A_DATA + _B_DATA + 'P("ota_1").set_boot()\n',
                native_link=native_link_base)
+    check_confirmation_cut(qemu, directory / "confirmation-cut", flash.read_bytes(),
+                           native_link_base=native_link_base, native_link_candidate=native_link_candidate)
+    report["power_cut_during_confirmation"] = {
+        "erased_selector_bytes": _BLOCK,
+        "recovery_slot": "ota_0",
+        "user_data_preserved": True,
+        "fat_consistent": True,
+    }
     check_boot(qemu, directory, "confirmed-boot", "ota_1", _A_DATA + _B_DATA
                + "P.mark_app_valid_cancel_rollback()\n", native_link=native_link_candidate)
     check_boot(qemu, directory, "persisted-after-reboot", "ota_1", _A_DATA + _B_DATA,
