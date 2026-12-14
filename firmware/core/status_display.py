@@ -280,6 +280,38 @@ def mode_of(st):
     return "IDLE", GREY, ""
 
 
+def guidance(st):
+    """Short on-screen instructions for the current trigger/action; pure, None when idle.
+
+    Returns up to 4 lines of at most 8 characters each so every line fits the 128 px panel
+    at the 2x text scale (8 chars * 16 px = 128 px). Rows are checked in order, first match
+    wins; see the owner's requirement list. render() draws the lines as a full-screen card
+    that replaces the normal status rows while the banner keeps the mode colour.
+    """
+    st = st or {}
+    if st.get("gamepad_pairing"):
+        left = st.get("pair_s")
+        return ["PAIR PAD", "HOLD", "SHARE+PS", ("%ds" % left) if left else ""]
+    if st.get("pad_connected"):
+        pad_owner = st.get("pad_owner")
+        armed = (st.get("owner") == pad_owner) if pad_owner else st.get("driving")
+        if armed:
+            return ["DRIVE", "O=STOP"]
+        return ["PAD OK", "HOLD", "L1+R1", "TO ARM"]
+    if st.get("maintenance"):
+        left = st.get("maint_s")
+        return ["MAINT", "USB REPL", "EXIT IN", ("%ds" % left) if left else ""]
+    if st.get("ota_pending"):
+        return ["NEW FW", "CONFIRM", "PENDING"]
+    modules = st.get("modules")
+    if modules is not None and "ultrasonic" not in modules and (st.get("boot_s") or 0) > 10:
+        return ["SONAR?", "CHECK", "CABLE"]
+    battery = st.get("battery")
+    if battery is not None and battery < 15:
+        return ["LOW BAT", "CHARGE"]
+    return None
+
+
 def render(canvas, st):
     """Draws one frame for state dict `st` (see collect()). Pure layout; no hardware."""
     canvas.clear()
@@ -289,6 +321,16 @@ def render(canvas, st):
     canvas.text(word, (WIDTH - 24 * len(word)) // 2, 4, 3, fg)
     if reason:
         canvas.text(reason, (WIDTH - 16 * len(reason)) // 2, 30, 2, fg)
+
+    lines = guidance(st)
+    if lines is not None:
+        # Guidance card: 2x text (16 px tall lines, 19 px pitch) centred under the banner.
+        y = 52
+        for line in lines:
+            if line:
+                canvas.text(line, (WIDTH - 16 * len(line)) // 2, y, 2, WHITE)
+            y += 19
+        return
 
     ip = st.get("ip")
     if ip:
@@ -338,6 +380,16 @@ class _Speed:
         return (rate if rate < 100 else None), "ok"
 
 
+def _call(fn, *args):
+    """Calls fn(*args); returns None when the callable is missing or raises (older images)."""
+    if fn is None:
+        return None
+    try:
+        return fn(*args)
+    except Exception:
+        return None
+
+
 def collect(speed=None, wlan=None):
     """Reads the live robot state. Every source is optional; failures leave fields unset."""
     st = {}
@@ -360,6 +412,33 @@ def collect(speed=None, wlan=None):
             st["battery"] = max(0, min(100, (battery[0] - 3300) // 9))
         if speed is not None:
             st["speed"], st["enc"] = speed.update(native_core.encoders())
+    except Exception:
+        pass
+    try:  # guidance inputs (see guidance()): every hook is optional on older images
+        import native_core
+        pairing = _call(getattr(native_core, "gamepad_pairing", None))
+        if pairing is None:  # no function: a newer status() may expose the flag instead
+            pairing = (_call(getattr(native_core, "status", None)) or {}).get("gamepad_pairing", False)
+        st["gamepad_pairing"] = bool(pairing)
+        if isinstance(pairing, int) and not isinstance(pairing, bool) and pairing > 0:
+            st["pair_s"] = pairing  # seconds left in the pairing window, if the native returns one
+        pad = _call(getattr(native_core, "gamepad", None))
+        if isinstance(pad, dict):
+            st["pad_connected"] = True
+            st["pad_owner"] = pad.get("owner") or None
+        if (_call(getattr(native_core, "health", None)) or {}).get("gamepad_connected"):
+            st["pad_connected"] = True
+        ota = _call(getattr(native_core, "ota_state", None))
+        if ota is not None and len(ota) > 1:
+            st["ota_pending"] = bool(ota[1])
+        mods = _call(getattr(native_core, "modules", None))
+        if mods is not None:
+            st["modules"] = list(mods)
+            if "ultrasonic" not in st["modules"] and _boot_ms is not None:
+                # only age the check while the card condition can fire, so the 2 Hz redraw
+                # stays change-driven otherwise (the countdown then ticks once per second)
+                import time
+                st["boot_s"] = time.ticks_diff(time.ticks_ms(), _boot_ms) // 1000
     except Exception:
         pass
     try:
@@ -538,6 +617,7 @@ class Leds:
 _running = False
 _wlan = None
 _leds = None
+_boot_ms = None  # display-thread start (set by _run), ages the "modules missing" guidance check
 
 
 def set_wlan(wlan):
@@ -547,7 +627,7 @@ def set_wlan(wlan):
 
 
 def _run():
-    global _running, _leds
+    global _running, _leds, _boot_ms
     import time
 
     canvas = Canvas()
@@ -564,6 +644,7 @@ def _run():
     st = {}
     tick = 0
     start_ms = time.ticks_ms()
+    _boot_ms = start_ms
     frame_leds = isinstance(leds, NativeLeds)
     while _running:
         try:

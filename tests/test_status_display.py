@@ -404,3 +404,166 @@ class RunLedPathTests(unittest.TestCase):
         # stop=2 (EXPIRED) is not a fault: the SoftI2C path still receives the mode word
         self.run_ticks(FallbackLeds(), {"ip": "10.0.0.5", "stop": 2}, stop_after=2)
         self.assertEqual(words, ["STOP", "STOP"])
+
+
+class GuidanceTests(unittest.TestCase):
+    """guidance(): pure line selection per trigger case, plus precedence and rendering."""
+
+    def setUp(self):
+        self.m = preview.load_status_display()
+
+    def g(self, st):
+        return self.m.guidance(st)
+
+    def test_pairing_card(self):
+        want = ["PAIR PAD", "HOLD", "SHARE+PS"]
+        self.assertEqual(self.g({"gamepad_pairing": True}), want + [""])  # no countdown yet
+        self.assertEqual(self.g({"gamepad_pairing": True, "pair_s": 7}), want + ["7s"])
+        # the pairing window outranks everything else
+        self.assertEqual(self.g({"gamepad_pairing": 5, "pair_s": 5, "maintenance": True,
+                                 "ota_pending": True, "battery": 3})[0], "PAIR PAD")
+
+    def test_pad_connected_not_armed(self):
+        want = ["PAD OK", "HOLD", "L1+R1", "TO ARM"]
+        self.assertEqual(self.g({"pad_connected": True}), want)
+        # connected but not armed beats maintenance, OTA and low battery
+        self.assertEqual(self.g({"pad_connected": True, "maintenance": True,
+                                 "ota_pending": True, "battery": 5}), want)
+
+    def test_pad_armed(self):
+        # motion_owner equals the exposed gamepad owner id: armed by the pad
+        armed = {"pad_connected": True, "pad_owner": 2, "owner": 2}
+        self.assertEqual(self.g(armed), ["DRIVE", "O=STOP"])
+        # fallback: driving with the gamepad connected
+        self.assertEqual(self.g({"pad_connected": True, "driving": True}), ["DRIVE", "O=STOP"])
+        # a different motion owner is not the pad: back to the pairing hint
+        self.assertEqual(self.g(dict(armed, owner=3)), ["PAD OK", "HOLD", "L1+R1", "TO ARM"])
+        # a TCP/driving state without pad_connected never triggers the pad rows
+        self.assertIsNone(self.g({"driving": True, "owner": 2}))
+
+    def test_maintenance_card(self):
+        self.assertEqual(self.g({"maintenance": True, "maint_s": 12}),
+                         ["MAINT", "USB REPL", "EXIT IN", "12s"])
+        # beats OTA, missing modules and low battery
+        self.assertEqual(self.g({"maintenance": True, "maint_s": 1, "ota_pending": True,
+                                 "modules": [], "boot_s": 30, "battery": 5})[0], "MAINT")
+
+    def test_ota_card(self):
+        self.assertEqual(self.g({"ota_pending": True}), ["NEW FW", "CONFIRM", "PENDING"])
+        # beats missing modules and low battery
+        self.assertEqual(self.g({"ota_pending": True, "modules": [], "boot_s": 30})[0], "NEW FW")
+        self.assertEqual(self.g({"ota_pending": True, "battery": 5})[0], "NEW FW")
+
+    def test_modules_missing_card(self):
+        self.assertEqual(self.g({"modules": [], "boot_s": 11}), ["SONAR?", "CHECK", "CABLE"])
+        self.assertIsNone(self.g({"modules": [], "boot_s": 10}))  # needs more than 10 s
+        self.assertIsNone(self.g({"modules": ["ultrasonic"], "boot_s": 30}))
+        self.assertIsNone(self.g({"boot_s": 30}))  # modules() unknown on this image: no card
+
+    def test_low_battery_card(self):
+        self.assertEqual(self.g({"battery": 10}), ["LOW BAT", "CHARGE"])
+        self.assertIsNone(self.g({"battery": 15}))  # threshold: strictly below 15 %
+        self.assertIsNone(self.g({"battery": 20}))
+
+    def test_idle_and_line_limits(self):
+        self.assertIsNone(self.g({}))
+        self.assertIsNone(self.g(None))
+        for st in ({"gamepad_pairing": True, "pair_s": 3}, {"pad_connected": True},
+                   {"maintenance": True, "maint_s": 9}, {"ota_pending": True},
+                   {"modules": [], "boot_s": 11}, {"battery": 1}):
+            lines = self.g(st)
+            self.assertLessEqual(len(lines), 4)
+            self.assertTrue(all(len(line) <= 8 for line in lines), lines)
+
+    def test_render_with_guidance(self):
+        canvas = self.m.Canvas()
+        for st in ({"gamepad_pairing": True, "pair_s": 5}, {"maintenance": True, "maint_s": 3},
+                   {"pad_connected": True}, {"ota_pending": True}, {"battery": 5}):
+            self.m.render(canvas, st)  # draws without error
+        # the banner keeps the mode colour while the guidance card is up
+        self.m.render(canvas, {"maintenance": True, "battery": 5})
+        self.assertEqual((canvas.buffer[1] << 8) | canvas.buffer[0], self.m.BLUE)
+
+
+class CollectGuidanceTests(unittest.TestCase):
+    """collect() picks up the guidance inputs and survives missing/raising native hooks."""
+
+    def setUp(self):
+        self.m = preview.load_status_display()
+
+    def collect_with(self, **attrs):
+        import sys
+        import types
+        saved = sys.modules.get("native_core")
+        core = types.ModuleType("native_core")
+        for name, value in attrs.items():
+            setattr(core, name, value)
+        sys.modules["native_core"] = core
+        try:
+            return self.m.collect()
+        finally:
+            if saved is not None:
+                sys.modules["native_core"] = saved
+            else:
+                sys.modules.pop("native_core", None)
+
+    def test_collect_handles_missing_native_functions(self):
+        # older image: only the legacy functions, and battery() raises
+        def boom():
+            raise RuntimeError
+
+        st = self.collect_with(
+            status=lambda: {"driving": False}, health=lambda: {}, battery=boom,
+        )
+        self.assertIsInstance(st, dict)
+        self.assertTrue(st["gamepad_pairing"] is False)  # status() has no pairing key
+        self.assertNotIn("battery", st)  # battery() raised: field stays unset
+        self.assertEqual(self.m.guidance(st), None)
+
+    def test_collect_without_native_core(self):
+        self.assertIsInstance(self.m.collect(), dict)  # no native_core on the host at all
+
+    def test_collect_reads_pairing_from_status_key(self):
+        st = self.collect_with(
+            status=lambda: {"gamepad_pairing": 7}, health=lambda: {},
+            battery=lambda: (3900, 0, 0.0, "fresh"),
+        )
+        self.assertTrue(st["gamepad_pairing"] is True)
+        self.assertEqual(st["pair_s"], 7)
+        self.assertEqual(self.m.guidance(st), ["PAIR PAD", "HOLD", "SHARE+PS", "7s"])
+
+    def test_collect_pairs_from_gamepad_and_ota(self):
+        def gamepad_pairing():
+            return 4
+
+        st = self.collect_with(
+            status=lambda: {"gamepad_pairing": True},  # ignored: the function wins
+            health=lambda: {"gamepad_connected": True},
+            battery=lambda: (3900, 0, 0.0, "fresh"),
+            gamepad_pairing=gamepad_pairing,
+            gamepad=lambda: {"owner": 3},
+            ota_state=lambda: ("fw 1.2", True),
+            modules=lambda: {"imu": 1},
+        )
+        self.assertTrue(st["gamepad_pairing"] is True)
+        self.assertEqual(st["pair_s"], 4)
+        self.assertTrue(st["pad_connected"])
+        self.assertEqual(st["pad_owner"], 3)
+        self.assertTrue(st["ota_pending"])
+        self.assertEqual(st["modules"], ["imu"])
+        # pairing wins over the armed-pad and OTA rows
+        self.assertEqual(self.m.guidance(st), ["PAIR PAD", "HOLD", "SHARE+PS", "4s"])
+
+    def test_collect_survives_raising_optional_hooks(self):
+        def boom():
+            raise RuntimeError
+
+        st = self.collect_with(
+            status=lambda: {}, health=lambda: {}, battery=lambda: (3900, 0, 0.0, "fresh"),
+            gamepad=boom, ota_state=boom, modules=boom,
+        )
+        self.assertTrue(st["gamepad_pairing"] is False)
+        self.assertNotIn("pad_connected", st)
+        self.assertNotIn("ota_pending", st)
+        self.assertNotIn("modules", st)
+        self.assertIsNone(self.m.guidance(st))
