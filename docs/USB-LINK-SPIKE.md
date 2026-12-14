@@ -15,13 +15,14 @@ Each frame is a zero delimiter, a COBS block, and another zero delimiter. The de
 
 | Request | Operation | Payload | Reply payload |
 | --- | --- | --- | --- |
-| `HELLO` | 1 | Empty, using an all-zero session | Three MicroPython version bytes. When present, a fourth byte advertises battery support in bit 0, encoder support in bit 1 and range support in bit 2. |
+| `HELLO` | 1 | Empty, using an all-zero session | Three MicroPython version bytes. When present, a fourth byte advertises battery support in bit 0, encoder support in bit 1, range support in bit 2 and the opt-in Core IMU in bit 4. |
 | `PING` | 2 | Up to 32 bytes | Same bytes |
 | `STATUS` | 3 | Empty | 32-bit MicroPython ticks in milliseconds and 32-bit free MicroPython GC heap in bytes, both little-endian |
 | `MAINTENANCE` | 4 | Empty | Empty, followed by the friendly REPL |
 | `READ_STATE` | 5 | Empty | 32-bit little-endian receipt ticks, validity byte, battery percent byte. Available when `HELLO` advertises battery support. |
 | `READ_STATE` | 5 | One byte, `0x02` | 32-bit receipt ticks, a validity byte and two signed 32-bit encoder positions in degrees, all little-endian. Available when `HELLO` advertises encoder support. |
 | `READ_STATE` | 5 | One byte, `0x04` | 32-bit receipt ticks, a validity byte and a 16-bit range in millimetres, all little-endian. Available when `HELLO` advertises range support. |
+| `READ_STATE` | 5 | One byte, `0x10` | 32-byte coherent IMU snapshot. Available when `HELLO` advertises the IMU. |
 
 `HELLO` makes a new session and echoes the sequence chosen by the client. A client starts with an unused hello sequence and checks the reply operation and sequence. Later replies must also match the current session. Requests within each session use increasing nonzero sequences. Negotiate a fresh session before sequence wrap or after reconnect. The device discards malformed frames, unsupported operations, and requests from stale sessions or sequences. Send requests one at a time. Tick values wrap at the MicroPython port's tick period.
 
@@ -32,6 +33,12 @@ For battery reads, validity 1 means a matching mBuild response with a percentage
 For encoder reads, validity bits 0 and 1 mark the left and right positions. An invalid position carries a zero placeholder. The host converts valid signed angles to radians and reports `null` for invalid positions. The firmware records receipt time after both sequential reads. The fixture's directions follow its simulated wheels. Physical mBuild direction and scaling still need bench verification.
 
 For range reads, validity 1 carries 30–2,999 mm. Validity 0 carries a zero placeholder and the host reports `null`. The virtual peer converts the shared robot's range to a synthetic centimetre reply. It models no echo with the documented 300 cm saturation value. The guest treats saturation, a missing reply or a corrupt frame as unavailable and records the time the read attempt finished. [Makeblock Sensor 2](https://support.makeblock.com/hc/en-us/articles/12403842075543-About-Ultrasonic-Sensor-2) · [Makeblock Python input API](https://support.makeblock.com/hc/en-us/articles/20072497351063-Input-modules)
+
+### Opt-in Core IMU snapshot
+
+Selector `0x10` reads one cache entry with receipt time and sequence shared by both vectors. Byte 0 identifies profile 1, the MPU6887 sensor frame with nominal emulated calibration. Byte 1 gives validity, with 0 for unavailable, 1 for fresh and 2 for stale. Bytes 2–9 are the unsigned firmware monotonic receipt in microseconds. Bytes 10–13 are the unsigned sample sequence. Bytes 14–31 are six signed 24-bit values at `0.00001` SI units per count, ordered acceleration X/Y/Z in m/s², then angular velocity X/Y/Z in rad/s. All multibyte fields are little-endian.
+
+An unavailable snapshot has zero receipt, sequence and vector fields. A stale snapshot preserves receipt and sequence and zero-fills the vector fields. A fresh snapshot can contain valid zeros. `NativeRobot.read_imu()` returns both SI vectors and the original metadata, with `None` for expired or unavailable vectors. The receipt belongs to the firmware clock. A peer without the capability raises `NotImplementedError` before an IMU request is sent. See the [native IMU emulator trial](../firmware/core/README.md#opt-in-native-imu-trial) for scope.
 
 ## Emulated application boot
 

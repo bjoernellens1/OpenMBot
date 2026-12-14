@@ -26,6 +26,8 @@ def run_traffic(probe, rounds, report, *, wait_for_startup=True):
         report["encoder_state"] = probe.encoder_state()
     if probe.capabilities & link.RANGE_STATE:
         report["range_state"] = probe.range_state()
+    if probe.capabilities & link.IMU_STATE:
+        report["imu_state"] = probe.imu_state()
     for offset in range(0, 256, link.MAX_PAYLOAD):
         probe.ping(bytes(range(offset, offset + link.MAX_PAYLOAD)))
     report["payload_byte_values"] = 256

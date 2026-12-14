@@ -85,10 +85,10 @@ def _read(console):
     return _raw(console, "print(json.dumps(native_imu.read()))", "cached IMU")
 
 
-def _await_sample(console, predicate, label):
+def _await_sample(read, predicate, label):
     end = monotonic() + 4
     while monotonic() < end:
-        sample = _read(console)
+        sample = read()
         if predicate(sample):
             return sample
         sleep(0.03)
@@ -110,6 +110,49 @@ def _exercise(console, fixture, report):
     report["correlated_pings"] = 0
     run_traffic(probe, 128, report)
     _require(fixture.identity_reads > 0 and not fixture.configuration_writes, "unidentified IMU was configured")
+    initial = probe.imu_state()
+    _check_null(initial, "unavailable")
+    _require(initial["sequence"] == initial["receipt_us"] == 0, "unidentified IMU advanced the cache")
+
+    fixture.mode = "normal"
+    fresh = _await_sample(probe.imu_state, lambda s: s["status"] == "fresh", "identified and fresh")
+    _require((fresh["frame"], fresh["source"], fresh["calibration"]) == ("sensor", "mpu6887", "emulated_nominal"),
+             "IMU metadata did not identify the fixture")
+    expected = (-9.80665 / 4, 0, 9.80665, 100 * pi / 180, -50 * pi / 180, 0)
+    _require(all(isclose(actual, value, abs_tol=1e-5) for actual, value in
+                 zip(fresh["acceleration_mps2"] + fresh["gyro_rad_s"], expected, strict=True)),
+             f"unexpected signed IMU vector: {fresh}")
+
+    fixture.mode = "not_ready"
+    stale = _await_sample(probe.imu_state, lambda s: s["status"] == "stale", "data-ready loss")
+    _check_null(stale, "stale")
+    _require(stale["sequence"] >= fresh["sequence"] and stale["receipt_us"] >= fresh["receipt_us"],
+             "stale state lost its previous receipt")
+    _require(probe.imu_state() == stale and fixture.empty_reads > 0, "an unreadied sample advanced the cache")
+
+    fixture.mode = "zero"
+    zero = _await_sample(probe.imu_state, lambda s: s["status"] == "fresh" and s["sequence"] > stale["sequence"],
+                         "valid zero")
+    _require(zero["acceleration_mps2"] == zero["gyro_rad_s"] == (0, 0, 0), "the ready zero vector was lost")
+
+    fixture.mode = "missing"
+    lost = _await_sample(probe.imu_state, lambda s: s["status"] == "stale", "I2C NACK")
+    _check_null(lost, "stale")
+    _require(lost["sequence"] >= zero["sequence"] and lost["receipt_us"] >= zero["receipt_us"]
+             and (lost["sequence"] == zero["sequence"]) == (lost["receipt_us"] == zero["receipt_us"]),
+             "I2C NACK lost its previous receipt")
+    _require(probe.imu_state() == lost, "a missing sensor advanced the cache")
+    probe.ping(b"Link during IMU loss")
+    _require(probe.battery_state()["battery_percent"] is None, "inactive UART2 reported a battery value")
+
+    fixture.mode = "normal"
+    recovered = _await_sample(probe.imu_state, lambda s: s["status"] == "fresh" and s["sequence"] > lost["sequence"],
+                              "recovery")
+    _require(recovered["receipt_us"] > lost["receipt_us"] and fixture.configuration_writes >= 2 * len(_SETUP),
+             "IMU did not reconfigure after disappearance")
+
+    fixture.mode = "not_ready"
+    carried = _await_sample(probe.imu_state, lambda s: s["status"] == "stale", "maintenance comparison")
     enter_maintenance(probe, report)
     _enter_raw(console)
     locked = _raw(console, """import json, machine, native_imu, native_core, gc, time
@@ -121,18 +164,9 @@ else:
     print('false')
 """, "native I2C ownership")
     _require(locked, "VM opened the native I2C controller")
-    initial = _read(console)
-    _check_null(initial, "unavailable")
-    _require(initial["sequence"] == initial["receipt_us"] == 0, "unidentified IMU advanced the cache")
-
+    _require(_read(console) == carried, "Link and MicroPython did not report the same expired cache")
     fixture.mode = "normal"
-    fresh = _await_sample(console, lambda s: s["status"] == "fresh", "identified and fresh")
-    _require((fresh["frame"], fresh["source"], fresh["calibration"]) == ("sensor", "mpu6887", "emulated_nominal"),
-             "IMU metadata did not identify the fixture")
-    expected = (-9.80665 / 4, 0, 9.80665, 100 * pi / 180, -50 * pi / 180, 0)
-    _require(all(isclose(actual, value, abs_tol=1e-5) for actual, value in
-                 zip(fresh["acceleration_mps2"] + fresh["gyro_rad_s"], expected, strict=True)),
-             f"unexpected signed IMU vector: {fresh}")
+    _await_sample(lambda: _read(console), lambda s: s["status"] == "fresh", "MicroPython recovery")
 
     before, during, elapsed, receipt_offset = _raw(console, """before = native_imu.read()
 start = time.ticks_us()
@@ -161,34 +195,11 @@ print(json.dumps([before, start, end, native_imu.read()]))
              f"IMU stopped advancing during the scheduler hold: {samples}")
     report["scheduler_hold"] = {"samples": samples, "elapsed_us": end - start}
 
-    fixture.mode = "not_ready"
-    stale = _await_sample(console, lambda s: s["status"] == "stale", "data-ready loss")
-    _check_null(stale, "stale")
-    _require(stale["sequence"] >= during["sequence"] and stale["receipt_us"] >= during["receipt_us"],
-             "stale state lost its previous receipt")
-    _require(_read(console) == stale and fixture.empty_reads > 0, "an unreadied sample advanced the cache")
-
-    fixture.mode = "zero"
-    zero = _await_sample(console, lambda s: s["status"] == "fresh" and s["sequence"] > stale["sequence"], "valid zero")
-    _require(zero["acceleration_mps2"] == zero["gyro_rad_s"] == [0, 0, 0], "the ready zero vector was lost")
-
-    fixture.mode = "missing"
-    lost = _await_sample(console, lambda s: s["status"] == "stale", "I2C NACK")
-    _check_null(lost, "stale")
-    _require(lost["sequence"] >= zero["sequence"] and lost["receipt_us"] >= zero["receipt_us"]
-             and (lost["sequence"] == zero["sequence"]) == (lost["receipt_us"] == zero["receipt_us"]),
-             "I2C NACK lost its previous receipt")
-    _require(_read(console) == lost, "a missing sensor advanced the cache")
-
-    fixture.mode = "normal"
-    recovered = _await_sample(console, lambda s: s["status"] == "fresh" and s["sequence"] > lost["sequence"], "recovery")
-    _require(recovered["receipt_us"] > lost["receipt_us"] and fixture.configuration_writes >= 2 * len(_SETUP),
-             "IMU did not reconfigure after disappearance")
     profile = _raw(console, "print(json.dumps(native_core.health()))", "IMU runtime and stack")
     if "uptime_us" in profile:
         _require(profile["imu_cpu_us"] > 0 and profile["min_imu_stack_bytes"] > 0, "IMU profiling failed")
         report["profile"] = {key: profile[key] for key in ("imu_cpu_us", "min_imu_stack_bytes")}
-    report.update(native_i2c_reserved=locked, unrecognized_id=initial, signed_si=fresh,
+    report.update(native_i2c_reserved=locked, binding_matches_link=True, unrecognized_id=initial, signed_si=fresh,
                   data_ready_lost=stale, valid_zero=zero, missing=lost, recovered=recovered)
 
 

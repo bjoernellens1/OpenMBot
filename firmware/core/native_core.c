@@ -10,6 +10,9 @@
 #include "py/runtime.h"
 
 #include "core_state.h"
+#if OPENMBOT_SIM_IMU
+#include "imu.h"
+#endif
 #include "native_link.h"
 #if OPENMBOT_CONNECTED
 #include "mbedtls/constant_time.h"
@@ -147,9 +150,6 @@ static void acquire(void *arg) {
 }
 
 void openmbot_micropython_main(void);
-#if OPENMBOT_SIM_IMU
-void openmbot_imu_start(void);
-#endif
 #if OPENMBOT_SIM_RECORDING
 void openmbot_recording_start(void);
 #endif

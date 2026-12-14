@@ -3,7 +3,7 @@ import struct
 import unittest
 from unittest.mock import Mock, call, patch
 
-from openmbot import link
+from openmbot import NativeRobot, link
 from openmbot.link_client import LinkClient
 from scripts.probe_link_qemu import Probe
 
@@ -186,3 +186,50 @@ class LinkProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid range state length"):
             probe.range_state()
         wire.sendall.assert_any_call(link.encode(link.READ_STATE, probe.session, 1, bytes((link.RANGE_STATE,))))
+
+    @patch("openmbot.link_client.secrets.randbits", return_value=17)
+    def test_native_robot_reads_coherent_imu_states(self, _randbits):
+        wire = Mock()
+        session = b"session1"
+        timestamp = (1 << 32) + 37501
+        vectors = b"".join(value.to_bytes(3, "little", signed=True)
+                           for value in (0, -245166, 980665, 174533, -87266, 0))
+        samples = [struct.pack("<BBQI", 1, 0, 0, 0) + bytes(18),
+                   struct.pack("<BBQI", 1, 1, timestamp, 23) + vectors,
+                   struct.pack("<BBQI", 1, 2, timestamp, 23) + bytes(18),
+                   struct.pack("<BBQI", 1, 1, timestamp + 10000, 24) + bytes(18)]
+        hello = link.encode(link.HELLO | link.REPLY, session, 17, b"\x01\x1d\x00\x10")
+        wire.recv.side_effect = [hello] + [
+            link.encode(link.READ_STATE | link.REPLY, session, i, sample)
+            for i, sample in enumerate(samples, 1)
+        ]
+        with NativeRobot.connect(wire) as robot:
+            unavailable, fresh, stale, zero = [robot.read_imu() for _ in samples]
+        self.assertEqual(fresh, {"source": "mpu6887", "frame": "sensor", "calibration": "emulated_nominal",
+                                 "acceleration_mps2": (0.0, -2.45166, 9.80665), "gyro_rad_s": (1.74533, -0.87266, 0.0),
+                                 "receipt_us": timestamp, "sequence": 23, "status": "fresh"})
+        self.assertEqual(stale, {**fresh, "acceleration_mps2": None, "gyro_rad_s": None, "status": "stale"})
+        self.assertEqual(unavailable, {**stale, "receipt_us": 0, "sequence": 0, "status": "unavailable"})
+        self.assertEqual(zero, {**fresh, "acceleration_mps2": (0.0, 0.0, 0.0), "gyro_rad_s": (0.0, 0.0, 0.0),
+                                "receipt_us": timestamp + 10000, "sequence": 24})
+        wire.sendall.assert_any_call(link.encode(link.READ_STATE, session, 1, b"\x10"))
+        wire.close.assert_called_once_with()
+
+    def test_imu_read_refuses_unadvertised_and_invalid_snapshots(self):
+        wire = Mock()
+        client = LinkClient(wire)
+        client.session = b"session1"
+        with self.assertRaises(NotImplementedError):
+            client.imu_state()
+        wire.sendall.assert_not_called()
+        client.capabilities = link.IMU_STATE
+        frames = [b"\x01", struct.pack("<BBQI", 2, 1, 500, 1) + bytes(18),
+                  struct.pack("<BBQI", 1, 3, 500, 1) + bytes(18),
+                  struct.pack("<BBQI", 1, 1, 0, 0) + bytes(18),
+                  struct.pack("<BBQI", 1, 0, 0, 1) + bytes(18),
+                  struct.pack("<BBQI", 1, 2, 500, 1) + bytes(17) + b"\x01"]
+        wire.recv.side_effect = [link.encode(link.READ_STATE | link.REPLY, client.session, i, payload)
+                                 for i, payload in enumerate(frames, 1)]
+        for frame in frames:
+            with self.subTest(payload=frame), self.assertRaisesRegex(ValueError, "invalid IMU"):
+                client.imu_state()

@@ -58,7 +58,7 @@ python -m scripts.espemu_imu_probe --emulator /path/to/esp-emu \
     --cosim-tools /path/to/esp-emulator/tools --flash /path/to/imu/flash.bin
 ```
 
-The witness checks wrong identity, I²C ownership, signed and zero readings, sampling during Python compute and garbage collection, a held VM scheduler, stale-on-missing-data and recovery. The IMU is a separate read-only diagnostic pending board qualification.
+The opt-in build advertises Link IMU support and reads the same cache as `native_imu.read()`. `NativeRobot.read_imu()` preserves the sensor frame, calibration, receipt and sequence. The witness checks wrong identity, signed and zero readings, data-ready expiry, I²C loss and recovery over native Link. In maintenance it checks parity with the MicroPython binding, I²C ownership and acquisition progress during compute, garbage collection and a held scheduler. Board calibration and admission to odometry remain separate gates. [Link IMU snapshot](../../docs/USB-LINK-SPIKE.md#opt-in-core-imu-snapshot)
 
 ## C3 native Link and maintenance
 

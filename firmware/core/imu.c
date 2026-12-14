@@ -7,6 +7,8 @@
 #include "freertos/task.h"
 #include "py/runtime.h"
 
+#include "imu.h"
+
 enum {
     IMU_ADDRESS = 0x69,
     IMU_ID = 0x2e,
@@ -20,14 +22,6 @@ enum {
 };
 
 _Static_assert(pdMS_TO_TICKS(PERIOD_MS) > 0, "IMU requires at least a 100 Hz RTOS tick");
-
-typedef struct {
-    mp_float_t acceleration[3];
-    mp_float_t gyro[3];
-    int64_t receipt_us;
-    uint32_t sequence;
-    bool valid;
-} imu_sample_t;
 
 static imu_sample_t published;
 static portMUX_TYPE sample_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -129,7 +123,17 @@ void openmbot_imu_start(void) {
                                  imu_stack, &imu_task, 0);
 }
 
-static mp_obj_t vector(const mp_float_t value[3]) {
+imu_status_t openmbot_imu_snapshot(imu_sample_t *sample) {
+    portENTER_CRITICAL(&sample_lock);
+    *sample = published;
+    portEXIT_CRITICAL(&sample_lock);
+    if (sample->valid && esp_timer_get_time() - sample->receipt_us < FRESH_US) {
+        return IMU_FRESH;
+    }
+    return sample->receipt_us ? IMU_STALE : IMU_UNAVAILABLE;
+}
+
+static mp_obj_t vector(const float value[3]) {
     mp_obj_t axes[3];
     for (unsigned i = 0; i < 3; ++i) {
         axes[i] = mp_obj_new_float(value[i]);
@@ -138,10 +142,9 @@ static mp_obj_t vector(const mp_float_t value[3]) {
 }
 
 static mp_obj_t imu_read(void) {
-    portENTER_CRITICAL(&sample_lock);
-    const imu_sample_t sample = published;
-    portEXIT_CRITICAL(&sample_lock);
-    bool fresh = sample.valid && esp_timer_get_time() - sample.receipt_us < FRESH_US;
+    imu_sample_t sample;
+    const imu_status_t status = openmbot_imu_snapshot(&sample);
+    bool fresh = status == IMU_FRESH;
     mp_obj_t result = mp_obj_new_dict(8);
     #define STORE(key, value) mp_obj_dict_store(result, MP_OBJ_NEW_QSTR(key), (value))
     STORE(MP_QSTR_source, MP_OBJ_NEW_QSTR(MP_QSTR_mpu6887));
@@ -152,7 +155,7 @@ static mp_obj_t imu_read(void) {
     STORE(MP_QSTR_receipt_us, mp_obj_new_int_from_ll(sample.receipt_us));
     STORE(MP_QSTR_sequence, mp_obj_new_int_from_uint(sample.sequence));
     STORE(MP_QSTR_status, MP_OBJ_NEW_QSTR(fresh ? MP_QSTR_fresh :
-                                         sample.receipt_us ? MP_QSTR_stale : MP_QSTR_unavailable));
+                                        status == IMU_STALE ? MP_QSTR_stale : MP_QSTR_unavailable));
     #undef STORE
     return result;
 }

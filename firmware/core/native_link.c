@@ -15,6 +15,11 @@
 
 #include "core_state.h"
 #include "native_link.h"
+#if OPENMBOT_SIM_IMU
+#include <math.h>
+
+#include "imu.h"
+#endif
 #if OPENMBOT_SIM_MOTION
 #include "motion.h"
 #endif
@@ -47,6 +52,12 @@ enum {
     LINK_BATTERY = 1,
     LINK_ENCODERS = 2,
     LINK_SONAR = 4,
+    #if OPENMBOT_SIM_IMU
+    LINK_IMU = 16,
+    LINK_IMU_NOMINAL_MPU6887 = 1,
+    IMU_HEADER_BYTES = 14,
+    IMU_PAYLOAD_BYTES = IMU_HEADER_BYTES + 18,
+    #endif
     SESSION_BYTES = 8,
     HEADER_BYTES = 14,
     CRC_BYTES = 4,
@@ -201,6 +212,38 @@ static bool fresh(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t n
     return sample->result == MBUILD_SAMPLE && openmbot_core_sample_current(sensor, sample, now);
 }
 
+#if OPENMBOT_SIM_IMU
+_Static_assert((int)IMU_PAYLOAD_BYTES <= (int)MAX_PAYLOAD, "IMU snapshot must fit one Link frame");
+
+static void write_imu_vector(uint8_t *output, const float vector[3]) {
+    // The configured ±4 g and ±500°/s ranges fit signed 24-bit values at 10 µSI per unit.
+    for (size_t axis = 0; axis < 3; ++axis) {
+        uint32_t scaled = (uint32_t)lroundf(vector[axis] * 100000.0f);
+        for (size_t byte = 0; byte < 3; ++byte) {
+            *output++ = scaled >> (8 * byte);
+        }
+    }
+}
+
+static size_t read_imu_state(uint8_t *payload) {
+    imu_sample_t sample;
+    imu_status_t status = openmbot_imu_snapshot(&sample);
+    uint64_t receipt = sample.receipt_us;
+    payload[0] = LINK_IMU_NOMINAL_MPU6887;
+    payload[1] = status;
+    write_le32(payload + 2, receipt);
+    write_le32(payload + 6, receipt >> 32);
+    write_le32(payload + 10, sample.sequence);
+    if (status == IMU_FRESH) {
+        write_imu_vector(payload + IMU_HEADER_BYTES, sample.acceleration);
+        write_imu_vector(payload + IMU_HEADER_BYTES + 9, sample.gyro);
+    } else {
+        memset(payload + IMU_HEADER_BYTES, 0, IMU_PAYLOAD_BYTES - IMU_HEADER_BYTES);
+    }
+    return IMU_PAYLOAD_BYTES;
+}
+#endif
+
 static size_t read_state(uint8_t *payload, size_t length) {
     int64_t now = esp_timer_get_time();
     if (length == 0) {
@@ -215,6 +258,11 @@ static size_t read_state(uint8_t *payload, size_t length) {
     if (length != 1) {
         return 0;
     }
+    #if OPENMBOT_SIM_IMU
+    if (payload[0] == LINK_IMU) {
+        return read_imu_state(payload);
+    }
+    #endif
     if (payload[0] == LINK_ENCODERS) {
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
@@ -349,6 +397,9 @@ static void dispatch(link_state_t *link) {
         payload[1] = MICROPY_VERSION_MINOR;
         payload[2] = MICROPY_VERSION_MICRO;
         payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR;
+        #if OPENMBOT_SIM_IMU
+        payload[3] |= LINK_IMU;
+        #endif
         #if OPENMBOT_SIM_MOTION
         openmbot_motion_disarm(MOTION_SESSION_CHANGED);
         payload[3] |= LINK_MOTION;
