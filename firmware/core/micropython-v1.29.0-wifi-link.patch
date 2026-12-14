@@ -1,7 +1,7 @@
 diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
 --- a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
 +++ b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
-@@ -4,8 +4,16 @@
+@@ -4,8 +4,29 @@
 
  list(APPEND MICROPY_DEF_BOARD
      MICROPY_PY_BLUETOOTH=0
@@ -10,6 +10,19 @@ diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake b/ports/esp32/
      MICROPY_PY_NETWORK_LAN=0
      MICROPY_PY_ESPNOW=0
  )
++
++# Standard hardware build: Wi-Fi + physical motion + Link TCP. The QEMU profiles
++# (OPENMBOT_SIM_*) never get the default, and OPENMBOT_USB_ONLY=1 selects the
++# USB-only fallback. Env is set here because the user module reads it later.
++if("$ENV{OPENMBOT_USB_ONLY}" STREQUAL "1")
++    if("$ENV{OPENMBOT_CONNECTED}" STREQUAL "1" OR "$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1")
++        message(FATAL_ERROR "OPENMBOT_USB_ONLY conflicts with OPENMBOT_CONNECTED/OPENMBOT_LINK_TCP")
++    endif()
++elseif(NOT "$ENV{OPENMBOT_SIM_MOTION}" STREQUAL "1" AND NOT "$ENV{OPENMBOT_SIM_ODOMETRY}" STREQUAL "1" AND NOT "$ENV{OPENMBOT_SIM_RECORDING}" STREQUAL "1")
++    set(ENV{OPENMBOT_MOTION} 1)
++    set(ENV{OPENMBOT_LINK_TCP} 1)
++    set(ENV{OPENMBOT_CONNECTED} 1)
++endif()
 +
 +if("$ENV{OPENMBOT_CONNECTED}" STREQUAL "1")
 +    list(APPEND MICROPY_DEF_BOARD OPENMBOT_CONNECTED=1)

@@ -30,7 +30,8 @@ Freeze new features while draining the stacked PRs. Use fresh branches from curr
 | Native acquisition, Link, maintenance and LittleFS A/B (#94, #100, #122) | One primary build and one combined acquisition, Link and maintenance demonstration. Reuse A/B evidence for equivalent code. |
 | Managed motion and local safety (#69 and later fixes) | One authority for SDK and on-device commands. Demonstrate expiry, host-stall and disconnect stop, stale-command rejection and disarmed reconnect on raised wheels. Measure stopping before floor trials. |
 | Native odometry, telemetry and RAM recording | Carry over wheel-age, rollover and rejected-sample fixes. Demonstrate fresh odometry and telemetry alongside sensing, bounded drive and stop, then export and replay the recorded run. |
-| Connected and board services | Defer Wi-Fi, ESP-NOW, optional mBlock and board services to v0.3 or later. Each earns its own demonstration after physical USB Core. |
+| Wi-Fi Link (standard build) | The hardware image is Wi-Fi + physical motion + Link TCP ([docs/LINK-TCP.md](docs/LINK-TCP.md)), provisioned with `scripts/provision_wifi.py` and driven with `scripts/teleop.py`. The USB-only build (`OPENMBOT_USB_ONLY=1`) is the named fallback. |
+| Board services | Defer ESP-NOW, optional mBlock and board services to v0.3 or later. Each earns its own demonstration. |
 
 Afterward keep at most two substantive implementation PRs/workstreams: the current delivery goal and one bounded independent task. Avoid long stacks or test-only PRs for every added case. A passing acceptance criterion ends the task.
 
@@ -108,7 +109,7 @@ Keep one deterministic world model and SDK. Fast simulation for daily tests, QEM
 | C4 | Managed motion and local safety |
 | C5 | Calibrated wheel/gyro estimator; promote additional sensors only when useful |
 | C6 | Bounded RAM recorder, telemetry and export |
-| C7 | Optional Connected Wi-Fi/ESP-NOW |
+| C7 | Wi-Fi Link (standard hardware build); optional ESP-NOW |
 | C8 | Onboard display, inputs, audio and power features |
 | P/F/O | Profiling and estimator/numerical investigations support these increments, not separate release gates |
 
