@@ -98,6 +98,8 @@ The paired builds have identical partition table binaries with two 3 MiB app slo
 
 Add `--mpy-cross /path/to/1.29.0/mpy-cross` to the native maintenance witness to compile its workload to portable MicroPython bytecode. The witness uploads the `.mpy` through `mpremote`, checks its readback, and installs a small startup import. The same bytecode ran after hard reset on both SDK builds. Each answered ten tagged Link requests during the compute and GC workload, ignored the retired session, and restored Ctrl-C in maintenance.
 
+A second clean 5.5.6 build reproduced the effective configuration, partition table, and executable code byte-for-byte. The app and bootloader binaries differed in their build timestamps, the application's embedded ELF hash, and the resulting image checksums and hashes. The native Link OTA witness started from confirmed 5.5.4 in slot A and installed 5.5.6 in slot B. It passed bad-digest rejection, boot after a three-block interruption, byte-for-byte readback, rollback before confirmation, persistent confirmed boot and FAT consistency in QEMU.
+
 ## C4 managed motion in QEMU
 
 The opt-in motion profile builds one authority that accepts the existing emulated Link commands and the MicroPython `native_motion` binding. The binding uses metres per second, radians per second and seconds. A caller must arm explicitly and can hold one finite lease of at most 500 ms. A second command cannot extend an active lease. STOP, a new Link session, maintenance and VM reset clear the setpoint and release ownership. The processor starts disarmed. The default Core profile exposes read-only telemetry.
