@@ -72,6 +72,8 @@ The UART0 interrupt feeds the native Link ring in managed mode. The transport ta
 
 A successful `MAINTENANCE` reply hands subsequent bytes to the upstream MicroPython REPL. Keep the console in maintenance during ordinary mpremote soft resets. Use `mpremote reset` for a hard reset that restores native Link and requires a fresh `HELLO`. Native Link owns UART0 on normal boot, so the C3 witness boots an unmodified FAT volume and the v0.1 Python Link program remains the legacy fixture.
 
+If a running startup program prevents a prompt, wait for the framed `MAINTENANCE` acknowledgement, send Ctrl-C, then wait for the prompt. The native maintenance witness exercises that order with an uploaded Python program that loops in compute and GC. It records the interrupted workload's window through mpremote once the prompt is available. It then replaces the startup, hard-resets to a fresh Link session and verifies the repaired startup and the saved result.
+
 With upstream mpremote installed, verify handover, upload and restart:
 
 ```sh
@@ -100,7 +102,7 @@ Build MicroPython 1.29.0 in fresh directories with the same network-free Core pa
 
 The paired builds have identical partition table binaries with two 3 MiB app slots and 1,984 KiB of FAT. Both effective configurations enable rollback and the SPIRAM cache workaround. The SDK-pinned esptool and a separate esptool 5.7.0 `image-info` check found valid checksums and image hashes, an 8 MiB flash setting, and an ESP32 revision range of 0.0 through 3.99 in both bootloaders and apps. These checks cover image metadata. Board compatibility and physical recovery still need supervised qualification. The retained 623,808-byte MicroPython 1.28.0 application matched the previously recorded reference image at the slot A offset.
 
-Add `--mpy-cross /path/to/1.29.0/mpy-cross` to the native maintenance witness to compile its workload to portable MicroPython bytecode. The witness uploads the `.mpy` through `mpremote`, checks its readback, and installs a small startup import. The same bytecode ran after hard reset on both SDK builds. Each answered ten tagged Link requests during the compute and GC workload, ignored the retired session, and restored Ctrl-C in maintenance.
+Add `--mpy-cross /path/to/1.29.0/mpy-cross` to the native maintenance witness to compile its workload to portable MicroPython bytecode. The witness uploads the `.mpy` through `mpremote`, checks its readback, and installs a small startup import. In the original timed workload, both SDK builds ran the same bytecode after hard reset, answered ten tagged Link requests during compute and GC, ignored the retired session, and restored Ctrl-C in maintenance.
 
 A second clean 5.5.6 build reproduced the effective configuration, partition table, and executable code byte-for-byte. The app and bootloader binaries differed in their build timestamps, the application's embedded ELF hash, and the resulting image checksums and hashes. The native Link OTA witness started from confirmed 5.5.4 in slot A and installed 5.5.6 in slot B. It passed bad-digest rejection, boot after a three-block interruption, byte-for-byte readback, rollback before confirmation, persistent confirmed boot and FAT consistency in QEMU.
 

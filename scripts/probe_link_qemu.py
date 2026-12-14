@@ -103,10 +103,17 @@ def reconnect(probe, connections, path, report, *, partial):
     return probe
 
 
-def enter_maintenance(probe, report):
+def enter_maintenance(probe, report, *, interrupt_startup=False):
     if probe.request(link.MAINTENANCE):
         raise ValueError("maintenance acknowledgement should be empty")
-    probe.wait_for(b">>> ")
+    if interrupt_startup:
+        # A running main.py can keep the VM from reaching the prompt.
+        probe.wire.sendall(b"\x03")
+        if b"KeyboardInterrupt" not in probe.wait_for(b">>> "):
+            raise ValueError("Ctrl-C did not stop the native startup program")
+        report["busy_startup_interrupted"] = True
+    else:
+        probe.wait_for(b">>> ")
     probe.wire.sendall(b"while True:\r")
     probe.wait_for(b"... ")
     probe.wire.sendall(b" pass\r")

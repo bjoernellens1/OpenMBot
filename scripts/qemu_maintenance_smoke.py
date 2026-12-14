@@ -26,12 +26,13 @@ os.sync()
 print("OPENMBOT-STANDALONE", result)
 """
 _FAILURE = 'raise RuntimeError("openmbot-startup-fixture")\n'
+_EMULATED_FAT_TIMEOUT_S = 45
 
 
-def _remote(mpremote, port, *command):
+def _remote(mpremote, port, *command, timeout_s=15):
     result = subprocess.run(
         [mpremote, "connect", str(port), "resume", *command],
-        capture_output=True, text=True, errors="replace", timeout=15,
+        capture_output=True, text=True, errors="replace", timeout=timeout_s,
     )
     if result.returncode:
         detail = (result.stderr or result.stdout).strip()
@@ -44,8 +45,8 @@ def _download(mpremote, port, filename, local):
 
 
 def _upload_startup(mpremote, port, local):
-    _remote(mpremote, port, "fs", "cp", str(local), ":/main.py")
-    _remote(mpremote, port, "exec", "import os; os.sync()")
+    _remote(mpremote, port, "fs", "cp", str(local), ":/main.py", timeout_s=_EMULATED_FAT_TIMEOUT_S)
+    _remote(mpremote, port, "exec", "import os; os.sync()", timeout_s=_EMULATED_FAT_TIMEOUT_S)
 
 
 def _check_boot(directory, process, marker, stage):
@@ -104,26 +105,28 @@ def run(qemu, mpremote, directory, report):
     report["restored_maintenance_ctrl_c"] = recovery["maintenance_ctrl_c_restored"]
 
 
-_NATIVE_WORKLOAD = """import gc
-import os
+_NATIVE_WORKLOAD = """import __main__
+import gc
 import time
 
 start = time.ticks_ms()
-while time.ticks_diff(time.ticks_ms(), start) < 2250:
-    data = [bytearray(512) for _ in range(40)]
-    gc.collect()
-end = time.ticks_ms()
-with open("/link-workload.txt", "w") as file:
-    file.write(str(start) + " " + str(end))
-os.sync()
+try:
+    while True:
+        data = [bytearray(512) for _ in range(40)]
+        gc.collect()
+finally:
+    __main__.workload_window = start, time.ticks_ms()
 """
+_REPAIRED_STARTUP = "startup_repaired = True\n"
 
 
 def run_native(qemu, mpremote, directory, report, *, mpy_cross=None):
     uart = directory / "console.sock"
     workload = directory / "native_link_workload.py"
+    repaired = directory / "repaired-startup.py"
     download = directory / "read-back"
     workload.write_text(_NATIVE_WORKLOAD, encoding="utf-8")
+    repaired.write_text(_REPAIRED_STARTUP, encoding="utf-8")
     program = workload
     compiled = None
     if mpy_cross is not None:
@@ -141,7 +144,8 @@ def run_native(qemu, mpremote, directory, report, *, mpy_cross=None):
 
         with maintenance_port(uart, directory) as port:
             if compiled is not None:
-                _remote(mpremote, port, "fs", "cp", str(compiled), f":/{compiled.name}")
+                _remote(mpremote, port, "fs", "cp", str(compiled), f":/{compiled.name}",
+                        timeout_s=_EMULATED_FAT_TIMEOUT_S)
                 saved = _download(mpremote, port, compiled.name, download)
                 if saved != compiled.read_bytes():
                     raise RuntimeError("mpremote upload changed the compiled workload")
@@ -159,24 +163,42 @@ def run_native(qemu, mpremote, directory, report, *, mpy_cross=None):
             console.sendall(stale)
             if probe.pending or select((console,), (), (), 0.1)[0]:
                 raise RuntimeError("native Link answered a retired pre-maintenance session")
+            interrupted_session = probe.session
             ticks = []
             for index in range(10):
                 probe.ping(index.to_bytes(1, "little"))
                 ticks.append(probe.status()["ticks_ms"])
-                # Sample the workload window even when the native transport is fast.
-                sleep(0.08)
-            enter_maintenance(probe, report)
+                sleep(0.25)
+            enter_maintenance(probe, report, interrupt_startup=True)
 
         with maintenance_port(uart, directory) as port:
+            _remote(mpremote, port, "exec", """with open("/link-workload.txt", "w") as file:
+    file.write("%d %d" % workload_window)
+""", timeout_s=_EMULATED_FAT_TIMEOUT_S)
             result = _download(mpremote, port, "link-workload.txt", download)
             start, end = map(int, result.split())
             replies_during_workload = [tick for tick in ticks if start <= tick <= end]
             if not replies_during_workload:
                 raise RuntimeError("native Link did not answer while the uploaded program ran")
+            _upload_startup(mpremote, port, repaired)
+            _remote(mpremote, port, "reset")
+
+        with connect_uart(uart, process) as console:
+            probe = _start_link_probe(console, report)
+            if probe.session in (retired_session, interrupted_session):
+                raise RuntimeError("native Link reused a session after repairing the startup")
+            probe.ping(b"startup repaired")
+            enter_maintenance(probe, report)
+
+        with maintenance_port(uart, directory) as port:
+            _remote(mpremote, port, "exec", "assert startup_repaired")
+            if _download(mpremote, port, "link-workload.txt", download) != result:
+                raise RuntimeError("the interrupted startup's result was lost after repair")
 
     report.update(program_uploaded_and_verified=True, return_via_hard_reset=True,
                   fresh_session=True, stale_session_quiet=True, workload_window_ms=[start, end],
-                  responses_during_compute_and_gc=len(replies_during_workload))
+                  responses_during_compute_and_gc=len(replies_during_workload),
+                  repaired_startup_verified=True, user_result_preserved=True)
 
 
 def main():
