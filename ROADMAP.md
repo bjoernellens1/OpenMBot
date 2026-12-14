@@ -61,6 +61,21 @@ Keep stock F3 for unmodified robots and OpenMBot Link for native operation. Use 
 
 COBS/CRC, session identity, correlation and bounded frames. Retain upstream mpremote/REPL maintenance. The existing 10,000-exchange and 20-reconnect witnesses are useful integration/regression evidence, not required for every edit. Re-run them for relevant transport changes and the release candidate.
 
+### Link streaming and optional micro-ROS (decided 2026-12-14)
+
+OpenMBot Link stays the primary protocol; ROS 2 is a supported ecosystem, not a mandatory dependency. One native state, one acquisition pipeline and one motor authority; USB Link, Wi-Fi Link, ESP-NOW and an optional micro-ROS adapter are transports over it, not separate runtimes.
+
+| Decision | Outcome |
+|---|---|
+| Replace Link | No |
+| Improve Link for streaming | Yes, next |
+| micro-ROS as mandatory middleware | No |
+| Optional micro-ROS over Wi-Fi/UDP (USB stays Link/maintenance) | Evaluate, timeboxed |
+
+Link improvements first: event-driven RX notification instead of the `vTaskDelay(1)` poll, one combined robot-state message (encoders, wheel-only/gyro/fused estimates, range, battery, motion state) instead of several round trips, and an asynchronous telemetry subscription. Keep compact native state on the wire and expand it to standard ROS messages on the host (`nav_msgs/Odometry` alone is ~700 B).
+
+Timeboxed comparison, one representative workload on the same transport and runtime: A current request/reply, B Link combined state + async publish, C micro-ROS (Espressif `micro_ros_espidf_component`, Jazzy) with an equivalent compact message, D micro-ROS with standard messages. Measure at 20/50/100 Hz: incremental firmware size, internal heap, per-core CPU, latency, message age, dropped samples, control jitter, using the existing native profiler. No new qualification matrix. Until then neither protocol is declared faster on CyberPi.
+
 ## Native firmware size
 
 Use MicroPython 1.29.0 / ESP-IDF 5.5.6 as the primary candidate, qualified in QEMU in [#100](https://github.com/bjoernellens1/OpenMBot/pull/100); exact board qualification remains pending. Keep 5.5.4 and 1.28.0/5.4.2 as recorded fallbacks. Do not build every combination by default. Keep original ESP32 revision 1.0, SPIRAM workarounds, the small dependency set and at least 32 KiB application reserve. Target Core <=1.25 MiB and Connected <=1.50 MiB, adjusted only with evidence.
@@ -132,7 +147,7 @@ Measure only a demonstrated bottleneck or a requirement: fresh sample age/rate, 
 
 ## Not in this release
 
-Full Blockly/browser IDE, micro-ROS, advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+Full Blockly/browser IDE, mandatory micro-ROS (an optional adapter is evaluated above), advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
 
 ### Deferred educational companion: OpenMBot Arena
 
