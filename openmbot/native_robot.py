@@ -9,6 +9,7 @@ from threading import Lock
 from time import monotonic
 
 from . import _motion_wire, link
+from .link_auth import AuthWire, client_handshake
 from ._usb import open_port, validate_device
 from .link_client import LinkClient
 from .sensors import SensorSample
@@ -87,6 +88,38 @@ class NativeRobot:
         )
         if allow_motion:
             # Physical wheels move: opt in explicitly and only when the peer advertises motion.
+            if not robot._client.capabilities & _motion_wire.CAPABILITY:
+                robot.close()
+                raise NotImplementedError("Native Link peer does not advertise motion")
+            robot._emulated_motion = True
+        return robot
+
+    @classmethod
+    def connect_tcp(
+        cls, host: str, port: int = 7447, key=None, *, timeout_s: float = 2.0,
+        allow_motion: bool = False,
+    ) -> "NativeRobot":
+        """Open an authenticated Link TCP session; key is 32 bytes or a path to a key file."""
+        if not isinstance(host, str) or not host.strip():
+            raise ValueError("Provide an explicit robot host")
+        if not isfinite(timeout_s) or timeout_s <= 0:
+            raise ValueError("Link timeout must be finite and positive")
+        if not isinstance(key, (bytes, bytearray)):
+            if key is None:
+                raise ValueError("Provide the 32-byte Link key or a key file path")
+            with open(key, "rb") as handle:
+                key = handle.read()
+        if len(key) != 32:
+            raise ValueError("Link key must be 32 bytes")
+        sock = socket.create_connection((host, port), timeout_s)
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            wire = AuthWire(sock, client_handshake(sock, bytes(key)))
+        except BaseException:
+            sock.close()
+            raise
+        robot = cls.connect(wire, timeout_s=timeout_s, wait_for_startup=False)
+        if allow_motion:
             if not robot._client.capabilities & _motion_wire.CAPABILITY:
                 robot.close()
                 raise NotImplementedError("Native Link peer does not advertise motion")

@@ -91,6 +91,16 @@ void openmbot_motion_disarm(motion_stop_t reason) {
     portEXIT_CRITICAL(&motion_lock);
 }
 
+bool openmbot_motion_disarm_owner(motion_owner_t owner, motion_stop_t reason) {
+    portENTER_CRITICAL(&motion_lock);
+    bool held = authority.owner == owner;
+    if (held) {
+        disarm_locked(reason);
+    }
+    portEXIT_CRITICAL(&motion_lock);
+    return held;
+}
+
 void openmbot_motion_set_maintenance(bool blocked) {
     portENTER_CRITICAL(&motion_lock);
     authority.maintenance = blocked;

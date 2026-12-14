@@ -256,6 +256,23 @@ static mp_obj_t core_encoders(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_encoders_obj, core_encoders);
 
+#if OPENMBOT_LINK_TCP
+static mp_obj_t core_link_tcp_start(mp_obj_t port_obj, mp_obj_t key_obj) {
+    mp_int_t port = mp_obj_get_int(port_obj);
+    if (port < 1 || port > UINT16_MAX) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid port"));
+    }
+    mp_buffer_info_t key;
+    mp_get_buffer_raise(key_obj, &key, MP_BUFFER_READ);
+    if (key.len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("Link key must be 32 bytes"));
+    }
+    openmbot_link_tcp_start(port, key.buf);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(core_link_tcp_start_obj, core_link_tcp_start);
+#endif
+
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static uint32_t task_runtime(TaskHandle_t task) {
     TaskStatus_t status;
@@ -283,6 +300,12 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_link_rx_high_water, link.rx_high_water);
     UINT(MP_QSTR_link_rx_drops, link.rx_drops);
     UINT(MP_QSTR_link_tx_drops, link.tx_drops);
+    #if OPENMBOT_LINK_TCP
+    openmbot_link_tcp_health_t tcp = openmbot_link_tcp_health();
+    UINT(MP_QSTR_link_tcp_connections, tcp.connections);
+    UINT(MP_QSTR_link_tcp_auth_failures, tcp.auth_failures);
+    UINT(MP_QSTR_link_tcp_link_lost, tcp.link_lost);
+    #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));
     UINT(MP_QSTR_attempts, health.attempts);
@@ -322,6 +345,9 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
+    #if OPENMBOT_LINK_TCP
+    { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },
+    #endif
 };
 static MP_DEFINE_CONST_DICT(core_dict, core_globals);
 const mp_obj_module_t native_core_module = {

@@ -125,3 +125,26 @@ Add `--jsonl` to emit each retained sample and fault record with its source sequ
 Build with `OPENMBOT_SIM_RECORDING_TEST_DELAY=1` and pass `--expect-gap` to verify missed-slot accounting after a deliberate recorder task delay. For the allocator failure build, use `--allocation-failure` instead of `--output`. The witness verifies that Link still answers and the native sonar sequence advances after allocation failure. Both checks use disposable flash and a synthetic mBuild peer. On-device snapshots, persistence on FAT, board timing and concurrent logging under physical control remain separate qualification checks.
 
 The normal ESP-IDF 5.5.6 QEMU trial recorded 4,151 samples by the export fence and reported a slow reader's 14 retired records. The host replayed 4,092 contiguous retained records spanning 81.82 simulated seconds and all 32 retained fault records after the tail wrapped. The ordinary run skipped zero scheduler slots. A forced recorder delay produced six skipped slots, and guest and replay counters agreed. Under forced PSRAM allocation failure, Link still answered and sonar acquisition advanced with the recorder disabled. With the recorder enabled, the existing native Link witness passed 10,000 tagged pings, 20 reconnects, and acquisition during VM compute, garbage collection and a scheduler hold.
+
+## Wi-Fi Link (Connected profile, LAN only)
+
+The Connected profile adds Wi-Fi and lwIP sockets and serves OpenMBot Link over TCP port 7447 ([protocol and safety rules](../../docs/LINK-TCP.md)). Bluetooth, ESP-NOW, WebSocket and WebREPL stay off. The default profile is unchanged.
+
+Build with `OPENMBOT_CONNECTED=1 OPENMBOT_MOTION=1 OPENMBOT_LINK_TCP=1` in the environment. Apply `micropython-v1.29.0-wifi-link.patch` after the native-link and motion-reset patches. The patch appends `boards/sdkconfig.openmbot-connected` (PPP off, Wi-Fi task and lwIP tcpip task pinned to CPU 1) to the SDK defaults.
+
+Provision over USB with motion disarmed. Keep the password and key files outside the repository with mode 0600:
+
+```sh
+python scripts/provision_wifi.py --device /dev/ttyUSB0 --ssid MyLan \
+    --password-file wifi.pass --key-file robot.key --generate-key
+```
+
+Install `main_wifi.py` as the LittleFS startup script `/main.py` (for example `mpremote cp main_wifi.py :main.py`). Without `/wifi.json` and `/link.key` it does nothing, and any failure leaves USB Link untouched. It connects with power saving off, waits up to 15 s and starts the TCP server. It prints one status line with the IP. Connect from the host:
+
+```python
+robot = NativeRobot.connect_tcp("192.168.1.50", key=open("robot.key", "rb").read())
+```
+
+Safety: one authenticated connection is active and a new one evicts the old one and disarms motion. USB and TCP motion owners are separate and any HELLO on either disarms. While armed, 250 ms without an authenticated record disarms the robot (`LINK_LOST`). Renew DRIVE at 10 to 20 Hz. MAINTENANCE is refused over TCP, so provisioning and firmware updates stay on USB.
+
+Caveats: the Wi-Fi password and Link key are stored in plaintext on the robot's LittleFS, which is not flash-encrypted. TCP Link authenticates and protects integrity and ordering but does not encrypt. Use only on a trusted LAN and never expose port 7447 to the internet. Hardware and RF behaviour are not qualified by this profile.
