@@ -94,7 +94,16 @@ python -m scripts.qemu_managed_motion --qemu /path/to/qemu-system-xtensa \
     --flash /path/to/flash.bin --elf /path/to/micropython.elf
 ```
 
-ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The control task subscribes to the task watchdog. The witness deliberately triggers both watchdogs in disarmed QEMU maintenance, checks each reset cause, and verifies a disarmed Link session after recovery. The 9 s RTC watchdog covers boot and releases ownership before the app starts. Keeping it active during application execution and sleep needs a separate supervised evaluation. Physical shield expiry and measured elevated-wheel stopping remain required for a hardware motion profile. [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/wdts.html)
+ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The control task subscribes to the task watchdog. The witness deliberately triggers both watchdogs in disarmed QEMU maintenance, checks each reset cause, and verifies a disarmed Link session after recovery. The 9 s RTC watchdog covers boot and releases ownership before the app starts. Physical shield expiry and measured elevated-wheel stopping remain required for a hardware motion profile. [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/wdts.html)
+
+For the separate RTC watchdog witness, build `OPENMBOT_SIM_RTC_WDT=1` with `OPENMBOT_SIM_MOTION=1` in its own build directory. Use a disposable ESP Emulator image.
+
+```sh
+python -m scripts.core_rtc_watchdog --emulator /path/to/esp-emu \
+    --flash /path/to/rtc-watchdog/flash.bin
+```
+
+The trial refuses the trigger in normal Link mode and arms a nominal 250 ms RTC watchdog only in disarmed maintenance. The tick interrupts and control task continue running. Recovery requires the ROM reason for an RTC watchdog digital system reset, retained RTC memory, disarm before Link startup and a new session that rejects the retired token. The guest verifies that boot released the watchdog. ESP Emulator v1.5.0 passed the trial on ESP-IDF 5.5.6 and 5.5.4. Espressif QEMU 9.2.2 left the RTC watchdog enable bit clear after the attempt. Application and sleep use on the physical board require supervised qualification. [ESP-IDF RTC watchdog setup](https://github.com/espressif/esp-idf/blob/v5.5.6/components/bootloader_support/src/bootloader_init.c#L83-L92) · [ESP32 reset reasons](https://github.com/espressif/esp-idf/blob/v5.5.6/components/soc/esp32/include/soc/reset_reasons.h#L40-L53)
 
 With profiling enabled, `native_motion.timing()` provides the absolute difference from the configured 10 ms control period in 250 µs bins with one overflow bin at 8 ms. The witness reports the bin bounds for p50, p95 and p99 and the exact observed maximum, before the deliberate watchdog trips. Maximum decision time includes reading the wheel snapshot and waiting for shared locks. The existing missed-period counter counts intervals longer than two periods. With power management disabled, the pinned odometry task reports successful kernel calls, maximum elapsed cycles across the update and the configured frequency in `native_odom.read()`. Elapsed cycles can include interrupts or time when a higher-priority task runs on that CPU.
 

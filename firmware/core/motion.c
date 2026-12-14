@@ -13,6 +13,12 @@
 #include "core_state.h"
 #include "motion.h"
 
+#if OPENMBOT_SIM_RTC_WDT
+#include "esp_rom_sys.h"
+#include "hal/wdt_hal.h"
+#include "soc/rtc.h"
+#endif
+
 #ifndef OPENMBOT_CONTROL_CORE
 #define OPENMBOT_CONTROL_CORE 0
 #endif
@@ -68,6 +74,10 @@ static volatile uint32_t c4_output_generation;
 static volatile uint32_t c4_output_setpoint;
 static volatile uint32_t c4_output_lease_ms;
 static volatile uint32_t c4_stop_reason;
+
+#if OPENMBOT_SIM_RTC_WDT
+static bool boot_disarmed;
+#endif
 
 static void disarm_locked(motion_stop_t reason) {
     c4_output_generation = 0;
@@ -250,6 +260,9 @@ static void control(void *arg) {
 }
 
 void openmbot_motion_start(void) {
+    #if OPENMBOT_SIM_RTC_WDT
+    boot_disarmed = authority.owner == 0 && c4_output_generation == 0;
+    #endif
     xTaskCreateStaticPinnedToCore(control, "core_control", sizeof(control_stack), NULL, 6,
                                   control_stack, &control_task, OPENMBOT_CONTROL_CORE);
 }
@@ -352,6 +365,46 @@ static mp_obj_t motion_watchdog_witness(mp_obj_t interrupt_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(motion_watchdog_witness_obj, motion_watchdog_witness);
 
+#if OPENMBOT_SIM_RTC_WDT
+static mp_obj_t motion_rtc_watchdog_witness(void) {
+    portENTER_CRITICAL(&motion_lock);
+    bool accepted = authority.maintenance && authority.watchdog_ok && !authority.watchdog_test
+        && authority.owner == 0 && c4_output_generation == 0;
+    portEXIT_CRITICAL(&motion_lock);
+
+    wdt_hal_context_t rtc = RWDT_HAL_CONTEXT_DEFAULT();
+    if (!accepted || wdt_hal_is_enabled(&rtc)) {
+        return mp_const_false;
+    }
+
+    // Let the RTC watchdog expire while the control task and both tick ISRs continue.
+    const uint32_t timeout_ticks = rtc_clk_slow_freq_get_hz() / 4;
+    wdt_hal_init(&rtc, WDT_RWDT, 0, false);
+    wdt_hal_write_protect_disable(&rtc);
+    wdt_hal_config_stage(&rtc, WDT_STAGE0, timeout_ticks, WDT_STAGE_ACTION_RESET_SYSTEM);
+    wdt_hal_feed(&rtc);
+    wdt_hal_enable(&rtc);
+    wdt_hal_write_protect_enable(&rtc);
+    return mp_obj_new_bool(wdt_hal_is_enabled(&rtc));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(motion_rtc_watchdog_witness_obj, motion_rtc_watchdog_witness);
+
+static mp_obj_t motion_rtc_watchdog_status(void) {
+    soc_reset_reason_t reason = esp_rom_get_reset_reason(0);
+    wdt_hal_context_t rtc = RWDT_HAL_CONTEXT_DEFAULT();
+    mp_obj_t result = mp_obj_new_dict(5);
+    #define STORE(key, value) mp_obj_dict_store(result, MP_OBJ_NEW_QSTR(key), (value))
+    STORE(MP_QSTR_rom_reset_reason, mp_obj_new_int(reason));
+    STORE(MP_QSTR_rtc_system_reset, mp_obj_new_bool(reason == RESET_REASON_CORE_RTC_WDT));
+    STORE(MP_QSTR_idf_watchdog_reset, mp_obj_new_bool(esp_reset_reason() == ESP_RST_WDT));
+    STORE(MP_QSTR_boot_disarmed, mp_obj_new_bool(boot_disarmed));
+    STORE(MP_QSTR_rtc_watchdog_enabled, mp_obj_new_bool(wdt_hal_is_enabled(&rtc)));
+    #undef STORE
+    return result;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(motion_rtc_watchdog_status_obj, motion_rtc_watchdog_status);
+#endif
+
 static const mp_rom_map_elem_t motion_globals[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_motion) },
     { MP_ROM_QSTR(MP_QSTR_arm), MP_ROM_PTR(&motion_arm_obj) },
@@ -362,6 +415,10 @@ static const mp_rom_map_elem_t motion_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_timing), MP_ROM_PTR(&motion_timing_obj) },
     #endif
     { MP_ROM_QSTR(MP_QSTR_watchdog_witness), MP_ROM_PTR(&motion_watchdog_witness_obj) },
+    #if OPENMBOT_SIM_RTC_WDT
+    { MP_ROM_QSTR(MP_QSTR_rtc_watchdog_witness), MP_ROM_PTR(&motion_rtc_watchdog_witness_obj) },
+    { MP_ROM_QSTR(MP_QSTR_rtc_watchdog_status), MP_ROM_PTR(&motion_rtc_watchdog_status_obj) },
+    #endif
 };
 static MP_DEFINE_CONST_DICT(motion_dict, motion_globals);
 const mp_obj_module_t motion_module = {
