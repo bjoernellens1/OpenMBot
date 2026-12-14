@@ -15,7 +15,7 @@
 
 #include "core_state.h"
 #include "native_link.h"
-#if OPENMBOT_SIM_MOTION
+#if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 #include "motion.h"
 #endif
 
@@ -26,7 +26,7 @@ enum {
     LINK_STATUS = 3,
     LINK_MAINTENANCE = 4,
     LINK_READ_STATE = 5,
-    #if OPENMBOT_SIM_MOTION
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     LINK_ARM = 6,
     LINK_DRIVE = 7,
     LINK_STOP = 8,
@@ -230,7 +230,7 @@ static size_t read_state(uint8_t *payload, size_t length) {
     return 0;
 }
 
-#if OPENMBOT_SIM_MOTION
+#if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 static int16_t signed_le16(const uint8_t *bytes) {
     return (uint16_t)bytes[0] | (uint16_t)bytes[1] << 8;
 }
@@ -283,7 +283,7 @@ static void dispatch(link_state_t *link) {
         payload[1] = MICROPY_VERSION_MINOR;
         payload[2] = MICROPY_VERSION_MICRO;
         payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR;
-        #if OPENMBOT_SIM_MOTION
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         openmbot_motion_disarm(MOTION_SESSION_CHANGED);
         payload[3] |= LINK_MOTION;
         #endif
@@ -305,7 +305,7 @@ static void dispatch(link_state_t *link) {
             }
         } else if (operation == LINK_MAINTENANCE && payload_length == 0) {
             maintenance = true;
-        #if OPENMBOT_SIM_MOTION
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         } else if (operation == LINK_ARM || operation == LINK_DRIVE || operation == LINK_STOP) {
             payload[0] = motion_request(operation, payload, payload_length);
             payload_length = 1;
@@ -319,13 +319,13 @@ static void dispatch(link_state_t *link) {
     frame[1] |= LINK_REPLY;
     end = HEADER_BYTES + payload_length;
     write_le32(frame + end, esp_rom_crc32_le(0, frame, end));
-    #if OPENMBOT_SIM_MOTION
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     if (maintenance) {
         openmbot_motion_set_maintenance(true);
     }
     #endif
     bool sent = write_frame(frame, end + CRC_BYTES);
-    #if OPENMBOT_SIM_MOTION
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     if (maintenance && !sent) {
         openmbot_motion_set_maintenance(false);
     }
@@ -370,7 +370,7 @@ void openmbot_link_start(void) {
     if (xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
             NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE) == NULL) {
         // A failed native startup leaves the existing maintenance console available.
-        #if OPENMBOT_SIM_MOTION
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         openmbot_motion_set_maintenance(true);
         #endif
         openmbot_link_maintenance = true;

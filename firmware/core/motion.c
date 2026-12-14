@@ -19,10 +19,19 @@
 #define MAX_LINEAR_MM_S 400
 #define MAX_ANGULAR_MRAD_S 2000
 #define MAX_LEASE_MS 500
-#define STALL_CHECK_MIN_MM_S 40
 #define STALL_TIMEOUT_US 220000
+#if OPENMBOT_MOTION
+// UNCALIBRATED nominal mBot2 geometry; replace with bench measurements.
+#define WHEEL_RADIUS_MM 32.5f
+#define HALF_TRACK_MM 56.0f
+#define MAX_WHEEL_RPM 60.0f
+// Equivalent of 20 rpm at the nominal wheel radius, rounded up.
+#define STALL_CHECK_MIN_MM_S 69
+#else
+#define STALL_CHECK_MIN_MM_S 40
 // The QEMU peer uses the simulator's 120 mm axle track.
-#define SIM_HALF_TRACK_MM 60
+#define HALF_TRACK_MM 60
+#endif
 
 _Static_assert(pdMS_TO_TICKS(CONTROL_PERIOD_MS) > 0, "C4 requires at least a 100 Hz RTOS tick");
 
@@ -56,8 +65,18 @@ static volatile uint32_t c4_output_generation;
 static volatile uint32_t c4_output_setpoint;
 static volatile uint32_t c4_output_lease_ms;
 static volatile uint32_t c4_stop_reason;
+#if OPENMBOT_MOTION
+// Physical request consumed by the UART2 owner. Guarded by motion_lock.
+static float wheel_left_rpm;
+static float wheel_right_rpm;
+static bool stop_pending;
+#endif
 
 static void disarm_locked(motion_stop_t reason) {
+    #if OPENMBOT_MOTION
+    stop_pending = true;
+    wheel_left_rpm = wheel_right_rpm = 0;
+    #endif
     c4_output_generation = 0;
     c4_output_setpoint = 0;
     c4_output_lease_ms = 0;
@@ -96,7 +115,7 @@ static bool encoder_valid(unsigned wheel, const core_sample_t *sample, int64_t n
 }
 
 static int8_t progress_sign(int32_t linear, int32_t angular, unsigned wheel) {
-    int32_t scaled_turn = angular * SIM_HALF_TRACK_MM;
+    int32_t scaled_turn = angular * (int32_t)HALF_TRACK_MM;
     int32_t scaled_target = linear * 1000 + (wheel ? scaled_turn : -scaled_turn);
     int32_t threshold = STALL_CHECK_MIN_MM_S * 1000;
     return (scaled_target >= threshold) - (scaled_target <= -threshold);
@@ -109,18 +128,41 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
         return false;
     }
 
+    #if OPENMBOT_MOTION
+    float left_rpm = (linear - angular * HALF_TRACK_MM / 1000) / WHEEL_RADIUS_MM * (60.0f / 6.2831853f);
+    float right_rpm = (linear + angular * HALF_TRACK_MM / 1000) / WHEEL_RADIUS_MM * (60.0f / 6.2831853f);
+    float peak = fmaxf(fabsf(left_rpm), fabsf(right_rpm));
+    if (peak > MAX_WHEEL_RPM) {
+        left_rpm *= MAX_WHEEL_RPM / peak;
+        right_rpm *= MAX_WHEEL_RPM / peak;
+    }
+    #endif
     core_sample_t wheels[2];
     openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
     portENTER_CRITICAL(&motion_lock);
     int64_t now = esp_timer_get_time();
+    #if OPENMBOT_MOTION
+    // Physical teleoperation: the current owner may renew an active lease.
+    bool renewal = c4_output_generation != 0;
+    #else
+    // The QEMU shield model accepts each generation once.
+    bool renewal = false;
+    if (c4_output_generation != 0) {
+        portEXIT_CRITICAL(&motion_lock);
+        return false;
+    }
+    #endif
     bool accepted = authority.owner == owner && now < authority.deadline_us
-        && c4_output_generation == 0 && encoder_valid(0, &wheels[0], now)
-        && encoder_valid(1, &wheels[1], now);
+        && encoder_valid(0, &wheels[0], now) && encoder_valid(1, &wheels[1], now);
     if (accepted) {
         for (unsigned i = 0; i < 2; ++i) {
-            authority.wheel[i].encoder = wheels[i];
-            authority.wheel[i].last_progress_us = now;
-            authority.wheel[i].sign = progress_sign(linear, angular, i);
+            int8_t sign = progress_sign(linear, angular, i);
+            // A renewal with the same direction keeps the stall timer running.
+            if (!renewal || sign != authority.wheel[i].sign) {
+                authority.wheel[i].encoder = wheels[i];
+                authority.wheel[i].last_progress_us = now;
+                authority.wheel[i].sign = sign;
+            }
         }
         authority.deadline_us = now + lifetime * 1000;
         c4_output_setpoint = (uint16_t)linear | ((uint32_t)(uint16_t)angular << 16);
@@ -130,10 +172,31 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
             ++generation;
         }
         c4_output_generation = generation;
+        #if OPENMBOT_MOTION
+        wheel_left_rpm = left_rpm;
+        wheel_right_rpm = right_rpm;
+        stop_pending = false;
+        #endif
     }
     portEXIT_CRITICAL(&motion_lock);
     return accepted;
 }
+
+#if OPENMBOT_MOTION
+bool openmbot_motion_wheel_request(float *left_rpm, float *right_rpm, bool *stop, int64_t now_us) {
+    portENTER_CRITICAL(&motion_lock);
+    *stop = stop_pending;
+    stop_pending = false;
+    bool drive = !*stop && c4_output_generation != 0 && authority.owner != 0
+        && now_us < authority.deadline_us;
+    if (drive) {
+        *left_rpm = wheel_left_rpm;
+        *right_rpm = wheel_right_rpm;
+    }
+    portEXIT_CRITICAL(&motion_lock);
+    return drive;
+}
+#endif
 
 static motion_stop_t wheel_stop(const core_sample_t wheels[2], int64_t now) {
     for (unsigned i = 0; i < 2; ++i) {

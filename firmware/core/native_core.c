@@ -11,7 +11,8 @@
 
 #include "core_state.h"
 #include "native_link.h"
-#if OPENMBOT_SIM_MOTION
+#include "mbuild_frames.h"
+#if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 #include "motion.h"
 #endif
 
@@ -20,6 +21,9 @@
 
 // The late-reply guard applies to the failed address/command/port only.
 #define FAILED_QUERY_COOLDOWN_US 80000
+#define MOTOR_REPEAT_US 50000
+// Shield-side expiry bridge between repeats; unconfirmed on hardware.
+#define MOTOR_SHIELD_MS 150
 
 static const struct {
     uint32_t period_us;
@@ -66,12 +70,37 @@ static void acquire(void *arg) {
         vTaskSuspend(NULL);
     }
 
+    #if OPENMBOT_MOTION
+    uint8_t frame[MBUILD_FRAME_MAX];
+    // Motor-safe startup.
+    mbuild_write_motor(frame, mbuild_frame_car_stop(frame));
+    int64_t last_motor_us = 0;
+    #endif
     int64_t due[MBUILD_SENSOR_COUNT];
     int64_t first_us = esp_timer_get_time();
     for (unsigned sensor = 0; sensor < MBUILD_SENSOR_COUNT; ++sensor) {
         due[sensor] = first_us + sensor * 10000;
     }
     for (;;) {
+        #if OPENMBOT_MOTION
+        {
+            // This task owns UART2: motor frames go out between sensor reads.
+            float left_rpm, right_rpm;
+            bool stop;
+            int64_t now_us = esp_timer_get_time();
+            if (openmbot_motion_wheel_request(&left_rpm, &right_rpm, &stop, now_us)
+                    && now_us - last_motor_us >= MOTOR_REPEAT_US) {
+                // car_spd_mode_apiece takes body-frame wheel speeds; the shield mirrors port 2.
+                size_t length = mbuild_frame_car_speed(frame, left_rpm, right_rpm, MOTOR_SHIELD_MS);
+                mbuild_write_motor(frame, length);
+                last_motor_us = now_us;
+            } else if (stop) {
+                size_t length = mbuild_frame_car_stop(frame);
+                mbuild_write_motor(frame, length);
+                mbuild_write_motor(frame, length);
+            }
+        }
+        #endif
         mbuild_sensor_t sensor = MBUILD_BATTERY;
         for (unsigned candidate = 1; candidate < MBUILD_SENSOR_COUNT; ++candidate) {
             if (due[candidate] < due[sensor]) {
@@ -148,7 +177,7 @@ void app_main(void) {
     if (acquisition_handle == NULL) {
         startup_error = ESP_ERR_NO_MEM;
     }
-    #if OPENMBOT_SIM_MOTION
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     openmbot_motion_start();
     #endif
     #if OPENMBOT_SIM_ODOMETRY

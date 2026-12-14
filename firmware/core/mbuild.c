@@ -72,6 +72,12 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
         // Keep the original integer exactly for the existing Link encoding.
         int32_t degrees;
         memcpy(&degrees, &bits, sizeof(degrees));
+        #if OPENMBOT_MOTION
+        // The physical right encoder is mirrored: report body-forward as positive.
+        if (sensor == MBUILD_RIGHT_ENCODER) {
+            degrees = (int32_t)(0u - (uint32_t)degrees);
+        }
+        #endif
         reply->wire_value = degrees;
         reply->angle_rad = (float)degrees * 0.017453292519943295f;
         return MBUILD_SAMPLE;
@@ -89,6 +95,10 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
     int32_t mm = (int32_t)nearbyintf(centimeters * 10.0f);
     reply->wire_value = mm < 3000 ? mm : 2999;
     return MBUILD_SAMPLE;
+}
+
+bool mbuild_write_motor(const uint8_t *frame, size_t length) {
+    return uart_write_bytes(MBUILD_UART, frame, length) == (int)length;
 }
 
 mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_reply_t *reply) {
