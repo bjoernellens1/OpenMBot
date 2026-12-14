@@ -126,13 +126,13 @@ Build with `OPENMBOT_SIM_RECORDING_TEST_DELAY=1` and pass `--expect-gap` to veri
 
 The normal ESP-IDF 5.5.6 QEMU trial recorded 4,151 samples by the export fence and reported a slow reader's 14 retired records. The host replayed 4,092 contiguous retained records spanning 81.82 simulated seconds and all 32 retained fault records after the tail wrapped. The ordinary run skipped zero scheduler slots. A forced recorder delay produced six skipped slots, and guest and replay counters agreed. Under forced PSRAM allocation failure, Link still answered and sonar acquisition advanced with the recorder disabled. With the recorder enabled, the existing native Link witness passed 10,000 tagged pings, 20 reconnects, and acquisition during VM compute, garbage collection and a scheduler hold.
 
-## Wi-Fi Link (Connected profile, LAN only)
+## Wi-Fi Link (standard hardware build, LAN only)
 
-The Connected profile adds Wi-Fi and lwIP sockets and serves OpenMBot Link over TCP port 7447 ([protocol and safety rules](../../docs/LINK-TCP.md)). Bluetooth, ESP-NOW, WebSocket and WebREPL stay off. The default profile is unchanged.
+The standard hardware build (Wi-Fi + physical motion + Link TCP) adds Wi-Fi and lwIP sockets and serves OpenMBot Link over TCP port 7447 ([protocol and safety rules](../../docs/LINK-TCP.md)). Bluetooth, ESP-NOW, WebSocket and WebREPL stay off. The USB-only build is the named fallback (below). QEMU profiles (`OPENMBOT_SIM_*`, no Wi-Fi patch) are unchanged.
 
-Build with `OPENMBOT_CONNECTED=1 OPENMBOT_MOTION=1 OPENMBOT_LINK_TCP=1` in the environment. Apply `micropython-v1.29.0-wifi-link.patch` after the native-link and motion-reset patches. The patch appends `boards/sdkconfig.openmbot-connected` (PPP off, Wi-Fi task and lwIP tcpip task pinned to CPU 1) to the SDK defaults.
+Apply `micropython-v1.29.0-wifi-link.patch` after the native-link and motion-reset patches. With the patch applied and no flags, the build is Wi-Fi + motion + Link TCP (the patch sets `OPENMBOT_MOTION`, `OPENMBOT_LINK_TCP` and `OPENMBOT_CONNECTED` itself; passing them explicitly is still accepted). Set `OPENMBOT_USB_ONLY=1` for the USB-only fallback (no Wi-Fi or sockets; `OPENMBOT_MOTION=1` may still be added for USB motion). `OPENMBOT_USB_ONLY` together with `OPENMBOT_CONNECTED` or `OPENMBOT_LINK_TCP` fails the configure step. Any `OPENMBOT_SIM_*` flag disables the default. The patch appends `boards/sdkconfig.openmbot-connected` (PPP off, Wi-Fi task and lwIP tcpip task pinned to CPU 1) to the SDK defaults.
 
-Provision over USB with motion disarmed. Keep the password and key files outside the repository with mode 0600:
+Wi-Fi Link plus `scripts/teleop.py` is the standard way to run the robot. Provision over USB with motion disarmed. Keep the password and key files outside the repository with mode 0600:
 
 ```sh
 python scripts/provision_wifi.py --device /dev/ttyUSB0 --ssid MyLan \
