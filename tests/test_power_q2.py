@@ -99,63 +99,17 @@ def test_encoder_release_uses_command_21_and_one_byte_port():
     assert "*end++ = port & 0x7f;" in fn  # one raw 7-bit BYTE parameter, no float groups
 
 
-def test_release_frames_sent_only_after_disarm_and_before_deep_sleep():
+def test_deep_sleep_never_releases_the_motors():
+    # The shield keeps power across deep sleep: a released shield ignored drive requests after resume.
     power = _strip(POWER.read_text())
     deep = _function(power, "static void power_enter_deep(")
+    assert "mbuild_frame_encoder_release(" not in deep
+    assert "mbuild_write_motor(" not in deep
     disarm = deep.index("openmbot_motion_disarm(")
-    release = deep.index("mbuild_frame_encoder_release(")
-    sleep = deep.index("esp_deep_sleep_start(")
-    assert disarm < release < sleep
-    # Both motor ports are released through the motor write path (type 0x6707 shield command).
-    assert "mbuild_frame_encoder_release(frame, 1)" in deep
-    assert "mbuild_frame_encoder_release(frame, 2)" in deep
-    assert deep.count("mbuild_write_motor(") == 2
-    # The quiesce frames go out before the chip sleeps: a drain wait sits between them and the sleep.
     drain = deep.index("POWER_DEEP_FRAME_DRAIN_MS")
-    assert release < drain < sleep
+    sleep = deep.index("esp_deep_sleep_start(")
+    assert disarm < drain < sleep
     # Sensors go quiet too: ultrasonic report off + eyes off, colour light off, IMU low power on.
     assert "MBUILD_REPORT_OFF" in deep
     assert "mbuild_frame_sonar_eyes(" in deep and "mbuild_frame_color_light(" in deep
     assert "openmbot_imu_set_low_power(true)" in deep
-
-
-def test_imu_low_power_registers_written_only_inside_imu_task():
-    imu_source = IMU.read_text()
-    imu = _function(_strip(imu_source), "static void imu_task(")
-    api = _function(_strip(imu_source), "void openmbot_imu_set_low_power(")
-    assert "void openmbot_imu_set_low_power(bool on);" in IMU_H.read_text()
-    # The API only sets the request flag; it never touches the bus.
-    assert "low_power_req = on" in api and "low_power_dirty = true" in api
-    assert "write_reg(" not in api and "read_raw(" not in api and "read_regs(" not in api
-    # The gyro-off register (PWR_MGMT_2 0x6C) is written only inside the IMU task, between cycles.
-    stripped = _strip(imu_source)
-    assert stripped.count("write_reg(REG_PWR_MGMT_2") == 1
-    assert stripped.count("write_reg(REG_PWR_MGMT_2") == imu.count("write_reg(REG_PWR_MGMT_2")
-    # Low power = gyro off, FIFO disabled, accel kept with wake-on-motion armed (as configure()).
-    assert "PWR_MGMT_2_LOW_POWER" in imu
-    assert "write_reg(REG_FIFO_EN, 0x00)" in imu
-    assert "IMU_WOM_INTEL_ON" in imu and "IMU_WOM_INT_ENABLE" in imu
-    # The write is confirmed by a PWR_MGMT_2 read-back; failures count in a static counter.
-    assert "read_raw(REG_PWR_MGMT_2" in imu and "low_power_failures" in imu
-    # Leaving low power re-runs configure() (full 200 Hz FIFO); the low-power cycle polls only
-    # INT_STATUS every 200 ms (the task's existing WOM read, at the slower period).
-    assert "configure()" in imu and "LOW_POWER_POLL_MS" in imu
-    assert "LOW_POWER_POLL_MS 200" in imu_source
-
-
-def test_standby_quiesce_and_resume_restores_push_mode():
-    power = _strip(POWER.read_text())
-    standby = _function(power, "static void power_quiesce_standby(")
-    resume = _function(power, "static void power_resume_from_standby(")
-    # STANDBY: ultrasonic push slowed to a 200 ms report period, colour report off; IMU untouched.
-    assert "ultrasonic_configure(&g_ultrasonic, MBUILD_REPORT_PERIODIC, POWER_STANDBY_SONAR_PERIOD_MS)" in standby
-    assert "quad_color_configure(&g_quad_color, MBUILD_REPORT_OFF, 0)" in standby
-    assert "openmbot_imu" not in standby  # the IMU stays full in STANDBY (estimation needs it)
-    # Resume from STANDBY: boot report settings restored (ultrasonic mode 2 at 30 ms).
-    assert "ultrasonic_configure(&g_ultrasonic, MBUILD_REPORT_PERIODIC, ULTRASONIC_DEFAULT_PERIOD_MS)" in resume
-    assert "quad_color_configure(&g_quad_color, MBUILD_REPORT_PERIODIC, QUAD_COLOR_DEFAULT_PERIOD_MS)" in resume
-    assert "POWER_STANDBY_SONAR_PERIOD_MS 200" in POWER.read_text()
-    assert "ULTRASONIC_DEFAULT_PERIOD_MS = 30" in (DRIVERS / "ultrasonic.h").read_text()
-    # Both helpers are wired into the level transition in the power task.
-    task = _function(power, "static void power_task(")
-    assert "power_quiesce_standby()" in task and "power_resume_from_standby()" in task

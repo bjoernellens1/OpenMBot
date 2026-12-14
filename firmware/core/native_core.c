@@ -138,6 +138,10 @@ static void acquire(void *arg) {
     uint8_t frame[MBUILD_FRAME_MAX];
     // Motor-safe startup.
     mbuild_write_motor(frame, mbuild_frame_car_stop(frame));
+    // Re-engage both wheel motors at speed 0: a shield left released by an earlier firmware keeps
+    // ignoring car_spd_mode frames until it gets a speed command per port.
+    mbuild_write_motor(frame, mbuild_frame_encoder_speed(frame, 1, 0.0f));
+    mbuild_write_motor(frame, mbuild_frame_encoder_speed(frame, 2, 0.0f));
     shield_motor_init(&motor_driver);
     drivers_set_present(DRV_SHIELD_MOTOR, true, 1, 0);
     #endif

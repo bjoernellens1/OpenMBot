@@ -249,14 +249,13 @@ static void power_enter_deep(uint32_t deep_sleep_s) {
     if (power_hard_hold(&inputs) || pending_verify) {
         return;
     }
-    // Quiesce the peripherals before sleeping (docs/POWER.md 7): release the wheel motors (the
-    // acquisition loop's stop frames have already gone out), silence the sensor pushes and the
-    // lights, drop the IMU to low power, then wait for the frames to leave the UART. The writes
+    // Quiesce the peripherals before sleeping (docs/POWER.md 7): the wheel motors are NOT released
+    // (the shield keeps power across the chip's deep sleep and stayed released after the reboot, so
+    // drive requests moved nothing; the acquisition loop's stop frames have already gone out),
+    // silence the sensor pushes and the lights, drop the IMU to low power, then wait for the frames to leave the UART. The writes
     // go straight out (mbuild.h): the robot sleeps right after, so the acquisition task cannot
     // schedule them on a later pass.
     uint8_t frame[MBUILD_FRAME_MAX];
-    mbuild_write_motor(frame, mbuild_frame_encoder_release(frame, 1));
-    mbuild_write_motor(frame, mbuild_frame_encoder_release(frame, 2));
     if (g_ultrasonic.block != 0) {
         mbuild_write_frame(frame, mbuild_frame_report_mode(frame, g_ultrasonic.block,
             MBUILD_TYPE_LED_ULTRASONIC, MBUILD_CMD_ULTRASONIC_REPORT, MBUILD_REPORT_OFF, 0));
