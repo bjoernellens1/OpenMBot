@@ -52,7 +52,47 @@ _MODE_LEDS = {
     "MAINT": {i: _LED_BLUE for i in _DIE},
     "STOP": {3: _LED_WHITE},
     "IDLE": {3: _LED_WHITE},
+    # Car-style lights while moving (no dimming hardware: "a little red" = the two outer LEDs).
+    "CRUISE": {1: _LED_RED, 5: _LED_RED},
+    "BRAKE": {i: _LED_RED for i in _DIE},
+    "REVERSE": {1: _LED_RED, 3: _LED_WHITE, 5: _LED_RED},
 }
+
+
+class CarLights:
+    """Derives CRUISE / BRAKE / REVERSE from signed mean wheel speed; pure apart from inputs."""
+
+    MOVING = 0.3        # rad/s, about 1 cm/s
+    BRAKE_HOLD_MS = 800
+
+    def __init__(self):
+        self.last = None
+        self.rate = 0.0
+        self.brake_left_ms = 0
+
+    def update(self, encoders, driving, dt_ms):
+        left, right = encoders
+        rate = None
+        if left[3] == "fresh" and right[3] == "fresh":
+            cur = (left[0], right[0], left[1])
+            if self.last is not None and cur[2] > self.last[2]:
+                dt = (cur[2] - self.last[2]) / 1e6
+                rate = ((cur[0] - self.last[0]) + (cur[1] - self.last[1])) / 2 / dt
+            self.last = cur
+        else:
+            self.last = None
+        self.brake_left_ms = max(0, self.brake_left_ms - dt_ms)
+        if rate is not None and abs(rate) < 100:
+            prev, self.rate = self.rate, rate
+            if abs(prev) > 2 * self.MOVING and (abs(rate) < 0.6 * abs(prev) or not driving):
+                self.brake_left_ms = self.BRAKE_HOLD_MS
+        if self.brake_left_ms:
+            return "BRAKE"
+        if self.rate > self.MOVING:
+            return "CRUISE"
+        if self.rate < -self.MOVING:
+            return "REVERSE"
+        return None
 
 
 def led_sink_channels(word):
@@ -374,21 +414,31 @@ def _run():
     except Exception:
         pass
     speed = _Speed()
+    car = CarLights()
     shown = None
+    st = {}
+    tick = 0
     while _running:
         try:
-            st = collect(speed, _wlan)
-            if "speed" in st and st["speed"] is not None:
-                st["speed"] = round(st["speed"], 1)
-            if st != shown:
-                render(canvas, st)
-                lcd.flush(canvas.buffer)
-                shown = st
-            if leds is not None:
-                leds.show(mode_of(st)[0])
+            if tick % 5 == 0:  # LCD at 2 Hz
+                st = collect(speed, _wlan)
+                if "speed" in st and st["speed"] is not None:
+                    st["speed"] = round(st["speed"], 1)
+                if st != shown:
+                    render(canvas, st)
+                    lcd.flush(canvas.buffer)
+                    shown = st
+            if leds is not None:  # LEDs at 10 Hz
+                import native_core
+                word = mode_of(st)[0]
+                lights = car.update(native_core.encoders(), native_core.status().get("driving", False), 100)
+                if lights and word not in ("FAULT", "MAINT"):
+                    word = lights
+                leds.show(word)
         except Exception:
             shown = None
-        time.sleep_ms(500)
+        tick += 1
+        time.sleep_ms(100)
     if leds is not None:
         leds.off()
 

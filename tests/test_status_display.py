@@ -108,3 +108,19 @@ class StatusLedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CarLightTests(unittest.TestCase):
+    def test_cruise_brake_reverse(self):
+        m = preview.load_status_display()
+        lights, t, pos, seen = m.CarLights(), [0], [0.0], []
+        for rate, driving in [(3, True)] * 4 + [(0, False)] * 12 + [(-3, True)] * 3:
+            t[0] += 100000
+            pos[0] += rate * 0.1
+            sample = (pos[0], t[0], 0, "fresh")
+            seen.append(lights.update((sample, sample), driving, 100))
+        self.assertEqual(seen[2], "CRUISE")
+        self.assertEqual(seen[4], "BRAKE")
+        self.assertIsNone(seen[14])
+        self.assertEqual(seen[-1], "REVERSE")
+        self.assertEqual(m.led_sink_channels("BRAKE"), m.led_sink_channels("FAULT"))
