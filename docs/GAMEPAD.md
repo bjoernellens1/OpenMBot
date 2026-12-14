@@ -109,21 +109,32 @@ needs both sticks centred so the robot never launches on arming.
 
 ## Build
 
-The feature needs a Bluepad32 checkout with its BTstack submodule (not vendored: BTstack's
-BlueKitchen licence allows personal, non-commercial use only, see [Provenance](PROVENANCE.md)).
+One command builds the gamepad image (see [BUILD.md](BUILD.md) for requirements: podman or
+docker, ~10 GB disk, ~10 min first build):
 
 ```sh
-git clone https://gitlab.com/ricardoquesada/bluepad32 && cd bluepad32
-git checkout d49ff7afb30ea29317d913b1fdea4434515cfe6e
-git submodule update --init external/btstack   # 9edb5d82ea6ec4466a393415d65030929330acdf
+scripts/build_gamepad_image.sh                            # prompts for the BTstack licence
+scripts/build_gamepad_image.sh --accept-btstack-licence   # non-interactive
 ```
 
-Apply `firmware/core/micropython-v1.29.0-gamepad.patch` after the Wi-Fi patch, then build with
-`OPENMBOT_GAMEPAD=1`, `OPENMBOT_BLUEPAD32_DIR=<checkout>` and
-`OPENMBOT_GAMEPAD_COMPONENTS=<repo>/firmware/core/gamepad` (OpenMBot's `btstack_config`, which
-overrides the port's). The patch adds `boards/sdkconfig.openmbot-gamepad` (Classic + LE controller
-through VHCI, software Wi-Fi/Bluetooth coexistence, Bluepad32 custom platform, BTstack audio off).
-Rebuilding after changing the fragment needs the build directory's `sdkconfig` removed.
+The script shows the licence notice and refuses to continue unless you accept it. **Licence:**
+the build needs Bluepad32 with its BTstack submodule, which is not vendored because BTstack's
+BlueKitchen licence allows personal, non-commercial use only — commercial use needs a licence
+from BlueKitchen, and the resulting image must not be redistributed commercially (see
+[Provenance](PROVENANCE.md)).
+
+The script fetches Bluepad32 at `d49ff7afb30ea29317d913b1fdea4434515cfe6e` with BTstack
+(`external/btstack`) at `9edb5d82ea6ec4466a393415d65030929330acdf` into `<work>/gamepad`
+(never into the repo), applies `firmware/core/micropython-v1.29.0-gamepad.patch` after the Wi-Fi
+patch, and builds with `OPENMBOT_GAMEPAD=1`, `OPENMBOT_BLUEPAD32_DIR=/work/bluepad32` and
+`OPENMBOT_GAMEPAD_COMPONENTS=/openmbot/firmware/core/gamepad` (OpenMBot's `btstack_config`,
+which overrides the port's) inside the ESP-IDF container. The patch adds
+`boards/sdkconfig.openmbot-gamepad` (Classic + LE controller through VHCI, software
+Wi-Fi/Bluetooth coexistence, Bluepad32 custom platform, BTstack audio off). It uses a separate
+work tree so the standard build is unaffected. Rebuilding after changing the fragment needs the
+build directory's `sdkconfig` removed. Install the result over Wi-Fi with
+`python scripts/ota_wifi.py <work>/gamepad/build/micropython.bin --host <robot>` or over USB
+with `scripts/usb_install.py`.
 
 ## Cost and coexistence
 
