@@ -34,6 +34,9 @@
 #include "estimation.h"
 #include "imu.h"
 #endif
+#if OPENMBOT_GAMEPAD
+#include "gamepad.h"
+#endif
 
 #define ACQUISITION_CORE 0
 #define STACK_BYTES 3072
@@ -326,6 +329,9 @@ void app_main(void) {
     #endif
     #if OPENMBOT_SIM_RECORDING || OPENMBOT_ESTIMATION
     openmbot_recording_start();
+    #endif
+    #if OPENMBOT_GAMEPAD
+    openmbot_gamepad_start();
     #endif
     openmbot_micropython_main();
 }
@@ -676,9 +682,45 @@ static mp_obj_t core_drivers(void) {
     store_row(dict, MP_QSTR_leds, DRV_LEDS, now_us);
     store_row(dict, MP_QSTR_lcd_pins, DRV_LCD_PINS, now_us);
     store_row(dict, MP_QSTR_imu, DRV_IMU, now_us);
+    #if OPENMBOT_GAMEPAD
+    store_row(dict, MP_QSTR_gamepad, DRV_GAMEPAD, now_us);
+    #endif
     return dict;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_drivers_obj, core_drivers);
+
+#if OPENMBOT_GAMEPAD
+// gamepad() -> dict of the latest DualShock 4 state, or None while no controller is connected.
+static mp_obj_t core_gamepad(void) {
+    openmbot_gamepad_t pad;
+    if (!openmbot_gamepad_read(&pad)) {
+        return mp_const_none;
+    }
+    mp_obj_t dict = mp_obj_new_dict(0);
+    #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
+    STORE(MP_QSTR_mode, MP_OBJ_NEW_QSTR(pad.mode == 2 ? MP_QSTR_armed : MP_QSTR_disarmed));
+    STORE(MP_QSTR_buttons, mp_obj_new_int_from_uint(pad.buttons));
+    STORE(MP_QSTR_misc, mp_obj_new_int_from_uint(pad.misc));
+    STORE(MP_QSTR_dpad, mp_obj_new_int_from_uint(pad.dpad));
+    STORE(MP_QSTR_lx, mp_obj_new_int(pad.lx));
+    STORE(MP_QSTR_ly, mp_obj_new_int(pad.ly));
+    STORE(MP_QSTR_rx, mp_obj_new_int(pad.rx));
+    STORE(MP_QSTR_ry, mp_obj_new_int(pad.ry));
+    STORE(MP_QSTR_l2, mp_obj_new_int(pad.l2));
+    STORE(MP_QSTR_r2, mp_obj_new_int(pad.r2));
+    STORE(MP_QSTR_age_ms, mp_obj_new_int_from_uint(pad.age_ms));
+    #undef STORE
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_gamepad_obj, core_gamepad);
+
+// gamepad_pair(on): open or close the pairing window (put the controller in pairing mode first).
+static mp_obj_t core_gamepad_pair(mp_obj_t on) {
+    openmbot_gamepad_pair(mp_obj_is_true(on));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_gamepad_pair_obj, core_gamepad_pair);
+#endif
 
 #if OPENMBOT_LINK_TCP
 // link_tcp_start(port, key[, ota_port]): ota_port 0 or absent leaves Wi-Fi OTA off.
@@ -809,6 +851,12 @@ static mp_obj_t core_health(void) {
     STORE(MP_QSTR_gyro_bias, mp_obj_new_float(fusion.bias_rps * 57.29577951308232f));
     STORE(MP_QSTR_gyro_bias_valid, mp_obj_new_bool(fusion.bias_valid));
     STORE(MP_QSTR_stationary, mp_obj_new_bool(fusion.stationary));
+    #endif
+    #if OPENMBOT_GAMEPAD
+    openmbot_gamepad_health_t pad = openmbot_gamepad_health();
+    STORE(MP_QSTR_gamepad_connected, mp_obj_new_bool(pad.connected));
+    STORE(MP_QSTR_gamepad_rate_hz, mp_obj_new_float(pad.rate_hz));
+    UINT(MP_QSTR_gamepad_drops, pad.drops);
     #endif
     #undef UINT
     #undef STORE
@@ -943,6 +991,10 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_leds_owner), MP_ROM_PTR(&core_leds_owner_obj) },
     { MP_ROM_QSTR(MP_QSTR_leds_brightness), MP_ROM_PTR(&core_leds_brightness_obj) },
     { MP_ROM_QSTR(MP_QSTR_lcd_pins), MP_ROM_PTR(&core_lcd_pins_obj) },
+    #endif
+    #if OPENMBOT_GAMEPAD
+    { MP_ROM_QSTR(MP_QSTR_gamepad), MP_ROM_PTR(&core_gamepad_obj) },
+    { MP_ROM_QSTR(MP_QSTR_gamepad_pair), MP_ROM_PTR(&core_gamepad_pair_obj) },
     #endif
     #if OPENMBOT_LINK_TCP
     { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },

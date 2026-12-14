@@ -263,7 +263,7 @@ def test_driver_registry(lines):
     rate = int(reg[reg.index("rate_mhz") + 1])
     assert 19000 <= rate <= 22000  # 50 ms events -> about 20 Hz
     assert _get(lines, "pub") == "pub 1 0x69 2 imu"
-    assert _get(lines, "sensor_map") == "sensor_map 4 1 1 2 9"
+    assert _get(lines, "sensor_map") == "sensor_map 4 1 1 2 10"
     names = [line.split()[1] for line in lines if line.startswith("name ")]
     assert names == ["shield_motor", "encoders", "ultrasonic", "quad_color", "battery", "chain",
-                     "leds", "lcd_pins", "imu"]
+                     "leds", "lcd_pins", "imu", "gamepad"]

@@ -27,6 +27,7 @@ static const char *const names[DRV_COUNT] = {
     [DRV_LEDS] = "leds",
     [DRV_LCD_PINS] = "lcd_pins",
     [DRV_IMU] = "imu",
+    [DRV_GAMEPAD] = "gamepad",
 };
 
 static driver_health_t rows[DRV_COUNT];

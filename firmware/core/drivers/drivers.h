@@ -20,6 +20,7 @@ typedef enum {
     DRV_LEDS,
     DRV_LCD_PINS,
     DRV_IMU,
+    DRV_GAMEPAD,
     DRV_COUNT,
 } driver_id_t;
 

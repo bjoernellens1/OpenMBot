@@ -132,9 +132,11 @@ The normal ESP-IDF 5.5.6 QEMU trial recorded 4,151 samples by the export fence a
 
 ## Wi-Fi Link (standard hardware build, LAN only)
 
-The standard hardware build (Wi-Fi + physical motion + Link TCP) adds Wi-Fi and lwIP sockets and serves OpenMBot Link over TCP port 7447 ([protocol and safety rules](../../docs/LINK-TCP.md)). Bluetooth, ESP-NOW, WebSocket and WebREPL stay off. The USB-only build is the named fallback (below). QEMU profiles (`OPENMBOT_SIM_*`, no Wi-Fi patch) are unchanged.
+The standard hardware build (Wi-Fi + physical motion + Link TCP) adds Wi-Fi and lwIP sockets and serves OpenMBot Link over TCP port 7447 ([protocol and safety rules](../../docs/LINK-TCP.md)). Bluetooth (except the opt-in gamepad build below), ESP-NOW, WebSocket and WebREPL stay off. The USB-only build is the named fallback (below). QEMU profiles (`OPENMBOT_SIM_*`, no Wi-Fi patch) are unchanged.
 
 Apply `micropython-v1.29.0-wifi-link.patch` after the native-link and motion-reset patches. With the patch applied and no flags, the build is Wi-Fi + motion + Link TCP (the patch sets `OPENMBOT_MOTION`, `OPENMBOT_LINK_TCP` and `OPENMBOT_CONNECTED` itself; passing them explicitly is still accepted). Set `OPENMBOT_USB_ONLY=1` for the USB-only fallback (no Wi-Fi or sockets; `OPENMBOT_MOTION=1` may still be added for USB motion). `OPENMBOT_USB_ONLY` together with `OPENMBOT_CONNECTED` or `OPENMBOT_LINK_TCP` fails the configure step. Any `OPENMBOT_SIM_*` flag disables the default. The patch appends `boards/sdkconfig.openmbot-connected` (PPP off, Wi-Fi task and lwIP tcpip task pinned to CPU 1) to the SDK defaults.
+
+Opt-in DualShock 4 teleoperation (`OPENMBOT_GAMEPAD=1`, Bluepad32 on BTstack, Bluetooth Classic) adds `micropython-v1.29.0-gamepad.patch` and `drivers/gamepad.c`; see [the gamepad guide](../../docs/GAMEPAD.md) for pairing, controls, safety and the build.
 
 Wi-Fi Link plus `scripts/teleop.py` is the standard way to run the robot. Provision over USB with motion disarmed. Keep the password and key files outside the repository with mode 0600:
 
