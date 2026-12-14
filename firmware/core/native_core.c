@@ -11,6 +11,9 @@
 
 #include "core_state.h"
 #include "native_link.h"
+#if OPENMBOT_LINK_TCP
+#include "native_ota.h"
+#endif
 #if OPENMBOT_MAVLINK
 #include "native_mavlink.h"
 #endif
@@ -358,20 +361,31 @@ static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_obj, 1, 4, core_color_light);
 
 #if OPENMBOT_LINK_TCP
-static mp_obj_t core_link_tcp_start(mp_obj_t port_obj, mp_obj_t key_obj) {
-    mp_int_t port = mp_obj_get_int(port_obj);
-    if (port < 1 || port > UINT16_MAX) {
+// link_tcp_start(port, key[, ota_port]): ota_port 0 or absent leaves Wi-Fi OTA off.
+static mp_obj_t core_link_tcp_start(size_t n_args, const mp_obj_t *args) {
+    mp_int_t port = mp_obj_get_int(args[0]);
+    mp_int_t ota_port = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
+    if (port < 1 || port > UINT16_MAX || ota_port < 0 || ota_port > UINT16_MAX || ota_port == port) {
         mp_raise_ValueError(MP_ERROR_TEXT("invalid port"));
     }
     mp_buffer_info_t key;
-    mp_get_buffer_raise(key_obj, &key, MP_BUFFER_READ);
+    mp_get_buffer_raise(args[1], &key, MP_BUFFER_READ);
     if (key.len != 32) {
         mp_raise_ValueError(MP_ERROR_TEXT("Link key must be 32 bytes"));
     }
-    openmbot_link_tcp_start(port, key.buf);
+    openmbot_link_tcp_start(port, ota_port, key.buf);
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_2(core_link_tcp_start_obj, core_link_tcp_start);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_link_tcp_start_obj, 2, 3, core_link_tcp_start);
+
+static mp_obj_t core_ota_state(void) {
+    char label[OPENMBOT_OTA_LABEL_MAX + 1];
+    bool pending;
+    openmbot_ota_state(label, &pending);
+    mp_obj_t items[2] = {mp_obj_new_str(label, strlen(label)), mp_obj_new_bool(pending)};
+    return mp_obj_new_tuple(2, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_ota_state_obj, core_ota_state);
 #endif
 
 #if OPENMBOT_MAVLINK
@@ -570,6 +584,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     #endif
     #if OPENMBOT_LINK_TCP
     { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },
+    { MP_ROM_QSTR(MP_QSTR_ota_state), MP_ROM_PTR(&core_ota_state_obj) },
     #endif
     #if OPENMBOT_MAVLINK
     { MP_ROM_QSTR(MP_QSTR_mavlink_start), MP_ROM_PTR(&core_mavlink_start_obj) },
