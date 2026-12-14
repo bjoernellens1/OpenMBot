@@ -25,6 +25,9 @@
 #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 #include "motion.h"
 #endif
+#if OPENMBOT_ESTIMATION
+#include "estimation.h"
+#endif
 
 #define ACQUISITION_CORE 0
 #define STACK_BYTES 3072
@@ -212,7 +215,7 @@ static void acquire(void *arg) {
 }
 
 void openmbot_micropython_main(void);
-#if OPENMBOT_SIM_RECORDING
+#if OPENMBOT_SIM_RECORDING || OPENMBOT_ESTIMATION
 void openmbot_recording_start(void);
 #endif
 #if OPENMBOT_SIM_ODOMETRY
@@ -235,7 +238,10 @@ void app_main(void) {
     #if OPENMBOT_SIM_ODOMETRY
     openmbot_odometry_start();
     #endif
-    #if OPENMBOT_SIM_RECORDING
+    #if OPENMBOT_ESTIMATION
+    openmbot_estimation_start();
+    #endif
+    #if OPENMBOT_SIM_RECORDING || OPENMBOT_ESTIMATION
     openmbot_recording_start();
     #endif
     openmbot_micropython_main();
@@ -647,6 +653,10 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
     { MP_ROM_QSTR(MP_QSTR_maint_baud), MP_ROM_PTR(&core_maint_baud_obj) },
+    #if OPENMBOT_ESTIMATION
+    { MP_ROM_QSTR(MP_QSTR_odometry), MP_ROM_PTR(&openmbot_estimation_odometry_obj) },
+    { MP_ROM_QSTR(MP_QSTR_odometry_history), MP_ROM_PTR(&openmbot_estimation_history_obj) },
+    #endif
     #if OPENMBOT_BOARD_IO
     { MP_ROM_QSTR(MP_QSTR_leds), MP_ROM_PTR(&core_leds_obj) },
     { MP_ROM_QSTR(MP_QSTR_leds_off), MP_ROM_PTR(&core_leds_off_obj) },

@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <string.h>
 
 #include "esp_timer.h"
@@ -22,6 +23,9 @@
 
 #include "core_state.h"
 #include "motion.h"
+#if OPENMBOT_ESTIMATION
+#include "estimation.h"
+#endif
 #include "native_mavlink.h"
 
 enum {
@@ -141,6 +145,29 @@ static void send_wheels(int64_t now_us) {
     send_message();
 }
 
+#if OPENMBOT_ESTIMATION
+// Wheel-only odometry in MAV_FRAME_LOCAL_FRD (x forward, y right, z down). The estimator's
+// y and counter-clockwise yaw are negated; velocity is in MAV_FRAME_BODY_FRD. Unknown
+// covariance is NaN in the first element.
+static void send_odometry(int64_t now_us) {
+    openmbot_estimation_t state = openmbot_estimation_read();
+    if (!state.valid || now_us - state.oldest_receipt_us > 80000) {
+        return;
+    }
+    const float half = -0.5f * state.yaw_rad;
+    const float q[4] = {cosf(half), 0.0f, 0.0f, sinf(half)};
+    float pose_covariance[21] = {NAN};
+    float velocity_covariance[21] = {NAN};
+    mavlink_msg_odometry_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+        (uint64_t)state.time_us, MAV_FRAME_LOCAL_FRD, MAV_FRAME_BODY_FRD,
+        state.x_m, -state.y_m, 0.0f, q,
+        state.rate_valid ? state.v_mps : NAN, 0.0f, 0.0f,
+        NAN, NAN, state.rate_valid ? -state.w_rps : NAN,
+        pose_covariance, velocity_covariance, 0, MAV_ESTIMATOR_TYPE_NAIVE, 0);
+    send_message();
+}
+#endif
+
 static void send_sonar(int64_t now_us) {
     core_sample_t sonar;
     openmbot_core_snapshot(MBUILD_SONAR, 1, &sonar);
@@ -226,6 +253,9 @@ static void serve(void *arg) {
     schedule_t status = {1000000, 100000};
     schedule_t wheels = {50000, 0};
     schedule_t sonar = {100000, 30000};
+    #if OPENMBOT_ESTIMATION
+    schedule_t odometry = {50000, 20000};
+    #endif
     for (;;) {
         if (sock < 0) {
             // Wi-Fi may not be up yet: retry until the stack accepts the bind.
@@ -246,6 +276,11 @@ static void serve(void *arg) {
         if (due(&wheels, now_us)) {
             send_wheels(now_us);
         }
+        #if OPENMBOT_ESTIMATION
+        if (due(&odometry, now_us)) {
+            send_odometry(now_us);
+        }
+        #endif
         if (due(&sonar, now_us)) {
             send_sonar(now_us);
         }
