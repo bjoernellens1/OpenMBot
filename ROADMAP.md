@@ -154,6 +154,25 @@ Use Espressif QEMU for the headless firmware checks and the initial mBuild co-si
 
 Headless runs use deterministic stepping, reproducible seeds, optional acceleration and machine-readable results with firmware and emulator versions. Compare virtual sensor reads with known values, map replay with known room geometry, and wheel responses with requested commands. Include firmware readiness, persistent files, rollback, disconnect and simulated expiry in the fixture suite. Record details through [SDK issue #3](https://github.com/bjoernellens1/OpenMBot/issues/3), [mapping issue #5](https://github.com/bjoernellens1/OpenMBot/issues/5) and [native feasibility issue #7](https://github.com/bjoernellens1/OpenMBot/issues/7).
 
+## OpenMBot Core qualification
+
+Track the native work in [#61](https://github.com/bjoernellens1/OpenMBot/issues/61) alongside G4. Keep each slice runnable and stop at the last passing read-only build during the overnight bench. Use the existing [recovery gate](#recovery-gate) for physical installation.
+
+| Stage | Acceptance |
+| --- | --- |
+| C1 Native execution | Run one UART2 battery acquisition service independently of MicroPython in QEMU. Verify cached state during compute, GC, scheduler hold, a failed startup and soft reset. Establish lightweight health counters and measure their overhead. |
+| C2 Acquisition | Add encoders, sonar and IMU where supported. Verify per-device deadlines, one outstanding bus transaction, isolation after silence or corrupt/late replies, and explicit unavailable readings. |
+| C3 Link | Serve snapshots through a lower-priority native transport. Transfer UART0 to the upstream REPL in disarmed maintenance and verify mpremote, Ctrl-C and a new Link session. Preserve Link timestamp semantics and rerun 10,000 exchanges and 20 reconnects. |
+| C4 Motion | Prove local authority, finite leases, disarmed reconnect, independent shield expiry and elevated-wheel stopping before floor trials. Qualify watchdog recovery and encoder-based stall separately. |
+| C5 Estimation | Compare the wheel-only and existing wheel/gyro baselines against a small planar EKF on held-out trajectories with independent ground truth. Promote extra cues only with a measured accuracy or robustness gain within the timing budget. Freeze float64 reference tolerances before comparing float32, fixed-point or DSP implementations. |
+| C6 Recording | Verify capacity, wrap, gaps, allocation failure, bounded fault tail and slow-host export. Trial a 256 KiB PSRAM ring and keep FAT for installation. |
+| C7 Connected | Qualify paired encrypted ESP-NOW and Wi-Fi telemetry on the same runtime. Keep motion authority local and report clock-offset uncertainty, loss, duplication and disconnect behavior. |
+| C8 Board services | Verify display DMA, audio and Himem independently. Qualify supervised USB light-sleep and RTC/ULP wake with measured whole-robot power and disarmed recovery. |
+
+Use one dual-core FreeRTOS scheduler and keep the VM and Python threads on CPU 1. Start S1 with native acquisition on CPU 0. Compare with control and estimation on CPU 1 and transport on CPU 0 (S2), then allow eligible background work to migrate (S3). Use single-core S0 for a specific comparison. Compare matched workloads and effective task and interrupt affinity. Choose the passing mapping with the most MicroPython headroom after physical control and stopping qualification. During motion adjust bounded background budgets only.
+
+Qualify MicroPython 1.29.0 with ESP-IDF 5.5.4 and 5.5.6, keeping 5.5.2 as a diagnostic control. Keep the 623,808-byte 1.28.0 / 5.4.2 witness and verify the current image budget, SPIRAM workaround, installation, rollback, interrupted update and FAT persistence. Verify both private backup copies offline and keep physical restoration supervised.
+
 ## Release gate
 
 - Passing automated checks; no known critical safety or data-loss defects.
