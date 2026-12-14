@@ -1,5 +1,6 @@
 import importlib.util
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -118,6 +119,87 @@ class LedTests(unittest.TestCase):
                 led.on(0, 0, 0)
         finally:
             del sys.modules["native_core"]
+
+
+class PresetTests(unittest.TestCase):
+    def setUp(self):
+        self.led, self.core = load()
+
+    def _wait_until_idle(self, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while self.led.playing() is not None:
+            if time.monotonic() > deadline:
+                self.fail("preset did not stop in time")
+            time.sleep(0.005)
+
+    def test_preset_frame_ranges_for_every_preset(self):
+        for name in self.led.PRESETS:
+            for t in (0.0, 0.137, 0.5, 1.25, 2.7, 7.9, 8.5):
+                frame = self.led.preset_frame(name, t)
+                self.assertEqual(len(frame), 15, (name, t))
+                for value in frame:
+                    self.assertTrue(type(value) is int and 0 <= value <= 255, (name, t))
+
+    def test_preset_frame_unknown_name(self):
+        with self.assertRaises(ValueError):
+            self.led.preset_frame("disco", 0.0)
+
+    def test_breathe_lights_only_led3(self):
+        for t in (0.0, 0.3, 1.1, 2.9):
+            frame = self.led.preset_frame("breathe", t)
+            for i in range(5):
+                part = frame[i * 3:i * 3 + 3]
+                if i == 2:
+                    self.assertEqual(part[0], part[1])
+                    self.assertEqual(part[1], part[2])  # white
+                    self.assertTrue(20 <= part[0] <= 220)
+                else:
+                    self.assertEqual(part, [0, 0, 0])
+
+    def test_police_alternates(self):
+        early = self.led.preset_frame("police", 0.0)
+        late = self.led.preset_frame("police", 0.2)  # past the 1/6 s half-cycle
+        # t=0: LEDs 1-2 red, LEDs 4-5 blue, LED 3 off
+        self.assertEqual(early[0:6], [255, 0, 0, 255, 0, 0])
+        self.assertEqual(early[6:9], [0, 0, 0])
+        self.assertEqual(early[9:15], [0, 0, 255, 0, 0, 255])
+        # t=0.2: swapped
+        self.assertEqual(late[0:6], [0, 0, 255, 0, 0, 255])
+        self.assertEqual(late[6:9], [0, 0, 0])
+        self.assertEqual(late[9:15], [255, 0, 0, 255, 0, 0])
+
+    def test_play_runs_frames_and_releases(self):
+        self.led.play("breathe", seconds=0.1)
+        self.assertEqual(self.led.playing(), "breathe")
+        self.assertEqual(self.core.owner, "app")
+        self._wait_until_idle()
+        self.assertIsNone(self.led.playing())
+        self.assertGreater(len(self.core.frames), 0)  # native leds() was called
+        self.assertEqual(self.core.owner, "status")
+        self.assertEqual(self.core.frames[-1], (0,) * 15)  # release() blanked
+
+    def test_play_replaces_previous_preset(self):
+        self.led.play("rainbow")
+        self.led.play("police", seconds=0.1)
+        self.assertEqual(self.led.playing(), "police")
+        self._wait_until_idle()
+        self.assertEqual(self.core.owner, "status")
+
+    def test_play_unknown_preset_raises(self):
+        with self.assertRaises(ValueError):
+            self.led.play("nope")
+        self.assertIsNone(self.led.playing())
+        self.assertEqual(self.core.owner, "status")
+
+    def test_stop_releases_ownership(self):
+        self.led.play("scanner", seconds=10)
+        self.assertEqual(self.core.owner, "app")
+        self.led.stop()
+        self.assertIsNone(self.led.playing())
+        self.assertEqual(self.core.owner, "status")
+        self.assertEqual(self.core.frames[-1], (0,) * 15)
+        self.led.stop()  # no-op when nothing runs
+        self.assertIsNone(self.led.playing())
 
 
 if __name__ == "__main__":

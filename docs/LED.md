@@ -13,11 +13,31 @@ The status display (`/status_display.py`) uses the same driver until an applicat
 | `led.move(step=1)` | rotate the colours; positive moves towards LED 5 |
 | `led.set_bri(0..100)` / `led.get_bri()` | global brightness, applied natively before gamma |
 | `led.claim()` / `led.release()` | take the LEDs from, or hand them back to, the status display |
+| `led.play(name, seconds=None, fps=40)` / `led.stop()` / `led.playing()` | run/stop an animation preset in a background thread |
 
 Names: red, green, blue, yellow, cyan, purple, white, orange, black. Bad input raises `ValueError`
 (`OSError` if the image has no native driver). Any write claims the LEDs; `release()` blanks them and
-the status display repaints within 100 ms. There is no `play()`: an animation needs a Python loop or
-thread, so write one with `time.sleep_ms` and `led.move()`.
+the status display repaints within 100 ms.
+
+### Presets
+
+`led.play(name, seconds=None, fps=40)` claims the LEDs and runs the preset in a background thread
+(non-blocking). It ends after `seconds` (default: until stopped) or `led.stop()`, then releases the
+LEDs so the status display takes over again; a new `play()` stops the previous one first. `playing()`
+returns the running preset name or `None`. Unknown names raise `ValueError`.
+
+| Preset | Look |
+|---|---|
+| `rainbow` | hue rotating at 0.4 turns/s, offset 0.2 per LED |
+| `breathe` | LED 3 only, white breathing 20..220 — the robot's idle display uses this single-LED look |
+| `breathe_all` | all five LEDs cyan, breathing together |
+| `scanner` | red scanner sweeping across the bar with a soft tail |
+| `police` | red (LEDs 1-2) / blue (LEDs 4-5) alternating at 3 Hz, LED 3 off |
+| `sunrise` | 8 s ramp dark → red → orange → warm white, then hold |
+
+`led.preset_frame(name, t)` is a pure function returning one frame (15 ints, 0..255) for time `t` in
+seconds; the names are also in `led.PRESETS`. The module uses `time.ticks_ms`/`ticks_diff`/`sleep_ms`
+on the robot and falls back to `time.monotonic`/`sleep` on CPython.
 
 Native layer (`native_core`): `leds(15 ints, app=False)`, `leds_off(app=False)`, `leds_owner([name])`,
 `leds_brightness([percent])`, `lcd_pins(set_mask, clear_mask)`. `leds` returns False when the other
