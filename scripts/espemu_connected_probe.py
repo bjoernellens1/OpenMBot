@@ -157,7 +157,8 @@ def _certificates(working):
     return context, ca, untrusted_ca
 
 
-def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=None, abort_at=None):
+def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=None, abort_at=None,
+             slow_peer=None):
     for reason in ("wrong name", "untrusted CA") if check_rejection else ():
         client, _ = listener.accept()
         with client:
@@ -175,6 +176,10 @@ def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=N
     if phases is None:
         phases = [(rate, rate) for rate in _RATES]
     for rate, epoch in phases:
+        slow = slow_peer is not None and epoch == slow_peer["epoch"]
+        primer = bytes(slow_peer["primer_bytes"]) if slow else None
+        limit = rate * slow_peer["duration_us"] // 1_000_000 + 1 if slow else 2 * rate
+        primers = 0
         client, _ = listener.accept()
         with client:
             client.settimeout(8)
@@ -185,10 +190,20 @@ def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=N
                     first_time = None
                     intervals = []
                     while length := stream.read(2):
-                        if len(length) != 2 or int.from_bytes(length, "little") != header.size + state.size:
+                        if len(length) != 2:
+                            raise ValueError("truncated TLS telemetry frame length")
+                        size = int.from_bytes(length, "little")
+                        if slow and size == len(primer) and not received:
+                            if stream.read(size) != primer or primers >= slow_peer["primer_limit"]:
+                                raise ValueError("invalid slow-peer TLS primer")
+                            primers += 1
+                            if primers == 1:
+                                sleep(slow_peer["pause_s"])
+                            continue
+                        if size != header.size + state.size:
                             raise ValueError("unexpected TLS telemetry frame length")
-                        packet = stream.read(header.size + state.size)
-                        if len(packet) != header.size + state.size:
+                        packet = stream.read(size)
+                        if len(packet) != size:
                             raise ValueError("truncated TLS telemetry frame")
                         version, kind, source, destination, sequence, timestamp = header.unpack_from(packet)
                         data = state.unpack_from(packet, header.size)
@@ -206,7 +221,7 @@ def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=N
                             # Reset the TCP connection while the TLS stream is active.
                             tls.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
                             break
-                        if received > 2 * rate:
+                        if received > limit:
                             raise ValueError("TLS telemetry exceeded the bounded sampling window")
                     if received < rate // 2:
                         raise RuntimeError(f"only {received} TLS telemetry states received at {rate} Hz")
@@ -214,6 +229,8 @@ def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=N
         runs.append({"offered_hz": rate, "received_states": received, "tls_version": protocol,
                      "first_state_us": first_time, "last_state_us": last_time,
                      "guest_interval_p95_us": intervals[(95 * len(intervals) - 1) // 100]})
+        if slow:
+            runs[-1]["received_primers"] = primers
         if on_phase is not None:
             on_phase()
     return runs

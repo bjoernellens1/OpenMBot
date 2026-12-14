@@ -26,6 +26,8 @@ from scripts.qemu_managed_motion import check_placement
 _RECOVERY_PHASES = ((50, 51), (50, 52))
 _ABORT_AT = (_RECOVERY_PHASES[0][1], _RECOVERY_PHASES[0][0] // 2)
 _OFFLINE_HOLD_MS = 800
+_SLOW_PEER = {"rate": 50, "epoch": 53, "pause_s": 10, "duration_us": 18_000_000,
+              "primer_bytes": 248, "primer_limit": 8192}
 _GUEST = """
 import gc, machine, native_core, native_motion, native_recording, network, time
 from connected import Peer, Telemetry
@@ -142,18 +144,77 @@ after = recovery_stream(*recovery_phases[1], 1500000)
 recovery = {'before': before, 'after': after, 'offline_before': offline_before, 'offline_after': offline_after,
             'offline_start_us': offline_start, 'offline_stop_us': offline_stop, 'associated_us': associated,
             'channel': channel}
+
+def slow_reader_trial(settings):
+    mirror = TlsMirror.connect(endpoint, hostname, ca)
+    primers = offered = first_drop = last_drop = 0
+    primer = bytes(settings['primer_bytes'])
+    telemetry = Telemetry(Peer(lambda: settings['epoch']), settings['rate'])
+
+    def observe(packet):
+        nonlocal offered
+        offered += 1
+        mirror.offer(packet)
+
+    try:
+        # Prefill emulator and TCP buffers that can absorb an ordinary 50 Hz stream.
+        started = native_core.monotonic_us()
+        pending_since = None
+        while primers < settings['primer_limit'] and native_core.monotonic_us() < started + 9000000:
+            mirror.pump()
+            now = native_core.monotonic_us()
+            if not mirror.pending:
+                pending_since = None
+                mirror.offer(primer)
+                primers += 1
+            elif pending_since is None:
+                pending_since = now
+            elif now - pending_since >= 100000:
+                break
+            time.sleep_ms(1)
+        else:
+            raise RuntimeError('TLS priming did not reach backpressure')
+
+        before = snapshot()
+        start = native_core.monotonic_us()
+        peak = len(mirror.pending)
+        while native_core.monotonic_us() < start + settings['duration_us']:
+            now = native_core.monotonic_us()
+            previous = mirror.dropped
+            telemetry.publish(now, native_core.radio_state, observe)
+            mirror.pump()
+            peak = max(peak, len(mirror.pending))
+            if mirror.dropped > previous:
+                if not first_drop:
+                    first_drop = now
+                last_drop = now
+            time.sleep_ms(2)
+        stop = native_core.monotonic_us()
+        after = snapshot()
+        while mirror.pending and native_core.monotonic_us() < stop + 500000:
+            mirror.pump()
+            time.sleep_ms(2)
+        return {'before': before, 'after': after, 'start_us': start, 'stop_us': stop,
+                'first_drop_us': first_drop, 'last_drop_us': last_drop,
+                'primers': primers, 'offered': offered, 'drops': mirror.dropped,
+                'skipped': telemetry.skipped, 'max_pending_bytes': peak,
+                'drained': mirror.stream is not None and not mirror.pending}
+    finally:
+        mirror.close()
+
+slow_reader = slow_reader_trial(slow_peer) if slow_peer else None
 station.active(False)
 """
 
 
-def _stage(working, flash, port, ca):
+def _stage(working, flash, port, ca, slow_peer=None):
     image = working / "flash.bin"
     shutil.copyfile(flash, image)
     utc = datetime.now(timezone.utc)
     settings = {"clock": (utc.year, utc.month, utc.day, utc.weekday(), utc.hour, utc.minute, utc.second, 0),
                 "ssid": _SSID, "password": _PASSWORD, "endpoint": (_GATEWAY, port),
                 "hostname": _HOSTNAME, "ca": ca, "rates": _RATES, "recovery_phases": _RECOVERY_PHASES,
-                "offline_hold_ms": _OFFLINE_HOLD_MS}
+                "offline_hold_ms": _OFFLINE_HOLD_MS, "slow_peer": slow_peer}
     files = {"main.py": "import connected_load\n",
              "connected_load.py": "".join(f"{key} = {value!r}\n" for key, value in settings.items()) + _GUEST}
     for name, program in files.items():
@@ -243,14 +304,44 @@ def _summarize_recovery(recovery, pings, streams):
         raise RuntimeError(f"TLS drop or recovery frames did not agree with the guest: {recovery}, {streams}")
 
 
-def _run(emulator, working, flash, listener, receiver, ca, placement, matched_streams_done):
-    image = _stage(working, flash, listener.getsockname()[1], ca)
+def _summarize_slow_reader(row, pings, received, settings):
+    health, control, _, recording, _ = row.pop("before")
+    end_health, end_control, _, end_recording, _ = row.pop("after")
+    start, stop = row["start_us"], row["stop_us"]
+    first_drop, last_drop = row["first_drop_us"], row["last_drop_us"]
+    sessions = {session for before, after, _, session in pings if start <= before and after <= stop}
+    during = [rtt for before, after, rtt, _ in pings if first_drop <= before and after <= last_drop]
+    recovered = sum(last_drop < before and after <= stop for before, after, _, _ in pings)
+    if (not row["drained"] or not row["drops"] or not 0 < row["max_pending_bytes"] <= settings["primer_bytes"] + 2
+            or row["primers"] != received["received_primers"]
+            or row["offered"] != received["received_states"] + row["drops"]
+            or not start <= first_drop <= last_drop < received["last_state_us"] <= stop
+            or not start <= received["first_state_us"]):
+        raise RuntimeError(f"TLS did not sustain backpressure and drain on the same connection: {row}, {received}")
+    if (len(sessions) != 1 or len(during) < 4 or not recovered or not (control[0] and end_control[0])
+            or control[5:7] != [0, False] or end_control[5:7] != [0, False]
+            or not recording[1] or end_recording[3] <= recording[3] or end_control[2] <= control[2]
+            or end_health["attempts"] <= health["attempts"]):
+        raise RuntimeError(f"Link or local services did not continue under TLS backpressure: {row}")
+    row.update(
+        tls_receiver=received, link_round_trips_during_drops=len(during), link_rtt_us_during_drops=_percentiles(during),
+        link_round_trips_after_drops=recovered, link_session_preserved=True,
+        watchdog_healthy=True, control_disarmed=True, control_ticks=end_control[2] - control[2],
+        missed_control_periods=end_control[4] - control[4], captured_records=end_recording[3] - recording[3],
+        skipped_recording_slots=end_recording[4] - recording[4],
+        acquisition_attempts=end_health["attempts"] - health["attempts"],
+    )
+
+
+def _run(emulator, working, flash, listener, receiver, ca, placement, matched_streams_done, slow_peer):
+    image = _stage(working, flash, listener.getsockname()[1], ca, slow_peer)
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
         address = reserve.getsockname()
     command = [emulator, "--chip", "esp32", "--firmware", str(image), "--psram-size", "4M",
                "--net", "user,net=10.62.0.0/24", "--uart-tcp", "%s:%d" % address,
-               "--wifi-ssid", _SSID, "--wifi-password", _PASSWORD, "--wifi-auth", "wpa2-psk", "--timeout", "45s"]
+               "--wifi-ssid", _SSID, "--wifi-password", _PASSWORD, "--wifi-auth", "wpa2-psk",
+               "--timeout", "70s" if slow_peer else "45s"]
     env = dict(os.environ, ESP_EMU_DISABLE_AUTOUPDATES="1", NO_COLOR="1")
     report = {}
     with (working / "emulator.log").open("wb") as log, subprocess.Popen(
@@ -264,7 +355,7 @@ def _run(emulator, working, flash, listener, receiver, ca, placement, matched_st
                 version = probe.hello()
                 pings = []
                 session_count = 1
-                deadline = monotonic() + 35
+                deadline = monotonic() + (60 if slow_peer else 35)
                 while not receiver.done() and monotonic() < deadline:
                     release = monotonic()
                     before = probe.status()["ticks_ms"]
@@ -282,8 +373,10 @@ def _run(emulator, working, flash, listener, receiver, ca, placement, matched_st
                 tls = receiver.result(timeout=3)
                 enter_maintenance(probe, {})
                 _enter_raw(console)
-                rows, recovery = _raw(console, "import json, connected_load as load; "
-                                      "print(json.dumps([load.reports, load.recovery]))", "Connected load results")
+                rows, recovery, slow_reader = _raw(
+                    console, "import json, connected_load as load; "
+                    "print(json.dumps([load.reports, load.recovery, load.slow_reader]))", "Connected load results",
+                )
                 if placement:
                     check_placement(console, placement, report)
         finally:
@@ -303,7 +396,11 @@ def _run(emulator, working, flash, listener, receiver, ca, placement, matched_st
                 or not row["start_us"] <= received["first_state_us"] <= received["last_state_us"] <= row["stop_us"]):
             raise RuntimeError(f"TLS frames did not agree with the guest window: {row}, {received}")
         row["tls_receiver"] = received
-    _summarize_recovery(recovery, pings, tls[len(_RATES):])
+    recovery_end = len(_RATES) + len(_RECOVERY_PHASES)
+    _summarize_recovery(recovery, pings, tls[len(_RATES):recovery_end])
+    if slow_peer:
+        _summarize_slow_reader(slow_reader, pings, tls[recovery_end], slow_peer)
+        report["slow_tls_peer"] = slow_reader
     return {**report, "micropython_version": version, "correlated_pings": len(pings),
             "link_sessions": session_count, "windows": rows, "wifi_recovery": recovery}
 
@@ -313,6 +410,7 @@ def main():
     parser.add_argument("--emulator", required=True, help="Espressif ESP Emulator executable")
     parser.add_argument("--flash", required=True, type=Path, help="prepared, profiled Connected S1–S3 flash")
     parser.add_argument("--placement", choices=("S1", "S2", "S3"), help="verify this task and interrupt placement")
+    parser.add_argument("--slow-tls-peer", action="store_true", help="verify Link while a loopback TLS reader stalls")
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -326,6 +424,9 @@ def main():
         with TemporaryDirectory(prefix="mbot-connected-load-") as directory, socket.socket() as listener:
             working = Path(directory)
             context, ca, _ = _certificates(working)
+            slow_peer = _SLOW_PEER if args.slow_tls_peer else None
+            if slow_peer:
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
             listener.settimeout(12)
@@ -340,11 +441,13 @@ def main():
 
             with ThreadPoolExecutor(1) as pool:
                 phases = tuple((rate, rate) for rate in _RATES) + _RECOVERY_PHASES
+                if slow_peer:
+                    phases += ((slow_peer["rate"], slow_peer["epoch"]),)
                 receiver = pool.submit(_receive, listener, context, check_rejection=False,
-                                       phases=phases, on_phase=on_phase, abort_at=_ABORT_AT)
+                                       phases=phases, on_phase=on_phase, abort_at=_ABORT_AT, slow_peer=slow_peer)
                 try:
                     report.update(_run(str(Path(emulator).resolve()), working, args.flash, listener,
-                                       receiver, ca, args.placement, matched_streams_done))
+                                       receiver, ca, args.placement, matched_streams_done, slow_peer))
                 finally:
                     listener.close()
         report["passed"] = True
