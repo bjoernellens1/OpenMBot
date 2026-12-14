@@ -39,7 +39,7 @@ Afterward keep at most two substantive implementation PRs/workstreams: the curre
 | Step | Goal and completion |
 | --- | --- |
 | H0 | Recovery gate passed. Finish the controlled stock sonar and L2 grayscale session and record any limitations in #61. |
-| H1 | Verify and install read-only Core on the approved CyberPi with chassis power off. Demonstrate normal Link startup, battery and both encoders with chassis power on, sonar value and validity, USB reconnect and a maintenance file that survives reboot. |
+| H1 | Read-only Core installed. Normal Link startup, battery, both encoders, USB reconnect and maintenance file persistence passed on the bench. Valid native sonar with a target present remains open in #61. |
 | H2 | Qualify managed motion, independent expiry and supervised stop; enable only demonstrated capabilities. |
 | H3 | Run shared local odometry, Python example, exploration and ROS 2 on physical hardware. |
 | H4 | Document install, supported capabilities, measured limits and recovery; publish a physical release only after its acceptance. |
