@@ -38,7 +38,7 @@
 #define GYRO_FS_500DPS 0x08
 #define NOMINAL_RATE_HZ 200.0f
 #define DIRECT_RATE_HZ 100.0f
-#define FIFO_SAMPLE_BYTES 12     // accel xyz + gyro xyz, big-endian int16
+#define FIFO_SAMPLE_BYTES 14     // accel xyz, temp, gyro xyz (this MPU-6886/6887-family chip always packs temp; measured: 12-byte packets misaligned)
 #define FIFO_BURST_SAMPLES 8
 #define FIFO_MAX_BURSTS 4
 #define FIFO_OVERFLOW_BYTES 1008 // 1024-byte FIFO: reset before the chip overwrites mid-sample
@@ -88,8 +88,8 @@ typedef struct {
 } sample_t;
 
 static void decode(const uint8_t *p, bool accel_first, sample_t *s) {
-    const uint8_t *a = accel_first ? p : p + 6;
-    const uint8_t *g = accel_first ? p + 6 : p;
+    const uint8_t *a = accel_first ? p : p + 8;
+    const uint8_t *g = accel_first ? p + 8 : p;
     for (int i = 0; i < 3; ++i) {
         s->a[i] = be16(a + 2 * i);
         s->g[i] = be16(g + 2 * i);
@@ -160,7 +160,7 @@ static esp_err_t configure(void) {
             burst_ok = false;
         }
     }
-    // FIFO: accel + gyro XYZ (FIFO_EN 0x78). Expect ~200 Hz * 12 B = 2400 B/s.
+    // FIFO: accel + gyro XYZ (FIFO_EN 0x78). Expect ~200 Hz * 14 B = 2800 B/s.
     mode = IMU_MODE_DIRECT;
     if (write_reg(REG_FIFO_EN, 0x78) == ESP_OK && fifo_reset() == ESP_OK) {
         vTaskDelay(pdMS_TO_TICKS(100));
