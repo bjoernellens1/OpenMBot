@@ -18,9 +18,17 @@ Stage M1 of the [MAVLink 2 plan](../ROADMAP.md): a native heartbeat and read-onl
 | SYS_STATUS | 1 Hz | `voltage_battery` in mV from the shield sample; `battery_remaining` linear from 3.3 V (0 %) to 4.2 V (100 %); unknown values are reported as invalid |
 | BATTERY_STATUS | 1 Hz | cell voltage 0 in mV, remaining percent |
 | WHEEL_DISTANCE | 20 Hz | two wheels, distance = encoder angle (rad) x 0.0325 m, `time_usec` = receipt time of the newer sample; sent only while both samples are current |
+| ODOMETRY | 20 Hz | wheel-only odometry, see below; sent only while the last encoder pair is at most 80 ms old |
 | DISTANCE_SENSOR | 10 Hz | forward ultrasound, centimetres clamped to 3 to 300; sent only while the sonar sample is current |
 
-ODOMETRY is not sent in M1: native odometry is built only for the simulated motion path (`OPENMBOT_SIM_ODOMETRY`), not for hardware, so there is no hardware estimate to publish yet.
+### ODOMETRY
+
+Built with `OPENMBOT_ESTIMATION` (on by default with `OPENMBOT_MOTION`; `OPENMBOT_ESTIMATION=0` leaves it out). A CPU0 task (`core_est`, priority 4) integrates the encoder samples at the acquisition rate (25 Hz) into a planar wheel-only pose: uncalibrated nominal geometry, wheel radius 32.5 mm, half track 56 mm, right encoder already negated so forward is positive on both. Midpoint integration, 32-bit counter wrap handled modulo 2^32. Rates (v, w) are withheld across gaps longer than 160 ms.
+
+- `frame_id` = `MAV_FRAME_LOCAL_FRD` (x forward, y right, z down), origin at the first encoder pair after boot; `child_frame_id` = `MAV_FRAME_BODY_FRD`. The estimator's left-positive y and counter-clockwise yaw are negated; z = 0, orientation is a yaw-only quaternion.
+- Velocity: forward speed in `vx`, `yawspeed` negated to match FRD; other rates are NaN.
+- `time_usec` = robot clock (esp_timer) receipt time of the newer encoder sample; `estimator_type` = `MAV_ESTIMATOR_TYPE_NAIVE`; covariances are NaN (unknown); `quality` 0 (unset); `reset_counter` 0.
+- Gyro-only and fused estimates are not produced: the IMU gyro is not read on this build. They are reported as unavailable (`None`) by `native_core.odometry()`, not faked.
 
 ## Messages received
 

@@ -37,6 +37,14 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_MOTION=1)
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_MOTION=1)  # qstr scan must see native_core.status()
     target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/motion.c)
+    # Continuous wheel-only odometry, estimate history and RAM sensor recorder (docs/MAVLINK.md).
+    if(NOT "$ENV{OPENMBOT_ESTIMATION}" STREQUAL "0")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_ESTIMATION=1)
+        list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_ESTIMATION=1)
+        target_sources(usermod_openmbot_core INTERFACE
+            ${CMAKE_CURRENT_LIST_DIR}/estimation.c
+            ${CMAKE_CURRENT_LIST_DIR}/recording.c)
+    endif()
     # CyberPi I2C bus owner and LED PWM task (docs/LED.md); on by default for hardware.
     if(NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_BOARD_IO=1)
