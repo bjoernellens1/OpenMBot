@@ -18,6 +18,7 @@
 #if OPENMBOT_MAVLINK
 #include "native_mavlink.h"
 #endif
+#include "mbuild.h"
 #include "mbuild_frames.h"
 #if OPENMBOT_BOARD_IO
 #include "board_io.h"
@@ -61,6 +62,9 @@ static core_sample_t samples[MBUILD_SENSOR_COUNT];
 
 // Module lights: one pending frame per module, latest wins, guarded by snapshot_lock.
 enum { LIGHT_SONAR, LIGHT_COLOR, LIGHT_SLOTS };
+// Re-enumeration of the chained modules: the acquisition task services one pending
+// request from the VM (see core_mbuild_enumerate); 0 idle, 1 pending, 2 done.
+static volatile int enum_state;
 // Bring-up probe: one raw request, its captured reply bytes (see mbuild_probe).
 static struct {
     uint8_t frame[MBUILD_FRAME_MAX];
@@ -106,6 +110,11 @@ static void acquire(void *arg) {
     mbuild_write_motor(frame, mbuild_frame_car_stop(frame));
     int64_t last_motor_us = 0;
     #endif
+    // Enumerate the chained modules once, before polling starts (under 1 s).
+    {
+        mbuild_module_t modules[MBUILD_ENUM_MAX];
+        mbuild_enumerate(modules, MBUILD_ENUM_MAX);
+    }
     int64_t due[MBUILD_SENSOR_COUNT];
     int64_t first_us = esp_timer_get_time();
     for (unsigned sensor = 0; sensor < MBUILD_SENSOR_COUNT; ++sensor) {
@@ -152,6 +161,12 @@ static void acquire(void *arg) {
             probe.reply_length = mbuild_probe(probe.frame, probe.length, probe.reply, sizeof(probe.reply),
                 esp_timer_get_time() + (int64_t)probe.window_ms * 1000);
             probe.state = 2;
+        }
+        if (enum_state == 1) {
+            enum_state = 0;
+            mbuild_module_t modules[MBUILD_ENUM_MAX];
+            mbuild_enumerate(modules, MBUILD_ENUM_MAX);
+            enum_state = 2;
         }
         mbuild_sensor_t sensor = MBUILD_BATTERY;
         for (unsigned candidate = 1; candidate < MBUILD_SENSOR_COUNT; ++candidate) {
@@ -323,16 +338,64 @@ static mp_obj_t queue_light(unsigned slot, const uint8_t *frame, size_t length) 
     return mp_const_true;
 }
 
-static uint8_t light_block(size_t n_args, const mp_obj_t *args, size_t index) {
-    mp_int_t block = n_args > index ? mp_obj_get_int(args[index]) : 1;
+// Default block: the one mbuild_enumerate found for `type` (0 when nothing was
+// found -> block 1). An explicit block argument still wins.
+static uint8_t light_block(size_t n_args, const mp_obj_t *args, size_t index, uint16_t type) {
+    if (n_args <= index) {
+        uint8_t block = mbuild_block_for_type(type);
+        return block != 0 ? block : 1;
+    }
+    mp_int_t block = mp_obj_get_int(args[index]);
     if (block < 1 || block > 127) {
         mp_raise_ValueError(MP_ERROR_TEXT("block 1..127"));
     }
     return (uint8_t)block;
 }
 
-// sonar_eyes(levels, block=1): levels is an int 0..100 for all eight eye channels or a
-// sequence of eight ints 0..100. Percent is scaled to the raw 0..255 byte (scale unverified).
+// modules() -> {'ultrasonic': block, 'quad_color': block}, only for the types the
+// last mbuild_enumerate found.
+static mp_obj_t core_modules(void) {
+    mp_obj_t dict = mp_obj_new_dict(0);
+    uint8_t ultrasonic = mbuild_block_for_type(MBUILD_TYPE_LED_ULTRASONIC);
+    uint8_t quad_color = mbuild_block_for_type(MBUILD_TYPE_QUAD_COLOR);
+    if (ultrasonic != 0) {
+        mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_ultrasonic), mp_obj_new_int(ultrasonic));
+    }
+    if (quad_color != 0) {
+        mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_quad_color), mp_obj_new_int(quad_color));
+    }
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_modules_obj, core_modules);
+
+// mbuild_enumerate(): re-run the boot discovery on the acquisition task (it pauses
+// sensor polling for up to about 1 s). Refused while motion is armed or while one
+// is already running; returns True when the discovery finished.
+static mp_obj_t core_mbuild_enumerate(void) {
+    #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
+    if (openmbot_motion_status().owner != 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("motion armed"));
+    }
+    #endif
+    if (enum_state == 1) {
+        mp_raise_ValueError(MP_ERROR_TEXT("enumeration already running"));
+    }
+    enum_state = 1;
+    for (int waited = 0; enum_state != 2 && waited < 2000; waited += 10) {
+        MP_THREAD_GIL_EXIT();
+        vTaskDelay(pdMS_TO_TICKS(10));
+        MP_THREAD_GIL_ENTER();
+    }
+    bool done = enum_state == 2;
+    enum_state = 0;
+    return mp_obj_new_bool(done);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_mbuild_enumerate_obj, core_mbuild_enumerate);
+
+// sonar_eyes(levels[, block]): levels is an int for all eight eye channels or a
+// sequence of eight ints, each 0..100 on the module's native brightness scale
+// (measured: 30 is clearly lit, 0 is off; sent verbatim, no scaling). Default block:
+// the discovered ultrasonic block.
 static mp_obj_t core_sonar_eyes(size_t n_args, const mp_obj_t *args) {
     uint8_t levels[8];
     mp_int_t values[8];
@@ -355,10 +418,11 @@ static mp_obj_t core_sonar_eyes(size_t n_args, const mp_obj_t *args) {
         if (values[i] < 0 || values[i] > 100) {
             mp_raise_ValueError(MP_ERROR_TEXT("level 0..100"));
         }
-        levels[i] = (uint8_t)((values[i] * 255 + 50) / 100);
+        levels[i] = (uint8_t)values[i];
     }
     uint8_t frame[MBUILD_FRAME_MAX];
-    size_t length = mbuild_frame_sonar_eyes(frame, light_block(n_args, args, 1), levels);
+    size_t length = mbuild_frame_sonar_eyes(frame,
+        light_block(n_args, args, 1, MBUILD_TYPE_LED_ULTRASONIC), levels);
     return queue_light(LIGHT_SONAR, frame, length);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_sonar_eyes_obj, 1, 2, core_sonar_eyes);
@@ -403,8 +467,9 @@ static mp_obj_t core_mbuild_probe(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_mbuild_probe_obj, 1, 2, core_mbuild_probe);
 
-// color_light(mode, block=1, model=0x6320, rgb=False): mode 0..127 for the colour sensor's
+// color_light(mode[, block][, model][, rgb]): mode 0..127 for the colour sensor's
 // set_light_color (or set_rgb_color when rgb is true). model is 0x6320 (quad) or 0x6311 (dual).
+// Default block: the discovered quad colour block.
 static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
     mp_int_t mode = mp_obj_get_int(args[0]);
     if (mode < 0 || mode > 127) {
@@ -415,7 +480,8 @@ static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
         mp_raise_ValueError(MP_ERROR_TEXT("model 0x6320 or 0x6311"));
     }
     uint8_t frame[MBUILD_FRAME_MAX];
-    size_t length = mbuild_frame_color_light(frame, light_block(n_args, args, 1), (uint16_t)model,
+    size_t length = mbuild_frame_color_light(frame,
+        light_block(n_args, args, 1, MBUILD_TYPE_QUAD_COLOR), (uint16_t)model,
         (uint8_t)mode, n_args > 3 && mp_obj_is_true(args[3]));
     return queue_light(LIGHT_COLOR, frame, length);
 }
@@ -649,6 +715,8 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_sonar_eyes), MP_ROM_PTR(&core_sonar_eyes_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_raw), MP_ROM_PTR(&core_mbuild_raw_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_probe), MP_ROM_PTR(&core_mbuild_probe_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
+    { MP_ROM_QSTR(MP_QSTR_modules), MP_ROM_PTR(&core_modules_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light), MP_ROM_PTR(&core_color_light_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },

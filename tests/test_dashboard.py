@@ -164,7 +164,7 @@ def test_sim_run_records_nonempty_mcap(tmp_path):
     command = [
         sys.executable, str(ROOT / "scripts" / "dashboard.py"),
         "--sim", "--port", str(_free_port()), "--record", str(record),
-        "--rate", "10", "--duration", "2",
+        "--rate", "10", "--duration", "2", "--model-port", "0",
     ]
     process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True)

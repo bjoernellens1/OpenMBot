@@ -50,28 +50,46 @@ owner holds the LEDs or the bus task is not ready. `health()` adds `board_io_fra
 ## Module lights
 
 `/lights.py` (`firmware/core/lights.py`) drives lights on mBuild modules chained to the shield. Native layer:
-`native_core.sonar_eyes(levels, block=1)` and `native_core.color_light(mode, block=1, model=0x6320, rgb=False)`.
+`native_core.sonar_eyes(levels[, block])` and `native_core.color_light(mode[, block][, model][, rgb])`.
 Both return True once queued. The acquisition task keeps one pending frame per module (latest wins) and sends it
 after any motor frame and between sensor reads; there is no resend and no reply is read.
 
+### Chain discovery (measured on the robot)
+
+- After a power-on only block 1 (the starter shield, type 0x6707) answers; the chained modules sit **unassigned at
+  block 0**. `query_version` at block 0 (`f0 00 12 12 f7`) answers `f0 00 12 1b 01 02 00 30 f7`.
+- `assign_id(2)` to block 0 (`f0 00 10 02 12 f7`) makes the whole chain answer in one burst: a universal response
+  `f0 00 15 12 27 f7`, then one reply per module shaped `f0 BLOCK 10 TYPE_HI TYPE_LO CS f7`. Measured: block 3 is
+  the ultrasonic (`0x630F`) and block 4 the quad colour sensor (`0x6320`).
+- Module addresses survive an ESP32 reset (the modules stay powered) but not a power cycle, so the firmware
+  enumerates at boot: `mbuild_enumerate` (`firmware/core/mbuild.c`) assigns the chain when block 0 answers, else
+  probes blocks 2..8 and identifies each answer with `get_centimeter` / `get_state`. `native_core.modules()` then
+  returns `{'ultrasonic': 3, 'quad_color': 4}` (only found types) and `native_core.mbuild_enumerate()` re-runs
+  discovery (refused while motion is armed). `lights.eyes` / `lights.color_light` default to the discovered block;
+  an explicit `block` argument wins, and the ultrasonic sensor poll uses the discovered block too (block 1 when
+  nothing was found).
+- On the discovered ultrasonic block: `get_centimeter` `f0 03 63 0f 01 76 f7` replies `f0 03 63 0f 01 <5-byte
+  7-bit float> cs f7`; `set_led_bri` with 8 'byte' values changes the eye ring brightness and `get_led_bri`
+  `f0 03 63 0f 03 78 f7` reads the 8 values back. `query_version` answers at blocks 3 and 4.
+- **Brightness scale: 0..100**, sent verbatim (measured: 30 is clearly lit, 0 is off). The earlier 0..255 scaling
+  guess is gone.
+
 | API | Frame | Status |
 |---|---|---|
-| `lights.eyes(0..100 \| 8 levels, block=1)`, `eyes_off()` | `0x630F` command 2 `set_led_bri`, eight 7-bit expanded bytes | Frame bytes match the reference encoder; eye brightness never observed. |
-| `lights.color_light(name \| 0..8, block=1, dual=False)`, `color_light_off()` | `0x6320` (or `0x6311`) command 16 `set_light_color`, one raw byte | Frame bytes match the reference encoder; effect never observed. |
+| `lights.eyes(0..100 \| 8 levels[, block])`, `eyes_off()` | `0x630F` command 2 `set_led_bri`, eight 7-bit expanded bytes | Measured: changes the eye ring brightness, 0..100 scale. |
+| `lights.eyes_play(name[, seconds])` / `lights.eyes_stop()` | presets built from `set_led_bri` frames | 'blink', 'look_left', 'look_right', 'breathe', 'scan'; runs in a `_thread`. The LED index map (0-3 left ring, 4-7 right ring, order around each ring unknown) is an assumption to verify on the robot. |
+| `lights.color_light(name \| 0..8[, block, dual=False])`, `color_light_off()` | `0x6320` (or `0x6311`) command 16 `set_light_color`, one raw byte | Frame bytes match the reference encoder; effect never observed. |
 | `native_core.color_light(..., rgb=True)` | command 17 `set_rgb_color`, one raw byte | Same; not exposed in `lights.py`. |
 
-Evidence is the owner's private registry and encoder (command ids and argument types) plus the envelope already
-used in `mbuild_frames.c`. Golden bytes are in `tests/test_mbuild_light_frames.py`.
+Frame encoders live in `mbuild_frames.c`; golden bytes are in `tests/test_mbuild_light_frames.py`, and the boot
+enumeration's assign-reply parser is mirrored against the measured burst in `tests/test_mbuild_enum.py`.
 
 Unverified, so treat as experiments:
-- Whether any of these lit anything, and which physical eye each of the eight channels is.
-- The brightness scale: percent is mapped linearly to raw 0..255.
+- Which physical eye each of the eight channels is (the presets assume 0-3 left ring, 4-7 right ring).
 - The colour mode byte: names map to the stock `mbuild_color_table` (black 0, red 1, orange 2, yellow 3, green 4,
   cyan 5, blue 6, purple 7, white 8). That this table is what the command consumes is a guess; `color_light_off`
   sends mode 0. The command takes one byte, so there is no arbitrary (r, g, b).
-- Block numbers. The shield and the ultrasonic poll both use block 1 on this robot, so blocks are not simply chain
-  positions; the colour sensor default of 1 follows that and is untested. The private repo's design notes show
-  examples at blocks 2 and 3 (not measured), and its `teleop/enumeration.py` probes candidate blocks 2..7 with the
-  generic `query_version` (type 0x12) request at that block; `tools/bringup.py` does the same for blocks 0..3.
+- Blocks beyond the measured 3/4: after a power cycle the chain is re-assigned from block 0, so the numbers can
+  move; code must use `native_core.modules()` rather than hard-coded blocks.
 - `0x6311`'s `set_fill_light_status` / `set_led_rgb` named in some notes belong to the smart camera (`0x631F`), not the
   dual RGB sensor; they are not implemented.
