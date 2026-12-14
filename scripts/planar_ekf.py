@@ -115,7 +115,7 @@ class PlanarEkf:
         left = (left_rad - previous[1]) * left_scale / elapsed
         right = (right_rad - previous[2]) * right_scale / elapsed
         speed, turn = (left + right) / 2, (right - left) / track
-        self.wheel_yaw_rate = turn
+        have_gyro_interval = duration == interval
 
         # Differences of two quantized angles from each wheel contribute to
         # both speed and yaw. Transform their variances together.
@@ -124,19 +124,23 @@ class PlanarEkf:
         right_var = angle_delta_var * (right_scale / elapsed)**2
         speed_var = (left_var + right_var) / 4 + 0.000144
         speed_h = self.identity[[3]]
-        if duration == interval:
+        if have_gyro_interval:
             bias_var = (left_var + right_var) / track**2 + 0.000225
             covariance = (left_var - right_var) / (2 * track)
             noise = np.array([[speed_var, covariance], [covariance, bias_var]])
             observed = np.array([speed, integrated / elapsed - turn])
             if self._correct(observed, self.identity[[3, 4]], noise, gate=9.21):
+                self.wheel_yaw_rate = turn
                 self.accepted += 1
                 self.admitted_wheel_us = timestamp_us
                 return "joint"
             self.yaw_rejected += 1
 
         # A slip-driven yaw disagreement can coexist with a plausible speed.
+        self.wheel_yaw_rate = 0.0
         if self._correct(np.array([speed]), speed_h, np.array([[speed_var]]), gate=6.63):
+            if not have_gyro_interval:
+                self.wheel_yaw_rate = turn
             self.accepted += 1
             self.admitted_wheel_us = timestamp_us
             return "speed"

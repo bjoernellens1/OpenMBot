@@ -78,8 +78,7 @@ def encode(row):
     return CSample(row.time_us, left, right, rate, int(wheels) | (int(gyro) << 1))
 
 
-def compare(kernel, rows, expected_rows, calibration, *, encode_sample=encode):
-    step = kernel.planar_ekf_update
+def initialized_state(kernel, calibration):
     state_bytes = kernel.ekf_bytes()
     state = (c.c_uint64 * ((state_bytes + 7) // 8))()
     configured = CCalibration(
@@ -89,6 +88,12 @@ def compare(kernel, rows, expected_rows, calibration, *, encode_sample=encode):
         calibration.gyro_bias_rps * calibration.gyro_scale,
     )
     kernel.planar_ekf_init(state, c.byref(configured))
+    return state
+
+
+def compare(kernel, rows, expected_rows, calibration, *, encode_sample=encode):
+    step = kernel.planar_ekf_update
+    state = initialized_state(kernel, calibration)
     actual = COutput()
     output_arg = c.byref(actual)
     samples = disagreements = covariance_failures = 0
@@ -139,11 +144,50 @@ def compare(kernel, rows, expected_rows, calibration, *, encode_sample=encode):
         "decision_disagreements": disagreements,
         "covariance_failures": covariance_failures,
         "minimum_covariance_eigenvalue": min_eigenvalue,
-        "kernel_state_bytes": state_bytes,
+        "kernel_state_bytes": kernel.ekf_bytes(),
         "host_call_us": {f"p{p}": timing_ns[math.ceil(p * samples / 100) - 1] / 1000
                          for p in (50, 95, 99, 100)},
         "equivalence_passed": passed,
     }
+
+
+def rejected_wheel_prediction(kernel):
+    calibration = Calibration()
+    report = {}
+    for name, with_gyro, left, right, decision in (
+        ("wheel_outlier", False, 0, 2000, "rejected"),
+        ("joint_rejection_then_gyro_loss", True, -80, 80, "speed"),
+    ):
+        state = initialized_state(kernel, calibration)
+        reference = PlanarEkf(calibration)
+        actual = COutput()
+        cases = (
+            CSample(0, 0, 0, 0, 3 if with_gyro else 1),
+            CSample(40000, 0, 0, 0, 3 if with_gyro else 1),
+            CSample(80000, left, right, 0, 1),
+            CSample(120000, 0, 0, 0, 0),
+            CSample(160000, left - 8, right + 8, 0, 1),
+            CSample(200000, 0, 0, 0, 0),
+        )
+        c_yaw, f64_yaw, decisions = [], [], []
+        for sample in cases:
+            if not kernel.planar_ekf_update(state, c.byref(sample), c.byref(actual)):
+                raise ValueError(f"kernel did not produce an estimate for {name}")
+            estimate = reference.update(sample.time_us,
+                                        math.radians(sample.left_deg) if sample.available & 1 else None,
+                                        math.radians(sample.right_deg) if sample.available & 1 else None,
+                                        0.0 if sample.available & 2 else None)
+            c_yaw.append(actual.state[2])
+            f64_yaw.append(estimate.pose.yaw_rad)
+            decisions.append((_WHEEL_DECISIONS[actual.wheel_update], estimate.wheel_update))
+        held = [angle_error(yaw[3], yaw[2]) for yaw in (c_yaw, f64_yaw)]
+        recovered = [angle_error(yaw[5], yaw[4]) for yaw in (c_yaw, f64_yaw)]
+        report[name] = {"wheel_decisions": decisions[2], "recovery_decisions": decisions[4],
+                        "yaw_change_after_rejection_rad": held, "yaw_change_after_recovery_rad": recovered,
+                        "passed": (decisions[2] == (decision, decision) and decisions[4] == ("speed", "speed")
+                                   and all(abs(change) <= 1e-6 for change in held)
+                                   and all(change > 0.01 for change in recovered))}
+    return report
 
 
 def rollover_sample(row):
@@ -217,6 +261,7 @@ def main():
         rollover = compare(kernel, turns, reference["cases"]["turn_and_reverse"], calibration,
                            encode_sample=rollover_sample)
         rollover["signed_crossings"] = crossings
+        rejection = rejected_wheel_prediction(kernel)
         long_rows = list(continuous_loop(rows["loop_with_slip"], 32))
         f64 = PlanarEkf(calibration)
         long_reference = (asdict(f64.update(row.time_us, row.left_rad, row.right_rad, row.yaw_rate_rps))
@@ -225,12 +270,14 @@ def main():
     long_report["simulated_duration_s"] = (long_rows[-1].time_us - long_rows[0].time_us) / 1e6
     long_report["initial_tick_us"] = long_rows[0].time_us
     frozen_passed = all(report["equivalence_passed"] for report in reports.values())
-    passed = frozen_passed and rollover["equivalence_passed"] and long_report["equivalence_passed"]
+    passed = (frozen_passed and rollover["equivalence_passed"] and long_report["equivalence_passed"]
+              and all(case["passed"] for case in rejection.values()))
     print(json.dumps({
         "trace_sha256": input_digest,
         "reference_sha256": hashlib.sha256(reference_bytes).hexdigest(),
         "held_out_trajectories": reports,
         "signed_encoder_rollover": rollover,
+        "rejected_wheel_prediction": rejection,
         "continuous_loop_stress": long_report,
         "frozen_equivalence_passed": frozen_passed,
         "passed": passed,
