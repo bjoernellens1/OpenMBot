@@ -12,6 +12,12 @@ target_compile_definitions(usermod_openmbot_core INTERFACE
 target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(usermod INTERFACE usermod_openmbot_core)
 
+if(CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS AND NOT CONFIG_FREERTOS_USE_TICKLESS_IDLE)
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SLEEP_PROFILE=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_SLEEP_PROFILE=1)
+    target_link_options(usermod_openmbot_core INTERFACE "LINKER:--wrap=esp_light_sleep_start")
+endif()
+
 if("$ENV{OPENMBOT_SIM_IMU}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_IMU=1)
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_SIM_IMU=1)

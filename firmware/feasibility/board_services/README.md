@@ -56,6 +56,10 @@ The witness checks a timer-only light-sleep wake and a UART0 preamble attempt wi
 
 The Core builds for ESP-IDF 5.5.6 and 5.5.4 and the 5.5.6 Connected build with radio idle passed both RTC wake stages. Each reported about 298.5 ms in the light-sleep call and answered 128 tagged pings after each light-sleep wake. The strict UART trial returned the timer wake cause on ESP Emulator v1.5.0. Its classic ESP32 model provides RTC timer wake but lacks UART wake. [ESP Emulator sleep support](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/FEATURES.md#chips)
 
+### Awake profiling across standby
+
+With FreeRTOS runtime statistics enabled and tickless idle disabled, add `--require-sleep-profile` to the standby witness. It checks that the native Link standby call was counted, then takes MicroPython health samples before and after a separate `machine.lightsleep()` call in disarmed maintenance. The mixed window reports elapsed time and explicit standby call time. Only the awake windows can report busy percentages. Deep timer wake starts a new profile after reboot. The measured call time includes entry and exit overhead. [Core health counters](../../core/README.md)
+
 ### Connected Wi-Fi and TLS recovery
 
 Run the same standby build with the [Connected profile](../../../docs/CONNECTED-TELEMETRY.md#esp32-trial) and an emulator-local access point and TLS receiver. The guest sends telemetry, closes the TLS stream and disables its Wi-Fi station before the timer standby request. After wake it associates again and opens a new authenticated stream with a fresh telemetry epoch. The receiver checks the two sets of native snapshots and their timestamps against the recorded radio shutdown and wake. [ESP-IDF sleep modes](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/sleep_modes.html)

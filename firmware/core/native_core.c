@@ -21,7 +21,7 @@
 #if OPENMBOT_SIM_MOTION
 #include "motion.h"
 #endif
-#if OPENMBOT_SIM_STANDBY
+#if OPENMBOT_SIM_STANDBY || OPENMBOT_SLEEP_PROFILE
 #include "esp_sleep.h"
 #endif
 #if OPENMBOT_SIM_PLACEMENT
@@ -67,7 +67,38 @@ static struct {
     uint32_t max_uart_read_wait_us;
     uint64_t transaction_us;
     uint64_t uart_read_wait_us;
+    #if OPENMBOT_SLEEP_PROFILE
+    uint32_t light_sleep_calls;
+    uint32_t light_sleep_active;
+    uint64_t light_sleep_start_us;
+    uint64_t light_sleep_call_us;
+    #endif
 } profile;
+#endif
+
+#if OPENMBOT_SLEEP_PROFILE
+esp_err_t __real_esp_light_sleep_start(void);
+
+esp_err_t __wrap_esp_light_sleep_start(void) {
+    portENTER_CRITICAL(&snapshot_lock);
+    if (profile.light_sleep_active == 0) {
+        profile.light_sleep_start_us = esp_timer_get_time();
+    }
+    ++profile.light_sleep_calls;
+    ++profile.light_sleep_active;
+    portEXIT_CRITICAL(&snapshot_lock);
+
+    esp_err_t result = __real_esp_light_sleep_start();
+
+    portENTER_CRITICAL(&snapshot_lock);
+    --profile.light_sleep_active;
+    if (profile.light_sleep_active == 0) {
+        // Accumulate the union of call windows if two callers overlap.
+        profile.light_sleep_call_us += esp_timer_get_time() - profile.light_sleep_start_us;
+    }
+    portEXIT_CRITICAL(&snapshot_lock);
+    return result;
+}
 #endif
 
 static void acquire(void *arg) {
@@ -355,6 +386,12 @@ static mp_obj_t core_health(void) {
     int32_t core = acquisition_core;
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     __typeof__(profile) health = profile;
+    const uint64_t uptime_us = esp_timer_get_time();
+    #if OPENMBOT_SLEEP_PROFILE
+    if (health.light_sleep_active) {
+        health.light_sleep_call_us += uptime_us - health.light_sleep_start_us;
+    }
+    #endif
     #endif
     portEXIT_CRITICAL(&snapshot_lock);
 
@@ -376,7 +413,11 @@ static mp_obj_t core_health(void) {
           link.standby_wake == ESP_SLEEP_WAKEUP_UART ? MP_QSTR_uart : MP_QSTR_unavailable));
     #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-    STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));
+    STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ull(uptime_us));
+    #if OPENMBOT_SLEEP_PROFILE
+    UINT(MP_QSTR_light_sleep_calls, health.light_sleep_calls);
+    STORE(MP_QSTR_light_sleep_call_us, mp_obj_new_int_from_ull(health.light_sleep_call_us));
+    #endif
     UINT(MP_QSTR_link_dispatches, link.dispatches);
     UINT(MP_QSTR_max_link_dispatch_us, link.max_dispatch_us);
     STORE(MP_QSTR_link_dispatch_us, mp_obj_new_int_from_ull(link.dispatch_us));
@@ -402,6 +443,12 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_min_psram_heap_bytes, heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     UINT(MP_QSTR_idle0_us, task_runtime(xTaskGetIdleTaskHandleForCore(0)));
     UINT(MP_QSTR_idle1_us, task_runtime(xTaskGetIdleTaskHandleForCore(1)));
+    #if OPENMBOT_SLEEP_PROFILE
+    portENTER_CRITICAL(&snapshot_lock);
+    bool idle_sample_overlaps_sleep = health.light_sleep_active || health.light_sleep_calls != profile.light_sleep_calls;
+    portEXIT_CRITICAL(&snapshot_lock);
+    STORE(MP_QSTR_idle_sample_overlaps_sleep, mp_obj_new_bool(idle_sample_overlaps_sleep));
+    #endif
     if (error == ESP_OK) {
         store_task_profile(dict, acquisition_handle, MP_QSTR_acquisition_cpu_us, MP_QSTR_min_acquisition_stack_bytes);
     }

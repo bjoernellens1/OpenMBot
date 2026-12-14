@@ -93,6 +93,62 @@ def _wake_session(client, version):
     client.ping(b"fresh wake session")
 
 
+def _utilization_window(start, end):
+    elapsed = end["uptime_us"] - start["uptime_us"]
+    call_time = end["light_sleep_call_us"] - start["light_sleep_call_us"]
+    calls = (end["light_sleep_calls"] - start["light_sleep_calls"]) % (1 << 32)
+    _require(0 < elapsed < (1 << 32) and 0 <= call_time <= elapsed, "invalid sleep profiling interval")
+    mixed = bool(calls or call_time or start["idle_sample_overlaps_sleep"] or end["idle_sample_overlaps_sleep"])
+    result = {"elapsed_us": elapsed, "standby_call_us": call_time, "standby_calls": calls,
+              "mixed_with_sleep_call": mixed, "awake_busy_percent": None}
+    if mixed:
+        return result
+    idle = [(end[key] - start[key]) % (1 << 32) for key in ("idle0_us", "idle1_us")]
+    result["idle_counter_delta_us"] = idle
+    # A running idle slice can be credited after an endpoint was sampled.
+    result["awake_busy_percent"] = [100 * (elapsed - value) / elapsed if value <= elapsed else None for value in idle]
+    return result
+
+
+def _check_sleep_profile(console, link_elapsed, health):
+    _require(health["light_sleep_calls"] == 1 and not health["idle_sample_overlaps_sleep"]
+             and 0 <= link_elapsed - health["light_sleep_call_us"] < 10000,
+             f"native Link sleep was not recorded once: {health}")
+    samples = _raw(console, """import json, machine, native_core, time
+
+def capture():
+    health = native_core.health()
+    return {key: health[key] for key in ('uptime_us', 'idle0_us', 'idle1_us', 'light_sleep_calls',
+                                         'idle_sample_overlaps_sleep', 'light_sleep_call_us')}
+
+def awake_work():
+    end = time.ticks_add(time.ticks_ms(), 160)
+    while time.ticks_diff(end, time.ticks_ms()) > 0:
+        for i in range(250):
+            value = i * 17
+        time.sleep_ms(15)
+
+start = capture()
+awake_work()
+before = capture()
+machine.lightsleep(120)
+after = capture()
+awake_work()
+end = capture()
+print(json.dumps([start, before, after, end]))
+""", "awake and explicit sleep utilization")
+    awake_before, mixed, awake_after = [_utilization_window(a, b) for a, b in zip(samples, samples[1:])]
+    _require(mixed["mixed_with_sleep_call"] and mixed["standby_calls"] == 1
+             and 100000 <= mixed["standby_call_us"] <= 160000 and mixed["awake_busy_percent"] is None,
+             f"MicroPython light sleep was counted as awake time: {mixed}")
+    for window in (awake_before, awake_after):
+        vm_busy = window["awake_busy_percent"][1] if window["awake_busy_percent"] is not None else None
+        _require(window["standby_calls"] == 0 and vm_busy is not None and 0 <= vm_busy < 100,
+                 f"invalid awake profile for the MicroPython core: {window}")
+    return {"native_standby_call_us": health["light_sleep_call_us"], "awake_before": awake_before,
+            "mixed": mixed, "awake_after": awake_after}
+
+
 def _trial(console, uart, report, connected=None):
     client = Probe(console)
     client.wait_for(link.STARTUP_DELIMITERS)
@@ -128,10 +184,12 @@ def _trial(console, uart, report, connected=None):
             raise RuntimeError("TLS telemetry did not finish after wake") from error
     enter_maintenance(client, report)
     _enter_raw(console)
-    result, stack, motion_state = _raw(console, """import json, native_core, native_motion
+    result, stack, motion_state, health = _raw(console, """import json, native_core, native_motion
 status = native_core.health()
 print(json.dumps([[status[key] for key in ('standby_result', 'standby_wake', 'standby_call_us', 'standby_disarmed')],
-                  status.get('min_link_stack_bytes'), native_motion.health()]))
+                  status.get('min_link_stack_bytes'), native_motion.health(),
+                  {key: status[key] for key in ('light_sleep_calls', 'idle_sample_overlaps_sleep', 'light_sleep_call_us')
+                   if key in status}]))
 """, "standby wake diagnostics")
     error, cause, elapsed, disarmed = result
     _require(error == 0 and disarmed and motion_state[0] and motion_state[5] == 0,
@@ -145,6 +203,9 @@ print(json.dumps([[status[key] for key in ('standby_result', 'standby_wake', 'st
                   disarmed_before_hello=disarmed, retired_session_rejected=True, correlated_pings=128)
     if stack is not None:
         report["min_link_stack_bytes"] = stack
+
+    if not uart and health:
+        report["sleep_profile"] = _check_sleep_profile(console, elapsed, health)
 
     if connected is not None:
         off, wake = _raw(console, """import json
@@ -170,6 +231,13 @@ print(json.dumps([machine.reset_cause() == machine.DEEPSLEEP_RESET,
         _require(deep == [True] * 4, f"deep-sleep timer, RTC memory or motion check failed: {deep}")
         report["deep_timer"] = {"booted": True, "rtc_memory_retained": True, "retired_session_rejected": True,
                                 "disarmed_in_maintenance": True}
+        if "sleep_profile" in report:
+            counters = _raw(console, """import native_core
+health = native_core.health()
+print(json.dumps([health['light_sleep_calls'], health['light_sleep_call_us']]))
+""", "sleep accounting after reboot")
+            _require(counters == [0, 0], f"sleep counters survived deep-sleep boot: {counters}")
+            report["sleep_profile"]["deep_sleep_started_new_profile"] = True
 
 
 def _stage_connected(directory, flash, port, ca):
@@ -219,6 +287,7 @@ def _run(emulator, directory, source, uart, report, connected=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emulator", required=True, help="Espressif ESP Emulator executable")
+    parser.add_argument("--require-sleep-profile", action="store_true", help="require awake and sleep accounting")
     parser.add_argument("--flash", required=True, type=Path, help="8 MiB emulated Core image with the standby witness")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--require-uart", action="store_true", help="require UART0 as the reported wake source")
@@ -253,6 +322,8 @@ def main():
                     _run(emulator, directory, args.flash, uart, report[case])
         _require(not args.require_uart or report["uart_preamble"]["wake_cause"] == "uart",
                  "preamble test returned through the RTC timer fallback")
+        timer = report["connected_timer" if args.connected else "timer"]
+        _require(not args.require_sleep_profile or "sleep_profile" in timer, "sleep profiling is disabled")
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report["error"] = str(error)
