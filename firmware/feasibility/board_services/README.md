@@ -56,6 +56,17 @@ The witness checks a timer-only light-sleep wake and a UART0 preamble attempt wi
 
 The Core builds for ESP-IDF 5.5.6 and 5.5.4 and the 5.5.6 Connected build with radio idle passed both RTC wake stages. Each reported about 298.5 ms in the light-sleep call and answered 128 tagged pings after each light-sleep wake. The strict UART trial returned the timer wake cause on ESP Emulator v1.5.0. Its classic ESP32 model provides RTC timer wake but lacks UART wake. [ESP Emulator sleep support](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/FEATURES.md#chips)
 
+### Connected Wi-Fi and TLS recovery
+
+Run the same standby build with the [Connected profile](../../../docs/CONNECTED-TELEMETRY.md#esp32-trial) and an emulator-local access point and TLS receiver. The guest sends telemetry, closes the TLS stream and disables its Wi-Fi station before the timer standby request. After wake it associates again and opens a new authenticated stream with a fresh telemetry epoch. The receiver checks the two sets of native snapshots and their timestamps against the recorded radio shutdown and wake. [ESP-IDF sleep modes](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/sleep_modes.html)
+
+```sh
+python -m scripts.espemu_link_standby --connected --emulator /path/to/esp-emu \
+    --flash /path/to/connected/standby/flash.bin
+```
+
+ESP Emulator v1.5.0 passed three runs with ESP-IDF 5.5.6 and two with 5.5.4. Every run received 12 TLS 1.2 states at 20 Hz on each side of a roughly 299 ms light-sleep call. After the RTC wake, Link rejected the retired token, confirmed disarm before `HELLO`, and returned 128 tagged replies. Physical standby, two-device ESP-NOW recovery and board power remain bench checks.
+
 ## Supervised wake checks
 
 The existing managed-motion QEMU witness also sends the proposed UART wake preamble, sixteen `0x55` bytes followed by two frame delimiters, with the guest awake. A fresh Link `HELLO` revokes the existing emulated lease, and movement remains refused until explicitly armed. ESP32 UART light sleep can consume the wake-triggering bytes. Physical USB wake and frame recovery, RTC-held wake state, Connected standby, and whole-robot power measurement remain supervised checks. [ESP-IDF sleep modes](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/sleep_modes.html)

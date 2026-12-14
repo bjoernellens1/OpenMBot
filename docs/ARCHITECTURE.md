@@ -111,7 +111,7 @@ The optional Connected profile publishes the same source cache to one encrypted 
 
 The standalone board-services witness builds the GPIO33 ULP program and checks the board pin map and Himem in QEMU. An opt-in ESP Emulator run exercises SPI DMA with a virtual expander, I²S microphone input and RTC timer wake. The Core and Connected profiles stay awake during normal operation while physical wake is qualified. [Board-services trial](../firmware/feasibility/board_services/README.md)
 
-The separate standby witness runs on disposable Core and idle-radio Connected images. It checks RTC timer wake, retires the previous native Link session and verifies the motion authority is disarmed before a fresh `HELLO`. [Native Link wake trial](../firmware/feasibility/board_services/README.md#native-link-wake-trial)
+The separate standby witness runs on disposable Core and Connected images. It checks RTC timer wake, retires the previous native Link session and verifies the motion authority is disarmed before a fresh `HELLO`. The Connected Wi-Fi trial verifies authenticated telemetry on both sides of a station shutdown, timer wake and reassociation. [Native Link wake trial](../firmware/feasibility/board_services/README.md#native-link-wake-trial)
 
 Motion in the dedicated QEMU fixture requires `NativeRobot.connect_emulated()` and explicit arming. An ESP-IDF timer clears a memory-only setpoint when its lease expires, including while MicroPython’s scheduler is held. The host projects that setpoint into the same simulator model. The witness verifies explicit stop, expiry after disconnect and disarmed reconnect. [Native SDK motion witness](NATIVE-FEASIBILITY.md#native-sdk-motion-in-qemu)
 

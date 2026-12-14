@@ -146,7 +146,7 @@ def _certificates(working):
     return context, ca, untrusted_ca
 
 
-def _receive(listener, context, *, check_rejection=True):
+def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=None):
     for reason in ("wrong name", "untrusted CA") if check_rejection else ():
         client, _ = listener.accept()
         with client:
@@ -161,7 +161,9 @@ def _receive(listener, context, *, check_rejection=True):
     runs = []
     header = struct.Struct(HEADER)
     state = struct.Struct(STATE_FIELDS)
-    for rate in _RATES:
+    if phases is None:
+        phases = [(rate, rate) for rate in _RATES]
+    for rate, epoch in phases:
         client, _ = listener.accept()
         with client:
             client.settimeout(8)
@@ -179,7 +181,7 @@ def _receive(listener, context, *, check_rejection=True):
                             raise ValueError("truncated TLS telemetry frame")
                         version, kind, source, destination, sequence, timestamp = header.unpack_from(packet)
                         data = state.unpack_from(packet, header.size)
-                        if ((version, kind, source, destination) != (VERSION, STATE, rate, 0)
+                        if ((version, kind, source, destination) != (VERSION, STATE, epoch, 0)
                                 or sequence <= last_sequence or timestamp <= last_time
                                 or data[:4] != (0,) * 4 or data[8:12] != (65535,) * 4 or data[-1] != 0):
                             raise ValueError("TLS telemetry did not preserve the native unavailable snapshot")
@@ -197,6 +199,8 @@ def _receive(listener, context, *, check_rejection=True):
         runs.append({"offered_hz": rate, "received_states": received, "tls_version": protocol,
                      "first_state_us": first_time, "last_state_us": last_time,
                      "guest_interval_p95_us": intervals[(95 * len(intervals) - 1) // 100]})
+        if on_phase is not None:
+            on_phase()
     return runs
 
 
