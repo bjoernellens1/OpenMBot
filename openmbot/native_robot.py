@@ -219,6 +219,42 @@ class NativeRobot:
         """Clear the emulated setpoint and disarm after any in-flight I/O."""
         self._motion_request(_motion_wire.STOP)
 
+    def status_flags(self) -> dict:
+        """Maintenance/armed/driving flags and remaining maintenance auto-exit seconds.
+
+        Needs firmware with the FLAGS_STATE selector; older firmware does not answer (timeout).
+        """
+        with self._lock:
+            client = self._client
+            if client is None:
+                raise ConnectionError("Native Link session is closed")
+            try:
+                return client.flags_state()
+            except BaseException:
+                try:
+                    self._close()
+                except OSError:
+                    pass
+                raise
+
+    def reboot(self) -> None:
+        """Ask the robot to restart (Link TCP only, accepted while disarmed). Closes the session."""
+        with self._lock:
+            client = self._client
+            if client is None:
+                raise ConnectionError("Native Link session is closed")
+            try:
+                accepted = client.reboot()
+            except BaseException:
+                try:
+                    self._close()
+                except OSError:
+                    pass
+                raise
+            self._close()
+        if not accepted:
+            raise RuntimeError("robot is armed; reboot refused")
+
     def read_sensors(self) -> SensorSample:
         """Read advertised topics in SI units and stamp final host receipt."""
         with self._lock:

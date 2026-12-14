@@ -268,7 +268,7 @@ def mode_of(st):
     stop = st.get("stop", STOP_IDLE)
     reason = _STOP_TEXT[stop] if 0 <= stop < len(_STOP_TEXT) else "?"
     if st.get("maintenance"):
-        return "MAINT", BLUE, ""
+        return "MAINT", BLUE, ("EXIT %ds" % st["maint_s"]) if st.get("maint_s") else ""
     if st.get("driving"):
         return "DRIVE", GREEN, ""
     if st.get("owner", OWNER_NONE) != OWNER_NONE:
@@ -347,6 +347,7 @@ def collect(speed=None, wlan=None):
         st["owner"] = info.get("motion_owner", 0)
         st["driving"] = info.get("driving", False)
         st["maintenance"] = info.get("maintenance", False)
+        st["maint_s"] = info.get("maintenance_idle_s", 0)
         st["stop"] = info.get("stop_reason", 0)
         age = info.get("usb_frame_age_ms")
         st["usb"] = age is not None and age < 3000
