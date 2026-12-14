@@ -11,9 +11,6 @@
 
 #include "core_state.h"
 #include "native_link.h"
-#if OPENMBOT_SIM_MOTION
-#include "motion.h"
-#endif
 
 #define ACQUISITION_CORE 0
 #define STACK_BYTES 3072
@@ -139,9 +136,6 @@ void app_main(void) {
     if (acquisition_handle == NULL) {
         startup_error = ESP_ERR_NO_MEM;
     }
-    #if OPENMBOT_SIM_MOTION
-    openmbot_motion_start();
-    #endif
     openmbot_micropython_main();
 }
 

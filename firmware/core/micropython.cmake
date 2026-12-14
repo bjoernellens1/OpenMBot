@@ -11,9 +11,3 @@ target_compile_definitions(usermod_openmbot_core INTERFACE
 )
 target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(usermod INTERFACE usermod_openmbot_core)
-
-# This profile only exports a memory setpoint for the QEMU witness.
-if("$ENV{OPENMBOT_SIM_MOTION}" STREQUAL "1")
-    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_MOTION=1)
-    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/motion.c)
-endif()
