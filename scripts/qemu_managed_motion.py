@@ -60,6 +60,8 @@ class Shield:
     def __init__(self, room, *, encoder_offset_deg=0):
         self.model = Robot(room=room)
         self.peer = Mbot2Peer(self.model, encoder_offset_deg=encoder_offset_deg)
+        self.encoder_offset_deg = encoder_offset_deg
+        self.encoder_jumps = None
         self.clock = monotonic()
         self.generation = 0
         self.muted_encoders = ()
@@ -75,11 +77,19 @@ class Shield:
             self._advance()
             if request in self.muted_encoders:
                 return None
+            if self.encoder_jumps is not None and request in self.encoder_jumps:
+                self.encoder_jumps[request] += 2048
+                offset = self.encoder_offset_deg + self.encoder_jumps[request]
+                return Mbot2Peer(self.model, encoder_offset_deg=offset).feed(request)
             return self.peer.feed(request)
 
     def mute_encoders(self, requests):
         with self.lock:
             self.muted_encoders = requests
+
+    def inject_encoder_outliers(self):
+        with self.lock:
+            self.encoder_jumps = dict.fromkeys(_ENCODER_REQUESTS, 0)
 
     def snapshot(self):
         with self.lock:
@@ -395,6 +405,59 @@ def python_case(qemu, directory, addresses, report, *, check_snapshot=False):
                 report["python_and_link"]["armed_snapshot_refused"] = True
 
 
+def _admitted_pair_freshness(console, shield, report):
+    send_program(console, """import gc, time
+expected = tuple(wheel[4] for wheel in native_core.encoders())
+assert None not in expected
+gc.collect()
+baseline = None
+result = None
+deadline = time.ticks_add(time.ticks_us(), 800000)
+while time.ticks_diff(deadline, time.ticks_us()) > 0:
+    wheels = native_core.encoders()
+    before = time.ticks_us()
+    estimate = native_odom.read()
+    after = time.ticks_us()
+    if estimate is None:
+        continue
+    near_cutoff = False
+    if (tuple(wheel[4] for wheel in wheels) == expected
+            and tuple(wheel[2] for wheel in wheels) == estimate['wheel_sequences']
+            and estimate['quality'] == 'wheel_only'):
+        if baseline is None:
+            print('admitted odometry pair captured')
+        baseline = (min(wheel[1] for wheel in wheels), estimate['time_us'])
+    elif baseline is not None:
+        oldest, newest = baseline
+        oldest_ticks = time.ticks_add(0, oldest)
+        oldest_age_min = time.ticks_diff(before, oldest_ticks)
+        newest_age_max = time.ticks_diff(after, time.ticks_add(0, newest))
+        near_cutoff = oldest_age_min >= 75000 and newest_age_max <= 80000
+        if (oldest_age_min > 80000 and newest_age_max <= 80000
+                and estimate['time_us'] > newest and estimate['wheel_age_us'] <= 80000):
+            result = {'accepted_oldest_age_min_us': oldest_age_min,
+                      'accepted_oldest_age_max_us': time.ticks_diff(after, oldest_ticks),
+                      'accepted_newest_age_max_us': newest_age_max,
+                      'latest_pair_age_us': estimate['wheel_age_us'],
+                      'reported_admitted_age_us': estimate.get('admitted_wheel_age_us'),
+                      'quality': estimate['quality'], 'speed_mps': estimate['forward_mps']}
+            break
+    if not near_cutoff:
+        time.sleep_ms(1)
+print(json.dumps(result))
+""")
+    read_console(console, b"admitted odometry pair captured\r\n", "capture admitted wheel pair")
+    shield.inject_encoder_outliers()
+    response = read_console(console, b"\x04>", "sample rejected wheels at the freshness cutoff")
+    assert response.endswith(b"\x04\x04>"), response
+    result = json.loads(response[:-3])
+    assert result is not None, "no rejected pair observed while only the older admitted wheel had expired"
+    report["admitted_pair_freshness"] = result
+    assert result["quality"] == "stale" and result["speed_mps"] is None, result
+    age = result["reported_admitted_age_us"]
+    assert age is not None and result["accepted_oldest_age_min_us"] <= age <= result["accepted_oldest_age_max_us"], result
+
+
 def odometry_case(qemu, directory, addresses, report):
     # The straight segment advances both wheels more than 64 degrees. The
     # following turn reverses the left wheel across the same counter boundary.
@@ -487,6 +550,7 @@ print(json.dumps([native_odom.read()['time_us'] - before, before_cpu,
                 assert recovered["kernel_cpu_mhz"] > 0
                 report["odometry"].update((key, recovered[key]) for key in
                                           ("kernel_calls", "max_kernel_elapsed_cycles", "kernel_cpu_mhz"))
+            _admitted_pair_freshness(console, observe.shield, report["odometry"])
 
 
 def main():
