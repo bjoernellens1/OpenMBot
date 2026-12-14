@@ -15,7 +15,7 @@ G0–G3 software foundations are delivered; G4 is the v0.1 software preview. The
 | G4 | Publish labeled software preview | #10; RC merged, release pending |
 | v0.2 | Working physical OpenMBot | Next (#61) |
 
-Finish G4 without waiting for unrelated physical features or external feedback. Publish the installed-package-verified software preview with its limitations; #47 remains an independent reproduction invitation, not a prerelease blocker. Retain the independent evidence requirement for claims of independent reproduction. No unsupported physical firmware release.
+Publish `v0.1.0rc1` from the tested #63 revision as a GitHub software prerelease with the SDK wheel, source distribution and capability matrix. Verify a clean wheel installation, the simulator example and the 97-observation replay. Track publication in #10 and keep #47 open for independent feedback.
 
 ## Fixed scope
 
@@ -23,7 +23,14 @@ One robot (mBot2), one SDK/managed runtime, shared simulation and firmware contr
 
 ## Integration first
 
-Drain the current deep PR stacks. Freeze new feature branches temporarily, identify integrated tested tips and dependencies, group changes by a useful functionality boundary, reconcile against main and land in dependency order. Use the current tests and evidence; run one integrated smoke per coherent candidate. Review only the net changes, preserve all useful fixes and contributor attribution, and close superseded PRs with links after verifying their changes are included or intentionally deferred. Do not blindly merge the deepest tip, abandon work or force-push shared branches.
+Freeze new features while draining the stacked PRs. Use fresh branches from current main and review each net diff. Map each source PR to the changes carried forward or to a tracked issue for deferred work. Close superseded PRs after the replacement lands or the deferral is tracked. Preserve attribution and validate each increment in order.
+
+| Increment | Acceptance |
+| --- | --- |
+| Native acquisition, Link, maintenance and LittleFS A/B (#94, #100, #122) | One primary build and one combined acquisition, Link and maintenance demonstration. Reuse A/B evidence for equivalent code. |
+| Managed motion and local safety (#69 and later fixes) | One authority for SDK and on-device commands. Demonstrate expiry, host-stall and disconnect stop, stale-command rejection and disarmed reconnect on raised wheels. Measure stopping before floor trials. |
+| Native odometry, telemetry and RAM recording | Carry over wheel-age, rollover and rejected-sample fixes. Demonstrate fresh odometry and telemetry alongside sensing, bounded drive and stop, then export and replay the recorded run. |
+| Connected and board services | Defer Wi-Fi, ESP-NOW, optional mBlock and board services to v0.3 or later. Each earns its own demonstration after physical USB Core. |
 
 Afterward keep at most two substantive implementation PRs/workstreams: the current delivery goal and one bounded independent task. Avoid long stacks or test-only PRs for every added case. A passing acceptance criterion ends the task.
 
@@ -31,8 +38,8 @@ Afterward keep at most two substantive implementation PRs/workstreams: the curre
 
 | Step | Goal and completion |
 | --- | --- |
-| H0 | Reuse existing verified recovery archives; complete outstanding copy/recovery requirement once. |
-| H1 | Build and boot the exact CyberPi board with dedicated A/B layout; read physical onboard and powered mBuild sensors through Link. |
+| H0 | Recovery gate passed. Finish the controlled stock sonar and L2 grayscale session and record any limitations in #61. |
+| H1 | Verify and install read-only Core on the approved CyberPi with chassis power off. Demonstrate normal Link startup, battery and both encoders with chassis power on, sonar value and validity, USB reconnect and a maintenance file that survives reboot. |
 | H2 | Qualify managed motion, independent expiry and supervised stop; enable only demonstrated capabilities. |
 | H3 | Run shared local odometry, Python example, exploration and ROS 2 on physical hardware. |
 | H4 | Document install, supported capabilities, measured limits and recovery; publish a physical release only after its acceptance. |
@@ -45,10 +52,9 @@ Keep stock F3 for unmodified robots and OpenMBot Link for native operation. Use 
 
 ### Order of work
 
-1. Verify the physical USB path and onboard sensors with the current powered configuration.
-2. Resolve mBuild enumeration, sonar and encoder readings with chassis power.
-3. Demonstrate read-only native Link, normal maintenance and fresh reconnect.
-4. Qualify managed physical motion; extend shared SDK and estimation.
+1. On stock, repeat sonar at a measured 50 cm with nearer objects cleared, check for the out-of-range response beyond 3 m, and compare L2 grayscale on light and dark cards at the same gap under diffuse light. Preserve the earlier 20 cm result, color contrast, encoder direction checks and supervised pulse. A completed check with a recorded limitation closes that part of the stock session.
+2. Install and demonstrate read-only native Core on the approved bench. Record unsupported readings in #61.
+3. Qualify managed physical motion, then demonstrate odometry, telemetry and bounded RAM recording.
 
 ### OpenMBot Link proposal
 
@@ -68,9 +74,9 @@ Use one OpenMBot firmware with standard ESP-IDF A/B updates. Preserve stock reco
 
 ### Recovery gate
 
-The original factory and current dual-boot 8 MiB backups are already verified against recorded digests; the factory archive is device-matched. Reuse these records. The second independent private copy of the current backup and supervised full original stock restoration remain open. Complete the missing copy/restore requirements once, without restarting capture/verification work already proven. Before first destructive repartitioning, verify the approved device and retained artifacts, demonstrate genuine stock recovery with readback, boot and non-actuating mBlock operation. Refresh backup only if new valuable state, a different device, failed integrity or an invalidated recovery assumption requires it. Subsequent ordinary application-slot updates reuse the qualified recovery process; no factory restore or complete backup for every flash. Keep images private.
+The verified factory and pre-install dual-boot 8 MiB archives satisfy this gate. The supervised factory restore passed full readback, normal boot, mBlock detection and a non-actuating program on the approved robot. Retain both private archives and refresh the evidence if device identity, image integrity or recovery assumptions change. Before the first dedicated installation, confirm the device and chassis power off, verify the selected image, and check written flash before boot. If verification or normal boot fails, recover the last known working image from the retained archive. Use A/B app-slot updates for subsequent ordinary releases. [Bench evidence](https://github.com/bjoernellens1/OpenMBot/issues/61)
 
-### Proposed 8 MiB layout
+### Dedicated 8 MiB layout
 
 ```csv
 # Name, Type, SubType, Offset, Size
@@ -79,10 +85,10 @@ otadata,  data, ota,   0xd000, 0x2000
 phy_init, data, phy,   0xf000, 0x1000
 ota_0,    app,  ota_0, 0x10000, 0x300000
 ota_1,    app,  ota_1, 0x310000, 0x300000
-vfs,      data, fat,   0x610000, 0x1F0000
+vfs,      data, littlefs, 0x610000, 0x1F0000
 ```
 
-Validated layout: two 3 MiB app slots and 1,984 KiB shared data. Keep standard boot confirmation and rollback; preserve user data. FAT12 is the tested fallback (#100, #119). LittleFS v2 is preferred for new installations if a short same-candidate mount/upload, A/B persistence, full-volume and interrupted-save comparison passes; otherwise use FAT and move on. No new partition layout or exhaustive filesystem benchmark. Blank `vfs` formats LittleFS; explicitly provision FAT if selected. Keep high-rate logging in RAM and persist bounded snapshots while disarmed.
+Use two 3 MiB app slots and 1,984 KiB of shared LittleFS v2, provisioned from erased flash on first boot. The focused QEMU run passed staged updates, interrupted writes, rollback, confirmation and shared-file persistence. FAT12 remains the fallback with explicit provisioning. Keep high-rate logging in RAM and persist bounded snapshots while disarmed. [LittleFS evidence](https://github.com/bjoernellens1/OpenMBot/pull/122)
 
 ### Optional Makeblock compatibility
 
