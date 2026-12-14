@@ -15,8 +15,8 @@ from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer
 from scripts.probe_link_qemu import enter_maintenance
 from scripts.qemu_console import boot_qemu, connect_uart, read_console, send_program
-from scripts.qemu_core_probe import _enter_raw
-from scripts.qemu_mbuild_smoke import _FLASH_SIZE, _read_mbuild_query, _start_link_probe
+from scripts.qemu_core_probe import _enter_raw, _raw
+from scripts.qemu_mbuild_smoke import _FLASH_SIZE, _RANGE_REQUEST, _read_mbuild_query, _start_link_probe
 
 
 _WITNESS = """import json, binascii, espnow, tls, native_core, struct
@@ -68,8 +68,138 @@ report = {
 """
 
 
+_PAIRED_WITNESS = r"""from connected import EVENT
+from connected_board import Connected
+from network import WLAN
+addresses = (b"\x02left0", b"\x02right")
+pmk, lmk = bytes(range(1, 17)), bytes(range(17, 33))
+
+class Station:
+    def active(self):
+        return True
+    def config(self, name):
+        assert name == "channel"
+        return CHANNEL
+
+class Radio:
+    def __init__(self, address):
+        self.address, self.enabled, self.incoming = address, False, []
+        self.tx = self.rx = 0
+        self.last_state = None
+
+    def active(self, enabled=None):
+        if enabled is not None:
+            self.enabled = enabled
+        return self.enabled
+
+    def set_pmk(self, key):
+        assert key == pmk
+
+    def add_peer(self, address, **settings):
+        assert address in addresses and address != self.address
+        assert settings == {"lmk": lmk, "channel": CHANNEL, "ifidx": WLAN.IF_STA, "encrypt": True}
+        self.peer = address
+
+    def peer_count(self):
+        return 1, 1
+
+    def send(self, peer, packet, blocking):
+        assert self.enabled and peer == self.peer and not blocking and len(packet) < 250
+        self.tx += 1
+        radios[peer].incoming.append((self.address, packet))
+        if packet[1] == STATE:
+            self.last_state = packet
+        return True
+
+    def irecv(self, timeout):
+        assert self.enabled and timeout == 0
+        if not self.incoming:
+            return None, None
+        self.rx += 1
+        source, packet = self.incoming.pop(0)
+        return bytearray(source), bytearray(packet)
+
+    def stats(self):
+        return self.tx, self.tx, 0, self.rx, 0
+
+radios = {address: Radio(address) for address in addresses}
+real_espnow = espnow.ESPNow
+try:
+    espnow.ESPNow = lambda: radios[addresses[0]]
+    left = Connected(Station(), addresses[1], pmk, lmk, rate=50)
+    espnow.ESPNow = lambda: radios[addresses[1]]
+    right = Connected(Station(), addresses[0], pmk, lmk, rate=50)
+finally:
+    espnow.ESPNow = real_espnow
+
+updates = {}
+def observe(update):
+    updates[update[0]] = update[3]
+
+def wait_sonar(status, previous=None, millimetres=1500):
+    end = native_core.monotonic_us() + 1500000
+    while native_core.monotonic_us() < end:
+        left.step()
+        right.step(observe)
+        state = updates.get(STATE)
+        event = updates.get(EVENT)
+        edge = [flags >> 6 for flags in event] if event else None
+        if (state and state[7] == millimetres and state[-1] == ((status << 6) | 0x15)
+                and left.health()["accepted_packets"]["state"]
+                and (previous is None or edge == [previous, status])):
+            return {"sonar_mm": state[7], "sonar_sequence": state[3], "validity_mask": state[-1],
+                    "sonar_edge": edge if previous is not None else None}
+        sleep_ms(2)
+    raise RuntimeError("paired sonar state or transition did not arrive")
+
+initial = wait_sonar(1)
+peer = radios[addresses[1]]
+packet = radios[addresses[0]].last_state
+before = right.health()
+peer.incoming.extend(((addresses[0], packet[:-1] + bytes([packet[-1] ^ 1])),
+                      (addresses[0], packet), (b"\x02other", packet)))
+right.step(observe)
+after = right.health()
+print(json.dumps({
+    "initial": initial, "clock_offset_us": before["clock_offset_us"],
+    "reverse_states": left.health()["accepted_packets"]["state"],
+    "rejected_tags": after["rejected_tags"] - before["rejected_tags"],
+    "foreign_packets": after["foreign_packets"] - before["foreign_packets"],
+    "replays": after["receive_decisions"].get("repeated_or_reordered", 0)
+        - before["receive_decisions"].get("repeated_or_reordered", 0),
+    "challenge_changed_state": before["accepted_packets"] != after["accepted_packets"],
+}))
+"""
+
+
+def _paired_sonar(console, sonar_silent, sonar_near):
+    report = _raw(console, _PAIRED_WITNESS, "paired Connected state and authentication")
+    sonar_silent.set()
+    report["silence"] = _raw(console, "print(json.dumps(wait_sonar(2, 1)))", "paired sonar silence")
+    sonar_near.set()
+    sonar_silent.clear()
+    report["recovered"] = _raw(console, "print(json.dumps(wait_sonar(1, 2, 900)))", "paired sonar recovery")
+    report["radio_closed"] = _raw(console, """left.close()
+right.close()
+print(json.dumps(not (radios[addresses[0]].active() or radios[addresses[1]].active() or real_espnow().active())))
+""", "paired radio cleanup")
+
+    readings = [report[case] for case in ("initial", "silence", "recovered")]
+    values = [(r["sonar_mm"], r["validity_mask"], r["sonar_edge"]) for r in readings]
+    initial, silent, recovered = (r["sonar_sequence"] for r in readings)
+    if (values != [(1500, 0x55, None), (1500, 0x95, [1, 2]), (900, 0x55, [2, 1])]
+            or not 0 < initial <= silent < recovered
+            or not report["clock_offset_us"][0] <= 0 <= report["clock_offset_us"][1]
+            or not report["reverse_states"] or report["challenge_changed_state"] or not report["radio_closed"]
+            or any(report[key] != 1 for key in ("rejected_tags", "foreign_packets", "replays"))):
+        raise RuntimeError(f"paired Connected firmware witness failed: {report}")
+    return report
+
+
 def _run(qemu, directory, report, ca_der):
     stop = Event()
+    sonar_silent = Event()
+    sonar_near = Event()
     with (
         boot_qemu(qemu, directory, uart2=True) as process,
         connect_uart(directory / "console.sock", process) as console,
@@ -77,9 +207,17 @@ def _run(qemu, directory, report, ca_der):
     ):
         def serve():
             peer = Mbot2Peer(Robot(room=Room(max_x_m=1.5)))
+            near_peer = Mbot2Peer(Robot(room=Room(max_x_m=0.9)))
             while not stop.is_set():
                 if select((bus,), (), (), 0.1)[0]:
-                    reply = peer.feed(_read_mbuild_query(bus))
+                    request = _read_mbuild_query(bus)
+                    responder = peer
+                    if request == _RANGE_REQUEST:
+                        if sonar_silent.is_set():
+                            continue
+                        if sonar_near.is_set():
+                            responder = near_peer
+                    reply = responder.feed(request)
                     if not reply:
                         raise RuntimeError("unrecognized UART2 query")
                     bus.sendall(reply)
@@ -102,6 +240,7 @@ def _run(qemu, directory, report, ca_der):
                     error = response.split(b"\x04")[-2].decode("utf-8", errors="replace").strip()
                     raise RuntimeError(error)
                 result = json.loads(response[2:-3])
+                report["paired_sonar"] = _paired_sonar(console, sonar_silent, sonar_near)
             finally:
                 stop.set()
                 worker.result(timeout=3)
@@ -138,7 +277,7 @@ def main():
         with TemporaryDirectory(prefix="mbot-connected-") as work:
             directory = Path(work)
             (directory / "flash.bin").write_bytes(base)
-            _run(qemu, directory, report, ca_der)
+            _run(str(Path(qemu).resolve()), directory, report, ca_der)
         if args.flash.read_bytes() != base:
             raise RuntimeError("source flash image changed")
         report["passed"] = True
