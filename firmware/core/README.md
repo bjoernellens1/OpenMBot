@@ -27,7 +27,7 @@ python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
     --flash /path/to/flash.bin --native-core
 ```
 
-The witness checks telemetry via native Link, 10,000 correlated pings, 20 new sessions, UART2 ownership, Python compute and GC, a held MicroPython scheduler, and progress through failed startup and soft reset. It exercises unpowered devices, corrupt and missing replies, in-deadline and late UART2 fragments, encoder-port isolation, the receive budget, valid battery zero and sonar no-echo recovery. The optional profile counts matching partial replies whose deadline expired. It runs on a disposable flash copy. UART2 replies have no transaction identifier. The native task discards pending bytes before a new request and rejects reads after the deadline. Each wheel reply must echo the requested port. After a missed query, the scheduler waits 80 ms before retrying that address, command and port. Other devices remain eligible. Physical validation must bound delayed identical replies beyond that guard.
+The witness checks telemetry via native Link, 10,000 correlated pings, 20 new sessions, UART2 ownership, Python compute and GC, a held MicroPython scheduler, and progress through failed startup and soft reset. It exercises unpowered devices, corrupt and missing replies, in-deadline and late UART2 fragments, encoder-port isolation, the receive budget, valid battery zero and sonar no-echo recovery. The optional profile counts matching partial replies whose deadline expired. It runs on a disposable flash copy. UART2 replies have no transaction identifier. The native task is non-blocking and pipelined without flushing in the steady state, and rejects reads after the deadline. Each wheel reply must echo the requested port. After a missed query, the scheduler waits 80 ms before retrying that address, command and port. Other devices remain eligible. Physical validation must bound delayed identical replies beyond that guard.
 
 ## C1 QEMU evidence
 
@@ -159,4 +159,4 @@ Caveats: the Wi-Fi password and Link key are stored in plaintext on the robot's 
 
 ## LED bar
 
-`board_io.c` owns the CyberPi I2C bus (GPIO18/19) and runs a flicker-free software-PWM task for the LED bar (priority 4, CPU0); `/led.py` is the application API. See [docs/LED.md](../../docs/LED.md).
+`board_io.c` owns the CyberPi I2C bus (GPIO18/19) and runs a flicker-free hardware-dimming task for the LED bar (AW9523B DIM registers, writes only on change; priority 4, CPU1); `/led.py` is the application API. See [docs/LED.md](../../docs/LED.md).

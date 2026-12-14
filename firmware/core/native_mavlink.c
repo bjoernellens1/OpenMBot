@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_timer.h"
@@ -34,6 +35,17 @@
 #include "gamepad.h"
 #endif
 #include "native_mavlink.h"
+#include "checkin.h"
+#include "esp_netif.h"
+#if OPENMBOT_POWER
+#include "power.h"
+#else
+// Builds without the power manager: no deep sleep, so no check-in; the stay-awake command is acknowledged only.
+static bool openmbot_power_checkin_pending(void) { return false; }
+static void openmbot_power_checkin_done(void) {}
+static void openmbot_power_keep_awake(uint32_t seconds) { (void)seconds; }
+static uint32_t openmbot_power_deep_sleep_count(void) { return 0; }
+#endif
 
 enum {
     MAV_CORE = 1,
@@ -235,11 +247,38 @@ static void send_sonar(int64_t now_us) {
     send_message();
 }
 
-// Reads at most one datagram; learns the peer from any valid packet and answers TIMESYNC.
-static void receive(void) {
+static int32_t battery_mv_now(int64_t now_us) {
+    core_sample_t battery;
+    openmbot_core_snapshot(MBUILD_BATTERY, 1, &battery);
+    bool fresh = openmbot_core_sample_current(MBUILD_BATTERY, &battery, now_us)
+        && battery.result == MBUILD_SAMPLE;
+    return fresh ? battery.wire_value : 0;
+}
+
+// MAV_CMD_USER_1 (31010) is the OpenMBot stay-awake command, param1 = seconds (docs/CHECKIN.md).
+static void handle_command_long(void) {
+    mavlink_command_long_t command;
+    mavlink_msg_command_long_decode(&in_message, &command);
+    if (command.command != OPENMBOT_CMD_STAY_AWAKE
+            || (command.target_system != 0 && command.target_system != SYSTEM_ID)) {
+        return;
+    }
+    uint32_t seconds = command.param1 >= 1.0f && command.param1 <= 86400.0f
+        ? (uint32_t)command.param1 : OPENMBOT_STAY_AWAKE_DEFAULT_S;
+    openmbot_power_keep_awake(seconds);
+    mavlink_msg_command_ack_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+        OPENMBOT_CMD_STAY_AWAKE, MAV_RESULT_ACCEPTED, 100, (int32_t)seconds,
+        in_message.sysid, in_message.compid);
+    send_message();
+}
+
+// Reads at most one datagram; learns the peer from any valid packet, answers TIMESYNC and the
+// stay-awake command. Returns true when a valid packet from a peer arrived.
+static bool receive(void) {
     uint8_t datagram[MAVLINK_MAX_PACKET_LEN];
     struct sockaddr_in from;
     socklen_t from_length = sizeof(from);
+    bool seen = false;
     ssize_t received = recvfrom(sock, datagram, sizeof(datagram), 0, (struct sockaddr *)&from, &from_length);
     for (ssize_t i = 0; i < received; ++i) {
         if (mavlink_parse_char(MAVLINK_COMM_0, datagram[i], &in_message, &in_status) != MAVLINK_FRAMING_OK) {
@@ -249,6 +288,11 @@ static void receive(void) {
         peer = from;
         have_peer = true;
         last_peer_us = esp_timer_get_time();
+        seen = true;
+        openmbot_checkin_remember(from.sin_addr.s_addr, ntohs(from.sin_port));
+        if (in_message.msgid == MAVLINK_MSG_ID_COMMAND_LONG) {
+            handle_command_long();
+        }
         if (in_message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
             mavlink_timesync_t request;
             mavlink_msg_timesync_decode(&in_message, &request);
@@ -259,6 +303,49 @@ static void receive(void) {
             }
         }
     }
+    return seen;
+}
+
+static bool wifi_has_ip(void) {
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t info;
+    return netif != NULL && esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr != 0;
+}
+
+// Check-in after a deep-sleep timer wake: STANDBY heartbeat plus "checkin <boot count> <battery mV>"
+// to the last known ground station (or broadcast), then listen for OPENMBOT_CHECKIN_LISTEN_MS. Any
+// packet from a peer (a task is waiting) holds the robot awake for the default stay-awake time.
+static void run_checkin(void) {
+    uint32_t addr_be;
+    uint16_t port;
+    peer.sin_port = htons(udp_port);
+    peer.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    if (openmbot_checkin_recall(&addr_be, &port)) {
+        peer.sin_addr.s_addr = addr_be;
+        peer.sin_port = htons(port);
+    }
+    int64_t now_us = esp_timer_get_time();
+    mavlink_msg_heartbeat_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+        MAV_TYPE_GROUND_ROVER, MAV_AUTOPILOT_GENERIC, MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, 0, MAV_STATE_STANDBY);
+    send_message();
+    char text[50];
+    snprintf(text, sizeof(text), "checkin %u %d", (unsigned)openmbot_power_deep_sleep_count(),
+        (int)battery_mv_now(now_us));
+    mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, MAV_SEVERITY_INFO, text, 0, 0);
+    send_message();
+    int64_t end_us = now_us + (int64_t)OPENMBOT_CHECKIN_LISTEN_MS * 1000;
+    while (esp_timer_get_time() < end_us) {
+        if (receive()) {
+            openmbot_power_keep_awake(OPENMBOT_STAY_AWAKE_DEFAULT_S);
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+    }
+    if (!have_peer) {
+        peer.sin_addr.s_addr = htonl(INADDR_BROADCAST);  // nobody answered: back to broadcast
+        peer.sin_port = htons(udp_port);
+    }
+    openmbot_power_checkin_done();
 }
 
 static int open_socket(void) {
@@ -326,6 +413,9 @@ static void serve(void *arg) {
                 vTaskDelay(pdMS_TO_TICKS(500));
                 continue;
             }
+        }
+        if (openmbot_power_checkin_pending() && wifi_has_ip()) {
+            run_checkin();
         }
         receive();
         int64_t now_us = esp_timer_get_time();
