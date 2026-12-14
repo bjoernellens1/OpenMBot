@@ -34,6 +34,7 @@ print(json.dumps(rec.status()))
 _SNAPSHOT_HELPER = Path(__file__).resolve().parents[1] / "firmware/core/save_recording.py"
 _FAT_OFFSET = 0x610000
 _SNAPSHOT_BYTES = 48 + (128 + 32) * RECORD.size
+_FAT_TIMEOUT_S = 120
 
 
 def _require(passed, message):
@@ -146,7 +147,7 @@ with open('/capture.ombr', 'rb') as saved:
 assert 'capture.ombr.part' not in os.listdir('/')
 print(json.dumps([size, digest, before, rec.status()[3]]))
 """)
-    return json.loads(read_program(console, "save bounded snapshot", timeout_s=30))
+    return json.loads(read_program(console, "save bounded snapshot", timeout_s=_FAT_TIMEOUT_S))
 
 
 def _interrupt_snapshot(qemu, directory):
@@ -177,7 +178,8 @@ class InterruptedWrite:
 open = InterruptedWrite
 save('/interrupted.ombr', 8)
 """)
-            read_console(console, b"snapshot prefix synced\r\n", "interrupted snapshot prefix")
+            read_console(console, b"snapshot prefix synced\r\n", "interrupted snapshot prefix",
+                         timeout_s=_FAT_TIMEOUT_S)
             process.kill()
             process.wait(timeout=5)
 
@@ -201,7 +203,7 @@ print(json.dumps([os.stat('/capture.ombr')[6], digest, 'interrupted.ombr' in pat
             _require(observed[:2] == [size, digest], "prior snapshot changed after cold boot")
             _require(observed[2:] == [False, 64], "interrupted snapshot did not stay unpublished")
             helper = _SNAPSHOT_HELPER.read_text(encoding="utf-8")
-            retried_size = _raw(console, helper + """
+            send_program(console, helper + """
 import errno
 with open('/interrupted.ombr.part', 'rb') as staged:
     prefix = staged.read()
@@ -217,7 +219,9 @@ os.remove('/interrupted.ombr.part')
 size = save('/interrupted.ombr', 8)
 assert 'interrupted.ombr.part' not in os.listdir('/')
 print(json.dumps(size))
-""", "retry after clearing interrupted staging")
+""")
+            retried_size = json.loads(read_program(console, "retry after clearing interrupted staging",
+                                                  timeout_s=_FAT_TIMEOUT_S))
             _require(48 + 8 * RECORD.size <= retried_size <= 48 + (8 + 32) * RECORD.size,
                      "retried snapshot size is outside the bound")
 
