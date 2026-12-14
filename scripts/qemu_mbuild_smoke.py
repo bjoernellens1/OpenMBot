@@ -37,16 +37,22 @@ _ENCODER_REQUESTS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071
 _RANGE_REQUEST = bytes.fromhex("f001630f0174f7")
 
 
+def _read_mbuild_query(bus):
+    request = bytearray()
+    while len(request) < max(len(frame) for frame in _ENCODER_REQUESTS):
+        byte = bus.recv(1)
+        if not byte:
+            raise RuntimeError("guest UART2 closed during a request")
+        request.extend(byte)
+        if byte == b"\xf7":
+            return bytes(request)
+    raise RuntimeError("unterminated mBuild request on UART2")
+
+
 def _reply_on_bus(bus, shield, expected_request, *, corrupt_checksum=False, silent=False,
                   fragmented=False, truncated=False):
-    request = bytearray()
-    reply = bytearray()
-    while len(request) < len(expected_request):
-        chunk = bus.recv(min(3, len(expected_request) - len(request)))
-        if not chunk:
-            raise RuntimeError("guest UART2 closed during a request")
-        request.extend(chunk)
-        reply.extend(shield.feed(chunk))
+    request = _read_mbuild_query(bus)
+    reply = bytearray(shield.feed(request))
     if request != expected_request or not reply:
         raise RuntimeError("unexpected mBuild request on UART2")
     if corrupt_checksum:
@@ -413,10 +419,9 @@ def _run(qemu, directory, report, *, link_mode, sdk_mode, telemetry_samples, soa
                 _read_console(console, b">>> ", "normal boot")
             with _connect_uart(directory / "mbuild.sock", process) as bus:
                 if core_pings:
-                    def reply_battery(wire, shield, **fault):
-                        _reply_on_bus(wire, shield, _BATTERY_REQUEST, **fault)
-
-                    run_core(console, bus, directory / "console.sock", report, core_pings, reply_battery)
+                    requests = (_BATTERY_REQUEST, *_ENCODER_REQUESTS, _RANGE_REQUEST)
+                    run_core(console, bus, directory / "console.sock", report, core_pings,
+                             _read_mbuild_query, requests)
                 elif sdk_mode:
                     _probe_sdk(console, bus, connect_console, report)
                 elif link_mode:
@@ -442,7 +447,7 @@ def main():
     modes.add_argument("--link-soak", nargs="?", type=int, const=_MAX_SOAK_PINGS, metavar="PINGS",
                        help=f"verify initial Link telemetry, {_MAX_SOAK_PINGS:,} pings by default and 20 reconnects")
     modes.add_argument("--native-core", nargs="?", type=int, const=_MAX_SOAK_PINGS, metavar="PINGS",
-                       help="verify the C1 cache, VM independence, Link soak and recovery")
+                       help="verify native acquisition, cache fault isolation, VM independence and Link soak")
     args = parser.parse_args()
     if args.native_core is not None and not 1 <= args.native_core <= _MAX_SOAK_PINGS:
         parser.error(f"--native-core PINGS must be between 1 and {_MAX_SOAK_PINGS}")

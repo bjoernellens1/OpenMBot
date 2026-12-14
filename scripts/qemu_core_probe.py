@@ -1,6 +1,7 @@
-"""C1 workload and failure checks for a native Core QEMU guest."""
+"""Native Core acquisition, workload and isolation checks in QEMU."""
 
 import json
+import math
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from select import select
@@ -8,8 +9,8 @@ from threading import Event
 from time import monotonic, sleep
 
 from openmbot import link
-from openmbot.sim import Robot
-from openmbot.virtual_mbuild import StarterShield
+from openmbot.sim import Robot, Room
+from openmbot.virtual_mbuild import Mbot2Peer
 from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_traffic
 from scripts.qemu_console import read_console, read_program, send_program
 
@@ -41,34 +42,59 @@ print([before[2], after[2], time.ticks_diff(time.ticks_add(0, after[1]), start),
             "duration_us": duration_us}
 
 
-def run_core(console, bus, uart_path, report, pings, reply_battery):
+def run_core(console, bus, uart_path, report, pings, read_query, requests):
     """Use the same UART2 frame and Link traffic helpers as the reference witness."""
     stop = Event()
-    shield = StarterShield(Robot())
-    zero_shield = StarterShield(Robot(), battery_percent=0)
-    mode = "normal"
-    transactions = 0
+    robot = Robot(room=Room(max_x_m=1.5))
+    shield = Mbot2Peer(robot)
+    zero_shield = Mbot2Peer(robot, battery_percent=0)
+    no_echo = Mbot2Peer(Robot(room=Room(max_x_m=4)))
+    battery, left, right, sonar = requests
+    counts = dict.fromkeys(requests, 0)
+    mode = "unpowered"
+    late_replies = 0
 
     def serve():
-        nonlocal transactions
+        nonlocal late_replies
+        delayed = b""
         while not stop.is_set():
             if not select((bus,), (), (), 0.1)[0]:
                 continue
-            # The next transaction may already have started when a mode changes.
             current = mode
-            peer = zero_shield if current == "zero" else shield
-            reply_battery(bus, peer, silent=current == "silent",
-                          corrupt_checksum=current == "corrupt")
-            transactions += 1
+            request = read_query(bus)
+            if request not in counts:
+                raise RuntimeError("native acquisition issued an unknown request")
+            counts[request] += 1
+            if current == "unpowered" or (request == battery and current == "silent"):
+                continue
+            peer = zero_shield if current == "zero" else no_echo if current == "no_echo" else shield
+            reply = bytearray(peer.feed(request))
+            if not reply:
+                raise RuntimeError("fixture could not answer a native acquisition request")
+            if request == left and current == "late_left":
+                delayed = reply
+                continue
+            if request == right and delayed:
+                # The owner is already waiting on the other encoder. This
+                # valid left frame carries the same address and command.
+                bus.sendall(delayed)
+                delayed = b""
+                late_replies += 1
+            if request == battery and current == "corrupt":
+                reply[-2] ^= 1
+            bus.sendall(reply)
 
-    def snapshot(console, condition, label):
+    def await_sample(console, expression, condition, label):
         deadline = monotonic() + 4
         while monotonic() < deadline:
-            value = _raw(console, "import json, native_core; print(json.dumps(native_core.battery()))", label)
+            value = _raw(console, f"import json, native_core; print(json.dumps({expression}))", label)
             if condition(value):
                 return value
             sleep(0.06)
-        raise RuntimeError(f"native battery did not reach {label}: {value}")
+        raise RuntimeError(f"native state did not reach {label}: {value}")
+
+    def snapshot(console, condition, label):
+        return await_sample(console, "native_core.battery()", condition, label)
 
     report.update(uart=2, correlated_pings=0, socket_reconnections=[], workloads={})
     with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as connections:
@@ -76,20 +102,33 @@ def run_core(console, bus, uart_path, report, pings, reply_battery):
         try:
             probe = Probe(console)
             probe.wait_for(link.STARTUP_DELIMITERS)
+            probe.hello()
+            unpowered = (probe.battery_state()["battery_percent"],
+                         probe.encoder_state()["left_encoder_rad"],
+                         probe.encoder_state()["right_encoder_rad"],
+                         probe.range_state()["range_m"])
+            if any(value is not None for value in unpowered):
+                raise RuntimeError(f"unpowered devices reported valid readings: {unpowered}")
+            report["unpowered_values"] = unpowered
+            mode = "normal"
+            first_recovery = counts.copy()
             deadline = monotonic() + 5
-            while transactions < 2:
+            while any(counts[request] - first_recovery[request] < 2 for request in requests):
                 if peer.done():
                     peer.result()
                 if monotonic() >= deadline:
-                    raise RuntimeError("native UART2 service failed to send the first two requests")
+                    raise RuntimeError("native UART2 service failed to schedule all four queries")
                 sleep(0.02)
 
             run_traffic(probe, pings, report, wait_for_startup=False)
             sensors = link.BATTERY_STATE | link.ENCODER_STATE | link.RANGE_STATE
-            if (probe.capabilities & sensors) != link.BATTERY_STATE:
-                raise RuntimeError("C1 Link advertised an unexpected sensor")
-            if report["battery_state"]["battery_percent"] != 48:
-                raise RuntimeError("native cached battery differed from the mBuild fixture")
+            if (probe.capabilities & sensors) != sensors:
+                raise RuntimeError("Link is missing a native sensor capability")
+            encoders = report["encoder_state"]
+            values = (report["battery_state"]["battery_percent"], encoders["left_encoder_rad"],
+                      encoders["right_encoder_rad"], report["range_state"]["range_m"])
+            if values != (48, 0.0, 0.0, 1.5):
+                raise RuntimeError(f"native Link data differed from the mBuild fixture: {values}")
             connections.callback(console.close)
             for attempt in range(20):
                 probe = reconnect(probe, connections, str(uart_path), report, partial=attempt % 2 == 0)
@@ -125,6 +164,9 @@ print(json.dumps(hits))
                 raise RuntimeError("no native acquisition completed while MicroPython's scheduler was locked")
             report["workloads"]["scheduler_hold"] = hold
             before = snapshot(console, lambda s: s[0] == 480, "fresh")
+            active_wheels = await_sample(console, "native_core.encoders()",
+                                          lambda pair: all(w[3] == "fresh" for w in pair),
+                                          "encoders before battery faults")
             mode = "corrupt"
             corrupt = snapshot(console, lambda s: s[3] == "stale", "corrupt response")
             if corrupt[0] is not None or corrupt[2] < before[2]:
@@ -134,12 +176,62 @@ print(json.dumps(hits))
             silent = snapshot(console, lambda s: s[3] == "stale", "silent shield")
             if silent != corrupt:
                 raise RuntimeError("silence changed the last valid battery state")
+            wheel_progress = await_sample(
+                console, "native_core.encoders()",
+                lambda pair: all(w[3] == "fresh" and w[2] > before[2]
+                                 for w, before in zip(pair, active_wheels)),
+                "encoders progressing while the battery shield is silent",
+            )
             mode = "zero"
             recovered = snapshot(console, lambda s: s[0] == 0, "valid zero percent")
             if recovered[1] <= corrupt[1] or recovered[2] <= corrupt[2]:
                 raise RuntimeError("zero battery did not advance the receipt and sequence")
             report["fault_checks"] = {"before": before, "corrupt": corrupt, "silent": silent,
-                                      "recovered_zero": recovered}
+                                      "recovered_zero": recovered,
+                                      "encoders_during_battery_silence": wheel_progress}
+            mode = "normal"
+            initial = await_sample(console, "native_core.encoders()",
+                                   lambda pair: all(w[3] == "fresh" for w in pair), "both encoders")
+            mode = "late_left"
+            late_start = late_replies
+            stale_pair = await_sample(console, "native_core.encoders()",
+                                      lambda pair: pair[0][3] == "stale", "left encoder timeout")
+            robot.drive(0.0, math.pi / 6, 1.0)
+            isolated = await_sample(
+                console, "native_core.encoders()",
+                lambda pair: pair[1][4] == 60 and pair[1][2] > stale_pair[1][2] + 2
+                and late_replies > late_start,
+                "right encoder progressing past late left replies",
+            )
+            if isolated[0] != stale_pair[0] or isolated[0][0] is not None:
+                raise RuntimeError("a late left reply changed the left snapshot")
+            if not math.isclose(isolated[1][0], math.pi / 3, abs_tol=1e-6):
+                raise RuntimeError("right encoder was not normalized to forward-positive radians")
+
+            mode = "normal"
+            recovered_pair = await_sample(console, "native_core.encoders()",
+                                          lambda pair: pair[0][4] == -60, "left encoder recovery")
+            if recovered_pair[0][2] <= stale_pair[0][2]:
+                raise RuntimeError("a fresh left encoder frame failed to advance its sequence")
+            mode = "no_echo"
+            empty = await_sample(console, "native_core.sonar()",
+                                 lambda s: s[3] == "unavailable" and s[1] is not None,
+                                 "sonar no echo")
+            mode = "normal"
+            ranged = await_sample(console, "native_core.sonar()", lambda s: s[3] == "fresh",
+                                  "sonar echo recovery")
+            if empty[0] is not None or ranged[2] <= empty[2]:
+                raise RuntimeError("sonar no-echo and valid observations were conflated")
+            if not math.isclose(ranged[0], ranged[4] / 1000, abs_tol=1e-6):
+                raise RuntimeError("sonar range was not normalized to metres")
+            report["acquisition_isolation"] = {
+                "encoders_at_rest": initial,
+                "left_missing_right_progressed": isolated,
+                "left_recovered": recovered_pair,
+                "late_left_frames_sent": late_replies - late_start,
+                "no_echo": empty,
+                "echo_recovered": ranged,
+            }
             before_reset = _raw(console, """with open('main.py', 'w') as f:
  f.write("raise RuntimeError('core-startup-failure')\\n")
 print(native_core.battery()[2])
@@ -161,4 +253,4 @@ print(native_core.battery()[2])
         finally:
             stop.set()
             peer.result(timeout=3)
-    report["uart2_transactions"] = transactions
+    report["uart2_transactions"] = {request.hex(): counts[request] for request in requests}

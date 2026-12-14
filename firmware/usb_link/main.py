@@ -29,7 +29,16 @@ else:
             return time.ticks_ms(), None
         return (receipt_us // 1000) & _TICKS_MASK, permille // 10
 
-    read_encoders = read_range = None
+    def read_encoders():
+        left, right = native_core.encoders()
+        receipt_us = max(left[1] or 0, right[1] or 0)
+        ticks = ((receipt_us // 1000) & _TICKS_MASK) if receipt_us else time.ticks_ms()
+        return ticks, left[4], right[4]
+
+    def read_range():
+        _, receipt_us, _, _, mm = native_core.sonar()
+        ticks = ((receipt_us // 1000) & _TICKS_MASK) if receipt_us is not None else time.ticks_ms()
+        return ticks, mm
 
 
 def read_status():
