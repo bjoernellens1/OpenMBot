@@ -1,6 +1,7 @@
 """Verify an inactive-slot update and rollback on a disposable QEMU flash image."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 from openmbot import link
 from scripts.probe_link_qemu import Probe, enter_maintenance
@@ -75,6 +77,16 @@ else:
         print("activate")
 os.sync()
 """
+_WRITE_ONE_SECTOR = """active=P(P.RUNNING)
+target=active.get_next_update()
+assert active.info()[2:5]==(0x10000,0x300000,"ota_0")
+assert target.info()[2:5]==(0x310000,0x300000,"ota_1")
+assert P(P.BOOT).info()[4]=="ota_0"
+with open("/update.bin","rb") as f:
+    data=f.read(4096)
+assert len(data)==4096
+target.writeblocks(0,data)
+"""
 
 
 def require(condition, message):
@@ -90,7 +102,8 @@ def state_exists(contents, slot, state):
     return False
 
 
-def guest(qemu, directory, stage, program, *, timeout_s=15, native_link=False):
+@contextmanager
+def maintenance_console(qemu, directory, stage, *, native_link=False):
     print(stage, file=sys.stderr, flush=True)
     with boot_qemu(qemu, directory, accelerated=True) as process:
         with connect_uart(directory / "console.sock", process) as uart:
@@ -104,9 +117,14 @@ def guest(qemu, directory, stage, program, *, timeout_s=15, native_link=False):
                 read_console(uart, b">>> ", "normal boot")
             uart.sendall(b"\x01")
             read_console(uart, b"CTRL-B to exit\r\n>", "raw REPL entry")
-            send_program(uart, _PARTITIONS + program)
-            output = read_program(uart, stage, timeout_s=timeout_s)
-            require(output == stage, f"guest reported a different result during {stage}")
+            yield process, uart
+
+
+def guest(qemu, directory, stage, program, *, timeout_s=15, native_link=False):
+    with maintenance_console(qemu, directory, stage, native_link=native_link) as (_, uart):
+        send_program(uart, _PARTITIONS + program)
+        output = read_program(uart, stage, timeout_s=timeout_s)
+        require(output == stage, f"guest reported a different result during {stage}")
 
 
 def check_boot(qemu, directory, stage, slot, program="", *, native_link=False):
@@ -125,6 +143,45 @@ def check_fat(directory, contents):
     vfs.write_bytes(contents[_SLOT_B.stop:])
     subprocess.run(["fsck.fat", "-n", vfs], check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=15)
+
+
+def check_power_cut(qemu, directory, staged, candidate, *, native_link_base):
+    directory.mkdir()
+    flash = directory / "flash.bin"
+    flash.write_bytes(staged)
+    erased = b"\xff" * _BLOCK
+    require(staged[_SLOT_B.start:_SLOT_B.start + _BLOCK] == erased,
+            "power-cut trial requires an erased target sector")
+
+    with maintenance_console(qemu, directory, "cut-during-sector", native_link=native_link_base) as (process, uart):
+        with flash.open("rb", buffering=0) as backing:
+            send_program(uart, _PARTITIONS + _WRITE_ONE_SECTOR)
+            deadline = monotonic() + 15
+            while process.poll() is None and monotonic() < deadline:
+                backing.seek(_SLOT_B.start)
+                if backing.read(_BLOCK) != erased:
+                    process.kill()
+                    process.wait(timeout=5)
+                    break
+                sleep(0.0005)
+            else:
+                raise RuntimeError("no sector programming reached the emulated flash before the cut")
+
+    cut = flash.read_bytes()
+    end = _SLOT_B.start + _BLOCK
+    sector = cut[_SLOT_B.start:end]
+    prefix = len(sector.rstrip(b"\xff"))
+    require(0 < prefix < _BLOCK and sector[:prefix] == candidate[:prefix] and sector != candidate[:_BLOCK],
+            "power cut did not leave a partially programmed candidate sector")
+    require(cut[:_SLOT_B.start] == staged[:_SLOT_B.start] and cut[end:] == staged[end:],
+            "power cut changed flash outside the target sector")
+
+    check_boot(qemu, directory, "reboot-after-sector-cut", "ota_0", _A_DATA, native_link=native_link_base)
+    recovered = flash.read_bytes()
+    require(recovered[_OTA_DATA] == staged[_OTA_DATA] and recovered[_SLOT_A] == staged[_SLOT_A]
+            and recovered[_SLOT_B] == cut[_SLOT_B], "recovery changed OTA metadata or either application slot")
+    check_fat(directory, recovered)
+    return prefix
 
 
 def check_damaged_candidate(qemu, directory, activated, *, native_link_base):
@@ -171,6 +228,15 @@ with open("/ota-a.txt","wb") as f:
     require(current[_OTA_DATA] == base[_OTA_DATA] and current[_SLOT_B] == base[_SLOT_B],
             "rejected update modified OTA metadata or slot B")
     report["bad_digest_rejected_without_writes"] = True
+
+    prefix = check_power_cut(qemu, directory / "sector-cut", current, candidate, native_link_base=native_link_base)
+    report["power_cut_during_sector"] = {
+        "programmed_prefix_bytes": prefix,
+        "sector_bytes": _BLOCK,
+        "recovery_slot": "ota_0",
+        "user_data_preserved": True,
+        "fat_consistent": True,
+    }
 
     digest = hashlib.sha256(candidate).hexdigest()
     check_install(qemu, directory, "interrupted", candidate, digest, _INTERRUPTED_BLOCKS,
