@@ -40,5 +40,71 @@ class StatusDisplayLayoutTests(unittest.TestCase):
         self.assertIsInstance(module.collect(), dict)  # no native_core on the host
 
 
+class FakeI2c:
+    def __init__(self):
+        self.regs = {}
+        self.writes = []
+
+    def readfrom_mem(self, addr, reg, n):
+        return bytes([self.regs.get((addr, reg), 0xFF if reg in (0x12, 0x13, 0x04, 0x05) else 0)])
+
+    def writeto_mem(self, addr, reg, data):
+        self.regs[(addr, reg)] = data[0]
+        self.writes.append((addr, reg, data[0]))
+
+
+class StatusLedTests(unittest.TestCase):
+    LCD = (1 << 4) | (1 << 5) | (1 << 7)  # P1_4, P1_5, P1_7
+
+    def setUp(self):
+        self.m = preview.load_status_display()
+        self.i2c = FakeI2c()
+        # LCD already configured: GPIO mode (LED-mode bit set), outputs, backlight/reset high.
+        self.i2c.regs[(0x58, 0x13)] = 0xFF
+        self.i2c.regs[(0x58, 0x05)] = 0xFF & ~self.LCD
+        self.i2c.regs[(0x58, 0x03)] = self.LCD
+
+    def test_init_never_touches_lcd_pins(self):
+        self.m.Leds(self.i2c)
+        self.assertEqual(self.i2c.regs[(0x58, 0x13)] & self.LCD, self.LCD)  # still GPIO mode
+        self.assertEqual(self.i2c.regs[(0x58, 0x05)] & self.LCD, 0)         # still outputs
+        self.assertEqual(self.i2c.regs[(0x58, 0x13)], 0xFF & ~0x4F)         # rail LED mode, ch 8-11, 14
+        self.assertEqual(self.i2c.regs[(0x58, 0x12)], 0x00)
+        for addr, reg, _ in self.i2c.writes:
+            if addr == 0x58:
+                self.assertNotIn(reg, (0x03, 0x2C, 0x2D, 0x2F))
+        self.assertEqual(self.i2c.regs[(0x58, 0x03)], self.LCD)
+        self.assertEqual((self.i2c.regs[(0x5B, 0x02)], self.i2c.regs[(0x5B, 0x03)]), (0xFF, 0xFF))
+
+    def lit(self):
+        out = self.i2c.regs[(0x5B, 0x02)] | (self.i2c.regs[(0x5B, 0x03)] << 8)
+        return {c for c in range(16) if not out & (1 << c)}
+
+    def test_colours_per_mode(self):
+        leds = self.m.Leds(self.i2c)
+        r = {i: d[0] for i, d in self.m._DIE.items()}
+        g = {i: d[1] for i, d in self.m._DIE.items()}
+        b = {i: d[2] for i, d in self.m._DIE.items()}
+        for word, want in (
+            ("DRIVE", set(g.values())), ("ARMED", set(r.values()) | set(g.values())),
+            ("FAULT", set(r.values())), ("MAINT", set(b.values())),
+            ("STOP", {2, 3, 4}), ("IDLE", {2, 3, 4}),
+        ):
+            with self.subTest(word=word):
+                leds.show(word)
+                self.assertEqual(self.lit(), want)
+
+    def test_no_writes_when_unchanged_and_off(self):
+        leds = self.m.Leds(self.i2c)
+        leds.show("DRIVE")
+        n = len(self.i2c.writes)
+        leds.show("DRIVE")
+        self.assertEqual(len(self.i2c.writes), n)
+        leds.off()
+        self.assertEqual(self.lit(), set())
+        leds.show("FAULT")  # ignored after off
+        self.assertEqual(self.lit(), set())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,39 @@ _RESET = 1 << 5
 _BACKLIGHT = 1 << 7
 _OUTPUT_MASK = _DC | _RESET | _BACKLIGHT
 
+# CyberPi LED bar (facts only, from the owner's hardware notes; docs/status-display.md):
+# the bar is two AW9523B chips. 0x5B selects the die (GPIO push-pull, channel LOW lights
+# it); 0x58 is the constant-current rail (LED mode). Channel n is P0_n for n < 8, else
+# P1_(n-8). The rail's channels 12, 13, 15 are the LCD's D/C, RESET and backlight and are
+# never reconfigured here.
+_SINK = 0x5B
+_DIE = {1: (9, 10, 11), 2: (12, 0, 1), 3: (2, 3, 4), 4: (5, 6, 7), 5: (13, 14, 15)}  # (R, G, B)
+_SINK_MASK = 0xFFFF & ~(1 << 8)  # channel 8 is unused
+_ALL_HIGH = 0xFFFF
+_RAIL_MASK = 0xFFFF & ~((1 << 12) | (1 << 13) | (1 << 15))  # everything but the LCD pins
+_RAIL_DIM = (0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2E)
+# DIM registers of the non-LCD channels (datasheet: P1_4/5/7 are 0x2C/0x2D/0x2F, skipped).
+_LED_RED, _LED_GREEN, _LED_BLUE = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+_LED_AMBER, _LED_WHITE = (1, 1, 0), (1, 1, 1)
+_MODE_LEDS = {
+    "DRIVE": {i: _LED_GREEN for i in _DIE},
+    "ARMED": {i: _LED_AMBER for i in _DIE},
+    "FAULT": {i: _LED_RED for i in _DIE},
+    "MAINT": {i: _LED_BLUE for i in _DIE},
+    "STOP": {3: _LED_WHITE},
+    "IDLE": {3: _LED_WHITE},
+}
+
+
+def led_sink_channels(word):
+    """Sink channels (set of 0..15) that are lit for mode `word`; pure."""
+    lit = set()
+    for index, colour in _MODE_LEDS.get(word, {}).items():
+        for channel, on in zip(_DIE[index], colour):
+            if on:
+                lit.add(channel)
+    return lit
+
 
 def rgb(r, g, b):
     """RGB565 in the byte order the panel expects when framebuf stores it little-endian."""
@@ -263,8 +296,62 @@ class Lcd:
         self._cs(1)
 
 
+class Leds:
+    """CyberPi LED bar mirroring the display mode. Shares the Lcd's I2C bus.
+
+    Read-modify-write only: the LCD pins (0x58 channels 12, 13, 15) are never touched.
+    Writes happen only when the derived output changes. No brightness control exists on
+    this arrangement (full rail current); colours are on/off per R/G/B channel.
+    """
+
+    def __init__(self, i2c):
+        self._i2c = i2c
+        self._closed = False
+        self._out = None
+        self._rmw(_SINK, 0x12, _SINK_MASK & 0xFF, True)   # sink pins: GPIO mode
+        self._rmw(_SINK, 0x13, _SINK_MASK >> 8, True)
+        i2c.writeto_mem(_SINK, 0x11, b"\x10")            # push-pull outputs
+        self._rmw(_SINK, 0x04, _SINK_MASK & 0xFF, False)  # outputs
+        self._rmw(_SINK, 0x05, _SINK_MASK >> 8, False)
+        self._write_sink(_ALL_HIGH)                       # all high = dark
+        self._rmw(_EXPANDER, 0x11, 0x03, False)           # GCR range bits only
+        self._rmw(_EXPANDER, 0x12, _RAIL_MASK & 0xFF, False)  # LED mode (bit 0 = LED)
+        self._rmw(_EXPANDER, 0x13, _RAIL_MASK >> 8, False)
+        for reg in _RAIL_DIM:
+            i2c.writeto_mem(_EXPANDER, reg, b"\xff")
+
+    def _rmw(self, addr, reg, mask, set_bits):
+        old = self._i2c.readfrom_mem(addr, reg, 1)[0]
+        new = (old | mask) if set_bits else (old & ~mask)
+        self._i2c.writeto_mem(addr, reg, bytes([new & 0xFF]))
+
+    def _write_sink(self, out):
+        """Writes the sink outputs (bit set = pin high = die dark)."""
+        self._i2c.writeto_mem(_SINK, 0x02, bytes([out & 0xFF]))
+        self._i2c.writeto_mem(_SINK, 0x03, bytes([(out >> 8) & 0xFF]))
+        self._out = out
+
+    def show(self, word):
+        if self._closed:
+            return
+        out = _ALL_HIGH
+        for channel in led_sink_channels(word):
+            out &= ~(1 << channel)
+        if out != self._out:
+            self._write_sink(out)
+
+    def off(self):
+        self._closed = True
+        try:
+            if self._out != _ALL_HIGH:
+                self._write_sink(_ALL_HIGH)
+        except Exception:
+            pass
+
+
 _running = False
 _wlan = None
+_leds = None
 
 
 def set_wlan(wlan):
@@ -274,12 +361,17 @@ def set_wlan(wlan):
 
 
 def _run():
-    global _running
+    global _running, _leds
     import time
 
     canvas = Canvas()
     lcd = Lcd()
     lcd.init()
+    leds = None
+    try:
+        leds = _leds = Leds(lcd._i2c)
+    except Exception:
+        pass
     speed = _Speed()
     shown = None
     while _running:
@@ -291,9 +383,13 @@ def _run():
                 render(canvas, st)
                 lcd.flush(canvas.buffer)
                 shown = st
+            if leds is not None:
+                leds.show(mode_of(st)[0])
         except Exception:
             shown = None
         time.sleep_ms(500)
+    if leds is not None:
+        leds.off()
 
 
 def start():
@@ -325,3 +421,8 @@ def _guarded():
 def stop():
     global _running
     _running = False
+    try:
+        if _leds is not None:
+            _leds.off()
+    except Exception:
+        pass
