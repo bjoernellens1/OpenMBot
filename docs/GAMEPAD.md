@@ -5,9 +5,36 @@ while Wi-Fi, Link TCP and MAVLink keep running. Stack: Bluepad32 (Apache-2.0) on
 ESP32 controller exposed through VHCI. MicroPython's own `bluetooth` module stays disabled
 (`MICROPY_PY_BLUETOOTH=0`), and the feature is an opt-in build (`OPENMBOT_GAMEPAD=1`).
 
+## Quick start: connect a PS4 controller
+
+You need a gamepad build on the robot once (see [Build](#build)); after that pairing takes a minute
+and the controller reconnects by itself.
+
+1. **Install the gamepad image** over Wi-Fi (no USB needed):
+   ```sh
+   python scripts/ota_wifi.py out-bt/micropython.bin        # --host 10.42.0.230 by default
+   ```
+2. **Open a pairing window on the robot** (USB cable connected; the robot resets afterwards):
+   ```sh
+   python scripts/robot_repl.py "import native_core; native_core.gamepad_pair(True); import time; time.sleep(30)"
+   ```
+   The window stays open while the snippet runs (30 s here).
+3. **Put the DS4 in pairing mode** during that window: hold **Share + PS** until the lightbar
+   flashes fast (double blink). After a few seconds the lightbar turns **amber**: connected and
+   stored.
+4. **Drive:** place the robot on the floor or a stand with free wheels, hold **L1 + R1 for 1 s**
+   with the sticks centred until the lightbar turns **green** (armed), then use the left stick for
+   forward/back and the right stick to turn. **Circle** stops and disarms, **PS** disarms.
+5. **Next time:** just press **PS** on the controller; it reconnects to the stored robot.
+
+Check the connection any time with
+`python scripts/robot_repl.py "import native_core; print(native_core.gamepad(), native_core.drivers()['gamepad'])"`.
+If the controller does not connect: make sure no other device (PS4, PC) grabs it first, keep it
+within 2-3 m, and repeat steps 2-3. Only one controller is stored; pairing a new one replaces it.
+
 ## Pairing
 
-1. On the robot, run `native_core.gamepad_pair(True)` (REPL, a Link TCP `exec`, or a script).
+1. On the robot, run `native_core.gamepad_pair(True)` (for example with `scripts/robot_repl.py`, see the quick start).
 2. Put the controller in pairing mode: hold **Share + PS** until the lightbar flashes fast.
 3. The robot connects, stores the controller and closes the window; the lightbar turns amber.
    `native_core.gamepad_pair(False)` closes the window by hand.
