@@ -22,11 +22,14 @@ def _pack_7bit_u32(value: int) -> bytes:
 class StarterShield:
     """Translate UART requests to battery and encoder replies from a virtual robot."""
 
-    def __init__(self, robot: Robot, *, battery_percent: int = 48):
+    def __init__(self, robot: Robot, *, battery_percent: int = 48, encoder_offset_deg: int = 0):
         if type(battery_percent) is not int or not 0 <= battery_percent <= 100:
             raise ValueError("battery percent must be an integer from 0 to 100")
+        if type(encoder_offset_deg) is not int:
+            raise ValueError("encoder offset must be an integer")
         self._robot = robot
         self._battery_percent = battery_percent
+        self._encoder_offset_deg = encoder_offset_deg
         self._request: bytearray | None = None
 
     def feed(self, data: bytes) -> bytes:
@@ -63,7 +66,7 @@ class StarterShield:
             index = arguments[0] - 1
             state = self._robot.read()
             angle = (state.left_encoder_rad, state.right_encoder_rad)[index]
-            wheel_degrees = round(math.degrees(angle)) & 0xFFFFFFFF
+            wheel_degrees = (round(math.degrees(angle)) + self._encoder_offset_deg) & 0xFFFFFFFF
             return header + bytes((index,)) + _pack_7bit_u32(wheel_degrees)
         return b""
 
