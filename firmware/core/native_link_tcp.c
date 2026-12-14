@@ -138,6 +138,14 @@ static void close_pending(void) {
     pending.fd = -1;
 }
 
+bool openmbot_link_tcp_session_open(void) {
+    return *(volatile int *)&active.fd >= 0;
+}
+
+bool openmbot_link_tcp_session_armed(void) {
+    return *(volatile bool *)&active.link.armed;
+}
+
 static void close_active(void) {
     if (active.fd >= 0) {
         close(active.fd);

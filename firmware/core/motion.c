@@ -108,6 +108,18 @@ void openmbot_motion_set_maintenance(bool blocked) {
     portEXIT_CRITICAL(&motion_lock);
 }
 
+openmbot_motion_status_t openmbot_motion_status(void) {
+    portENTER_CRITICAL(&motion_lock);
+    openmbot_motion_status_t status = {
+        .owner = authority.owner,
+        .driving = c4_output_generation != 0,
+        .maintenance = authority.maintenance,
+        .stop = c4_stop_reason,
+    };
+    portEXIT_CRITICAL(&motion_lock);
+    return status;
+}
+
 bool openmbot_motion_arm(motion_owner_t owner) {
     portENTER_CRITICAL(&motion_lock);
     bool accepted = authority.watchdog_ok && !authority.maintenance && authority.owner == 0;

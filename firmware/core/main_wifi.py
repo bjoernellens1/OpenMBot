@@ -1,5 +1,6 @@
 # OpenMBot Wi-Fi Link startup script (Connected profile). Install as /main.py.
 # Silent no-op without /wifi.json and /link.key; never blocks USB Link.
+# Also starts the LCD status display when /status_display.py is installed.
 def _start():
     import json
     import time
@@ -13,6 +14,12 @@ def _start():
     if len(key) != 32:
         return
     wlan = network.WLAN(network.STA_IF)
+    try:
+        import status_display
+
+        status_display.set_wlan(wlan)
+    except Exception:
+        pass
     wlan.active(True)
     try:
         wlan.config(pm=network.WLAN.PM_NONE)
@@ -30,6 +37,14 @@ def _start():
     native_core.link_tcp_start(7447, key)
     print("wifi-link: tcp 7447 on", wlan.ifconfig()[0])
 
+
+try:
+    # Optional /status_display.py shows robot state on the CyberPi LCD; it never blocks startup.
+    import status_display
+
+    status_display.start()
+except Exception:
+    pass
 
 try:
     _start()

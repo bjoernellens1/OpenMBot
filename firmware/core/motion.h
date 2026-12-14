@@ -24,7 +24,16 @@ typedef enum {
     MOTION_LINK_LOST,
 } motion_stop_t;
 
+typedef struct {
+    motion_owner_t owner;  // 0 while nobody holds the lease
+    bool driving;          // a drive setpoint is published
+    bool maintenance;
+    motion_stop_t stop;    // reason of the latest disarm; MOTION_IDLE after a drive request
+} openmbot_motion_status_t;
+
 void openmbot_motion_start(void);
+// Read-only snapshot taken under the motion lock.
+openmbot_motion_status_t openmbot_motion_status(void);
 bool openmbot_motion_arm(motion_owner_t owner);
 bool openmbot_motion_drive(motion_owner_t owner, int32_t linear_mm_s,
                            int32_t angular_mrad_s, uint32_t lifetime_ms);

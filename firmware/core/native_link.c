@@ -252,6 +252,13 @@ static bool motion_request(link_state_t *link, uint8_t operation, const uint8_t 
 }
 #endif
 
+static DRAM_ATTR volatile uint32_t usb_frame_ms;
+static DRAM_ATTR volatile bool usb_frame_seen;
+
+uint32_t openmbot_link_usb_frame_age_ms(void) {
+    return usb_frame_seen ? (uint32_t)(esp_timer_get_time() / 1000) - usb_frame_ms : UINT32_MAX;
+}
+
 static void dispatch(link_state_t *link) {
     uint8_t frame[MAX_FRAME];
     size_t frame_length = decode_cobs(link->bytes, link->length, frame);
@@ -261,6 +268,10 @@ static void dispatch(link_state_t *link) {
     size_t end = frame_length - CRC_BYTES;
     if (read_le32(frame + end) != esp_rom_crc32_le(0, frame, end)) {
         return;
+    }
+    if (!link->remote) {
+        usb_frame_ms = esp_timer_get_time() / 1000;
+        usb_frame_seen = true;
     }
 
     uint8_t operation = frame[1];

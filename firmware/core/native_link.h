@@ -47,12 +47,17 @@ bool openmbot_link_session_frame(openmbot_link_session_t *session,
                                  const uint8_t *encoded, size_t length);
 void openmbot_link_tcp_start(uint16_t port, const uint8_t key[32]);
 openmbot_link_tcp_health_t openmbot_link_tcp_health(void);
+// Unlocked single-byte reads by the TCP task's owner; display use only.
+bool openmbot_link_tcp_session_open(void);
+bool openmbot_link_tcp_session_armed(void);
 #endif
 
 void openmbot_link_start(void);
 void openmbot_link_set_gc_free(size_t bytes);
 void openmbot_link_receive_isr(const uint8_t *bytes, size_t length);
 openmbot_link_health_t openmbot_link_health(void);
+// Milliseconds since the USB transport last received a valid frame; UINT32_MAX if never.
+uint32_t openmbot_link_usb_frame_age_ms(void);
 
 // The ESP32 port provides a nonblocking, all-or-none write into the UART FIFO.
 bool openmbot_link_uart_write(const uint8_t *bytes, size_t length);
