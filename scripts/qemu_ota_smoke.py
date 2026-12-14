@@ -120,6 +120,32 @@ def check_install(qemu, directory, stage, image, digest, limit, *, timeout_s=15,
     guest(qemu, directory, stage, settings + _INSTALL, timeout_s=timeout_s, native_link=native_link)
 
 
+def check_fat(directory, contents):
+    vfs = directory / "vfs.img"
+    vfs.write_bytes(contents[_SLOT_B.stop:])
+    subprocess.run(["fsck.fat", "-n", vfs], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=15)
+
+
+def check_damaged_candidate(qemu, directory, activated, *, native_link_base):
+    directory.mkdir()
+    flash = directory / "flash.bin"
+    damaged = bytearray(activated)
+    damaged[_SLOT_B.start + _BLOCK] ^= 0x01
+    flash.write_bytes(damaged)
+
+    check_boot(qemu, directory, "fallback-after-slot-damage", "ota_0", _A_DATA, native_link=native_link_base)
+    require(state_exists(flash.read_bytes(), 1, 1),
+            "bootloader did not attempt the damaged candidate before falling back")
+    check_boot(qemu, directory, "reboot-after-slot-damage", "ota_0", _A_DATA, native_link=native_link_base)
+    recovered = flash.read_bytes()
+    require(state_exists(recovered, 0, 2) and state_exists(recovered, 1, 4),
+            "confirmed slot A did not remain selected or damaged slot B was not retired")
+    require(recovered[_SLOT_A] == activated[_SLOT_A] and recovered[_SLOT_B] == damaged[_SLOT_B],
+            "bootloader recovery changed the application slots")
+    check_fat(directory, recovered)
+
+
 def run(qemu, directory, base, candidate_path, candidate, report, *,
         candidate_on_fat=False, native_link_base=False, native_link_candidate=False):
     flash = directory / "flash.bin"
@@ -170,6 +196,16 @@ with open("/ota-a.txt","wb") as f:
             "slot A changed or slot B did not become the next boot")
     report["inactive_readback_matches"] = True
 
+    check_damaged_candidate(qemu, directory / "damaged-candidate", current, native_link_base=native_link_base)
+    report["damaged_candidate_recovery"] = {
+        "byte_offset_in_slot": _BLOCK,
+        "first_boot": "ota_0",
+        "second_boot": "ota_0",
+        "ota_1_state_after_reboot": "aborted",
+        "user_data_preserved": True,
+        "fat_consistent": True,
+    }
+
     check_boot(qemu, directory, "unconfirmed-boot", "ota_1", _A_DATA + """with open("/ota-b.txt","wb") as f:
     f.write(b"slot B user data")
 """, native_link=native_link_candidate)
@@ -191,10 +227,7 @@ with open("/ota-a.txt","wb") as f:
             "slot A changed or confirmed B did not persist")
     report["confirmed_boot_persisted"] = True
 
-    vfs = directory / "vfs.img"
-    vfs.write_bytes(current[_SLOT_B.stop:])
-    subprocess.run(["fsck.fat", "-n", vfs], check=True, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=15)
+    check_fat(directory, current)
     report["previous_slot_unchanged"] = True
     report["fat_consistent"] = True
 
