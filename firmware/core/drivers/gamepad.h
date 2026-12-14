@@ -21,6 +21,8 @@ enum { GAMEPAD_SCAN_OFF = 0, GAMEPAD_SCAN_PAGE = 1, GAMEPAD_SCAN_PAIRING = 2 };
 
 typedef struct {
     bool connected;
+    bool mode;          /* gamepad mode: Bluetooth powered only while on (default off, persisted) */
+    bool powered;       /* HCI working */
     float rate_hz;
     uint32_t drops;     /* silent gaps above the staleness limit while connected */
     uint8_t scan_state; /* GAMEPAD_SCAN_* */
@@ -32,6 +34,11 @@ typedef struct {
 void openmbot_gamepad_start(void);
 /* Pairing window: scan for a controller in pairing mode and replace the stored one. */
 void openmbot_gamepad_pair(bool on);
+/* Gamepad mode: on powers the Bluetooth HCI/controller, off powers it down so Wi-Fi has the whole
+ * radio. Persisted in NVS ("openmbot"/"gpmode"); turns itself off after GAMEPAD_IDLE_OFF_MS without
+ * a connected controller. gamepad_pair(true) turns it on. */
+void openmbot_gamepad_mode_set(bool on);
+bool openmbot_gamepad_mode_get(void);
 /* Latest state; false until a controller has connected. */
 bool openmbot_gamepad_read(openmbot_gamepad_t *out);
 openmbot_gamepad_health_t openmbot_gamepad_health(void);

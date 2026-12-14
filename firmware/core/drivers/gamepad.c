@@ -9,12 +9,14 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 
 #include <btstack_port_esp32.h>
 #include <btstack_run_loop.h>
 #include <esp_coexist.h>
 #include <gap.h>
+#include <bt/uni_bt_setup.h>
 #include <uni.h>
 
 #include "drivers.h"
@@ -31,6 +33,11 @@
 #define PAIRING_WINDOW_MS 60000
 #define PAGE_SCAN_INTERVAL 0x0800  // 1.28 s in 0.625 ms slots
 #define PAGE_SCAN_WINDOW 0x0012    // 11.25 ms
+// Gamepad mode (docs/GAMEPAD.md): Bluetooth is powered off unless the mode is on, so Wi-Fi owns the
+// radio by default. The mode persists in NVS and falls back to off when no controller shows up.
+#define GAMEPAD_IDLE_OFF_MS 600000  // 10 min with the mode on and no controller connected
+#define NVS_NAMESPACE "openmbot"
+#define NVS_KEY_MODE "gpmode"
 
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_gamepad_t latest;   // guarded by state_lock
@@ -41,6 +48,8 @@ static volatile bool pair_request;
 static uint8_t scan_state = GAMEPAD_SCAN_OFF;  // guarded by state_lock
 static int64_t pairing_deadline_us;            // guarded by state_lock
 static uint32_t radio_changes;                 // guarded by state_lock
+static volatile bool mode_on;                  // gamepad mode, default off, persisted in NVS
+static volatile bool powered;                  // HCI working; written under state_lock
 
 // BTstack thread only.
 static gp_machine_t machine;
@@ -49,6 +58,11 @@ static int64_t previous_report_us;
 static bool pairing;
 static btstack_timer_source_t watchdog;
 static btstack_context_callback_registration_t pair_registration;
+static btstack_context_callback_registration_t mode_registration;
+static btstack_packet_callback_registration_t hci_registration;
+static bool hci_on = true;           // uni_init() powers the HCI on
+static int64_t idle_since_us;        // mode on and no controller since then
+static volatile bool mode_request;
 
 static uint32_t now_ms(void) {
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -153,10 +167,16 @@ static void on_controller_data(uni_hid_device_t *d, uni_controller_t *ctl) {
 }
 
 static void close_pairing(void);
+static void mode_set(bool on, bool persist);
+static void mode_save(void);
+static void mode_power_on(void);
 
 static void watchdog_fire(btstack_timer_source_t *timer) {
     if (pairing && esp_timer_get_time() >= pairing_deadline_us) {
         close_pairing();
+    }
+    if (mode_on && active == NULL && esp_timer_get_time() - idle_since_us >= (int64_t)GAMEPAD_IDLE_OFF_MS * 1000) {
+        mode_set(false, true);  // forgotten gamepad mode: give the radio back to Wi-Fi
     }
     if (gp_timeout(&machine, now_ms())) {
         openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
@@ -171,6 +191,9 @@ static void watchdog_fire(btstack_timer_source_t *timer) {
 // a balanced coexistence preference. Pairing window: inquiry (and BLE scan if enabled) plus page scan.
 // Bonded but absent: page scan only, ~1 % duty, Wi-Fi preferred. Nothing bonded: not even page scan.
 static void apply_radio(void) {
+    if (!mode_on || !hci_on || !powered) {
+        return;  // powered off: mode_power_off() owns the radio state; the HCI event re-applies on power on
+    }
     uint8_t state;
     esp_coex_prefer_t prefer = ESP_COEX_PREFER_WIFI;
     const bd_addr_t *addresses;
@@ -225,6 +248,11 @@ static void close_pairing(void) {
 static void set_pairing(void *context) {
     (void)context;
     if (pair_request && active == NULL) {
+        if (!mode_on) {
+            mode_on = true;  // pairing turns gamepad mode on and leaves it on
+            mode_save();
+            mode_power_on();
+        }
         pairing = true;
         uni_bt_allowlist_set_enabled(false);
         portENTER_CRITICAL(&state_lock);
@@ -233,6 +261,90 @@ static void set_pairing(void *context) {
         apply_radio();
     } else {
         close_pairing();
+    }
+}
+
+static void mode_save(void) {
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
+        nvs_set_u8(handle, NVS_KEY_MODE, mode_on ? 1 : 0);
+        nvs_commit(handle);
+        nvs_close(handle);
+    }
+}
+
+// Gamepad mode off (BTstack thread): drop any controller, power the HCI off (the ESP VHCI transport
+// then disables the controller) and give Wi-Fi the whole radio.
+static void mode_power_off(void) {
+    pairing = false;
+    pair_request = false;
+    if (active != NULL) {
+        openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
+        gp_disconnect(&machine);
+        active = NULL;
+        drivers_set_present(DRV_GAMEPAD, false, 0, 0);
+        publish_mode();
+    }
+    if (hci_on) {
+        hci_power_control(HCI_POWER_OFF);
+        hci_on = false;
+    }
+    esp_coex_preference_set(ESP_COEX_PREFER_WIFI);
+    portENTER_CRITICAL(&state_lock);
+    if (scan_state != GAMEPAD_SCAN_OFF) {
+        ++radio_changes;
+    }
+    scan_state = GAMEPAD_SCAN_OFF;
+    pairing_deadline_us = 0;
+    powered = false;
+    portEXIT_CRITICAL(&state_lock);
+}
+
+// Gamepad mode on (BTstack thread): power the HCI on; the HCI event handler applies the radio policy
+// once it is working.
+static void mode_power_on(void) {
+    idle_since_us = esp_timer_get_time();
+    if (!hci_on) {
+        hci_on = true;
+        hci_power_control(HCI_POWER_ON);
+    }
+}
+
+static void mode_set(bool on, bool persist) {
+    if (on == mode_on) {
+        return;
+    }
+    mode_on = on;
+    if (persist) {
+        mode_save();
+    }
+    if (on) {
+        mode_power_on();
+    } else {
+        mode_power_off();
+    }
+}
+
+static void mode_callback(void *context) {
+    (void)context;
+    mode_set(mode_request, true);
+}
+
+static void hci_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
+    (void)channel;
+    (void)size;
+    if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != BTSTACK_EVENT_STATE) {
+        return;
+    }
+    uint8_t state = btstack_event_state_get_state(packet);
+    bool working = state == HCI_STATE_WORKING;
+    portENTER_CRITICAL(&state_lock);
+    powered = working;
+    portEXIT_CRITICAL(&state_lock);
+    // A later power on: Bluepad32 only runs its setup once, so re-assert our own policy here.
+    if (working && uni_bt_setup_is_ready()) {
+        idle_since_us = esp_timer_get_time();
+        apply_radio();
     }
 }
 
@@ -247,7 +359,12 @@ static void platform_on_init_complete(void) {
     int total = 0;
     uni_bt_allowlist_get_all(&addresses, &total);
     uni_bt_allowlist_set_enabled(total > 0);
-    apply_radio();
+    idle_since_us = esp_timer_get_time();
+    if (mode_on) {
+        apply_radio();
+    } else {
+        mode_power_off();  // default: Bluetooth off, Wi-Fi gets the whole radio
+    }
     btstack_run_loop_set_timer_handler(&watchdog, watchdog_fire);
     btstack_run_loop_set_timer(&watchdog, WATCHDOG_MS);
     btstack_run_loop_add_timer(&watchdog);
@@ -256,8 +373,10 @@ static void platform_on_init_complete(void) {
 static uni_error_t platform_on_device_discovered(bd_addr_t addr, const char *name, uint16_t cod, uint8_t rssi) {
     ARG_UNUSED(addr);
     ARG_UNUSED(name);
-    ARG_UNUSED(cod);
     ARG_UNUSED(rssi);
+    if ((cod & 0x1F00) != 0x0500) {
+        return UNI_ERROR_IGNORE_DEVICE;  // peripherals only (Bluepad32's inquiry filter is gone after a power cycle)
+    }
     return pairing && active == NULL ? UNI_ERROR_SUCCESS : UNI_ERROR_IGNORE_DEVICE;
 }
 
@@ -296,6 +415,7 @@ static void platform_on_device_disconnected(uni_hid_device_t *d) {
     openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
     gp_disconnect(&machine);
     active = NULL;
+    idle_since_us = esp_timer_get_time();
     drivers_set_present(DRV_GAMEPAD, false, 0, 0);
     publish_mode();
     apply_radio();  // back to page scan (or off when nothing is bonded)
@@ -329,14 +449,11 @@ static struct uni_platform *platform(void) {
 
 static void bt_task(void *arg) {
     (void)arg;
-    esp_err_t nvs = nvs_flash_init();  // BTstack keeps its link keys here; MicroPython opens it later
-    if (nvs == ESP_ERR_NVS_NO_FREE_PAGES || nvs == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        nvs_flash_erase();
-        nvs_flash_init();
-    }
     btstack_init();
     uni_platform_set_custom(platform());
     uni_init(0, NULL);
+    hci_registration.callback = hci_event;
+    hci_add_event_handler(&hci_registration);
     btstack_run_loop_execute();  // does not return
     vTaskDelete(NULL);
 }
@@ -346,8 +463,21 @@ void openmbot_gamepad_start(void) {
         return;
     }
     started = true;
+    esp_err_t nvs = nvs_flash_init();  // BTstack keeps its link keys here; MicroPython opens it later
+    if (nvs == ESP_ERR_NVS_NO_FREE_PAGES || nvs == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();
+        nvs_flash_init();
+    }
+    nvs_handle_t handle;
+    uint8_t stored = 0;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        nvs_get_u8(handle, NVS_KEY_MODE, &stored);
+        nvs_close(handle);
+    }
+    mode_on = stored != 0;  // default off
     drivers_set_present(DRV_GAMEPAD, false, 0, 0);
     pair_registration.callback = set_pairing;
+    mode_registration.callback = mode_callback;
     xTaskCreatePinnedToCore(bt_task, "core_gamepad", BT_TASK_STACK, NULL, BT_TASK_PRIORITY, NULL, BT_TASK_CORE);
 }
 
@@ -357,6 +487,18 @@ void openmbot_gamepad_pair(bool on) {
     }
     pair_request = on;
     btstack_run_loop_execute_on_main_thread(&pair_registration);
+}
+
+void openmbot_gamepad_mode_set(bool on) {
+    if (!started) {
+        return;
+    }
+    mode_request = on;
+    btstack_run_loop_execute_on_main_thread(&mode_registration);
+}
+
+bool openmbot_gamepad_mode_get(void) {
+    return mode_on;
 }
 
 bool openmbot_gamepad_read(openmbot_gamepad_t *out) {
@@ -379,6 +521,8 @@ openmbot_gamepad_health_t openmbot_gamepad_health(void) {
     health.connected = latest.connected;
     health.drops = drops;
     health.scan_state = scan_state;
+    health.mode = mode_on;
+    health.powered = powered;
     health.radio_changes = radio_changes;
     int64_t left_us = pairing_deadline_us - esp_timer_get_time();
     health.pairing_left_s = scan_state == GAMEPAD_SCAN_PAIRING && left_us > 0 ? (uint32_t)((left_us + 999999) / 1000000) : 0;
