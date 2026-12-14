@@ -19,8 +19,8 @@ from scripts.qemu_core_probe import _enter_raw
 from scripts.qemu_mbuild_smoke import _FLASH_SIZE, _read_mbuild_query, _start_link_probe
 
 
-_WITNESS = """import json, binascii, espnow, tls, native_core
-from connected import Peer
+_WITNESS = """import json, binascii, espnow, tls, native_core, struct
+from connected import Peer, STATE, STATE_FIELDS
 from connected_board import CHANNEL
 from time import sleep_ms
 a = Peer(lambda: 0x100000001)
@@ -28,6 +28,23 @@ b = Peer(lambda: 0x200000001)
 probe = a.probe(10000)
 reply, _, _ = b.receive(probe, 12300)
 _, _, decision = a.receive(reply, 10800)
+
+def check_sample_age(rate):
+    def remote(t):
+        return 1000000 + t * rate // 1000000
+    receiver = Peer(lambda: 0x300000001)
+    sender = Peer(lambda: 0x400000001)
+    proof, _, _ = receiver.receive(sender.probe(remote(10000)), 10000)
+    assert sender.receive(proof, remote(10000))[2] == "synchronized"
+    payload = struct.pack(STATE_FIELDS, 1, 1, 1, 1, 480, -5, 5, 1500, 0, 0, 0, 0, 0x55)
+    stale = sender.outgoing(STATE, remote(750000), payload)
+    fresh = sender.outgoing(STATE, remote(750220), payload)
+    proof, _, _ = sender.receive(receiver.probe(1000000), remote(1000000))
+    assert receiver.receive(proof, 1000000)[2] == "synchronized"
+    _, _, stale_decision = receiver.receive(stale, 1000020)
+    _, sample, fresh_decision = receiver.receive(fresh, 1000020)
+    return [rate, stale_decision, fresh_decision, sample[-1] if sample else None]
+
 key = bytes(range(16))
 body = b"Connected QEMU witness"
 tag = native_core.radio_mac(key, body)[:16]
@@ -42,6 +59,7 @@ report = {
     "radio_active": espnow.ESPNow().active(),
     "tls_client_available": hasattr(tls, "PROTOCOL_TLS_CLIENT"),
     "clock_decision": decision, "clock_offset_us": a.offset_bounds(11000),
+    "sample_age_before_latest_probe": [check_sample_age(rate) for rate in (999800, 1000200)],
     "valid_tag": native_core.radio_verify(key, body + tag),
     "altered_tag": native_core.radio_verify(key, body + tag[:-1] + bytes([tag[-1] ^ 1])),
     "tag_hex": binascii.hexlify(tag).decode(),
@@ -88,9 +106,13 @@ def _run(qemu, directory, report, ca_der):
                 stop.set()
                 worker.result(timeout=3)
     expected = hmac.new(bytes(range(16)), b"Connected QEMU witness", hashlib.sha256).hexdigest()[:32]
+    age_results = result["sample_age_before_latest_probe"]
     if (result["radio_active"] or result["channel"] != 6 or not result["tls_client_available"]
             or result["clock_decision"] != "synchronized"
             or not result["clock_offset_us"][0] <= 2000 <= result["clock_offset_us"][1]
+            or [row[0] for row in age_results] != [999800, 1000200]
+            or any(stale != "stale" or fresh != "accepted" or not bounds[0] <= 249800 <= bounds[1] <= 250000
+                   for _, stale, fresh, bounds in age_results)
             or not result["valid_tag"] or result["altered_tag"] or result["tag_hex"] != expected
             or (ca_der and not result["tls_trust_loaded"])
             or (result["sonar_mm"], result["sonar_valid"]) != (1500, 1)):

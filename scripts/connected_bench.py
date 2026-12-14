@@ -114,7 +114,8 @@ def run(rate, wifi):
             if update is not None:
                 kind, _, stamp, _, bounds = update
                 capture_us = (stamp - _OFFSETS[source]) * 1_000_000 / _RATES[source]
-                if not bounds[0] - 2 <= now - capture_us <= bounds[1] + 2:
+                receiver_age_us = (now - capture_us) * _RATES[destination] / 1_000_000
+                if not bounds[0] - 2 <= receiver_age_us <= bounds[1] + 2:
                     raise RuntimeError("packet age bounds excluded the modeled age")
                 if kind == STATE:
                     counts["states"] += 1

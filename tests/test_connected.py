@@ -46,3 +46,25 @@ class ConnectedTests(unittest.TestCase):
         invalid = struct.pack(HEADER, 1, 255, 2, 1, 1, 500)
         self.assertEqual(a.receive(invalid, 300_000)[2], "malformed")
         self.assertIsNone(a.outgoing(EVENT, 300_000, struct.pack(EVENT_FIELDS, 0, 1)))
+
+    def test_age_bounds_cover_samples_captured_before_the_latest_probe(self):
+        state = struct.pack(STATE_FIELDS, 1, 1, 1, 1, 480, -5, 5, 1500, 0, 0, 0, 0, 0x55)
+        for rate in (999_800, 1_000_200):
+            with self.subTest(rate_ppm=rate):
+                def remote(t):
+                    return 1_000_000 + t * rate // 1_000_000
+
+                local, peer = Peer(lambda: 1), Peer(lambda: 2)
+                reply, _, _ = local.receive(peer.probe(remote(10_000)), 10_000)
+                self.assertEqual(peer.receive(reply, remote(10_000))[2], "synchronized")
+                stale = peer.outgoing(STATE, remote(750_000), state)
+                fresh = peer.outgoing(STATE, remote(750_220), state)
+
+                reply, _, _ = peer.receive(local.probe(1_000_000), remote(1_000_000))
+                self.assertEqual(local.receive(reply, 1_000_000)[2], "synchronized")
+                self.assertEqual(local.receive(stale, 1_000_020), (None, None, "stale"))
+                _, observation, decision = local.receive(fresh, 1_000_020)
+                self.assertEqual(decision, "accepted")
+                lower, upper = observation[-1]
+                self.assertLessEqual(lower, 249_800)
+                self.assertGreaterEqual(upper, 249_800)
