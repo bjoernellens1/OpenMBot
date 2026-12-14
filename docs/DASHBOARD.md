@@ -93,8 +93,13 @@ Two Lichtblick/Foxglove layouts live in `docs/lichtblick/`. In Lichtblick open *
 
 The 3D panels load the robot model from `http://localhost:8766/mbot2.urdf`, which the dashboard serves (CORS enabled; `--model-port 0` turns it off).
 
-- `openmbot-drive.json` — dark chase-camera 3D view that follows the robot (robot model from `/robot_description`, driven path, sonar beam), speed and range gauges, wheel-speed plot.
-- `openmbot-diagnostics.json` — top-down 3D view, wheel-speed, body-velocity and range plots, raw `/wheels` and `/odom`.
+- `openmbot-drive.json` — dark chase-camera 3D view that follows the robot (URDF model, driven path, sonar beam), speed / range / battery gauges, link-state indicator and a speed plot.
+- `openmbot-diagnostics.json` — top-down 3D view, wheel-rpm, body-velocity, range and fused-yaw plots, and the `/diagnostics` key/values.
+
+![Drive layout](img/lichtblick-drive.png)
+![Diagnostics layout](img/lichtblick-diagnostics.png)
+
+`/speed` also carries `yaw_deg`, `x_m`, `y_m` (odometry pose). Chrome 142+ asks permission for a https page to reach `ws://localhost`; allow it (headless: `--disable-features=LocalNetworkAccessChecks`). The dashboard speaks only `foxglove.sdk.v1`, which current Lichtblick offers.
 
 `/robot_description` is re-sent every 2 s as `{"data": <urdf>}` (std_msgs/String shape), so a viewer that connects late still loads the model.
 
