@@ -148,3 +148,7 @@ robot = NativeRobot.connect_tcp("192.168.1.50", key=open("robot.key", "rb").read
 Safety: one authenticated connection is active and a new one evicts the old one and disarms motion. USB and TCP motion owners are separate and any HELLO on either disarms. While armed, 250 ms without an authenticated record disarms the robot (`LINK_LOST`). Renew DRIVE at 10 to 20 Hz. MAINTENANCE is refused over TCP, so provisioning and firmware updates stay on USB.
 
 Caveats: the Wi-Fi password and Link key are stored in plaintext on the robot's LittleFS, which is not flash-encrypted. TCP Link authenticates and protects integrity and ordering but does not encrypt. Use only on a trusted LAN and never expose port 7447 to the internet. Hardware and RF behaviour are not qualified by this profile.
+
+## LED bar
+
+`board_io.c` owns the CyberPi I2C bus (GPIO18/19) and runs a flicker-free software-PWM task for the LED bar (priority 4, CPU0); `/led.py` is the application API. See [docs/LED.md](../../docs/LED.md).

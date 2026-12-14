@@ -12,6 +12,9 @@
 #include "core_state.h"
 #include "native_link.h"
 #include "mbuild_frames.h"
+#if OPENMBOT_BOARD_IO
+#include "board_io.h"
+#endif
 #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 #include "motion.h"
 #endif
@@ -180,6 +183,9 @@ void app_main(void) {
     #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     openmbot_motion_start();
     #endif
+    #if OPENMBOT_BOARD_IO
+    board_io_start();
+    #endif
     #if OPENMBOT_SIM_ODOMETRY
     openmbot_odometry_start();
     #endif
@@ -334,11 +340,80 @@ static mp_obj_t core_health(void) {
     }
     #endif
     #endif
+    #if OPENMBOT_BOARD_IO
+    board_io_health_t board = board_io_health();
+    UINT(MP_QSTR_board_io_frame_hz, board.frame_hz);
+    UINT(MP_QSTR_board_io_i2c_errors, board.i2c_errors);
+    UINT(MP_QSTR_board_io_max_slot_us, board.max_slot_us);
+    #endif
     #undef UINT
     #undef STORE
     return dict;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_health_obj, core_health);
+
+#if OPENMBOT_BOARD_IO
+// leds(colours, app=False): 15 ints 0..255 (R,G,B of LEDs 1..5). False when the other
+// owner holds the LEDs or the bus task is not ready yet.
+static mp_obj_t core_leds(size_t n_args, const mp_obj_t *args) {
+    size_t length;
+    mp_obj_t *items;
+    mp_obj_get_array(args[0], &length, &items);
+    if (length != BOARD_IO_LEDS * 3) {
+        mp_raise_ValueError(MP_ERROR_TEXT("need 15 values"));
+    }
+    uint8_t rgb[BOARD_IO_LEDS * 3];
+    for (size_t i = 0; i < length; ++i) {
+        mp_int_t value = mp_obj_get_int(items[i]);
+        if (value < 0 || value > 255) {
+            mp_raise_ValueError(MP_ERROR_TEXT("value 0..255"));
+        }
+        rgb[i] = (uint8_t)value;
+    }
+    return mp_obj_new_bool(board_io_leds(rgb, n_args > 1 && mp_obj_is_true(args[1])));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_leds_obj, 1, 2, core_leds);
+
+static mp_obj_t core_leds_off(size_t n_args, const mp_obj_t *args) {
+    return mp_obj_new_bool(board_io_leds_off(n_args > 0 && mp_obj_is_true(args[0])));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_leds_off_obj, 0, 1, core_leds_off);
+
+// leds_owner() -> 'app' | 'status'; leds_owner('app'|'status') sets it.
+static mp_obj_t core_leds_owner(size_t n_args, const mp_obj_t *args) {
+    if (n_args > 0) {
+        const char *who = mp_obj_str_get_str(args[0]);
+        if (strcmp(who, "app") == 0) {
+            board_io_set_owner_app(true);
+        } else if (strcmp(who, "status") == 0) {
+            board_io_set_owner_app(false);
+        } else {
+            mp_raise_ValueError(MP_ERROR_TEXT("app or status"));
+        }
+    }
+    return mp_obj_new_str(board_io_owner_app() ? "app" : "status", board_io_owner_app() ? 3 : 6);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_leds_owner_obj, 0, 1, core_leds_owner);
+
+// leds_brightness() -> 0..100; leds_brightness(n) sets it and re-applies the colours.
+static mp_obj_t core_leds_brightness(size_t n_args, const mp_obj_t *args) {
+    if (n_args > 0) {
+        mp_int_t percent = mp_obj_get_int(args[0]);
+        if (percent < 0 || percent > 100) {
+            mp_raise_ValueError(MP_ERROR_TEXT("0..100"));
+        }
+        board_io_set_brightness((uint8_t)percent);
+    }
+    return MP_OBJ_NEW_SMALL_INT(board_io_brightness());
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_leds_brightness_obj, 0, 1, core_leds_brightness);
+
+// lcd_pins(set_mask, clear_mask) -> bool; with (0, 0) it reports whether the bus is ready.
+static mp_obj_t core_lcd_pins(mp_obj_t set_mask, mp_obj_t clear_mask) {
+    return mp_obj_new_bool(board_io_lcd_pins(mp_obj_get_int(set_mask) & 0xFF, mp_obj_get_int(clear_mask) & 0xFF));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(core_lcd_pins_obj, core_lcd_pins);
+#endif
 
 // Read-only snapshot for the display: motion authority and Link sessions.
 static mp_obj_t core_status(void) {
@@ -369,6 +444,13 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
+    #if OPENMBOT_BOARD_IO
+    { MP_ROM_QSTR(MP_QSTR_leds), MP_ROM_PTR(&core_leds_obj) },
+    { MP_ROM_QSTR(MP_QSTR_leds_off), MP_ROM_PTR(&core_leds_off_obj) },
+    { MP_ROM_QSTR(MP_QSTR_leds_owner), MP_ROM_PTR(&core_leds_owner_obj) },
+    { MP_ROM_QSTR(MP_QSTR_leds_brightness), MP_ROM_PTR(&core_leds_brightness_obj) },
+    { MP_ROM_QSTR(MP_QSTR_lcd_pins), MP_ROM_PTR(&core_lcd_pins_obj) },
+    #endif
     #if OPENMBOT_LINK_TCP
     { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },
     #endif

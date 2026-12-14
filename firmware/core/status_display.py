@@ -59,6 +59,42 @@ _MODE_LEDS = {
 }
 
 
+# Real colours for the native PWM driver (native_core.leds, 8-bit, gamma applied natively).
+_RED, _GREEN, _BLUE, _AMBER, _WHITE = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 150, 0), (255, 255, 255)
+_DIM_RED = (96, 0, 0)  # about a quarter perceived brightness after gamma
+_MODE_RGB = {
+    "DRIVE": {i: _GREEN for i in _DIE},
+    "ARMED": {i: _AMBER for i in _DIE},
+    "FAULT": {i: _RED for i in _DIE},
+    "MAINT": {i: _BLUE for i in _DIE},
+    "STOP": {3: _WHITE},
+    "IDLE": {3: _WHITE},
+    "CRUISE": {i: _DIM_RED for i in _DIE},
+    "BRAKE": {i: _RED for i in _DIE},
+    "REVERSE": {1: _DIM_RED, 3: _WHITE, 5: _DIM_RED},
+}
+
+
+def led_rgb(word):
+    """Flat 15-tuple (R, G, B for LEDs 1..5) for mode `word`; pure."""
+    colours = _MODE_RGB.get(word, {})
+    out = []
+    for index in range(1, 6):
+        out.extend(colours.get(index, (0, 0, 0)))
+    return tuple(out)
+
+
+def native_board_io():
+    """The native_core module when it owns the I2C bus and LED PWM, else None."""
+    try:
+        import native_core
+        if hasattr(native_core, "leds") and hasattr(native_core, "lcd_pins"):
+            return native_core
+    except ImportError:
+        pass
+    return None
+
+
 class CarLights:
     """Derives CRUISE / BRAKE / REVERSE from signed mean wheel speed; pure apart from inputs."""
 
@@ -278,20 +314,33 @@ class Lcd:
     """ST7789 CyberPi panel: SPI for pixels, AW9523B (I2C) for D/C, RESET and backlight."""
 
     def __init__(self):
-        from machine import Pin, SPI, SoftI2C
+        from machine import Pin, SPI
 
-        self._i2c = SoftI2C(scl=Pin(18), sda=Pin(19), freq=100000)
+        self._native = native_board_io()
+        self._i2c = None
         # miso is pinned to GPIO26: the SPI default (GPIO19) is the I2C SDA line.
         self._spi = SPI(2, baudrate=20000000, polarity=0, phase=0,
                         sck=Pin(4), mosi=Pin(2), miso=Pin(26))
         self._cs = Pin(12, Pin.OUT, value=1)
-        i2c = self._i2c
+        if self._native is not None:
+            # The native task owns the bus and has configured the LCD pins as outputs.
+            import time
+            for _ in range(100):
+                if self._native.lcd_pins(0, 0):
+                    break
+                time.sleep_ms(20)
+            return
+        from machine import SoftI2C
+        self._i2c = i2c = SoftI2C(scl=Pin(18), sda=Pin(19), freq=100000)
         # P1 pins as outputs in GPIO (not LED) mode; keep the other pins as they are.
         i2c.writeto_mem(_EXPANDER, 0x05, bytes([i2c.readfrom_mem(_EXPANDER, 0x05, 1)[0] & ~_OUTPUT_MASK]))
         i2c.writeto_mem(_EXPANDER, 0x13, bytes([i2c.readfrom_mem(_EXPANDER, 0x13, 1)[0] | _OUTPUT_MASK]))
         self._out = i2c.readfrom_mem(_EXPANDER, 0x03, 1)[0]
 
     def _pins(self, set_bits=0, clear_bits=0):
+        if self._native is not None:
+            self._native.lcd_pins(set_bits, clear_bits)
+            return
         out = (self._out | set_bits) & ~clear_bits
         if out != self._out:
             self._out = out
@@ -337,8 +386,38 @@ class Lcd:
         self._cs(1)
 
 
+class NativeLeds:
+    """LED bar through native_core.leds (PWM task, real colours). Yields while an app owns it."""
+
+    def __init__(self, native):
+        self._native = native
+        self._closed = False
+
+    def show(self, word):
+        if self._closed:
+            return
+        # Re-sent every tick: cheap (the task writes only changed words), refuses while an
+        # app owns the LEDs or the bus task is not ready, and repaints after led.release().
+        self._native.leds(led_rgb(word), False)
+
+    def off(self):
+        self._closed = True
+        try:
+            self._native.leds_off(False)
+        except Exception:
+            pass
+
+
+def make_leds(lcd):
+    """NativeLeds when native_core owns the bus, else the SoftI2C Leds on the Lcd's bus."""
+    native = native_board_io()
+    if native is not None:
+        return NativeLeds(native)
+    return Leds(lcd._i2c)
+
+
 class Leds:
-    """CyberPi LED bar mirroring the display mode. Shares the Lcd's I2C bus.
+    """SoftI2C fallback (QEMU/older images). CyberPi LED bar mirroring the display mode. Shares the Lcd's I2C bus.
 
     Read-modify-write only: the LCD pins (0x58 channels 12, 13, 15) are never touched.
     Writes happen only when the derived output changes. No brightness control exists on
@@ -410,7 +489,7 @@ def _run():
     lcd.init()
     leds = None
     try:
-        leds = _leds = Leds(lcd._i2c)
+        leds = _leds = make_leds(lcd)
     except Exception:
         pass
     speed = _Speed()

@@ -124,3 +124,68 @@ class CarLightTests(unittest.TestCase):
         self.assertIsNone(seen[14])
         self.assertEqual(seen[-1], "REVERSE")
         self.assertEqual(m.led_sink_channels("BRAKE"), m.led_sink_channels("FAULT"))
+
+
+class NativeLedPathTests(unittest.TestCase):
+    class Native:
+        def __init__(self, owner_app=False):
+            self.calls = []
+            self.owner_app = owner_app
+
+        def leds(self, colours, app=False):
+            self.calls.append(("leds", colours, app))
+            return app == self.owner_app
+
+        def leds_off(self, app=False):
+            self.calls.append(("off", app))
+            return True
+
+        def lcd_pins(self, set_mask, clear_mask):
+            self.calls.append(("pins", set_mask, clear_mask))
+            return True
+
+    def test_mode_rgb_mapping(self):
+        m = preview.load_status_display()
+        self.assertEqual(m.led_rgb("ARMED"), (255, 150, 0) * 5)
+        self.assertEqual(m.led_rgb("BRAKE"), (255, 0, 0) * 5)
+        self.assertEqual(m.led_rgb("CRUISE"), (96, 0, 0) * 5)
+        self.assertEqual(m.led_rgb("REVERSE"),
+                         (96, 0, 0) + (0, 0, 0) + (255, 255, 255) + (0, 0, 0) + (96, 0, 0))
+        self.assertEqual(m.led_rgb("IDLE")[6:9], (255, 255, 255))
+        self.assertEqual(sum(m.led_rgb("IDLE")), 765)
+        self.assertEqual(m.led_rgb("nonsense"), (0,) * 15)
+
+    def test_native_path_selected_only_with_both_functions(self):
+        import sys
+        import types
+        m = preview.load_status_display()
+        saved = sys.modules.pop("native_core", None)
+        try:
+            self.assertIsNone(m.native_board_io())  # no native_core (host/QEMU)
+            core = types.ModuleType("native_core")
+            sys.modules["native_core"] = core
+            self.assertIsNone(m.native_board_io())  # older image
+            core.leds = lambda *a: True
+            self.assertIsNone(m.native_board_io())  # still lacks lcd_pins
+            core.lcd_pins = lambda *a: True
+            self.assertIs(m.native_board_io(), core)
+            self.assertIsInstance(m.make_leds(None), m.NativeLeds)
+            del core.leds
+            self.assertRaises(AttributeError, m.make_leds, None)  # fallback needs an Lcd bus
+        finally:
+            sys.modules.pop("native_core", None)
+            if saved is not None:
+                sys.modules["native_core"] = saved
+
+    def test_native_leds_yield_to_app_and_repaint(self):
+        m = preview.load_status_display()
+        native = self.Native(owner_app=True)
+        leds = m.NativeLeds(native)
+        leds.show("DRIVE")  # refused while the app owns them
+        native.owner_app = False
+        leds.show("DRIVE")  # same word is re-sent so the bar repaints after release
+        self.assertEqual([c[0] for c in native.calls], ["leds", "leds"])
+        self.assertTrue(all(c[2] is False for c in native.calls))
+        leds.off()
+        leds.show("FAULT")
+        self.assertEqual(native.calls[-1], ("off", False))
