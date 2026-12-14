@@ -5,6 +5,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
+from math import hypot, isfinite
 from pathlib import Path
 from select import select
 import shutil
@@ -48,12 +49,14 @@ if rtc.memory() != b"c4-soft-reset-fixture":
 class Shield:
     """Apply each new generation once using a lease on the host's monotonic clock."""
 
-    def __init__(self, room):
+    def __init__(self, room, *, encoder_offset_deg=0):
         self.model = Robot(room=room)
-        self.peer = Mbot2Peer(self.model)
+        self.peer = Mbot2Peer(self.model, encoder_offset_deg=encoder_offset_deg)
+        self.encoder_offset_deg = encoder_offset_deg
+        self.encoder_jumps = None
         self.clock = monotonic()
         self.generation = 0
-        self.feedback = True
+        self.muted_encoders = ()
         self.lock = Lock()
 
     def _advance(self):
@@ -64,13 +67,21 @@ class Shield:
     def feed(self, request):
         with self.lock:
             self._advance()
-            if request in _ENCODER_REQUESTS and not self.feedback:
+            if request in self.muted_encoders:
                 return None
+            if self.encoder_jumps is not None and request in self.encoder_jumps:
+                self.encoder_jumps[request] += 2048
+                offset = self.encoder_offset_deg + self.encoder_jumps[request]
+                return Mbot2Peer(self.model, encoder_offset_deg=offset).feed(request)
             return self.peer.feed(request)
 
-    def set_feedback(self, enabled):
+    def mute_encoders(self, requests):
         with self.lock:
-            self.feedback = enabled
+            self.muted_encoders = requests
+
+    def inject_encoder_outliers(self):
+        with self.lock:
+            self.encoder_jumps = dict.fromkeys(_ENCODER_REQUESTS, 0)
 
     def snapshot(self):
         with self.lock:
@@ -121,8 +132,8 @@ class Witness:
 
 
 @contextmanager
-def fixture(qemu, directory, addresses, room):
-    shield = Shield(room)
+def fixture(qemu, directory, addresses, room, *, encoder_offset_deg=0):
+    shield = Shield(room, encoder_offset_deg=encoder_offset_deg)
     stop = Event()
 
     def serve(bus):
@@ -170,7 +181,7 @@ def wait_sensors(robot):
     while monotonic() < deadline:
         sensor = robot.read_sensors()
         if sensor.left_encoder_rad is not None and sensor.right_encoder_rad is not None:
-            return
+            return sensor
         sleep(0.01)
     raise RuntimeError("fresh encoder feedback was unavailable")
 
@@ -245,9 +256,9 @@ def host_cases(qemu, directory, addresses, report):
             report["host_stall"] = {"link_connected": True, "stopped_and_disarmed": True}
 
             drive(robot, observe)
-            observe.shield.set_feedback(False)
+            observe.shield.mute_encoders(_ENCODER_REQUESTS)
             observe.await_state(lambda x: x[0] == 0 and x[3] == _STALE, "missing encoder stop")
-            observe.shield.set_feedback(True)
+            observe.shield.mute_encoders(())
             report["encoder_loss"] = {"native_disarmed": True}
 
             wire.sequence = 0x3FFFFFFE
@@ -333,11 +344,155 @@ def python_case(qemu, directory, addresses, report):
             report["python_and_link"] = {"same_authority": True, "soft_reset_disarmed": True}
 
 
+def _admitted_pair_freshness(console, shield, report):
+    send_program(console, """import gc, time
+expected = tuple(wheel[4] for wheel in native_core.encoders())
+assert None not in expected
+gc.collect()
+baseline = None
+result = None
+deadline = time.ticks_add(time.ticks_us(), 800000)
+while time.ticks_diff(deadline, time.ticks_us()) > 0:
+    wheels = native_core.encoders()
+    before = time.ticks_us()
+    estimate = native_odom.read()
+    after = time.ticks_us()
+    if estimate is None:
+        continue
+    near_cutoff = False
+    if (tuple(wheel[4] for wheel in wheels) == expected
+            and tuple(wheel[2] for wheel in wheels) == estimate['wheel_sequences']
+            and estimate['quality'] == 'wheel_only'):
+        if baseline is None:
+            print('admitted odometry pair captured')
+        baseline = (min(wheel[1] for wheel in wheels), estimate['time_us'])
+    elif baseline is not None:
+        oldest, newest = baseline
+        oldest_ticks = time.ticks_add(0, oldest)
+        oldest_age_min = time.ticks_diff(before, oldest_ticks)
+        newest_age_max = time.ticks_diff(after, time.ticks_add(0, newest))
+        near_cutoff = oldest_age_min >= 75000 and newest_age_max <= 80000
+        if (oldest_age_min > 80000 and newest_age_max <= 80000
+                and estimate['time_us'] > newest and estimate['wheel_age_us'] <= 80000):
+            result = {'accepted_oldest_age_min_us': oldest_age_min,
+                      'accepted_oldest_age_max_us': time.ticks_diff(after, oldest_ticks),
+                      'accepted_newest_age_max_us': newest_age_max,
+                      'latest_pair_age_us': estimate['wheel_age_us'],
+                      'reported_admitted_age_us': estimate.get('admitted_wheel_age_us'),
+                      'quality': estimate['quality'], 'speed_mps': estimate['forward_mps']}
+            break
+    if not near_cutoff:
+        time.sleep_ms(1)
+print(json.dumps(result))
+""")
+    read_console(console, b"admitted odometry pair captured\r\n", "capture admitted wheel pair")
+    shield.inject_encoder_outliers()
+    response = read_console(console, b"\x04>", "sample rejected wheels at the freshness cutoff")
+    assert response.endswith(b"\x04\x04>"), response
+    result = json.loads(response[:-3])
+    assert result is not None, "no rejected pair observed while only the older admitted wheel had expired"
+    report["admitted_pair_freshness"] = result
+    assert result["quality"] == "stale" and result["speed_mps"] is None, result
+    age = result["reported_admitted_age_us"]
+    assert age is not None and result["accepted_oldest_age_min_us"] <= age <= result["accepted_oldest_age_max_us"], result
+
+
+def odometry_case(qemu, directory, addresses, report):
+    # The straight segment advances both wheels more than 64 degrees. The
+    # following turn reverses the left wheel across the same counter boundary.
+    offset = (1 << 31) - 1 - 64
+    with fixture(qemu, directory, addresses, Room(), encoder_offset_deg=offset) as (observe, initial, _):
+        with initial as robot:
+            before = wait_sensors(robot)
+            assert before.left_encoder_rad > 0 and before.right_encoder_rad > 0, before
+            sleep(0.15)
+            drive(robot, observe, linear=0.1, lifetime=0.5)
+            observe.await_state(lambda x: x[0] == 0 and x[3] == _LEASE, "odometry straight segment")
+            straight = wait_sensors(robot)
+            assert straight.left_encoder_rad < 0 and straight.right_encoder_rad < 0, straight
+            drive(robot, observe, linear=0, angular=1.2, lifetime=0.5)
+            truth = observe.await_state(lambda x: x[0] == 0 and x[3] == _LEASE,
+                                        "odometry turn segment")[4]
+            turned = wait_sensors(robot)
+            assert turned.left_encoder_rad > 0 and turned.right_encoder_rad < 0, turned
+            enter_maintenance(robot._client, report)
+            console = robot._client.wire
+            console.sendall(b"\x01")
+            read_console(console, b"CTRL-B to exit\r\n>", "enter odometry diagnostics")
+
+            def sample(program="print(json.dumps(native_odom.read()))"):
+                send_program(console, program)
+                return json.loads(read_program(console, "odometry snapshot"))
+
+            def wait_fresh_odometry():
+                deadline = monotonic() + 1
+                value = sample()
+                while value is None or value["quality"] != "wheel_only":
+                    if monotonic() >= deadline:
+                        raise RuntimeError(f"fresh odometry did not follow the encoder pair: {value}")
+                    sleep(0.02)
+                    value = sample()
+                return value
+
+            sample("import json, native_core, native_odom; print('null')")
+            fresh = wait_fresh_odometry()
+            x, y, yaw = fresh["pose"]
+            position_error = hypot(x - truth.x_m, y - truth.y_m)
+            yaw_error = abs(yaw - truth.yaw_rad)
+            covariance = fresh["covariance"]
+            assert fresh["quality"] == "wheel_only" and fresh["forward_mps"] is not None, fresh
+            assert truth.x_m > 0.035 and truth.yaw_rad > 0.45, truth
+            assert position_error < 0.02 and yaw_error < 0.12, (position_error, yaw_error)
+            assert len(covariance) == 25 and all(isfinite(value) for value in covariance), covariance
+            assert all(covariance[i * 5 + i] >= 0 for i in range(5)), covariance
+            assert all(covariance[i * 5 + j] == covariance[j * 5 + i]
+                       for i in range(5) for j in range(i)), covariance
+
+            observe.shield.mute_encoders(_ENCODER_REQUESTS[:1])
+            sleep(0.30)
+            stale = sample()
+            assert stale["quality"] == "stale" and stale["forward_mps"] is None, stale
+            assert stale["wheel_age_us"] > 80000, stale
+            assert sample()["time_us"] == stale["time_us"], "stale encoders advanced the estimate"
+            assert sample("print(native_core.encoders()[1][2])") > stale["wheel_sequences"][1]
+
+            observe.shield.mute_encoders(())
+            recovered = wait_fresh_odometry()
+            assert recovered["time_us"] > stale["time_us"], recovered
+            assert hypot(recovered["pose"][0] - stale["pose"][0],
+                         recovered["pose"][1] - stale["pose"][1]) < 0.003, recovered
+            elapsed, before_cpu, after_cpu, free_stack = sample("""import time, gc
+start = time.ticks_ms()
+before = native_odom.read()['time_us']
+before_cpu = native_core.health().get('odometry_cpu_us')
+while time.ticks_diff(time.ticks_ms(), start) < 400:
+    garbage = [bytearray(512) for _ in range(16)]
+    gc.collect()
+after = native_core.health()
+print(json.dumps([native_odom.read()['time_us'] - before, before_cpu,
+                  after.get('odometry_cpu_us'), after.get('min_odometry_stack_bytes')]))
+""")
+            assert elapsed >= 250000, elapsed
+            report["odometry"] = {
+                "position_error_m": position_error, "yaw_error_rad": yaw_error,
+                "stale_age_us": stale["wheel_age_us"], "right_progressed_while_left_silent": True,
+                "forward_encoder_rollover": ["left", "right"], "reverse_encoder_rollover": ["left"],
+                "recovered": True,
+                "advance_during_compute_and_gc_us": elapsed,
+            }
+            if before_cpu is not None:
+                cpu_us = (after_cpu - before_cpu) % (1 << 32)
+                assert cpu_us > 0 and free_stack > 0, (cpu_us, free_stack)
+                report["odometry"].update(cpu_during_workload_us=cpu_us, min_stack_bytes=free_stack)
+            _admitted_pair_freshness(console, observe.shield, report["odometry"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True)
     parser.add_argument("--flash", required=True, type=Path)
     parser.add_argument("--elf", required=True, type=Path)
+    parser.add_argument("--odometry", action="store_true", help="also run the odometry case on an OPENMBOT_SIM_ODOMETRY=1 image")
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -351,7 +506,10 @@ def main():
         report["flash_sha256"] = hashlib.sha256(args.flash.read_bytes()).hexdigest()
         addresses = [word_symbol_address(args.elf, symbol) for symbol in _SYMBOLS]
         with TemporaryDirectory(prefix="mbot-motion-") as work:
-            for test in (host_cases, stall_case, python_case):
+            cases = [host_cases, stall_case, python_case]
+            if args.odometry:
+                cases.append(odometry_case)
+            for test in cases:
                 directory = Path(work) / test.__name__
                 directory.mkdir()
                 shutil.copyfile(args.flash, directory / "flash.bin")

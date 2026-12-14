@@ -282,19 +282,32 @@ while time.ticks_diff(time.ticks_us(), start) < 800000:
 while time.ticks_diff(time.ticks_us(), start) < 800000:
  values = [bytearray(512) for _ in range(40)]
  gc.collect()""", 480)
-            hold = _raw(console, """import json, native_timer_latch
+            hold, odometry_hold = _raw(console, """import json, native_timer_latch
+try:
+ import native_odom
+except ImportError:
+ native_odom = None
 hits = []
+odom_hits = []
 for _ in range(3):
  before = native_core.battery()[2]
  start, end, _, _, _, _ = native_timer_latch.hold(350)
  value, receipt, after, _ = native_core.battery()
  if after > before and value == 480 and start <= receipt <= end:
   hits.append([before, after, receipt - start, end - start])
-print(json.dumps(hits))
+ if native_odom:
+  estimate = native_odom.read()
+  if estimate and start <= estimate['time_us'] <= end:
+   odom_hits.append(estimate['time_us'] - start)
+print(json.dumps([hits, odom_hits if native_odom else None]))
 """, "scheduler hold")
             if not hold:
                 raise RuntimeError("no native acquisition completed while MicroPython's scheduler was locked")
             report["workloads"]["scheduler_hold"] = hold
+            if odometry_hold is not None:
+                if not odometry_hold:
+                    raise RuntimeError("no odometry estimate was published during the scheduler hold")
+                report["odometry_scheduler_hold_us"] = odometry_hold
             before = snapshot(console, lambda s: s[0] == 480, "fresh")
             active_wheels = await_sample(console, "native_core.encoders()",
                                           lambda pair: all(w[3] == "fresh" for w in pair),
