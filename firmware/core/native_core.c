@@ -339,12 +339,35 @@ static mp_obj_t core_health(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_health_obj, core_health);
 
+// Read-only snapshot for the display: motion authority and Link sessions.
+static mp_obj_t core_status(void) {
+    mp_obj_t dict = mp_obj_new_dict(0);
+    #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+    openmbot_motion_status_t motion = openmbot_motion_status();
+    STORE(MP_QSTR_motion_owner, MP_OBJ_NEW_SMALL_INT(motion.owner));
+    STORE(MP_QSTR_driving, mp_obj_new_bool(motion.driving));
+    STORE(MP_QSTR_maintenance, mp_obj_new_bool(motion.maintenance || openmbot_link_maintenance));
+    STORE(MP_QSTR_stop_reason, MP_OBJ_NEW_SMALL_INT(motion.stop));
+    #endif
+    uint32_t usb_age = openmbot_link_usb_frame_age_ms();
+    STORE(MP_QSTR_usb_frame_age_ms, usb_age == UINT32_MAX ? mp_const_none : mp_obj_new_int_from_uint(usb_age));
+    #if OPENMBOT_LINK_TCP
+    STORE(MP_QSTR_tcp_open, mp_obj_new_bool(openmbot_link_tcp_session_open()));
+    STORE(MP_QSTR_tcp_armed, mp_obj_new_bool(openmbot_link_tcp_session_armed()));
+    #endif
+    #undef STORE
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_status_obj, core_status);
+
 static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_core) },
     { MP_ROM_QSTR(MP_QSTR_battery), MP_ROM_PTR(&core_battery_obj) },
     { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
+    { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
     #if OPENMBOT_LINK_TCP
     { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },
     #endif

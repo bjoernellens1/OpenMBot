@@ -35,12 +35,14 @@ endif()
 # Physical profile: motion.c drives the shield through the UART2 acquisition task.
 if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_MOTION=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_MOTION=1)  # qstr scan must see native_core.status()
     target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/motion.c)
 endif()
 
 # This profile only exports a memory setpoint for the QEMU witness.
 if("$ENV{OPENMBOT_SIM_MOTION}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_MOTION=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_SIM_MOTION=1)  # qstr scan must see native_core.status()
     target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/motion.c)
 endif()
 
