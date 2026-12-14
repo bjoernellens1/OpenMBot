@@ -12,10 +12,10 @@ G0–G3 software foundations are delivered; G4 is the v0.1 software preview. The
 | G1 | Stock F3 SDK software | Complete (#3, #4) |
 | G2 | Mapping and ROS 2 simulation | Complete (#5, #6) |
 | G3 | Native Core feasibility and emulated motion | Complete for software (#7, #8) |
-| G4 | Publish labeled software preview | #10; RC merged, release pending |
+| G4 | Publish labeled software preview | Complete. [`v0.1.0rc1`](https://github.com/bjoernellens1/OpenMBot/releases/tag/v0.1.0rc1) (#10) |
 | v0.2 | Working physical OpenMBot | Next (#61) |
 
-Publish `v0.1.0rc1` from the tested #63 revision as a GitHub software prerelease with the SDK wheel, source distribution and capability matrix. Verify a clean wheel installation, the simulator example and the 97-observation replay. Track publication in #10 and keep #47 open for independent feedback.
+The GitHub software prerelease includes the SDK wheel, source distribution and capability matrix from the tested #63 revision. Issue #10 records clean installation, the simulator example and the 97-observation replay. Issue #47 remains open for independent feedback.
 
 ## Fixed scope
 
@@ -39,7 +39,7 @@ Afterward keep at most two substantive implementation PRs/workstreams: the curre
 | Step | Goal and completion |
 | --- | --- |
 | H0 | Recovery gate passed. Finish the controlled stock sonar and L2 grayscale session and record any limitations in #61. |
-| H1 | Verify and install read-only Core on the approved CyberPi with chassis power off. Demonstrate normal Link startup, battery and both encoders with chassis power on, sonar value and validity, USB reconnect and a maintenance file that survives reboot. |
+| H1 | Read-only Core installed. Normal Link startup, battery, both encoders, USB reconnect and maintenance file persistence passed on the bench. Valid native sonar with a target present remains open in #61. |
 | H2 | Qualify managed motion, independent expiry and supervised stop; enable only demonstrated capabilities. |
 | H3 | Run shared local odometry, Python example, exploration and ROS 2 on physical hardware. |
 | H4 | Document install, supported capabilities, measured limits and recovery; publish a physical release only after its acceptance. |
@@ -70,7 +70,7 @@ Historical size comparison and build evidence: [Native feasibility](docs/NATIVE-
 
 ## Dedicated OpenMBot installation
 
-Use one OpenMBot firmware with standard ESP-IDF A/B updates. Preserve stock recovery outside the robot. See [native recovery evidence](docs/NATIVE-FEASIBILITY.md#dedicated-layout-validation).
+Install the upstream ESP-IDF 5.5.6 second-stage bootloader in place of Makeblock's at the first dedicated installation. Keep the ESP32 ROM serial recovery path and retain the deployed bootloader privately. Ordinary updates write only the inactive application slot. Change the bootloader only for a specific compatibility need or upstream fix. [Boot and recovery contract](docs/ARCHITECTURE.md#dedicated-boot-and-recovery)
 
 ### Recovery gate
 

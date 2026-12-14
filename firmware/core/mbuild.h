@@ -2,10 +2,12 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "sdkconfig.h"
 
 typedef enum {
     MBUILD_BATTERY,
@@ -27,6 +29,9 @@ typedef struct {
     float angle_rad;
     unsigned examined;
     size_t max_rx_buffered;
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    bool partial_frame;
+    #endif
 } mbuild_reply_t;
 
 enum { MBUILD_RX_CAPACITY = 256 };

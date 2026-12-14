@@ -25,7 +25,7 @@ The portable SDK has no ROS dependency. The host ROS 2 simulator bridge uses sta
 
 Future micro-ROS is optional, assessed against the host bridge for memory, jitter and value. Future Blockly generates SDK code or integrates upstream visual tools.
 
-The dedicated firmware design uses ESP-IDF boot selection between two OpenMBot application slots with a shared rollback-compatible filesystem. The target gives OpenMBot Link and future optional Makeblock compatibility the same runtime and safety authority. The [roadmap recovery gate](../ROADMAP.md#recovery-gate) governs the change from the bench layout.
+The dedicated firmware uses ESP-IDF boot selection between two OpenMBot application slots with shared LittleFS v2. The target gives OpenMBot Link and future optional Makeblock compatibility the same runtime and safety authority. The [roadmap recovery gate](../ROADMAP.md#recovery-gate) governs initial installation.
 
 ## 2. Allowed dependencies (target)
 
@@ -117,18 +117,38 @@ The stock F3 session owns one serial port and sends one request at a time. A cal
 
 The Core candidate starts an ESP-IDF acquisition task on CPU 0 and reserves UART2 before starting MicroPython on CPU 1. The task publishes timestamped battery, encoder and sonar samples with independent validity and sequence. The MicroPython bindings and the lower-priority native Link task consume cached state without waiting on the bus. Link owns UART0 until a maintenance request transfers it to the upstream REPL. A hard reset starts a fresh Link session. The v0.1 firmware supplies the on-demand conformance reference. [Core build and acquisition witness](../firmware/core/README.md)
 
+## Dedicated boot and recovery
+
+```mermaid
+flowchart TD
+  ROM[ESP32 ROM and serial recovery] --> IDF[Upstream ESP-IDF 5.5.6 bootloader]
+  IDF --> A[OpenMBot slot A · 3 MiB]
+  IDF --> B[OpenMBot slot B · 3 MiB]
+  A --> Core[Native Core]
+  B --> Core
+  Core --> Link[USB Link and diagnostics]
+  Core --> VM[MicroPython maintenance and applications]
+  VM --> VFS[Shared LittleFS v2]
+```
+
+The first dedicated install replaces Makeblock's second stage at `0x1000` with the standard ESP-IDF bootloader and retains the ESP32 ROM bootloader. The upstream second stage validates normal boot images and selects or rolls back application slots using the partition table at `0x8000`. The qualified build enables rollback and the boot watchdog, uses size optimization and warning-level boot logs, and preserves ESP32 revision 1.0 compatibility and the qualified flash settings. Native acquisition and Link start before user code. Maintenance can interrupt a busy startup or recover from a failed startup. [ESP-IDF bootloader guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32/api-guides/bootloader.html)
+
+Motor-safe startup and discovery belong to Native Core and the shield. Native Core also owns any future ULP and standby integration. The host and Core handle firmware upload. MicroPython owns user programs and any application selection interface. The read-only profile uses normal boot. Keep validation enabled when qualifying a future deep-sleep path. Assess secure boot and flash encryption separately before any provisioning.
+
+Pin the exact deployed bootloader and keep it with the private recovery artifacts. Ordinary firmware updates write the inactive application slot and preserve the bootloader, partition table and shared files. Change the bootloader only for a compatibility requirement or important upstream fix. Qualify updates against the deployed bootloader. [ESP-IDF A/B update guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32/api-reference/system/ota.html)
+
 ## Emulated update and rollback
 
-The [dedicated firmware plan](https://github.com/bjoernellens1/OpenMBot/pull/19) uses a separate 8 MiB emulated layout with confirmed application slot A, erased slot B and a prepared shared FAT volume. To repeat the update witness, supply that private image and a distinct compatible application binary. The host needs Espressif QEMU, `mcopy` and `fsck.fat`.
+The 8 MiB QEMU witness uses an initial slot A application, erased slot B and the shared filesystem. It supports the dedicated LittleFS v2 layout and the historical FAT12 image. Supply a disposable flash image and a distinct compatible application binary. The host needs Espressif QEMU and `littlefs-python` for LittleFS or `mcopy` and `fsck.fat` for FAT.
 
 ```sh
 python -m scripts.qemu_ota_smoke --qemu /path/to/qemu-system-xtensa \
   --flash /path/to/emulated-flash.bin --candidate /path/to/second-app.bin
 ```
 
-The witness stages the candidate on the disposable FAT copy. Add `--candidate-on-fat` to check and reuse an existing `/update.bin`, for example after uploading the file over a virtual UART. It must match `--candidate` byte for byte before QEMU starts.
+Add `--native-link-base --native-link-candidate` when both applications use native Link. The witness stages the candidate on the disposable filesystem. For legacy FAT, add `--candidate-on-fat` to reuse an existing `/update.bin` after uploading it over the virtual UART. It must match `--candidate` byte for byte before QEMU starts.
 
-The test verifies a bad digest leaves the selector and inactive slot unchanged, restarts after a partial write between blocks, and checks guest and host readback of a complete candidate. It then verifies rollback before confirmation, persistent boot selection after confirmation, and both slots' user files on the shared FAT volume. The JSON report records each passed check. A full-size application can take several minutes to write in QEMU. Physical update and restoration trials need separate bench evidence.
+The test rejects a bad digest, cuts power during a sector write and during confirmation, and checks guest and host readback of a complete candidate. It verifies rollback for an unconfirmed or damaged candidate, persistent boot selection after confirmation, and files shared by both slots. A full-size application can take several minutes to write in QEMU. Physical app-slot updates require bench evidence.
 
 ## Donor boundaries
 
