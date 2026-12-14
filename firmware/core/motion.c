@@ -73,7 +73,20 @@ static float wheel_right_rpm;
 static bool stop_pending;
 #endif
 
+static uint32_t stop_counts[16];  // disarms per reason since boot (diagnostics)
+
+void openmbot_motion_stop_counts(uint32_t out[16]) {
+    portENTER_CRITICAL(&motion_lock);
+    for (int i = 0; i < 16; ++i) {
+        out[i] = stop_counts[i];
+    }
+    portEXIT_CRITICAL(&motion_lock);
+}
+
 static void disarm_locked(motion_stop_t reason) {
+    if (authority.owner != 0 && (unsigned)reason < 16) {
+        ++stop_counts[reason];
+    }
     #if OPENMBOT_MOTION
     stop_pending = true;
     wheel_left_rpm = wheel_right_rpm = 0;

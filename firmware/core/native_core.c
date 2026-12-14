@@ -1117,6 +1117,17 @@ static mp_obj_t core_health(void) {
     openmbot_fusion_t fusion = openmbot_fusion_read();
     STORE(MP_QSTR_imu_ok, mp_obj_new_bool(imu.ok));
     UINT(MP_QSTR_imu_who_am_i, imu.who_am_i);
+    #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
+    {
+        uint32_t counts[16];
+        openmbot_motion_stop_counts(counts);
+        mp_obj_t items[16];
+        for (int i = 0; i < 16; ++i) {
+            items[i] = mp_obj_new_int_from_uint(counts[i]);
+        }
+        STORE(MP_QSTR_stop_counts, mp_obj_new_tuple(16, items));
+    }
+    #endif
     UINT(MP_QSTR_imu_mode, imu.mode);
     UINT(MP_QSTR_imu_fifo_overflows, imu.fifo_overflows);
     UINT(MP_QSTR_imu_fifo_misaligned, imu.fifo_misaligned);

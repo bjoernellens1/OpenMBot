@@ -164,7 +164,7 @@ class LinkClient:
 
     def flags_state(self):
         value = self.request(link.READ_STATE, bytes((link.FLAGS_STATE,)))
-        if len(value) != 3:
+        if len(value) not in (3, 20):
             raise ValueError("invalid flags state length")
         flags, remaining = value[0], value[1] | value[2] << 8
         if flags & ~7:
@@ -174,6 +174,7 @@ class LinkClient:
             "armed": bool(flags & link.FLAG_ARMED),
             "driving": bool(flags & link.FLAG_DRIVING),
             "maintenance_idle_s": remaining,
+            **({"stop_reason": value[3], "stop_counts": tuple(value[4:20])} if len(value) == 20 else {}),
         }
 
     def reboot(self):
