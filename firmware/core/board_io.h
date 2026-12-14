@@ -31,3 +31,5 @@ uint8_t board_io_brightness(void);
 // Applies to the 0x58 P1 output register (D/C bit4, RESET bit5, backlight bit7).
 bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask);
 board_io_health_t board_io_health(void);
+// The shared I2C master bus (NULL until ready). The IMU task adds its device here.
+void *board_io_bus(void);

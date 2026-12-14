@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-// Continuous wheel-only odometry plus a RAM history of the estimates (docs/MAVLINK.md,
-// firmware/core/README.md). The IMU gyro is not read on this build, so gyro-only and fused
-// estimates are reported as unavailable instead of being faked.
+// Continuous wheel-only odometry plus gyro-only and fused estimates from the onboard IMU
+// (imu.c) and a RAM history of the estimates (docs/MAVLINK.md, firmware/core/README.md). Without
+// the IMU (OPENMBOT_IMU off or chip absent) gyro-only and fused stay None instead of being faked.
 
 #include <math.h>
 #include <string.h>
@@ -16,6 +16,7 @@
 
 #include "core_state.h"
 #include "estimation.h"
+#include "imu.h"
 
 enum {
     POLL_MS = 10,
@@ -24,7 +25,8 @@ enum {
     FRESHNESS_US = 80000,
     HISTORY_RECORDS = 2048,
     HISTORY_PAGE = 8,
-    STACK_BYTES = 3072,
+    STACK_BYTES = 3584,
+    GYRO_FRESH_US = 100000,
 };
 
 // Uncalibrated nominal mBot2 geometry. The right encoder is already negated by the mBuild
@@ -33,16 +35,34 @@ enum {
 #define HALF_TRACK_M 0.056f
 #define DEG_TO_RAD 0.017453292519943295f
 
-// 32-byte little-endian history record v1 (wheel-only estimate; gyro/fused unavailable).
+// Prior until a rest measurement exists: this unit's stock /flash/_config.py offset, -0.177 dps.
+#define GYRO_BIAS_PRIOR_RPS (-0.177f * DEG_TO_RAD)
+#define BIAS_CLAMP_RPS (5.0f * DEG_TO_RAD)
+#define REST_GYRO_RPS (3.0f * DEG_TO_RAD)   // |gyro - bias| and |gx|,|gy| below this at rest
+#define REST_ACCEL_BAND_G 0.06f             // |accel| within 1 g +/- this
+#define REST_ACCEL_SPREAD_G 0.04f           // max-min of pair-mean |accel| over the window
+#define REST_WINDOW_S 1.0f
+#define BIAS_TAU_S 2.0f
+#define FUSE_GYRO_WEIGHT 0.98f              // yaw-rate complementary weight of the gyro
+#define SLIP_ABS_RPS 0.3f
+#define SLIP_REL 0.25f
+#define SLIP_PAIRS 3
+
+// 64-byte little-endian history record v2: <Q5fI4f4f = time_us, wheel x y yaw v w, flags,
+// gyro-only x y yaw w, fused x y yaw w. Flags: bit0 rate valid, bit1 gyro fresh, bit2 bias valid,
+// bit3 slip, bit4 stationary.
 typedef struct {
     uint64_t time_us;
     float x_m, y_m, yaw_rad, v_mps, w_rps;
-    uint32_t flags;  // bit 0 rate valid
+    uint32_t flags;
+    float gx_m, gy_m, gyaw_rad, gw_rps;
+    float fx_m, fy_m, fyaw_rad, fw_rps;
 } history_t;
-_Static_assert(sizeof(history_t) == 32, "estimation history format v1");
+_Static_assert(sizeof(history_t) == 64, "estimation history format v2");
 
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_estimation_t published;
+static openmbot_fusion_t published_fusion;
 static history_t *history;
 static uint64_t history_written;
 static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
@@ -50,11 +70,16 @@ static StaticTask_t task;
 
 // Integration step shared with the host mirror (tests/test_estimation.py). Increments are
 // signed wheel rotations in degrees since the previous pair; dt_us is the pair spacing.
-static void integrate(openmbot_estimation_t *state, int32_t left_deg, int32_t right_deg, int64_t dt_us) {
+static void wheel_increments(int32_t left_deg, int32_t right_deg, float *ds, float *dyaw) {
     const float dl = (float)left_deg * DEG_TO_RAD * WHEEL_RADIUS_M;
     const float dr = (float)right_deg * DEG_TO_RAD * WHEEL_RADIUS_M;
-    const float ds = 0.5f * (dl + dr);
-    const float dyaw = (dr - dl) / (2.0f * HALF_TRACK_M);
+    *ds = 0.5f * (dl + dr);
+    *dyaw = (dr - dl) / (2.0f * HALF_TRACK_M);
+}
+
+static void integrate(openmbot_estimation_t *state, int32_t left_deg, int32_t right_deg, int64_t dt_us) {
+    float ds, dyaw;
+    wheel_increments(left_deg, right_deg, &ds, &dyaw);
     const float mid = state->yaw_rad + 0.5f * dyaw;
     state->x_m += ds * cosf(mid);
     state->y_m += ds * sinf(mid);
@@ -64,8 +89,102 @@ static void integrate(openmbot_estimation_t *state, int32_t left_deg, int32_t ri
     state->w_rps = state->rate_valid ? dyaw * 1e6f / (float)dt_us : 0.0f;
 }
 
+static float clampf(float value, float limit) {
+    return value > limit ? limit : (value < -limit ? -limit : value);
+}
+
+static void advance(float *x, float *y, float *yaw, float ds, float dyaw) {
+    const float mid = *yaw + 0.5f * dyaw;
+    *x += ds * cosf(mid);
+    *y += ds * sinf(mid);
+    *yaw += dyaw;
+}
+
+// Gyro-only + fused step (host-tested through tests/test_estimation.py). ds / dyaw_w are the
+// wheel increments of one pair, dt_s the pair spacing (0 across a gap: rates withheld),
+// wheels_still = both encoders unchanged. The gyro window is gyro_dt_s long (samples / rate) with
+// mean raw rate gyro_mean_rps (sign applied, bias NOT subtracted); gyro_dt_s <= 0 = no gyro.
+// accel_g = mean |accel| in g, gxy_rps = mean |gx|,|gy| rate over the window.
+static void fuse_step(openmbot_fusion_t *f, float ds, float dyaw_w, float dt_s, bool wheels_still,
+    float gyro_dt_s, float gyro_mean_rps, float accel_g, float gxy_rps) {
+    const bool have = gyro_dt_s > 0.0f;
+    f->gyro_fresh = have;
+    f->accel_g = have ? accel_g : 0.0f;
+    float dyaw_g = dyaw_w;
+    if (have && dt_s > 0.0f) {
+        // Rest window: wheels unchanged AND accel at 1 g and steady AND gyro quiet.
+        const bool quiet = wheels_still && fabsf(accel_g - 1.0f) < REST_ACCEL_BAND_G
+            && fabsf(gyro_mean_rps - f->bias_rps) < REST_GYRO_RPS && gxy_rps < REST_GYRO_RPS;
+        if (quiet) {
+            if (f->still_s <= 0.0f) {
+                f->rest_min_g = f->rest_max_g = accel_g;
+            } else {
+                f->rest_min_g = fminf(f->rest_min_g, accel_g);
+                f->rest_max_g = fmaxf(f->rest_max_g, accel_g);
+            }
+            if (f->rest_max_g - f->rest_min_g > REST_ACCEL_SPREAD_G) {  // not steady: restart
+                f->still_s = 0.0f;
+                f->still_rate_s = 0.0f;
+                f->rest_min_g = f->rest_max_g = accel_g;
+            }
+            f->still_s += dt_s;
+            f->still_rate_s += gyro_mean_rps * dt_s;
+        } else {
+            f->still_s = 0.0f;
+            f->still_rate_s = 0.0f;
+        }
+        f->stationary = f->still_s > REST_WINDOW_S;
+        if (f->stationary) {
+            if (!f->bias_valid) {
+                const float candidate = f->still_rate_s / f->still_s;
+                if (fabsf(candidate) <= BIAS_CLAMP_RPS) {
+                    f->bias_rps = candidate;
+                    f->bias_valid = true;
+                } else {
+                    f->still_s = 0.0f;
+                    f->still_rate_s = 0.0f;
+                }
+            } else {
+                const float k = dt_s >= BIAS_TAU_S ? 1.0f : dt_s / BIAS_TAU_S;
+                f->bias_rps = clampf(f->bias_rps + k * (gyro_mean_rps - f->bias_rps), BIAS_CLAMP_RPS);
+            }
+        }
+    } else {
+        f->still_s = 0.0f;
+        f->still_rate_s = 0.0f;
+        f->stationary = false;
+    }
+    float gyro_rate = 0.0f;
+    if (have) {
+        gyro_rate = gyro_mean_rps - f->bias_rps;
+        dyaw_g = gyro_rate * gyro_dt_s;
+        f->gyro_valid = true;
+        if (dt_s > 0.0f) {
+            const float wheel_rate = dyaw_w / dt_s;
+            if (fabsf(wheel_rate - gyro_rate) > SLIP_ABS_RPS + SLIP_REL * fabsf(gyro_rate)) {
+                if (f->slip_pairs < 255) {
+                    ++f->slip_pairs;
+                }
+            } else if (f->slip_pairs > 0) {
+                --f->slip_pairs;
+            }
+            f->slip = f->slip_pairs >= SLIP_PAIRS || (f->slip && f->slip_pairs > 0);
+        }
+    }
+    const float weight = have && !f->slip ? FUSE_GYRO_WEIGHT : (have ? 1.0f : 0.0f);
+    const float dyaw_f = weight * dyaw_g + (1.0f - weight) * dyaw_w;
+    advance(&f->gx_m, &f->gy_m, &f->gyaw_rad, ds, dyaw_g);
+    advance(&f->fx_m, &f->fy_m, &f->fyaw_rad, ds, dyaw_f);
+    f->gw_rps = dt_s > 0.0f ? dyaw_g / dt_s : 0.0f;
+    f->fw_rps = dt_s > 0.0f ? dyaw_f / dt_s : 0.0f;
+}
+
 static void estimate(void *arg) {
     openmbot_estimation_t next = {0};
+    openmbot_fusion_t fusion = {.bias_rps = GYRO_BIAS_PRIOR_RPS};
+    #if OPENMBOT_IMU
+    openmbot_imu_t base = {0};
+    #endif
     uint32_t sequences[2] = {0};
     int32_t last_deg[2] = {0};
     TickType_t release = xTaskGetTickCount();
@@ -84,12 +203,39 @@ static void estimate(void *arg) {
             const int64_t oldest = left < right ? left : right;
             const int64_t newest = left > right ? left : right;
             if (newest - oldest <= MAX_PAIR_SKEW_US && newest > next.time_us) {
+                #if OPENMBOT_IMU
+                const openmbot_imu_t imu = openmbot_imu_read();
+                #endif
                 if (next.valid) {
                     // Counters wrap modulo 2^32: unsigned subtraction keeps the signed delta.
-                    integrate(&next, (int32_t)((uint32_t)wheels[0].wire_value - (uint32_t)last_deg[0]),
-                        (int32_t)((uint32_t)wheels[1].wire_value - (uint32_t)last_deg[1]),
-                        newest - next.time_us);
+                    const int32_t left_deg = (int32_t)((uint32_t)wheels[0].wire_value - (uint32_t)last_deg[0]);
+                    const int32_t right_deg = (int32_t)((uint32_t)wheels[1].wire_value - (uint32_t)last_deg[1]);
+                    const int64_t dt_us = newest - next.time_us;
+                    integrate(&next, left_deg, right_deg, dt_us);
+                    float ds, dyaw_w, gyro_dt_s = 0.0f, gyro_rps = 0.0f, accel_g = 0.0f, gxy_rps = 0.0f;
+                    wheel_increments(left_deg, right_deg, &ds, &dyaw_w);
+                    #if OPENMBOT_IMU
+                    const uint32_t n = imu.count - base.count;
+                    if (imu.ok && n > 0 && now - imu.last_us <= GYRO_FRESH_US && imu.rate_hz > 0.0f
+                        && imu.gyro_lsb_per_dps > 0.0f && imu.accel_lsb_per_g > 0.0f) {
+                        const float inv = 1.0f / (float)n;
+                        const float to_rps = DEG_TO_RAD / imu.gyro_lsb_per_dps;
+                        const float ax = (float)(imu.sum_ax - base.sum_ax) * inv / imu.accel_lsb_per_g;
+                        const float ay = (float)(imu.sum_ay - base.sum_ay) * inv / imu.accel_lsb_per_g;
+                        const float az = (float)(imu.sum_az - base.sum_az) * inv / imu.accel_lsb_per_g;
+                        accel_g = sqrtf(ax * ax + ay * ay + az * az);
+                        gyro_rps = GYRO_Z_SIGN * (float)(imu.sum_gz - base.sum_gz) * inv * to_rps;
+                        gxy_rps = fmaxf(fabsf((float)(imu.sum_gx - base.sum_gx)),
+                            fabsf((float)(imu.sum_gy - base.sum_gy))) * inv * to_rps;
+                        gyro_dt_s = (float)n / imu.rate_hz;
+                    }
+                    #endif
+                    fuse_step(&fusion, ds, dyaw_w, next.rate_valid ? (float)dt_us * 1e-6f : 0.0f,
+                        left_deg == 0 && right_deg == 0, gyro_dt_s, gyro_rps, accel_g, gxy_rps);
                 }
+                #if OPENMBOT_IMU
+                base = imu;
+                #endif
                 next.valid = true;
                 next.time_us = newest;
                 next.oldest_receipt_us = oldest;
@@ -101,10 +247,15 @@ static void estimate(void *arg) {
                 const history_t record = {
                     .time_us = (uint64_t)newest, .x_m = next.x_m, .y_m = next.y_m,
                     .yaw_rad = next.yaw_rad, .v_mps = next.v_mps, .w_rps = next.w_rps,
-                    .flags = next.rate_valid,
+                    .flags = (uint32_t)next.rate_valid | (uint32_t)fusion.gyro_fresh << 1
+                        | (uint32_t)fusion.bias_valid << 2 | (uint32_t)fusion.slip << 3
+                        | (uint32_t)fusion.stationary << 4,
+                    .gx_m = fusion.gx_m, .gy_m = fusion.gy_m, .gyaw_rad = fusion.gyaw_rad, .gw_rps = fusion.gw_rps,
+                    .fx_m = fusion.fx_m, .fy_m = fusion.fy_m, .fyaw_rad = fusion.fyaw_rad, .fw_rps = fusion.fw_rps,
                 };
                 portENTER_CRITICAL(&lock);
                 published = next;
+                published_fusion = fusion;
                 if (history != NULL) {
                     history[history_written++ % HISTORY_RECORDS] = record;
                 }
@@ -129,8 +280,16 @@ openmbot_estimation_t openmbot_estimation_read(void) {
     return copy;
 }
 
+openmbot_fusion_t openmbot_fusion_read(void) {
+    portENTER_CRITICAL(&lock);
+    const openmbot_fusion_t copy = published_fusion;
+    portEXIT_CRITICAL(&lock);
+    return copy;
+}
+
 // native_core.odometry(): None before the first pair, else a dict. Only the wheel-only
-// estimate exists; gyro_only and fused are None (no IMU on this build).
+// estimate always exists; gyro_only / fused are (x, y, yaw, v, w) tuples once the gyro has
+// contributed (else None), and imu is a dict of stats ("stationary" included).
 static mp_obj_t read_odometry(void) {
     const openmbot_estimation_t state = openmbot_estimation_read();
     if (!state.valid) {
@@ -145,7 +304,41 @@ static mp_obj_t read_odometry(void) {
         mp_obj_new_float(state.x_m), mp_obj_new_float(state.y_m), mp_obj_new_float(state.yaw_rad),
         mp_obj_new_float(state.v_mps), mp_obj_new_float(state.w_rps),
     };
-    mp_obj_t dict = mp_obj_new_dict(10);
+    const openmbot_fusion_t f = openmbot_fusion_read();
+    mp_obj_t gyro_only = mp_const_none, fused = mp_const_none, imu_stats = mp_const_none;
+    if (f.gyro_valid) {
+        mp_obj_t g[] = {mp_obj_new_float(f.gx_m), mp_obj_new_float(f.gy_m), mp_obj_new_float(f.gyaw_rad),
+            mp_obj_new_float(state.v_mps), mp_obj_new_float(f.gw_rps)};
+        mp_obj_t u[] = {mp_obj_new_float(f.fx_m), mp_obj_new_float(f.fy_m), mp_obj_new_float(f.fyaw_rad),
+            mp_obj_new_float(state.v_mps), mp_obj_new_float(f.fw_rps)};
+        gyro_only = mp_obj_new_tuple(5, g);
+        fused = mp_obj_new_tuple(5, u);
+    }
+    #if OPENMBOT_IMU
+    {
+        const openmbot_imu_t imu = openmbot_imu_read();
+        mp_obj_t stats = mp_obj_new_dict(14);
+        #define IMU(key, value) mp_obj_dict_store(stats, MP_OBJ_NEW_QSTR(key), (value))
+        IMU(MP_QSTR_ok, mp_obj_new_bool(imu.ok));
+        IMU(MP_QSTR_who_am_i, MP_OBJ_NEW_SMALL_INT(imu.who_am_i));
+        IMU(MP_QSTR_mode, MP_OBJ_NEW_SMALL_INT(imu.mode));
+        IMU(MP_QSTR_rate_hz, mp_obj_new_float(imu.rate_hz));
+        IMU(MP_QSTR_fifo_overflows, mp_obj_new_int_from_uint(imu.fifo_overflows));
+        IMU(MP_QSTR_bias_dps, mp_obj_new_float(f.bias_rps / DEG_TO_RAD));
+        IMU(MP_QSTR_bias_valid, mp_obj_new_bool(f.bias_valid));
+        IMU(MP_QSTR_stationary, mp_obj_new_bool(f.stationary));
+        IMU(MP_QSTR_slip, mp_obj_new_bool(f.slip));
+        IMU(MP_QSTR_gyro_fresh, mp_obj_new_bool(f.gyro_fresh));
+        IMU(MP_QSTR_accel_g, mp_obj_new_float(f.accel_g));
+        const float gs = imu.gyro_lsb_per_dps > 0.0f ? 1.0f / imu.gyro_lsb_per_dps : 0.0f;
+        mp_obj_t gyro_dps[] = {mp_obj_new_float(imu.gx * gs), mp_obj_new_float(imu.gy * gs),
+            mp_obj_new_float(imu.gz * gs)};
+        IMU(MP_QSTR_gyro_dps, mp_obj_new_tuple(3, gyro_dps));
+        #undef IMU
+        imu_stats = stats;
+    }
+    #endif
+    mp_obj_t dict = mp_obj_new_dict(11);
     #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
     STORE(MP_QSTR_time_us, mp_obj_new_int_from_ull(state.time_us));
     STORE(MP_QSTR_age_us, mp_obj_new_int_from_ull(age_us));
@@ -155,15 +348,17 @@ static mp_obj_t read_odometry(void) {
     STORE(MP_QSTR_pairs, mp_obj_new_int_from_uint(state.pairs));
     STORE(MP_QSTR_quality, MP_OBJ_NEW_QSTR(fresh ? MP_QSTR_wheel_only : MP_QSTR_stale));
     STORE(MP_QSTR_wheel_only, mp_obj_new_tuple(5, wheel_only));
-    STORE(MP_QSTR_gyro_only, mp_const_none);
-    STORE(MP_QSTR_fused, mp_const_none);
+    STORE(MP_QSTR_gyro_only, gyro_only);
+    STORE(MP_QSTR_fused, fused);
+    STORE(MP_QSTR_imu, imu_stats);
+    STORE(MP_QSTR_stationary, mp_obj_new_bool(f.stationary));
     #undef STORE
     return dict;
 }
 MP_DEFINE_CONST_FUN_OBJ_0(openmbot_estimation_odometry_obj, read_odometry);
 
-// native_core.odometry_history(first) -> (cursor, bytes): up to 8 records of 32 bytes,
-// <Q5fI = time_us, x, y, yaw, v, w, flags. Cursor is the first record actually returned.
+// native_core.odometry_history(first) -> (cursor, bytes): up to 8 records of 64 bytes,
+// <Q5fI4f4f (64 bytes, see history_t). Cursor is the first record actually returned.
 static mp_obj_t read_history(mp_obj_t first_obj) {
     if (history == NULL) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("estimation history is unavailable"));

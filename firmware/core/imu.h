@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// CyberPi onboard IMU (I2C 0x69, MPU-6050-compatible register map) on the board_io bus.
+// The chip does the preprocessing: DLPF, 200 Hz sample-rate divider, +/-500 dps gyro range and
+// an on-chip FIFO of accel+gyro samples that the task drains every 20 ms. If the FIFO does not
+// deliver, the task falls back to direct 0x43 gyro reads at 100 Hz (mode IMU_MODE_DIRECT).
+enum { IMU_MODE_NONE = 0, IMU_MODE_FIFO = 1, IMU_MODE_DIRECT = 2 };
+
+typedef struct {
+    bool ok;                // configured and delivering
+    bool burst;             // multi-byte reads verified; false = byte-wise reads
+    uint8_t mode;
+    uint8_t who_am_i;
+    uint8_t gyro_cfg, accel_cfg;  // read back after configuration
+    uint32_t count;         // samples since boot
+    // Cumulative raw sums (counts) so a consumer can average over any interval from two snapshots.
+    int64_t sum_ax, sum_ay, sum_az, sum_gx, sum_gy, sum_gz;
+    int16_t ax, ay, az, gx, gy, gz;  // latest sample (chip axes, raw counts)
+    float rate_hz;          // measured sample rate (1 s window)
+    float gyro_lsb_per_dps, accel_lsb_per_g;
+    int64_t last_us;        // host receipt time of the newest sample
+    uint32_t fifo_overflows, fifo_misaligned, i2c_errors, reinits;
+} openmbot_imu_t;
+
+void openmbot_imu_start(void);
+// Short critical section copying the struct; no allocation, safe from any task.
+openmbot_imu_t openmbot_imu_read(void);

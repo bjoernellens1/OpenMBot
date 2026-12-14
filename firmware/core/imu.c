@@ -1,0 +1,361 @@
+/* SPDX-License-Identifier: MIT */
+// CyberPi onboard IMU driver (docs/MAVLINK.md, firmware/core/README.md). Device 0x69 on the
+// board_io I2C bus, MPU-6050-compatible register map, WHO_AM_I reads 0x2e on this unit.
+// Preprocessing runs on the chip: DLPF ~42 Hz, 200 Hz sample rate, +/-500 dps, accel+gyro FIFO.
+// The tick path (imu_task poll) allocates nothing, never prints and only takes the spinlock
+// to copy/publish a struct.
+
+#include <string.h>
+
+#include "driver/i2c_master.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/task.h"
+
+#include "board_io.h"
+#include "imu.h"
+
+#define ADDR_IMU 0x69
+#define I2C_HZ 400000
+#define I2C_TIMEOUT_MS 10
+
+#define REG_SMPLRT_DIV 0x19
+#define REG_CONFIG 0x1A
+#define REG_GYRO_CONFIG 0x1B
+#define REG_ACCEL_CONFIG 0x1C
+#define REG_FIFO_EN 0x23
+#define REG_ACCEL_XOUT 0x3B
+#define REG_GYRO_XOUT 0x43
+#define REG_USER_CTRL 0x6A
+#define REG_PWR_MGMT_1 0x6B
+#define REG_FIFO_COUNT 0x72
+#define REG_FIFO_RW 0x74
+#define REG_WHO_AM_I 0x75
+
+#define SMPLRT_DIV_200HZ 4       // 1 kHz gyro rate with DLPF on / (1 + 4)
+#define DLPF_42HZ 3              // CONFIG[2:0] = 3: gyro 42 Hz, accel 44 Hz
+#define GYRO_FS_500DPS 0x08
+#define NOMINAL_RATE_HZ 200.0f
+#define DIRECT_RATE_HZ 100.0f
+#define FIFO_SAMPLE_BYTES 12     // accel xyz + gyro xyz, big-endian int16
+#define FIFO_BURST_SAMPLES 8
+#define FIFO_MAX_BURSTS 4
+#define FIFO_OVERFLOW_BYTES 1008 // 1024-byte FIFO: reset before the chip overwrites mid-sample
+#define POLL_MS 20
+#define DIRECT_POLL_MS 10
+#define STACK_BYTES 4096
+#define MAX_ERRORS 25
+
+static i2c_master_dev_handle_t dev;
+static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
+static StaticTask_t task;
+static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+static openmbot_imu_t published;
+
+static esp_err_t read_raw(uint8_t reg, uint8_t *out, size_t length) {
+    return i2c_master_transmit_receive(dev, &reg, 1, out, length, I2C_TIMEOUT_MS);
+}
+
+// Multi-byte read. The vendor notes say burst reads are unreliable on this bus, so init verifies
+// them once; without that, read byte-wise (the FIFO port does not auto-increment either way).
+static bool burst_ok;
+
+static esp_err_t read_regs(uint8_t reg, uint8_t *out, size_t length, bool fifo_port) {
+    if (burst_ok || length == 1) {
+        return read_raw(reg, out, length);
+    }
+    for (size_t i = 0; i < length; ++i) {
+        esp_err_t error = read_raw(fifo_port ? reg : (uint8_t)(reg + i), out + i, 1);
+        if (error != ESP_OK) {
+            return error;
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t write_reg(uint8_t reg, uint8_t value) {
+    const uint8_t frame[2] = {reg, value};
+    return i2c_master_transmit(dev, frame, sizeof(frame), I2C_TIMEOUT_MS);
+}
+
+static inline int16_t be16(const uint8_t *p) {
+    return (int16_t)((uint16_t)p[0] << 8 | p[1]);
+}
+
+typedef struct {
+    int16_t a[3], g[3];
+} sample_t;
+
+static void decode(const uint8_t *p, bool accel_first, sample_t *s) {
+    const uint8_t *a = accel_first ? p : p + 6;
+    const uint8_t *g = accel_first ? p + 6 : p;
+    for (int i = 0; i < 3; ++i) {
+        s->a[i] = be16(a + 2 * i);
+        s->g[i] = be16(g + 2 * i);
+    }
+}
+
+static bool one_g(const sample_t *s, float lsb_per_g) {
+    const float x = s->a[0] / lsb_per_g, y = s->a[1] / lsb_per_g, z = s->a[2] / lsb_per_g;
+    const float m2 = x * x + y * y + z * z;
+    return m2 > 0.5f * 0.5f && m2 < 1.5f * 1.5f;  // loose: any pose, mild vibration
+}
+
+static bool accel_first;
+static uint8_t mode;
+static float gyro_lsb, accel_lsb;
+static uint8_t who, gyro_cfg, accel_cfg;
+
+static esp_err_t fifo_reset(void) {
+    esp_err_t error = write_reg(REG_USER_CTRL, 0x04);  // FIFO_RESET
+    return error != ESP_OK ? error : write_reg(REG_USER_CTRL, 0x40);  // FIFO_EN
+}
+
+static esp_err_t fifo_count(uint16_t *count) {
+    uint8_t raw[2];
+    esp_err_t error = read_regs(REG_FIFO_COUNT, raw, 2, false);
+    *count = (uint16_t)((raw[0] & 0x1F) << 8 | raw[1]);
+    return error;
+}
+
+// Runs once (and after repeated I2C errors). Returns ESP_OK when a mode is selected.
+static esp_err_t configure(void) {
+    esp_err_t error;
+    burst_ok = true;
+    if ((error = read_raw(REG_WHO_AM_I, &who, 1)) != ESP_OK) {
+        return error;
+    }
+    if ((error = write_reg(REG_PWR_MGMT_1, 0x01)) != ESP_OK) {  // wake, clock = PLL gyro X
+        return error;
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+    if ((error = write_reg(REG_SMPLRT_DIV, SMPLRT_DIV_200HZ)) != ESP_OK
+        || (error = write_reg(REG_CONFIG, DLPF_42HZ)) != ESP_OK
+        || (error = write_reg(REG_GYRO_CONFIG, GYRO_FS_500DPS)) != ESP_OK
+        || (error = write_reg(REG_FIFO_EN, 0x00)) != ESP_OK) {
+        return error;
+    }
+    // Derive the scales from the read-back, not from what was written (clone chips differ).
+    if ((error = read_raw(REG_GYRO_CONFIG, &gyro_cfg, 1)) != ESP_OK
+        || (error = read_raw(REG_ACCEL_CONFIG, &accel_cfg, 1)) != ESP_OK) {
+        return error;
+    }
+    gyro_lsb = 131.0f / (float)(1 << ((gyro_cfg >> 3) & 3));
+    accel_lsb = 16384.0f / (float)(1 << ((accel_cfg >> 3) & 3));
+    // Verify burst reads against byte-wise reads of the same block (accel is noisy: tolerance).
+    uint8_t burst[6], bytes[6];
+    if ((error = read_raw(REG_ACCEL_XOUT, burst, 6)) != ESP_OK) {
+        return error;
+    }
+    for (int i = 0; i < 6; ++i) {
+        if ((error = read_raw(REG_ACCEL_XOUT + i, &bytes[i], 1)) != ESP_OK) {
+            return error;
+        }
+    }
+    burst_ok = true;
+    for (int i = 0; i < 3; ++i) {
+        int diff = be16(burst + 2 * i) - be16(bytes + 2 * i);
+        if (diff > 600 || diff < -600) {
+            burst_ok = false;
+        }
+    }
+    // FIFO: accel + gyro XYZ (FIFO_EN 0x78). Expect ~200 Hz * 12 B = 2400 B/s.
+    mode = IMU_MODE_DIRECT;
+    if (write_reg(REG_FIFO_EN, 0x78) == ESP_OK && fifo_reset() == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        uint16_t count = 0;
+        if (fifo_count(&count) == ESP_OK && count >= FIFO_SAMPLE_BYTES && count < FIFO_OVERFLOW_BYTES) {
+            // Decide the on-chip order (accel then gyro per the register map, else swapped).
+            uint8_t head[FIFO_SAMPLE_BYTES];
+            sample_t s;
+            if (fifo_reset() == ESP_OK) {
+                vTaskDelay(pdMS_TO_TICKS(30));
+                if (fifo_count(&count) == ESP_OK && count >= FIFO_SAMPLE_BYTES
+                    && read_regs(REG_FIFO_RW, head, FIFO_SAMPLE_BYTES, true) == ESP_OK) {
+                    decode(head, true, &s);
+                    if (one_g(&s, accel_lsb)) {
+                        accel_first = true;
+                        mode = IMU_MODE_FIFO;
+                    } else {
+                        decode(head, false, &s);
+                        if (one_g(&s, accel_lsb)) {
+                            accel_first = false;
+                            mode = IMU_MODE_FIFO;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (mode == IMU_MODE_FIFO) {
+        return fifo_reset();
+    }
+    write_reg(REG_FIFO_EN, 0x00);
+    write_reg(REG_USER_CTRL, 0x04);
+    return ESP_OK;
+}
+
+typedef struct {
+    int64_t n, ax, ay, az, gx, gy, gz;
+    sample_t last;
+} batch_t;
+
+static inline void add(batch_t *b, const sample_t *s) {
+    ++b->n;
+    b->ax += s->a[0]; b->ay += s->a[1]; b->az += s->a[2];
+    b->gx += s->g[0]; b->gy += s->g[1]; b->gz += s->g[2];
+    b->last = *s;
+}
+
+static void imu_task(void *arg) {
+    (void)arg;
+    uint32_t errors_in_row = 0;
+    uint32_t window_count = 0;
+    int64_t window_start = 0;
+    openmbot_imu_t state = {0};
+    for (;;) {
+        // Wait for the board_io bus, then bring the chip up; retry every 2 s.
+        void *bus = NULL;
+        while ((bus = board_io_bus()) == NULL) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        if (dev == NULL) {
+            const i2c_device_config_t config = {
+                .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = ADDR_IMU, .scl_speed_hz = I2C_HZ,
+            };
+            if (i2c_master_bus_add_device((i2c_master_bus_handle_t)bus, &config, &dev) != ESP_OK) {
+                dev = NULL;
+                ++state.i2c_errors;
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                continue;
+            }
+        }
+        if (configure() != ESP_OK) {
+            ++state.i2c_errors;
+            state.ok = false;
+            portENTER_CRITICAL(&lock);
+            published = state;
+            portEXIT_CRITICAL(&lock);
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+        state.ok = true;
+        state.mode = mode;
+        state.burst = burst_ok;
+        state.who_am_i = who;
+        state.gyro_cfg = gyro_cfg;
+        state.accel_cfg = accel_cfg;
+        state.gyro_lsb_per_dps = gyro_lsb;
+        state.accel_lsb_per_g = accel_lsb;
+        state.rate_hz = mode == IMU_MODE_FIFO ? NOMINAL_RATE_HZ : DIRECT_RATE_HZ;
+        window_start = esp_timer_get_time();
+        window_count = state.count;
+        errors_in_row = 0;
+        TickType_t release = xTaskGetTickCount();
+        while (errors_in_row < MAX_ERRORS) {
+            const TickType_t period = pdMS_TO_TICKS(mode == IMU_MODE_FIFO ? POLL_MS : DIRECT_POLL_MS);
+            if (!xTaskDelayUntil(&release, period)) {
+                release = xTaskGetTickCount();
+            }
+            batch_t batch = {0};
+            bool failed = false;
+            if (mode == IMU_MODE_FIFO) {
+                for (int burst = 0; burst < FIFO_MAX_BURSTS && !failed; ++burst) {
+                    uint16_t count;
+                    if (fifo_count(&count) != ESP_OK) {
+                        failed = true;
+                        break;
+                    }
+                    if (count >= FIFO_OVERFLOW_BYTES) {
+                        ++state.fifo_overflows;
+                        failed = fifo_reset() != ESP_OK;
+                        break;
+                    }
+                    size_t samples = count / FIFO_SAMPLE_BYTES;
+                    if (samples == 0) {
+                        if (count != 0) {  // partial sample only: realign
+                            ++state.fifo_misaligned;
+                            failed = fifo_reset() != ESP_OK;
+                        }
+                        break;
+                    }
+                    if (samples > FIFO_BURST_SAMPLES) {
+                        samples = FIFO_BURST_SAMPLES;
+                    }
+                    uint8_t raw[FIFO_BURST_SAMPLES * FIFO_SAMPLE_BYTES];
+                    if (read_regs(REG_FIFO_RW, raw, samples * FIFO_SAMPLE_BYTES, true) != ESP_OK) {
+                        failed = true;
+                        break;
+                    }
+                    for (size_t i = 0; i < samples; ++i) {
+                        sample_t s;
+                        decode(raw + i * FIFO_SAMPLE_BYTES, accel_first, &s);
+                        add(&batch, &s);
+                    }
+                    if (count % FIFO_SAMPLE_BYTES != 0) {  // slipped by a byte: drop and realign
+                        ++state.fifo_misaligned;
+                        failed = fifo_reset() != ESP_OK;
+                        break;
+                    }
+                    if (count - samples * FIFO_SAMPLE_BYTES < FIFO_SAMPLE_BYTES) {
+                        break;
+                    }
+                }
+            } else {
+                uint8_t raw[14];
+                sample_t s;
+                if (read_regs(REG_ACCEL_XOUT, raw, 14, false) != ESP_OK) {
+                    failed = true;
+                } else {
+                    for (int i = 0; i < 3; ++i) {
+                        s.a[i] = be16(raw + 2 * i);
+                        s.g[i] = be16(raw + 8 + 2 * i);
+                    }
+                    add(&batch, &s);
+                }
+            }
+            errors_in_row = failed ? errors_in_row + 1 : 0;
+            if (failed) {
+                ++state.i2c_errors;
+            }
+            const int64_t now = esp_timer_get_time();
+            if (batch.n > 0) {
+                state.count += (uint32_t)batch.n;
+                state.sum_ax += batch.ax; state.sum_ay += batch.ay; state.sum_az += batch.az;
+                state.sum_gx += batch.gx; state.sum_gy += batch.gy; state.sum_gz += batch.gz;
+                state.ax = batch.last.a[0]; state.ay = batch.last.a[1]; state.az = batch.last.a[2];
+                state.gx = batch.last.g[0]; state.gy = batch.last.g[1]; state.gz = batch.last.g[2];
+                state.last_us = now;
+            }
+            if (now - window_start >= 1000000) {
+                const float measured = (float)(state.count - window_count) * 1e6f / (float)(now - window_start);
+                const float nominal = mode == IMU_MODE_FIFO ? NOMINAL_RATE_HZ : DIRECT_RATE_HZ;
+                state.rate_hz = measured;
+                // The fusion integrates with this rate; keep it sane (FIFO should deliver ~200 Hz).
+                if (measured < 0.5f * nominal || measured > 1.5f * nominal) {
+                    state.rate_hz = nominal;
+                }
+                window_count = state.count;
+                window_start = now;
+            }
+            portENTER_CRITICAL(&lock);
+            published = state;
+            portEXIT_CRITICAL(&lock);
+        }
+        ++state.reinits;
+        state.ok = false;
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
+void openmbot_imu_start(void) {
+    xTaskCreateStaticPinnedToCore(imu_task, "core_imu", sizeof(stack), NULL, 3, stack, &task, 1);
+}
+
+openmbot_imu_t openmbot_imu_read(void) {
+    portENTER_CRITICAL(&lock);
+    const openmbot_imu_t copy = published;
+    portEXIT_CRITICAL(&lock);
+    return copy;
+}

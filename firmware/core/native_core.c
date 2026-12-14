@@ -28,6 +28,7 @@
 #endif
 #if OPENMBOT_ESTIMATION
 #include "estimation.h"
+#include "imu.h"
 #endif
 
 #define ACQUISITION_CORE 0
@@ -252,6 +253,9 @@ void app_main(void) {
     #endif
     #if OPENMBOT_SIM_ODOMETRY
     openmbot_odometry_start();
+    #endif
+    #if OPENMBOT_IMU
+    openmbot_imu_start();
     #endif
     #if OPENMBOT_ESTIMATION
     openmbot_estimation_start();
@@ -601,6 +605,21 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_board_io_i2c_errors, board.i2c_errors);
     UINT(MP_QSTR_board_io_max_slot_us, board.max_slot_us);
     UINT(MP_QSTR_board_io_late, board.late);
+    #endif
+    #if OPENMBOT_IMU
+    openmbot_imu_t imu = openmbot_imu_read();
+    openmbot_fusion_t fusion = openmbot_fusion_read();
+    STORE(MP_QSTR_imu_ok, mp_obj_new_bool(imu.ok));
+    UINT(MP_QSTR_imu_who_am_i, imu.who_am_i);
+    UINT(MP_QSTR_imu_mode, imu.mode);
+    UINT(MP_QSTR_imu_fifo_overflows, imu.fifo_overflows);
+    UINT(MP_QSTR_imu_fifo_misaligned, imu.fifo_misaligned);
+    UINT(MP_QSTR_imu_i2c_errors, imu.i2c_errors);
+    UINT(MP_QSTR_imu_gyro_config, imu.gyro_cfg);
+    STORE(MP_QSTR_imu_rate_hz, mp_obj_new_float(imu.rate_hz));
+    STORE(MP_QSTR_gyro_bias, mp_obj_new_float(fusion.bias_rps * 57.29577951308232f));
+    STORE(MP_QSTR_gyro_bias_valid, mp_obj_new_bool(fusion.bias_valid));
+    STORE(MP_QSTR_stationary, mp_obj_new_bool(fusion.stationary));
     #endif
     #undef UINT
     #undef STORE
