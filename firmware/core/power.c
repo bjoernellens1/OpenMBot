@@ -171,14 +171,52 @@ static void power_gather(power_inputs_t *inputs) {
     #endif
 }
 
-// ACTIVE/IDLE/STANDBY: dynamic frequency scaling with light sleep from IDLE on. Without
+// ACTIVE/IDLE/STANDBY: dynamic frequency scaling with light sleep from IDLE on. The locks
+// decide when the chip may actually sleep: light sleep always stays enabled in esp_pm_configure
+// and ESP_PM_NO_LIGHT_SLEEP locks gate it (UART2/I2C break when the APB clock stops). Without
 // CONFIG_PM_ENABLE this is a no-op (nothing logged on the hot path).
 static void power_apply_pm(power_level_t level) {
     #ifdef CONFIG_PM_ENABLE
+    static esp_pm_lock_handle_t lock_active, lock_idle;
+    static bool held_active, held_idle;
+    if (lock_active == NULL) {  // created once, on the first level apply
+        esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "power_active", &lock_active);
+        esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "power_idle", &lock_idle);
+    }
+    // ACTIVE -> hold both (full speed, no light sleep); IDLE -> DFS allowed but hold only
+    // power_idle (no light sleep); STANDBY and DEEP -> hold neither (light sleep allowed).
+    if (level == POWER_ACTIVE) {
+        if (!held_active) {
+            esp_pm_lock_acquire(lock_active);
+            held_active = true;
+        }
+        if (!held_idle) {
+            esp_pm_lock_acquire(lock_idle);
+            held_idle = true;
+        }
+    } else if (level == POWER_IDLE) {
+        if (held_active) {
+            esp_pm_lock_release(lock_active);
+            held_active = false;
+        }
+        if (!held_idle) {
+            esp_pm_lock_acquire(lock_idle);
+            held_idle = true;
+        }
+    } else {  // POWER_STANDBY, POWER_DEEP
+        if (held_active) {
+            esp_pm_lock_release(lock_active);
+            held_active = false;
+        }
+        if (held_idle) {
+            esp_pm_lock_release(lock_idle);
+            held_idle = false;
+        }
+    }
     esp_pm_config_t pm = {
         .max_freq_mhz = POWER_PM_MAX_MHZ,
         .min_freq_mhz = POWER_PM_MIN_MHZ,
-        .light_sleep_enable = level >= POWER_IDLE,
+        .light_sleep_enable = true,
     };
     pm_enabled = esp_pm_configure(&pm) == ESP_OK;
     #else

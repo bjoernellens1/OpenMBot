@@ -8,6 +8,9 @@
 #include <string.h>
 
 #include "driver/i2c_master.h"
+#ifdef CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -241,6 +244,12 @@ static inline void add(batch_t *b, const sample_t *s) {
 
 static void imu_task(void *arg) {
     (void)arg;
+#ifdef CONFIG_PM_ENABLE
+    // The automatic light sleep stops the APB clock and breaks I2C mid-transfer: hold this
+    // lock for each FIFO read cycle (one acquire/release pair per cycle, not per byte).
+    esp_pm_lock_handle_t pm_lock;
+    esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "imu", &pm_lock);
+#endif
     uint32_t errors_in_row = 0;
     uint32_t window_count = 0;
     int64_t window_start = 0;
@@ -301,6 +310,9 @@ static void imu_task(void *arg) {
             if (!xTaskDelayUntil(&release, period)) {
                 release = xTaskGetTickCount();
             }
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_acquire(pm_lock);
+#endif
             batch_t batch = {0};
             bool failed = false;
             if (mode == IMU_MODE_FIFO) {
@@ -390,6 +402,9 @@ static void imu_task(void *arg) {
                     wom_apply(wom_mg_req);
                 }
             }
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_release(pm_lock);  // one release per read cycle (paired with the acquire above)
+#endif
             state.wom_mg = (uint16_t)imu_wom_reg_to_mg(imu_wom_mg_to_reg(wom_mg_req));
             errors_in_row = failed ? errors_in_row + 1 : 0;
             if (failed) {
