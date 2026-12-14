@@ -161,7 +161,8 @@ static void engine_start(int64_t now_us) {
         bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
         mbuild_engine_set_slot(&engine, sensor, query->bytes + 1, encoder ? (int8_t)(sensor - MBUILD_LEFT_ENCODER) : -1,
             (uint8_t)(4 + query->payload_length + 1), sched[sensor].period_us, sched[sensor].timeout_us,
-            sched[sensor].max_backoff_us, now_us + sensor * 3000);
+            sched[sensor].max_backoff_us,
+            now_us + (sensor == MBUILD_RIGHT_ENCODER ? 10000 : sensor * 3000));  // right wheel half a period after the left
     }
     engine_ready = true;
 }
