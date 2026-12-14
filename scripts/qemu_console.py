@@ -85,11 +85,10 @@ def read_program(console, stage, *, timeout_s=_TIMEOUT_S):
 
 
 @contextmanager
-def boot_qemu(qemu, directory, *, uart2=False, accelerated=False, monitor=False):
+def boot_qemu(qemu, directory, *, uart2=False, accelerated=False):
     """Boot the workspace's disposable flash copy and expose serial sockets."""
     command = [
-        qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-nic", "none",
-        "-monitor", "unix:monitor.sock,server=on,wait=off" if monitor else "none",
+        qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-monitor", "none", "-nic", "none",
         "-serial", "unix:console.sock,server=on,wait=on",
         "-drive", "file=flash.bin,if=mtd,format=raw",
     ]

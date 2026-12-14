@@ -72,7 +72,9 @@ A separate boot with an incompatible `link.mpy` version reached the standard mai
 
 ## Dedicated layout validation
 
-The original factory archive and the later dual-boot backup are distinct 8 MiB images with matching recorded SHA-256 checksums. The factory archive documents two identical reads. Its recorded device identity agrees with four later bench records. ESP-IDF decoded the two different partition tables. Esptool confirmed valid checksums and embedded digests for the archived factory bootloader and both application images. Image data, identifiers and checksums stay private. A supervised stock restore and a second independent private copy of the current dual-boot image remain pending.
+The original factory archive and the later dual-boot backup are distinct 8 MiB images with matching recorded SHA-256 checksums. The factory archive documents two identical reads. Its recorded device identity agrees with four later bench records. ESP-IDF decoded the two different partition tables. Esptool confirmed valid checksums and embedded digests for the archived factory bootloader and both application images. Image data, identifiers and checksums stay private.
+
+A fresh private GitHub fetch reproduced the factory blob and its pinned local SHA-256. The retained dual-boot image reproduced the previously decoded partition table. The known archive's 87 reachable commits contained one full-size flash blob, the raw factory image. Independent offsite verification of the dual-boot capture, verification by decryption and supervised stock restoration remain open.
 
 ESP-IDF 5.4.2 `gen_esp32part.py --flash-size 8MB` accepted and decoded the proposed six-partition roadmap CSV. A separate CONTROL build produced that exact table, an application of **1,478,096 bytes**, and a bootloader with application rollback enabled. The candidate kept the configured ESP32 revision compatibility. It has not booted on hardware.
 

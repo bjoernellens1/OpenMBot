@@ -1,6 +1,5 @@
 """Read a fixture latch from the local QEMU monitor."""
 
-from contextlib import contextmanager
 import re
 import socket
 import subprocess
@@ -80,24 +79,6 @@ class LatchMonitor:
         if wire is not None:
             wire.close()
 
-    def _command(self, command):
-        if self._wire is None:
-            raise RuntimeError("QEMU monitor is closed")
-        self._wire.settimeout(_TIMEOUT_S)
-        self._wire.sendall(command.encode("ascii") + b"\n")
-        return _read_prompt(self._wire, monotonic() + _TIMEOUT_S)
-
-    @contextmanager
-    def paused(self):
-        """Stop the disposable guest while the host-side fixture clock runs."""
-        self._command("stop")
-        try:
-            if b"VM status: paused" not in self._command("info status"):
-                raise RuntimeError("QEMU monitor did not pause the guest")
-            yield
-        finally:
-            self._command("cont")
-
     def read_generation(self, address):
         """Read the aligned guest DRAM address of the build's generation symbol."""
         return self.read_word(address)
@@ -106,8 +87,13 @@ class LatchMonitor:
         """Read one aligned 32-bit word from guest memory."""
         if type(address) is not int or address % 4 or not 0 <= address <= 0xFFFFFFFC:
             raise ValueError("expected an aligned 32-bit latch address")
+        if self._wire is None:
+            raise RuntimeError("QEMU monitor is closed")
+        deadline = monotonic() + _TIMEOUT_S
         try:
-            words = _WORD_REPLY.findall(self._command(f"xp /1wx 0x{address:x}"))
+            self._wire.settimeout(_TIMEOUT_S)
+            self._wire.sendall(f"xp /1wx 0x{address:x}\n".encode("ascii"))
+            words = _WORD_REPLY.findall(_read_prompt(self._wire, deadline))
             if len(words) != 1 or int(words[0][0], 16) != address:
                 raise ValueError(f"QEMU monitor did not return one word at 0x{address:x}")
         except (OSError, ValueError):

@@ -1,15 +1,16 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "openmbot"
-version = "0.0.1"
+version = "0.1.0rc1"
 description = "Community-maintained robotics foundation, starting with mBot2"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 
 [project.optional-dependencies]
 stock-usb = ["pyserial==3.5"]

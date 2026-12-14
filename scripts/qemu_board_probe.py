@@ -79,7 +79,7 @@ def main():
         with TemporaryDirectory(prefix="mbot-board-") as work:
             directory = Path(work)
             (directory / "flash.bin").write_bytes(_assemble(args.build))
-            report["witness"] = _run(qemu, directory, args.psram_mib)
+            report["witness"] = _run(str(Path(qemu).resolve()), directory, args.psram_mib)
         if report["witness"]["BOARD_DONE"]["failures"]:
             raise RuntimeError("C8 board witness reported a failure")
         report["passed"] = True
