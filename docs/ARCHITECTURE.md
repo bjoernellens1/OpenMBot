@@ -154,6 +154,35 @@ Add `--native-link-base --native-link-candidate` when both applications use nati
 
 The test rejects a bad digest, cuts power during a sector write and during confirmation, and checks guest and host readback of a complete candidate. It verifies rollback for an unconfirmed or damaged candidate, persistent boot selection after confirmation, and files shared by both slots. A full-size application can take several minutes to write in QEMU. Physical app-slot updates require bench evidence.
 
+## Digital twin: live, emulated, simulated and replayed
+
+One host-side observer/visualization adapter consumes the existing SDK, native runtime and recordings. No additional device middleware, mandatory ROS dependency, firmware UI or physics model for visualization. Prefer an optional [Rerun SDK/Viewer](https://rerun.io/docs/) for the first interactive 3D, time-series and replay view (upstream URDF import and animated joint transforms); reuse existing ROS/RViz where useful. Keep the rendering dependency optional and the canonical log/viewer independent. Do not start a custom web dashboard or a new repository.
+
+```mermaid
+flowchart TD
+    Real[Physical Core: Link now, MAVLink 2 target] --> Adapters[SDK state adapters]
+    Guest[Actual firmware in QEMU] --> Adapters
+    World[Shared deterministic world] <-->|Virtual peripherals / finite wheel commands| Guest
+    World --> Adapters
+    Log[Recorded sensor/state/command stream] --> Adapters
+    Adapters --> State[Timestamped twin state]
+    State --> Viewer[3D model / map / plots / event timeline]
+    State --> Compare[Replay and shadow residuals]
+    Model[Versioned cleared robot description and calibration] --> Viewer
+    Model --> World
+```
+
+- **State contract:** robot identity, boot/session, model/calibration and schema revisions, source clock/time and host arrival time; per-field age, validity and provenance. Reuse SDK sensor/pose/recording types; introduce a small host aggregate only for fields consumed by the viewer. Measured joint angles and sensor readings, native or explicitly labeled host-estimated pose/covariance, requested/admitted commands (when available), health and faults remain distinct. The current native odometry is simulation-gated and Link does not stream every state yet; show unavailable fields honestly. Never treat missing data as zero.
+- **Frames:** SI, X forward/Y left/Z up, `odom -> base_link -> sensor/wheel frames`; optional `map -> odom` from a single localization authority. Animate wheels with encoder angles, sonar beam/return with age and validity, trajectory and uncertainty, RGB sites and IMU only when acquired. Separate estimated occupancy from known world geometry. Ground truth and predicted state use separate named entities and timelines; they must never enter a deployable estimator or application as real sensor data. A real robot has no ground truth unless independently tracked.
+- **Model:** use one provenance-cleared versioned mechanical description (URDF/visual primitives, simple collisions, measured calibration), generated from canonical geometry, not separate hand-maintained meshes for each backend. Use an explicitly provisional primitive model until measurements and asset redistribution rights are resolved. Leave unknown dimensions/extrinsics/inertials unknown in the qualified model. No private donor code/assets in public history.
+- **Emulation:** reuse current QEMU UART0/virtual UART2 peer and deterministic world; real firmware controls virtual wheels, virtual devices return modeled observations, host truth stays outside firmware. Fast simulation uses the same world directly. Advance the world once from one clock/owner; viewer and recorder never advance physics. Pause/step/speed control applies to simulation/replay only, not the physical robot. Expose actual emulated capabilities; don't imply QEMU models all board peripherals or radio. Reuse firmware binaries and fixtures, no second board emulator.
+- **Replay and synchronization:** normalize live/recorded streams without changing acquisition time, preserve device/host clock mapping and uncertainty; reset namespaces on a new session, mark gaps and stale state, bound live rendering queues. Retain raw transport/OMBR logs for reproducible replay; viewer exports are derived, not an additional required onboard format. Log commanded vs admitted vs observed motion separately. Interpolation is display-only, bounded and explicitly marked.
+- **Shadow twin (later):** run a separate predictive world from the observed initial state and timestamped admitted commands, compare wheel speed, yaw/range, trajectories and residuals with real data or independent tracking. Fit parameters offline on calibration trajectories and validate held-out runs; show uncertainty and drift. No automatic changes to physical firmware, calibration or actuation from the viewer. MuJoCo/contact physics, floor material response and multi-robot worlds are optional later enhancements; reuse canonical generated descriptions when available rather than adding a second kinematics model.
+
+### First twin increment
+
+After the current physical Core milestone, reuse the existing deterministic room and SDK to show a primitive robot, rotating wheels, sonar, trace/map, sensor time series, and source/freshness labels in a single optional host viewer. Read-only real and QEMU sessions use the same presentation adapter; start with existing Link until MAVLink telemetry is ready. Replay one existing recording with gaps and a session change; native pose if available, labeled host estimate otherwise. Demonstrate the same view for fast sim, actual firmware emulation and a real read-only session; keep UI controls separate from the existing managed command API. A single functional demo and affected tests suffice. Do not make 3D assets, custom frontend, MuJoCo, new message schema or viewer development a prerequisite for the current hardware bring-up.
+
 ## Donor boundaries
 
 Internal prototypes provide firmware/protocol knowledge, sensing, safety, odometry, mapping, calibration, exploration and simulation evidence. University-owned code and vendor artifacts are not assumed redistributable. Keep exact approved revisions, files and rights in the [provenance record](PROVENANCE.md). Keep private source details private. Use independent tests and permitted code. Research autonomy and large CAD assets remain outside the required production runtime.
