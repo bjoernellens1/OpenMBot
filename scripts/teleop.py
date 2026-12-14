@@ -7,10 +7,9 @@
 Hold Up/W forward, Down/S backward, Left/A turn left, Right/D turn right; release to stop.
 1-5 pick the speed level, Space stops immediately, Q quits.
 
-Terminals report key presses and auto-repeats, not releases. A key counts as held while repeats
-keep arriving; after the first press it is held through the keyboard's auto-repeat delay
-(REPEAT_DELAY_S). Releasing a key therefore stops the robot within RELEASE_S once repeats were
-seen. The host renews a 300 ms lease at 20 Hz; if this program dies or the link drops, the robot
+Terminals report key presses and auto-repeats, not releases. A single tap is a short nudge
+(NUDGE_S). Holding a key drives continuously once the keyboard's auto-repeat starts, and releasing
+it stops the robot within RELEASE_S. The host renews a 300 ms lease at 20 Hz; if this program dies or the link drops, the robot
 stops on its own within about 0.3 s.
 """
 import argparse
@@ -25,15 +24,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from openmbot.native_robot import NativeRobot  # noqa: E402
 
-SPEEDS = (0.04, 0.08, 0.12, 0.16, 0.20)  # m/s; 0.20 is under the firmware's 60 rpm wheel clamp
-TURN_PER_SPEED = 8.0                     # rad/s per m/s for in-place turns
+SPEEDS = (0.02, 0.04, 0.07, 0.11, 0.16)  # m/s per level; all under the firmware's 60 rpm wheel clamp
+TURNS = (0.15, 0.3, 0.5, 0.8, 1.2)       # rad/s per level for in-place turns
 ACCEL = 0.6                              # m/s^2 linear ramp, for a smooth feel
 ANGULAR_ACCEL = 8.0                      # rad/s^2
 LEASE_S = 0.3
 TICK_S = 0.05
-REPEAT_DELAY_S = 0.7                     # held after the first press (covers typical 250-660 ms delay)
+NUDGE_S = 0.12                           # a single tap moves for this long, then stops
+REPEAT_DELAY_S = 0.7                     # a second press within this counts as auto-repeat (hold)
 RELEASE_S = 0.15                         # held after the latest auto-repeat
-REPEAT_GAP_S = 0.2                       # presses closer than this are auto-repeats
 
 DIRECTIONS = {
     curses.KEY_UP: (1, 0), ord("w"): (1, 0), ord("W"): (1, 0),
@@ -50,7 +49,7 @@ def approach(current, target, step):
 class Teleop:
     def __init__(self, robot):
         self.robot = robot
-        self.level = 1
+        self.level = 0
         self.direction = (0, 0)
         self.first_press = 0.0
         self.last_press = 0.0
@@ -66,9 +65,9 @@ class Teleop:
     def press(self, direction):
         now = time.monotonic()
         with self.lock:
-            if direction == self.direction and now - self.last_press < REPEAT_GAP_S:
+            if direction == self.direction and now - self.last_press < REPEAT_DELAY_S:
                 self.repeating = True
-            elif direction != self.direction or now - self.last_press >= REPEAT_DELAY_S:
+            else:
                 self.direction, self.first_press, self.repeating = direction, now, False
             self.last_press = now
 
@@ -79,12 +78,11 @@ class Teleop:
 
     def target(self, now):
         with self.lock:
-            hold = RELEASE_S if self.repeating else REPEAT_DELAY_S
-            if self.direction == (0, 0) or now - self.last_press > hold:
+            held = (now - self.last_press <= RELEASE_S) if self.repeating else (now - self.first_press <= NUDGE_S)
+            if self.direction == (0, 0) or not held:
                 self.direction = (0, 0)
                 return 0.0, 0.0
-            speed = SPEEDS[self.level]
-            return self.direction[0] * speed, self.direction[1] * speed * TURN_PER_SPEED
+            return self.direction[0] * SPEEDS[self.level], self.direction[1] * TURNS[self.level]
 
     def loop(self):
         while self.running:
@@ -159,7 +157,7 @@ def draw(screen, teleop, title):
         f"OpenMBot teleop  {title}",
         "",
         f"  STATE   {teleop.status}",
-        f"  speed   level {teleop.level + 1}/5 = {SPEEDS[teleop.level]:.2f} m/s",
+        f"  level   {teleop.level + 1}/5 = {SPEEDS[teleop.level]:.2f} m/s, turn {TURNS[teleop.level]:.2f} rad/s",
         f"  linear  {teleop.linear:+.2f} m/s",
         f"  turn    {teleop.angular:+.2f} rad/s",
         "",
