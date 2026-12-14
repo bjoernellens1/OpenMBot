@@ -49,6 +49,25 @@ class _GoodRobot:
         pass
 
 
+def test_reconnecting_robot_reports_into_diagnostics(monkeypatch):
+    made = iter([_BadRobot(), _GoodRobot()])
+    diag = teleop_web.LinkDiagnostics(None, clock=time.monotonic)
+    rr = teleop_web.ReconnectingRobot(lambda: next(made), diagnostics=diag)
+
+    # Failed session: the error lands in the diagnostics as "reconnecting".
+    with pytest.raises(ConnectionError):
+        rr.read_sensors()
+    snap = diag.snapshot()
+    assert snap["state"] == "reconnecting" and "session dropped" in snap["last_error"]
+
+    # After the backoff a fresh robot connects: state connected, one reconnect.
+    real_monotonic = time.monotonic
+    monkeypatch.setattr(teleop_web.time, "monotonic", lambda: real_monotonic() + 2.0)
+    assert rr.read_sensors() is not None
+    snap = diag.snapshot()
+    assert snap["state"] == "connected" and snap["reconnects"] == 1
+
+
 def test_reconnecting_robot_backs_off_and_reconnects(monkeypatch):
     made = []
     robots = iter([_BadRobot(), _GoodRobot()])
@@ -213,6 +232,13 @@ def test_cmd_endpoint():
         reply = json.loads(urllib.request.urlopen(req).read())
         assert {"status", "linear", "angular", "refusals"} <= set(reply)
         assert (1, 0) in teleop.held
+
+        # The reply carries a JSON-serialisable diagnostics snapshot.
+        diag = reply["diagnostics"]
+        assert {"state", "host", "reconnects", "last_error", "rtt_ms", "rtt_max_ms",
+                "sample_age_ms", "refusals", "battery_percent", "uptime_s"} <= set(diag)
+        assert diag["state"] == "connecting"  # FakeRobot never reports a session
+        json.dumps(diag)
 
         # forward is clamped to [-1, 1] before being stored in the held set.
         req = urllib.request.Request(base + "/cmd", json.dumps({"forward": 5}).encode())

@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 import teleop as T  # noqa: E402
+from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
 
 DEADMAN_S = 0.3
 TOKEN_CHARS = string.ascii_letters + string.digits
@@ -39,6 +40,12 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <title>OpenMBot teleop</title><style>
 body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px;user-select:none;touch-action:none}
 #state{font-size:44px;font-weight:700;padding:10px 16px;border-radius:10px;background:#444;display:inline-block}
+#connbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:10px 0;font-size:16px;font-variant-numeric:tabular-nums}
+#cdot{width:14px;height:14px;border-radius:50%;background:#888;flex:0 0 auto}
+#dbg{margin-top:16px;font-size:14px;color:#ccc;max-width:760px}
+#dbg summary{cursor:pointer;font-size:16px}
+#dbg table{border-collapse:collapse;margin-top:8px}
+#dbg td{padding:1px 14px 1px 0;vertical-align:top;font-variant-numeric:tabular-nums}
 .row{font-size:22px;margin:6px 0;font-variant-numeric:tabular-nums}
 #pad{display:grid;grid-template-columns:repeat(3,110px);gap:10px;margin:18px 0}
 #pad button{height:110px;font-size:40px;border:0;border-radius:14px;background:#2a2a2a;color:#eee}
@@ -52,6 +59,7 @@ label{display:block;font-size:20px;margin-top:10px}input[type=range]{width:340px
 @media (max-width:700px), (pointer:coarse){#pad{display:none}#state{font-size:34px}}
 </style></head><body>
 <div id="state">CONNECTING</div>
+<div id="connbar"><span id="cdot"></span><span id="ctext"></span><span id="cinfo"></span></div>
 <div class="row" id="vel"></div><div class="row" id="enc"></div><div class="row" id="gpad" style="color:#8cf"></div><div class="row" id="err" style="color:#f88"></div>
 <div id="pad">
 <button data-d="1,1">&#8598;</button><button data-d="1,0">&#8593;</button><button data-d="1,-1">&#8599;</button>
@@ -62,6 +70,7 @@ label{display:block;font-size:20px;margin-top:10px}input[type=range]{width:340px
 <label>max speed <b id="sv"></b> m/s<br><input id="speed" type="range" min="0.02" max="MAXS" step="0.01" value="0.12"></label>
 <label>turn rate <b id="tv"></b> rad/s<br><input id="turn" type="range" min="0.1" max="MAXT" step="0.05" value="0.8"></label>
 <div class="hint">Hold arrows / WASD (combine to blend) or the pad. Gamepad: left stick drive, right stick turn, RT full speed, B stop. Phone: drag the joystick. Release = stop. Space = stop.</div>
+<details id="dbg"><summary>Debug</summary><table id="dbgt"></table></details>
 <script>
 const keys=new Set(), K={ArrowUp:[1,0],w:[1,0],ArrowDown:[-1,0],s:[-1,0],ArrowLeft:[0,1],a:[0,1],ArrowRight:[0,-1],d:[0,-1]};
 let pad=null,joy=null,gp=null;
@@ -101,6 +110,12 @@ function pollGamepad(){gp=null;
     break}}
 const sp=document.getElementById('speed'),tr=document.getElementById('turn');
 const TOKEN=new URLSearchParams(location.search).get('token');
+const dbgEl=document.getElementById('dbg'),cdot=document.getElementById('cdot'),
+      ctext=document.getElementById('ctext'),cinfo=document.getElementById('cinfo'),
+      dbgt=document.getElementById('dbgt');
+let sends=0,sendWin=performance.now(),sendHz=0,lastRtt=null,lastGood=performance.now();
+const num=(v,u='')=>v==null?'--':v+u;
+const DOT={connected:'#2e7d32',reconnecting:'#b8860b',connecting:'#b8860b',disconnected:'#c62828',sim:'#3949ab'};
 function cmd(){let f=0,t=0,speed=+sp.value;
   if(joy){f=joy.f;t=joy.t}
   else if(gp&&gp.active){f=gp.f;t=gp.t;if(gp.stop){f=0;t=0}speed=+sp.value*(gp.boost?1:0.6)}
@@ -112,15 +127,39 @@ setInterval(async()=>{pollGamepad();
   document.getElementById('sv').textContent=(+sp.value).toFixed(2);
   document.getElementById('tv').textContent=(+tr.value).toFixed(2);
   document.getElementById('gpad').textContent=gp?('Gamepad: '+gp.id):'';
+  const nowMs=performance.now();
+  if(nowMs-sendWin>=1000){sendHz=sends*1000/(nowMs-sendWin);sends=0;sendWin=nowMs}
   if(busy)return;busy=true;
   const body=cmd();if(TOKEN)body.token=TOKEN;
+  const t0=performance.now();
   try{const r=await fetch('/cmd',{method:'POST',body:JSON.stringify(body)});const s=await r.json();
+    lastRtt=performance.now()-t0;lastGood=performance.now();sends++;
     const st=document.getElementById('state');st.textContent=s.status;
     st.style.background=s.status.startsWith('DRIV')?'#2e7d32':s.status.startsWith('REF')||s.error?'#b26a00':'#444';
     document.getElementById('vel').textContent=`linear ${s.linear.toFixed(2)} m/s   turn ${s.angular.toFixed(2)} rad/s   refusals ${s.refusals}`;
     document.getElementById('enc').textContent=s.left_deg==null?'encoders --':`encoders  L ${s.left_deg.toFixed(0)}°   R ${s.right_deg.toFixed(0)}°`;
     document.getElementById('err').textContent=s.error||'';
-  }catch(e){document.getElementById('state').textContent='NO SERVER'}busy=false},50);
+    renderConn(s.diagnostics);
+  }catch(e){
+    if(performance.now()-lastGood>500)document.getElementById('state').textContent='NO SERVER';
+    renderConn(null)}busy=false},50;
+function sourceText(){
+  if(joy)return'joystick';
+  if(gp&&gp.active)return'gamepad: '+gp.id;
+  if(keys.size)return'keys';
+  if(pad)return'pad';
+  return'none'}
+function renderConn(d){
+  if(!d)return;
+  ctext.textContent=d.state;
+  ctext.style.color=DOT[d.state]||'#888';cdot.style.background=DOT[d.state]||'#888';
+  cinfo.textContent=`rtt ${d.rtt_ms==null?'--':d.rtt_ms.toFixed(0)+' ms'}  sample ${d.sample_age_ms==null?'--':d.sample_age_ms.toFixed(0)+' ms'}  bat ${num(d.battery_percent,'%')}  up ${d.uptime_s==null?'--':d.uptime_s.toFixed(0)+' s'}  rec ${d.reconnects}  ref ${d.refusals}`;
+  if(!dbgEl.open)return;
+  const reach=performance.now()-lastGood>500?'<b style="color:#c62828">NO SERVER</b>':'ok';
+  const rows=[...Object.entries(d).map(([k,v])=>[k,v==null?'--':typeof v==='object'?JSON.stringify(v):v]),
+    ['control source',sourceText()],['cmd rate Hz',sendHz.toFixed(1)],
+    ['last /cmd RTT ms',lastRtt==null?'--':lastRtt.toFixed(1)],['server',reach]];
+  dbgt.innerHTML=rows.map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('')}
 </script></body></html>"""
 
 
@@ -131,8 +170,9 @@ class AnalogTeleop(T.Teleop):
     held-key logic of Teleop (so keyboard behaviour and the 300 ms deadman are unchanged).
     """
 
-    def __init__(self, robot):
+    def __init__(self, robot, diagnostics=None):
         super().__init__(robot)
+        self.diagnostics = diagnostics if diagnostics is not None else LinkDiagnostics(robot)
         self.analog = None  # (forward, turn, deadline) with forward/turn in [-1, 1]
 
     def target(self, now):
@@ -163,10 +203,11 @@ class ReconnectingRobot:
     A reconnect never re-arms by itself: Teleop re-arms only while a key is held.
     """
 
-    def __init__(self, connect):
+    def __init__(self, connect, diagnostics=None):
         self._connect = connect
         self._robot = None
         self._retry_at = 0.0
+        self.diagnostics = diagnostics  # optional LinkDiagnostics; may be set after construction
 
     def _get(self):
         if self._robot is None:
@@ -174,19 +215,37 @@ class ReconnectingRobot:
                 raise ConnectionError("reconnecting to robot")
             self._retry_at = time.monotonic() + 1.0
             self._robot = self._connect()
+            if self.diagnostics is not None:
+                self.diagnostics.note_connected()
         return self._robot
 
     def _call(self, name, *args):
         try:
             return getattr(self._get(), name)(*args)
-        except (ConnectionError, OSError, TimeoutError):
+        except (ConnectionError, OSError, TimeoutError) as error:
+            if self.diagnostics is not None:
+                self.diagnostics.note_error(f"{type(error).__name__}: {error}")
             self.close()
             raise
 
     def arm(self): return self._call("arm")
     def stop(self): return self._call("stop")
     def command_velocity(self, *args): return self._call("command_velocity", *args)
-    def read_sensors(self): return self._call("read_sensors")
+    def read_sensors(self):
+        start = time.monotonic()
+        sample = self._call("read_sensors")
+        if self.diagnostics is not None:
+            self.diagnostics.note_request(start, time.monotonic(), sample)
+        return sample
+
+    # Link status for diagnostics: delegate to the session's LinkClient when up.
+    def status(self):
+        client = getattr(self._robot, "_client", None) if self._robot is not None else None
+        return client.status() if client is not None else None
+
+    def battery_state(self):
+        client = getattr(self._robot, "_client", None) if self._robot is not None else None
+        return client.battery_state() if client is not None else None
 
     def close(self):
         robot, self._robot = self._robot, None
@@ -271,15 +330,16 @@ def make_handler(teleop, token=None):
                 "error": teleop.error,
                 "left_deg": math.degrees(s.left_encoder_rad) if ok else None,
                 "right_deg": math.degrees(s.right_encoder_rad) if ok else None,
+                "diagnostics": teleop.diagnostics.snapshot(),
             }
             self.reply(200, json.dumps(state).encode(), "application/json")
 
     return Handler
 
 
-def serve(robot, listen, token=None):
+def serve(robot, listen, token=None, diagnostics=None):
     host, port = listen.rsplit(":", 1)
-    teleop = AnalogTeleop(robot)
+    teleop = AnalogTeleop(robot, diagnostics)
     teleop.key((0, 0), True)
     worker = threading.Thread(target=teleop.loop, daemon=True)
     worker.start()
@@ -355,13 +415,16 @@ def main(argv=None):
         return selftest()
     if args.fake:
         robot = FakeRobot()
+        diagnostics = None
     else:
         from openmbot.native_robot import NativeRobot
         robot = ReconnectingRobot(lambda: NativeRobot.connect_tcp(
             args.host, args.port, key=os.path.expanduser(args.key), timeout_s=3.0, allow_motion=True))
+        diagnostics = LinkDiagnostics(robot, host=args.host)
+        robot.diagnostics = diagnostics
     host, _, port = args.listen.rpartition(":")
     token = args.token or (None if host in LOOPBACK else new_token())
-    teleop, worker, server = serve(robot, args.listen, token)
+    teleop, worker, server = serve(robot, args.listen, token, diagnostics)
     if token:
         print(f"OpenMBot teleop: open http://{host_ip(host)}:{port}/?token={token}  (Ctrl-C to quit)")
     else:

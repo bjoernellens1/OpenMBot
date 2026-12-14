@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from openmbot import _motion_wire  # noqa: E402
+from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
 from openmbot.native_robot import NativeRobot  # noqa: E402
 
 # keys 1-9, 0: ten speed limits (m/s, rad/s); level 10 is near the firmware's 180 rpm wheel clamp
@@ -71,8 +72,10 @@ def log(*fields):
 
 
 class Teleop:
-    def __init__(self, robot):
+    def __init__(self, robot, diagnostics=None):
         self.robot = robot
+        self.diagnostics = diagnostics if diagnostics is not None else LinkDiagnostics(robot)
+        self.debug = False  # 'g' toggles the diagnostics block
         self.speed, self.turn = PRESETS[1]  # limit 2
         self.direction = (0, 0)
         self.first_press = 0.0
@@ -167,10 +170,13 @@ class Teleop:
                         # every key stops for good. The firmware keeps its stall/expiry checks.
                         self.armed = False
                         self.refusals += 1
+                        self.diagnostics.note_refusal()
                         log("REFUSED", f"{command[0]:+.3f}", f"{command[1]:+.3f}")
                         self.status = f"REFUSED by robot x{self.refusals} - re-arming while held"
                         time.sleep(0.2)
+                read_started = time.monotonic()
                 self.sample = self.robot.read_sensors()
+                self.diagnostics.note_request(read_started, time.monotonic(), self.sample)
                 s = self.sample
                 log("tick", f"{command[0]:+.3f}", f"{command[1]:+.3f}", self.status.split()[0],
                     f"{s.left_encoder_rad:.3f}" if s and s.left_encoder_rad is not None else "-",
@@ -180,6 +186,7 @@ class Teleop:
                 self.armed = False
                 self.status = "LINK ERROR"
                 self.error = f"{type(error).__name__}: {error}"[:70]
+                self.diagnostics.note_error(self.error)
             time.sleep(max(0.0, TICK_S - (time.monotonic() - start)))
 
 
@@ -199,6 +206,8 @@ def ui(screen, teleop, title):
                         teleop.status = "STOPPED"
                     log("press", key)
                     teleop.press(DIRECTIONS[key])
+                elif key == ord("g"):
+                    teleop.debug = not teleop.debug
                 elif 0 < key < 128 and teleop.scale(chr(key).lower()):
                     pass
                 else:
@@ -267,6 +276,8 @@ def ui_kitty(teleop, title, fd):
                         continue
                     elif key in (27, 3):  # Esc or Ctrl-C
                         return
+                    elif key == ord("g"):
+                        teleop.debug = not teleop.debug
                     elif isinstance(key, int) and 0 < key < 128 and teleop.scale(chr(key)):
                         pass
                     else:
@@ -285,12 +296,20 @@ def draw_plain(teleop, title):
     sys.stdout.flush()
 
 
-def status_lines(teleop, title):
+def _fmt(value, suffix=""):
+    return "--" if value is None else f"{value:.0f}{suffix}"
+
+
+def status_lines(teleop, title, debug=False):
     s = teleop.sample
+    d = teleop.diagnostics.snapshot()
     lines = [
         f"OpenMBot teleop  {title}",
         "",
         f"  STATE   {teleop.status}",
+        "  link    {}  rtt {} ms  sample {} ms  bat {}  rec {}".format(
+            d["state"], _fmt(d["rtt_ms"]), _fmt(d["sample_age_ms"]),
+            _fmt(d["battery_percent"], "%"), d["reconnects"]),
         f"  max     {teleop.speed:.2f} m/s   turn {teleop.turn:.2f} rad/s",
         f"  linear  {teleop.linear:+.2f} m/s",
         f"  turn    {teleop.angular:+.2f} rad/s",
@@ -303,36 +322,20 @@ def status_lines(teleop, title):
         "  HOLD to drive, release to stop:   u i o    (arrows too; hold several to blend)",
         "                                     j k l    k / SPACE = stop",
         "                                     m , .",
-        "  q/z all faster/slower 10%   w/x linear   e/c turn   1-9,0 speed limit 1-10   Esc/Ctrl-C quit",
+        "  q/z all faster/slower 10%   w/x linear   e/c turn   1-9,0 speed limit 1-10   g debug   Esc/Ctrl-C quit",
     ]
     if teleop.error:
         lines.append(f"  ! {teleop.error}")
+    if debug:
+        lines.append("")
+        lines.append("  diagnostics (g to hide):")
+        lines.extend(f"    {key:<18} {value}" for key, value in d.items())
     return lines
 
 
 def draw(screen, teleop, title):
     screen.erase()
-    s = teleop.sample
-    lines = [
-        f"OpenMBot teleop  {title}",
-        "",
-        f"  STATE   {teleop.status}",
-        f"  max     {teleop.speed:.2f} m/s   turn {teleop.turn:.2f} rad/s",
-        f"  linear  {teleop.linear:+.2f} m/s",
-        f"  turn    {teleop.angular:+.2f} rad/s",
-        "",
-        "  encoders  left {:+9.1f} deg   right {:+9.1f} deg".format(
-            math.degrees(s.left_encoder_rad), math.degrees(s.right_encoder_rad))
-        if s and s.left_encoder_rad is not None and s.right_encoder_rad is not None else "  encoders  --",
-        f"  range     {s.range_m:.2f} m" if s and s.range_m is not None else "  range     --",
-        "",
-        "  HOLD to drive, release to stop:   u i o    (arrows too; hold several to blend)",
-        "                                     j k l    k / SPACE = stop",
-        "                                     m , .",
-        "  q/z all faster/slower 10%   w/x linear   e/c turn   1-9,0 speed limit 1-10   Esc/Ctrl-C quit",
-    ]
-    if teleop.error:
-        lines.append(f"  ! {teleop.error}")
+    lines = status_lines(teleop, title, teleop.debug)
     for row, text in enumerate(lines):
         try:
             screen.addstr(row, 0, text)
@@ -360,7 +363,9 @@ def main(argv=None):
         global LOG
         if args.log:
             LOG = open(args.log, "w")
-        teleop = Teleop(robot)
+        diagnostics = LinkDiagnostics(robot, host=title)
+        diagnostics.note_connected()  # connect_usb/connect_tcp already returned
+        teleop = Teleop(robot, diagnostics)
         fd = sys.stdin.fileno()
         saved = termios.tcgetattr(fd)
         kitty = False

@@ -32,6 +32,8 @@ from openmbot_ros.twin_core import (  # noqa: E402
     HALF_TRACK_M, WHEEL_RADIUS_M, DiffDriveOdometry,
 )
 
+from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
+
 URDF_PATH = ROOT / "ros" / "openmbot_ros" / "urdf" / "mbot2.urdf.xacro"
 PATH_CAPACITY = 500
 DEFAULT_PORT = 8765
@@ -254,6 +256,7 @@ class SimSource:
             from openmbot import sim
             robot = sim.Robot()
         self._robot = robot
+        self.diagnostics = LinkDiagnostics(None)  # no Link session: state "sim"
 
     def sample(self, dt_s: float):
         self._robot.command_velocity(SIM_LINEAR_MPS, SIM_ANGULAR_RPS, SIM_LEASE_S)
@@ -274,9 +277,14 @@ class LinkSource:
         from openmbot.native_robot import NativeRobot
         self._robot = NativeRobot.connect_tcp(
             host, key=os.path.expanduser(key_path), timeout_s=timeout_s, allow_motion=False)
+        self.diagnostics = LinkDiagnostics(self._robot, host=host)
+        self.diagnostics.note_connected()
 
     def sample(self, dt_s: float):
-        return self._robot.read_sensors()
+        started = time.monotonic()
+        sample = self._robot.read_sensors()
+        self.diagnostics.note_request(started, time.monotonic(), sample)
+        return sample
 
     def close(self):
         try:
@@ -410,6 +418,35 @@ def open_sinks(port: int | None = None, record: str | None = None) -> list:
 
 
 # --------------------------------------------------------------------------
+# Connection diagnostics topics
+# --------------------------------------------------------------------------
+
+def diagnostics_summary(snap: dict) -> dict:
+    """The plain-JSON /diagnostics payload (once per second, no robot traffic)."""
+    return {
+        "state": snap.get("state"),
+        "rtt_ms": snap.get("rtt_ms"),
+        "sample_age_ms": snap.get("sample_age_ms"),
+        "battery_percent": snap.get("battery_percent"),
+        "uptime_s": snap.get("uptime_s"),
+        "reconnects": snap.get("reconnects"),
+        "last_error": snap.get("last_error"),
+    }
+
+
+def publish_log(sinks, message: str, timestamp_ns: int):
+    """One /log line about a connection transition: a foxglove Log message when the
+    installed SDK supports it, plain JSON otherwise (foxglove-sdk may be absent)."""
+    spec = {"_type": "Log", "level": 2, "message": message,
+            "name": "openmbot.diagnostics", "timestamp": timestamp_ns}
+    for sink in sinks:
+        try:
+            sink.publish("/log", spec)
+        except Exception:
+            sink.publish_json("/log", {k: v for k, v in spec.items() if k != "_type"})
+
+
+# --------------------------------------------------------------------------
 # Dashboard loop
 # --------------------------------------------------------------------------
 
@@ -425,6 +462,9 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
     scene_ok = True
     stop_at = None if duration_s is None else time.monotonic() + duration_s
     tick_count = 0
+    diag = getattr(source, "diagnostics", None)
+    prev_diag_state = None
+    last_diag_publish = None
     while True:
         tick_started = time.monotonic()
         sample = source.sample(period_s)
@@ -472,6 +512,19 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
                 sink.publish_json("/robot_description", {"data": description})
             sink.publish_json("/speed", {"linear_mps": odom.linear, "angular_rps": odom.angular,
                                          "linear_kmh": odom.linear * 3.6})
+
+        if diag is not None:
+            snap = diag.snapshot()
+            if prev_diag_state is not None and snap["state"] != prev_diag_state:
+                publish_log(sinks, f"link {prev_diag_state} -> {snap['state']}"
+                           + (f": {snap['last_error']}" if snap.get("last_error") else ""),
+                           timestamp_ns)
+            prev_diag_state = snap["state"]
+            now = time.monotonic()
+            if last_diag_publish is None or now - last_diag_publish >= 1.0:
+                for sink in sinks:
+                    sink.publish_json("/diagnostics", diagnostics_summary(snap))
+                last_diag_publish = now
 
         tick_count += 1
         remaining = period_s - (time.monotonic() - tick_started)

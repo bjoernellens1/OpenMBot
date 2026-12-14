@@ -118,9 +118,13 @@ class _RecordingSink:
         self.topics = set()
         self.wheels = []
         self.ranges = []
+        self.diagnostics = []
+        self.logs = []
 
     def publish(self, topic, spec):
         self.topics.add(topic)
+        if topic == "/log":
+            self.logs.append(spec)
 
     def publish_json(self, topic, payload):
         self.topics.add(topic)
@@ -128,9 +132,52 @@ class _RecordingSink:
             self.wheels.append(payload)
         elif topic == "/range":
             self.ranges.append(payload)
+        elif topic == "/diagnostics":
+            self.diagnostics.append(payload)
+        elif topic == "/log":
+            self.logs.append(payload)
 
     def close(self):
         pass
+
+
+def test_diagnostics_summary_shape():
+    snap = {"state": "connected", "rtt_ms": 12.3, "sample_age_ms": 45.0,
+            "battery_percent": 87, "uptime_s": 61.0, "reconnects": 1,
+            "last_error": "", "host": "h", "gc_free_bytes": 1}
+    summary = dashboard.diagnostics_summary(snap)
+    assert set(summary) == {"state", "rtt_ms", "sample_age_ms", "battery_percent",
+                            "uptime_s", "reconnects", "last_error"}
+
+
+def test_dashboard_logs_connection_transitions():
+    sink = _RecordingSink()
+
+    class FlappingSource:
+        def __init__(self):
+            self.diagnostics = dashboard.LinkDiagnostics(None)
+            self._sim = dashboard.SimSource()
+            self.states = ["connected", "reconnecting", "connected"]
+            self.index = 0
+
+        def sample(self, dt_s):
+            return self._sim.sample(dt_s)
+
+    source = FlappingSource()
+    real_snapshot = source.diagnostics.snapshot
+
+    def scripted():
+        snap = real_snapshot()
+        snap["state"] = source.states[min(source.index, len(source.states) - 1)]
+        source.index += 1
+        return snap
+
+    source.diagnostics.snapshot = scripted
+    dashboard.run_dashboard(source, [sink], rate_hz=50.0, duration_s=0.3)
+    assert sink.logs, sink.logs
+    messages = [entry["message"] for entry in sink.logs]
+    assert any("connected -> reconnecting" in m for m in messages)
+    assert any("reconnecting -> connected" in m for m in messages)
 
 
 def test_run_dashboard_publishes_all_topics_and_advances():
@@ -138,8 +185,14 @@ def test_run_dashboard_publishes_all_topics_and_advances():
     source = dashboard.SimSource()
     dashboard.run_dashboard(source, [sink], rate_hz=50.0, duration_s=0.3)
     assert {"/tf", "/odom", "/path", "/wheels", "/range",
-            "/robot_description", "/scene"} <= sink.topics
+            "/robot_description", "/scene", "/diagnostics"} <= sink.topics
     assert len(sink.wheels) >= 5
+    # /diagnostics is published at least once (immediately) with the summary keys.
+    assert sink.diagnostics, sink.diagnostics
+    assert {"state", "rtt_ms", "sample_age_ms", "battery_percent",
+            "uptime_s", "reconnects", "last_error"} <= set(sink.diagnostics[0])
+    assert sink.diagnostics[0]["state"] == "sim"
+    assert all(d["state"] == "sim" for d in sink.diagnostics)
     # The sim robot drives a circle: wheels turn, the sonar sees a wall.
     later = sink.wheels[-1]
     assert later["left_rad"] != 0.0 and later["left_rpm"] != 0.0
