@@ -25,13 +25,13 @@
 #include "freertos/task.h"
 
 #define BOARD_IO_TASK_PRIORITY 4
-#define BOARD_IO_CORE 0
+#define BOARD_IO_CORE 1  // keep off CPU0 (control + acquisition)
 #define BOARD_IO_STACK_BYTES 6144
 #define SDA_GPIO 19
 #define SCL_GPIO 18
 #define I2C_HZ 400000
 #define I2C_TIMEOUT_MS 10
-#define UNIT_US 125
+#define UNIT_US 250  // a 2-byte i2c_master write takes > 125 us on hardware (late planes every frame)
 #define MIN_ALARM_US 20
 #define LCD_WAIT_MS 100
 #define STATS_WINDOW_US 1000000
@@ -40,13 +40,13 @@
 #define ADDR_RAIL 0x58
 #define ADDR_SINK 0x5B
 #define LCD_MASK ((1 << 4) | (1 << 5) | (1 << 7))
-#define SINK_MASK 0xFEFFu  // channel 8 unused
+#define SINK_MASK 0x7FFFu  // channel 15 unused (channel 8 is LED1 red)
 #define RAIL_MASK (0xFFFFu & ~((1u << 12) | (1u << 13) | (1u << 15)))
 #define ALL_HIGH 0xFFFFu
 
 // (R, G, B) sink channels of LED1..LED5 (matches status_display._DIE); channel n = P0_n, n<8, else P1_(n-8).
 static const uint8_t die[BOARD_IO_LEDS][3] = {
-    {9, 11, 10}, {12, 0, 1}, {2, 3, 4}, {5, 6, 7}, {13, 15, 14},
+    {8, 9, 10}, {11, 0, 1}, {2, 3, 4}, {5, 6, 7}, {12, 13, 14},  // camera-verified; channel 15 unused
 };
 static const uint8_t rail_dim[] = {0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2E};
 static const uint8_t plane_units[BOARD_IO_PLANES] = {1, 2, 4, 8};

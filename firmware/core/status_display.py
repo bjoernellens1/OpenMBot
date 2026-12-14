@@ -36,9 +36,9 @@ _OUTPUT_MASK = _DC | _RESET | _BACKLIGHT
 # P1_(n-8). The rail's channels 12, 13, 15 are the LCD's D/C, RESET and backlight and are
 # never reconfigured here.
 _SINK = 0x5B
-# (R, G, B) sink channels; LED1 and LED5 green/blue are swapped vs. the notes (observed on hardware 2026-12-14)
-_DIE = {1: (9, 11, 10), 2: (12, 0, 1), 3: (2, 3, 4), 4: (5, 6, 7), 5: (13, 15, 14)}
-_SINK_MASK = 0xFFFF & ~(1 << 8)  # channel 8 is unused
+# (R, G, B) sink channels, verified with a camera on the robot 2026-12-14 (the notes were off by one on P1).
+_DIE = {1: (8, 9, 10), 2: (11, 0, 1), 3: (2, 3, 4), 4: (5, 6, 7), 5: (12, 13, 14)}  # camera-verified 2026-12-14; channel 15 unused
+_SINK_MASK = 0xFFFF & ~(1 << 15)  # channel 15 is unused (channel 8 is LED1 red)
 _ALL_HIGH = 0xFFFF
 _RAIL_MASK = 0xFFFF & ~((1 << 12) | (1 << 13) | (1 << 15))  # everything but the LCD pins
 _RAIL_DIM = (0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2E)
