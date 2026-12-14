@@ -2,7 +2,7 @@ include CHANGELOG.md
 include docs/PROVENANCE.md docs/RELEASE.md docs/STOCK-F3-CONTRACT.md
 include tests/fixtures/f3-envelope.json
 include tests/fixtures/g2-room.json
-include tests/fixtures/mbuild-battery-level.json
+include tests/fixtures/mbuild-battery-voltage.json
 include scripts/*.py
 include firmware/usb_link/main.py
 include firmware/usb_link/link_shield.py

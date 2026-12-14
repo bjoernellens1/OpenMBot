@@ -186,7 +186,8 @@ def collect(speed=None, wlan=None):
         st["startup_error"] = native_core.health().get("startup_error", 0)
         battery = native_core.battery()
         if battery[3] == "fresh":
-            st["battery"] = battery[0]
+            # Millivolts to percent: 3.3 V = 0 %, 4.2 V = 100 %.
+            st["battery"] = max(0, min(100, (battery[0] - 3300) // 9))
         if speed is not None:
             st["speed"], st["enc"] = speed.update(native_core.encoders())
     except Exception:

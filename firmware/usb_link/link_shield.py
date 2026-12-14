@@ -13,7 +13,7 @@ _RX_BUDGET = 256
 _RX_CHUNK = 32
 
 # These frames are the read-only requests used by the OpenMBot QEMU peer.
-_BATTERY_REQUEST = b"\xf0\x01\x67\x07\x79\x68\xf7"
+_BATTERY_REQUEST = b"\xf0\x01\x67\x07\x71\x60\xf7"  # power_get_battery_voltage
 _ENCODER_REQUESTS = (b"\xf0\x01\x67\x07\x1a\x01\x0a\xf7", b"\xf0\x01\x67\x07\x1a\x02\x0b\xf7")
 _RANGE_REQUEST = b"\xf0\x01\x63\x0f\x01\x74\xf7"
 _bus = UART(2, baudrate=115200, timeout=2, timeout_char=2)
@@ -65,12 +65,6 @@ def _read_reply(header, payload_size, reply_index):
                     body.append(value)
 
 
-def read_battery():
-    """Return receipt ticks with a percentage, or None when no valid reply arrives."""
-    payload = _read_payload(_BATTERY_REQUEST, 1)
-    return time.ticks_ms(), payload[0] if payload is not None and payload[0] <= 100 else None
-
-
 def _unpack_u32(groups):
     if groups[-1] > 0x0F:
         return None
@@ -108,3 +102,20 @@ def read_range():
         return ticks, None
     cm, = struct.unpack("<f", struct.pack("<I", bits))
     return ticks, min(2999, round(cm * 10)) if 3 <= cm < 300 else None
+
+
+def read_battery():
+    """Return receipt ticks with a percentage derived from the pack voltage, or None.
+
+    The shield reports volts as a seven-bit binary32; 3.3 V maps to 0% and 4.2 V to 100%.
+    """
+    payload = _read_payload(_BATTERY_REQUEST, 5)
+    ticks = time.ticks_ms()
+    bits = _unpack_u32(payload) if payload is not None else None
+    if bits is None:
+        return ticks, None
+    volts, = struct.unpack("<f", struct.pack("<I", bits))
+    if not 2.0 <= volts <= 5.5:
+        return ticks, None
+    millivolts = round(volts * 1000)
+    return ticks, max(0, min(100, (millivolts - 3300 + 4) // 9))

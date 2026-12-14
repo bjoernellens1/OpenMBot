@@ -35,7 +35,7 @@ _TIMEOUT_S = 8
 _QUIET_S = 0.1
 _MAX_TELEMETRY_SAMPLES = 4000
 _MAX_SOAK_PINGS = 10_000
-_BATTERY_REQUEST = bytes.fromhex("f00167077968f7")
+_BATTERY_REQUEST = bytes.fromhex("f00167077160f7")
 _ENCODER_REQUESTS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
 _RANGE_REQUEST = bytes.fromhex("f001630f0174f7")
 
@@ -95,11 +95,11 @@ print("%d.%d.%d" % sys.implementation.version[:3])
     report["micropython_version"] = _read_program(console, "driver setup")
     report["uart"] = 2
     exchanges = report["exchanges"]
-    battery_call = 'shield.call("power_get_battery_level", read_size=8)'
-    for sample, corrupt, expected in (("bad_checksum", True, 0), ("valid", False, 48)):
+    battery_call = 'shield.call("power_get_battery_voltage", read_size=12)'
+    for sample, corrupt, expected in (("bad_checksum", True, 0), ("valid", False, 3.732)):
         value = _exchange(console, bus, shield, battery_call, _BATTERY_REQUEST, [expected],
                           corrupt_checksum=corrupt)
-        exchanges.append({"query": "battery_percent", "sample": sample, "value": value[0]})
+        exchanges.append({"query": "battery_volts", "sample": sample, "value": value[0]})
 
     for sample, angles in (("at_rest", (0, 0)), ("after_turn", (-60, 60))):
         if sample == "after_turn":

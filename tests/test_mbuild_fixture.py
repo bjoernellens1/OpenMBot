@@ -1,5 +1,6 @@
 import json
 import math
+import struct
 from pathlib import Path
 import unittest
 
@@ -7,7 +8,7 @@ from openmbot.sim import Robot, Room
 from openmbot.virtual_mbuild import Mbot2Peer, StarterShield
 
 
-FIXTURE = Path(__file__).with_name("fixtures") / "mbuild-battery-level.json"
+FIXTURE = Path(__file__).with_name("fixtures") / "mbuild-battery-voltage.json"
 
 
 def payload_from_capture(packet, payload_size):
@@ -20,14 +21,23 @@ def payload_from_capture(packet, payload_size):
 
 
 def decode_battery_reply(packet):
-    block, high_type, low_type, command, percent = payload_from_capture(packet, 5)
-    if (high_type, low_type, command) != (0x67, 0x07, 0x79) or percent > 100:
+    payload = payload_from_capture(packet, 9)
+    block, high_type, low_type, command = payload[:4]
+    groups = payload[4:]
+    if (high_type, low_type, command) != (0x67, 0x07, 0x71) or groups[4] > 0x0F:
         raise ValueError("unexpected starter-shield battery reply")
+    bits = sum(group << (7 * index) for index, group in enumerate(groups))
+    volts, = struct.unpack("<f", struct.pack("<I", bits))
+    if not 2.0 <= volts <= 5.5:
+        raise ValueError("implausible battery voltage")
+    millivolts = round(volts * 1000)
     return {
         "block": block,
         "device_type": (high_type << 8) | low_type,
         "command": command,
-        "battery_percent": percent,
+        "battery_volts": volts,
+        "battery_millivolts": millivolts,
+        "battery_percent": max(0, min(100, (millivolts - 3300 + 4) // 9)),
     }
 
 
@@ -38,9 +48,13 @@ class MBuildFixtureTests(unittest.TestCase):
         self.reply = bytes.fromhex(fixture["reply_hex"])
         self.expected = fixture["expected"]
 
-    def test_decodes_captured_battery_percentage(self):
+    def test_decodes_captured_battery_voltage(self):
         self.assertEqual(decode_battery_reply(self.reply), self.expected)
         self.assertEqual(payload_from_capture(self.request, 4), self.reply[1:5])
+
+    def test_captured_voltage_is_a_plausible_full_cell(self):
+        self.assertAlmostEqual(decode_battery_reply(self.reply)["battery_volts"], 4.2277, places=4)
+        self.assertEqual(self.request, bytes.fromhex("f0 01 67 07 71 60 f7"))
 
     def test_rejects_malformed_capture(self):
         wrong_checksum = self.reply[:-2] + bytes([self.reply[-2] ^ 1]) + self.reply[-1:]
@@ -56,15 +70,18 @@ class VirtualShieldTests(unittest.TestCase):
     def setUp(self):
         self.robot = Robot()
         self.shield = StarterShield(self.robot)
-        self.battery_request = bytes.fromhex("f00167077968f7")
-        self.battery_reply = bytes.fromhex("f0016707793018f7")
+        self.battery_request = bytes.fromhex("f00167077160f7")
+        self.battery_reply = bytes.fromhex("f00167077117323b03046bf7")  # 48% = 3.732 V
 
-    def test_battery_reproduces_captured_exchange(self):
+    def test_battery_serves_voltage_requests(self):
         captured = json.loads(FIXTURE.read_text(encoding="utf-8"))
         request = bytes.fromhex(captured["request_hex"])
-        self.assertEqual(self.shield.feed(request), bytes.fromhex(captured["reply_hex"]))
-        charged = StarterShield(self.robot, battery_percent=100)
-        self.assertEqual(decode_battery_reply(charged.feed(request))["battery_percent"], 100)
+        self.assertEqual(self.shield.feed(request), self.battery_reply)
+        for percent in (0, 48, 100):
+            reply = decode_battery_reply(StarterShield(self.robot, battery_percent=percent).feed(request))
+            self.assertEqual(reply["battery_percent"], percent)
+        self.assertEqual(decode_battery_reply(
+            StarterShield(self.robot, battery_percent=0).feed(request))["battery_millivolts"], 3300)
 
     def test_encoders_read_shared_model_with_split_and_coalesced_requests(self):
         left = bytes.fromhex("f00167071a010af7")
@@ -81,13 +98,13 @@ class VirtualShieldTests(unittest.TestCase):
 
     def test_invalid_requests_are_discarded_and_next_frame_recovers(self):
         for packet in (
-            bytes.fromhex("f00267077969f7"),  # Wrong block address.
-            bytes.fromhex("f00167077969f7"),  # Wrong checksum.
+            bytes.fromhex("f00267077161f7"),  # Wrong block address.
+            bytes.fromhex("f00167077161f7"),  # Wrong checksum.
             bytes.fromhex("f00167071a030cf7"),  # Unknown encoder port.
             bytes.fromhex("f00167077a69f7"),  # Unsupported command.
-            bytes.fromhex("f0016707790068f7"),  # Unexpected battery argument.
-            bytes.fromhex("f001670779000068f7"),  # Too long.
-            bytes.fromhex("f0016707f87968f7"),  # High bit inside body.
+            bytes.fromhex("f0016707710060f7"),  # Unexpected battery argument.
+            bytes.fromhex("f001670771000060f7"),  # Too long.
+            bytes.fromhex("f0016707f87160f7"),  # High bit inside body.
             bytes.fromhex("f0016707"),  # Incomplete.
         ):
             with self.subTest(packet=packet.hex()):
@@ -96,8 +113,8 @@ class VirtualShieldTests(unittest.TestCase):
 
 class VirtualMbot2Tests(unittest.TestCase):
     range_request = bytes.fromhex("f0 01 63 0f 01 74 f7")
-    battery_request = bytes.fromhex("f0 01 67 07 79 68 f7")
-    battery_reply = bytes.fromhex("f0 01 67 07 79 30 18 f7")
+    battery_request = bytes.fromhex("f0 01 67 07 71 60 f7")
+    battery_reply = bytes.fromhex("f0 01 67 07 71 17 32 3b 03 04 6b f7")
 
     def test_sonar_reports_fresh_centimeters_from_the_shared_room(self):
         robot = Robot(room=Room(max_x_m=1.71875))
