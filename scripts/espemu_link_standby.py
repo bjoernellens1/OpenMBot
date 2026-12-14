@@ -97,7 +97,6 @@ def _reject_retired_requests(client, retired, stage):
 def _wake_session(client, version):
     old_session, sequence, capabilities = client.session, client.sequence, client.capabilities
     client.wait_for(link.STARTUP_DELIMITERS)
-    announced = monotonic()
     retired = (link.encode(link.PING, old_session, sequence + 1, b"retired"),
                link.encode(motion.ARM, old_session, sequence + 2))
     _reject_retired_requests(client, retired, "before")
@@ -105,7 +104,6 @@ def _wake_session(client, version):
              "device version or capabilities changed during standby")
     _reject_retired_requests(client, retired, "after")
     client.ping(b"fresh wake session")
-    return announced
 
 
 def _utilization_window(start, end):
@@ -186,7 +184,7 @@ def _trial(console, uart, report, connected=None):
         # Let the guest drain the acknowledgement and enter light sleep.
         sleep(0.040)
         console.sendall(_PREAMBLE)
-    announced = _wake_session(client, version)
+    _wake_session(client, version)
     wake_rtt_ms = (monotonic() - wake_started) * 1000
     after = client.status()["ticks_ms"]
 
@@ -215,8 +213,8 @@ print(json.dumps([[status[key] for key in ('standby_result', 'standby_wake', 'st
              f"clock did not account for light sleep: {before}, {after}, {elapsed}")
     _require(stack is None or stack > 0, "Link task had no stack headroom")
     report.update(wake_cause=cause, sleep_call_us=elapsed, ticks_progressed_ms=after-before, host_recovery_ms=wake_rtt_ms,
-                  host_wake_marker_ms=(announced - wake_started) * 1000, disarmed_before_hello=disarmed,
-                  retired_session_rejected=True, retired_arm_rejected=True, correlated_pings=128)
+                  disarmed_before_hello=disarmed, retired_session_rejected=True, retired_arm_rejected=True,
+                  correlated_pings=128)
     if stack is not None:
         report["min_link_stack_bytes"] = stack
 
