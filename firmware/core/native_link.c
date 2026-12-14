@@ -195,7 +195,9 @@ static size_t read_state(uint8_t *payload, size_t length) {
         bool valid = fresh(MBUILD_BATTERY, &sample, now);
         write_le32(payload, link_ticks(valid ? sample.receipt_us : now));
         payload[4] = valid;
-        payload[5] = valid ? sample.wire_value / 10 : 0;
+        // Link keeps its percent byte: linear 3.3 V = 0 % to 4.2 V = 100 %, clamped.
+        int32_t percent = (sample.wire_value - 3300 + 4) / 9;
+        payload[5] = valid ? (sample.wire_value <= 3300 ? 0 : percent > 100 ? 100 : percent) : 0;
         return 6;
     }
     if (length != 1) {

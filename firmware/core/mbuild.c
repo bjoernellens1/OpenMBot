@@ -19,7 +19,7 @@ typedef struct {
 
 /* Same wire contract as the read-only Link fixture and its virtual peer. */
 static const query_t queries[MBUILD_SENSOR_COUNT] = {
-    [MBUILD_BATTERY] = {{0xf0, 0x01, 0x67, 0x07, 0x79, 0x68, 0xf7}, 7, 1},
+    [MBUILD_BATTERY] = {{0xf0, 0x01, 0x67, 0x07, 0x71, 0x60, 0xf7}, 7, 5}, // power_get_battery_voltage
     [MBUILD_LEFT_ENCODER] = {{0xf0, 0x01, 0x67, 0x07, 0x1a, 0x01, 0x0a, 0xf7}, 8, 6},
     [MBUILD_RIGHT_ENCODER] = {{0xf0, 0x01, 0x67, 0x07, 0x1a, 0x02, 0x0b, 0xf7}, 8, 6},
     [MBUILD_SONAR] = {{0xf0, 0x01, 0x63, 0x0f, 0x01, 0x74, 0xf7}, 7, 5},
@@ -47,15 +47,7 @@ esp_err_t mbuild_init(void) {
 
 static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *payload,
                                      mbuild_reply_t *reply) {
-    if (sensor == MBUILD_BATTERY) {
-        if (payload[0] > 100) {
-            return MBUILD_MISSED;
-        }
-        reply->wire_value = payload[0] * 10; // dimensionless parts per thousand
-        return MBUILD_SAMPLE;
-    }
-
-    bool encoder = sensor != MBUILD_SONAR;
+    bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
     if (encoder && payload[0] != sensor - MBUILD_LEFT_ENCODER) {
         return MBUILD_MISSED;
     }
@@ -66,6 +58,17 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
     uint32_t bits = 0;
     for (unsigned group = 0; group < 5; ++group) {
         bits |= (uint32_t)groups[group] << (group * 7);
+    }
+
+    if (sensor == MBUILD_BATTERY) {
+        // Seven-bit binary32 pack volts, like the sonar centimetres.
+        float volts;
+        memcpy(&volts, &bits, sizeof(volts));
+        if (!(volts >= 2.0f && volts <= 5.5f)) {
+            return MBUILD_MISSED;
+        }
+        reply->wire_value = (int32_t)nearbyintf(volts * 1000.0f); // millivolts
+        return MBUILD_SAMPLE;
     }
 
     if (encoder) {

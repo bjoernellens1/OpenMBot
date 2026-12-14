@@ -67,8 +67,8 @@ end = time.ticks_us()
 print([before[2], after[2], time.ticks_diff(time.ticks_add(0, after[1]), start),
        time.ticks_diff(end, start), after[0]])
 """, label)
-    before, after, offset_us, duration_us, permille = result
-    if not (after > before and 0 < offset_us <= duration_us and permille == expected):
+    before, after, offset_us, duration_us, millivolts = result
+    if not (after > before and 0 < offset_us <= duration_us and millivolts == expected):
         raise RuntimeError(f"native battery did not advance during {label}: {result}")
     return {"start_seq": before, "end_seq": after, "receipt_offset_us": offset_us,
             "duration_us": duration_us}
@@ -277,11 +277,11 @@ else:
 """, "native UART2 reservation")
             report["workloads"]["python_compute"] = _workload(console, "Python compute", """n = 0
 while time.ticks_diff(time.ticks_us(), start) < 800000:
- n = (n * 17 + 3) & 65535""", 480)
+ n = (n * 17 + 3) & 65535""", 3732)
             report["workloads"]["garbage_collection"] = _workload(console, "Python allocation and GC", """
 while time.ticks_diff(time.ticks_us(), start) < 800000:
  values = [bytearray(512) for _ in range(40)]
- gc.collect()""", 480)
+ gc.collect()""", 3732)
             hold, odometry_hold = _raw(console, """import json, native_timer_latch
 try:
  import native_odom
@@ -293,7 +293,7 @@ for _ in range(3):
  before = native_core.battery()[2]
  start, end, _, _, _, _ = native_timer_latch.hold(350)
  value, receipt, after, _ = native_core.battery()
- if after > before and value == 480 and start <= receipt <= end:
+ if after > before and value == 3732 and start <= receipt <= end:
   hits.append([before, after, receipt - start, end - start])
  if native_odom:
   estimate = native_odom.read()
@@ -308,7 +308,7 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
                 if not odometry_hold:
                     raise RuntimeError("no odometry estimate was published during the scheduler hold")
                 report["odometry_scheduler_hold_us"] = odometry_hold
-            before = snapshot(console, lambda s: s[0] == 480, "fresh")
+            before = snapshot(console, lambda s: s[0] == 3732, "fresh")
             active_wheels = await_sample(console, "native_core.encoders()",
                                           lambda pair: all(w[3] == "fresh" for w in pair),
                                           "encoders before battery faults")
@@ -328,7 +328,7 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
                 "encoders progressing while the battery shield is silent",
             )
             mode = "zero"
-            recovered = snapshot(console, lambda s: s[0] == 0, "valid zero percent")
+            recovered = snapshot(console, lambda s: s[0] == 3300, "valid zero percent")
             if recovered[1] <= corrupt[1] or recovered[2] <= corrupt[2]:
                 raise RuntimeError("zero battery did not advance the receipt and sequence")
             report["fault_checks"] = {"before": before, "corrupt": corrupt, "silent": silent,
