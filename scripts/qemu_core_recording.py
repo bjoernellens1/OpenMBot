@@ -226,10 +226,11 @@ with open('/filler.bin', 'xb') as filler:
     assert filler.seek(filled_bytes) == filled_bytes
 os.sync()
 assert os.statvfs('/')[3] == 0
+enospc = 28  # MicroPython's FAT driver returns MP_ENOSPC, which errno does not export.
 try:
     save('/capture.ombr')
 except OSError as error:
-    assert error.args[0] == errno.ENOSPC
+    assert error.args[0] == enospc
 else:
     raise AssertionError('snapshot was accepted on a full FAT volume')
 paths = os.listdir('/')
