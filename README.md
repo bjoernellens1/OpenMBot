@@ -84,6 +84,6 @@ The Linux bench tool resets the installed firmware, opens its MicroPython mainte
 
 Start with the [roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE.md) and [contribution rules](CONTRIBUTING.md). See the [founding contributor discussion](https://github.com/bjoernellens1/OpenMBot/issues/9) and [good first issues](https://github.com/bjoernellens1/OpenMBot/labels/good%20first%20issue). Existing projects are welcome to propose shared tests and integration points.
 
-[Community and upstream collaboration](docs/COMMUNITY.md) · [Security](SECURITY.md) · [GitHub project and wiki setup](docs/PROJECT.md) · [Wiki](https://github.com/bjoernellens1/OpenMBot/wiki)
+[Apps overview](docs/APPS.md) · [Community and upstream collaboration](docs/COMMUNITY.md) · [Security](SECURITY.md) · [GitHub project and wiki setup](docs/PROJECT.md) · [Wiki](https://github.com/bjoernellens1/OpenMBot/wiki)
 
 New OpenMBot code is MIT-licensed. Third-party contributions and donor material require separate provenance and compatible permission; no vendor firmware is distributed.
