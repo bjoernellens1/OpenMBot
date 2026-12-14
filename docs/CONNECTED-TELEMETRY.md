@@ -82,3 +82,9 @@ In normal Link mode, the VM runs the same compute and garbage collection workloa
 On ESP Emulator v1.5.0, nine matched ESP-IDF 5.5.6 runs completed 2,487 tagged Link echoes and delivered 1,080 TLS state frames. Each enabled window delivered 15, 30 or 75 frames at its configured rate with zero mirror drops and zero telemetry skips. The recording task reported zero skipped slots and the control task reported zero intervals longer than two periods across the timed windows. At 50 Hz the median per-run Link p95 RTT was 13.55/13.52/13.51 ms for S1/S2/S3 with the mirror off and 14.55/14.47/14.64 ms with it on.
 
 The control task stays disarmed throughout the comparison. This ESP Emulator workload leaves UART2 without a responding peer. The QEMU witness covers the responding shield. Physical placement selection requires on-board workload and stopping measurements.
+
+### Reconnect during native Link operation
+
+After the matched windows, the same witness resets an active TLS connection after the receiver accepts 25 states at 50 Hz. The guest checks that the mirror closes, counts a write failure and releases the pending frame. It disassociates the Wi-Fi station for about 800 ms, associates on the same emulated channel and opens a new authenticated TLS connection with a fresh telemetry epoch.
+
+The host verifies that one native Link session spans the reset and recovery and counts only exchanges whose guest timestamps fall inside the disconnected window. During that window the acquisition scheduler, recorder and disarmed control task must keep running, with zero skipped recording slots or missed control periods. The new TLS stream must carry its own epoch and every state offered in the recovery window. This test exercises a TCP reset and explicit station disassociation in emulation. RF loss, ESP-NOW delivery across a network outage and physical timing remain bench checks.

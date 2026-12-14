@@ -157,7 +157,7 @@ def _certificates(working):
     return context, ca, untrusted_ca
 
 
-def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=None):
+def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=None, abort_at=None):
     for reason in ("wrong name", "untrusted CA") if check_rejection else ():
         client, _ = listener.accept()
         with client:
@@ -202,6 +202,10 @@ def _receive(listener, context, *, check_rejection=True, phases=None, on_phase=N
                             first_time = timestamp
                         last_sequence, last_time = sequence, timestamp
                         received += 1
+                        if abort_at == (epoch, received):
+                            # Reset the TCP connection while the TLS stream is active.
+                            tls.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                            break
                         if received > 2 * rate:
                             raise ValueError("TLS telemetry exceeded the bounded sampling window")
                     if received < rate // 2:
