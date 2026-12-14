@@ -1,0 +1,133 @@
+# OpenMBot Core — native robotics operating layer
+
+**Status — v0.2 architecture with runtime candidates in open pull requests.** [ROADMAP.md](../ROADMAP.md) governs the v0.1 software preview and its release gates. [Issue #61](https://github.com/bjoernellens1/OpenMBot/issues/61) tracks the later supervised hardware qualification.
+
+## Boundary
+
+ESP-IDF and FreeRTOS provide scheduling, interrupts, memory and vendor hardware abstraction. OpenMBot Core owns reusable robotics services and device resources. MicroPython is the high-level application environment, not the execution dependency for native I/O, control, telemetry or safety.
+
+The product-level Core contains a portable robotics kernel plus a platform runtime and drivers. The portable kernel does not depend on ESP-IDF, Python, ROS, transport or board details. Retain the host SDK and fast simulator as consumers of the same contracts; keep a single authoritative implementation for each deployed algorithm. Initially preserve the current Python reference implementations and fixtures for conformance; replace redundant implementations only after verified equivalence.
+
+```mermaid
+flowchart TD
+    MP[MicroPython applications] --> API[Managed robotics API]
+    Host[Host SDK / ROS / mBlock adapter] --> Transport[Native Link / optional network]
+    Transport --> API
+    API --> Control[Native command and safety authority]
+    API --> State[Normalized timestamped state]
+    Drivers[Native board and mBuild drivers] --> Acquire[Scheduled sensor acquisition]
+    Acquire --> Convert[Decode, calibrate, validate]
+    Convert --> State
+    State --> Estimate[Local state estimation]
+    Estimate --> State
+    State --> Control
+    Control --> Drivers
+    State --> Telemetry[Bounded telemetry and event recorder]
+    Telemetry --> Transport
+    Drivers --> IDF[ESP-IDF and FreeRTOS]
+```
+
+## Service ownership
+
+| Service | Native responsibility | Application boundary |
+| --- | --- | --- |
+| Device and resource management | Board configuration, discovery, capability/health state, exclusive bus and peripheral ownership | Choose supported sensors and request configuration |
+| Sensor I/O | Asynchronous acquisition, deadlines, parser and bus arbitration, sample timestamps | Read latest values or subscribe; no raw owned-bus transactions in managed operation |
+| Normalization | Decode vendor values, SI units, frame conventions, calibration, range/validity checks; retain raw diagnostics when requested | Choose calibration or request a qualified procedure |
+| Local state | Wheel/gyro odometry, velocity, estimator validity and uncertainty, basic slip/stall indicators | Mission logic; optional higher-level estimation and external map corrections |
+| Actuation and safety | One command authority, finite leases, limits, arm/stop, fault state and independent expiry; use existing shield control loops | Submit bounded intent; never directly own the motor bus |
+| Communications | Native Link parser/session, bounded RX/TX, optional Wi-Fi and ESP-NOW peer service | Request/reply, state/events and peer application messages |
+| Telemetry and recording | Cached state, event sequence and timestamps, bounded stream, preallocated rolling RAM history and export | Select rates/fields, retrieve logs, host visualization |
+| Health and time | Monotonic clock, boot/session identity, deadline/queue counters, reset reason, clock-offset quality | Read diagnostics and correlate robot logs |
+| Board services | Buttons, LED, display transfer, light and optional audio; shared I2C/SPI arbitration | Draw UI, make sounds, respond to events |
+| Power and lifecycle | Disarmed startup, maintenance ownership, safe VM reset, watchdogs, optional standby/wake | Run/stop programs and request qualified power states |
+
+Core is not a second operating system or a complete robotics framework. No full SLAM, planners, exploration policies, GUI, Blockly, Arena, full ROS graph or generic DDS/message bus in the mandatory runtime. Keep mapping and global localization on the host initially. Optional onboard algorithms can consume the same state and request motion. The initial local estimator is dead reckoning, not absolute localization.
+
+## Data plane and API
+
+A hardware transaction is not a public sensor read. The driver owns framing and correlation; a scheduled acquisition service updates a cached sample with per-field timestamp, sequence, validity, source and calibration identity. Distinguish device acquisition from receiver timestamp when a sensor does not expose its own clock. Never relabel an old value as fresh. Standardize forward-positive wheel angles in radians, velocities in SI units, X forward/Y left/Z up, and explicit local odom versus globally corrected map. Raw values are opt-in diagnostics.
+
+Use a small native API with stable semantics, not a promise of specific method names yet: capabilities, state/sensors/odometry, bounded command and stop, events/telemetry, recording export, health, calibration and program/maintenance mode. Use the same concepts across host and embedded Python APIs, but keep wire serialization distinct from the in-process ABI. Copy small coherent snapshots under bounded synchronization; use bounded preallocated chunks/buffers for bulk data. No unbounded queue, dynamic allocation or Python object manipulation in critical execution. Prefer latest-wins state and separate ordered events with explicit sequence gaps; slow consumers cannot block control.
+
+## Execution and memory
+
+Start with two native services in addition to the upstream VM/system tasks: a high-priority control and acquisition service with a non-blocking bus state machine, and a lower-priority transport/telemetry service. A timer or ISR only records/notifies; no blocking I/O inside an ISR. Split further only when measurements justify it. Compare core affinity under both USB-only and Connected profiles, accounting for IDF Wi-Fi tasks and flash-cache/PSRAM limitations. Do not equate FreeRTOS priority or core affinity with a hard real-time guarantee.
+
+Critical state, queues and required ISR code reside in appropriate internal memory. PSRAM holds application memory and a bounded rolling recorder; optional flash persistence is rate/size bounded and disarmed-only by default. RTC retained diagnostics are best effort, not guaranteed power-loss storage. Use standard upstream WDT, timer, UART, I2C, SPI, DMA and power APIs. ULP is optional diagnostic/wake support, not motor authority.
+
+Use C for initial ESP-IDF tasks, driver and MicroPython binding integration; consider portable no_std Rust for protocol/math kernels when it improves reuse or robustness and the ABI/linker regression suite passes. Retain original ESP32 revision 1.0 compatibility. Core is USB-only; Connected adds networking and ESP-NOW without a separate runtime. Target latest compatible stable toolchain through the existing #61 qualification plan.
+
+## Dual-core scheduling policy
+
+Use one upstream ESP-IDF FreeRTOS SMP instance; do not boot separate OSes or implement a custom scheduler. The original ESP32 has two symmetric LX6 cores, shared flash/PSRAM/peripherals and core-local interrupts. Keep the upstream MicroPython VM and its Python threads on core 1 (`MP_TASK_COREID` in v1.29.0); Python threads also share its GIL. Native tasks must not access Python objects or take the VM lock in their timing-critical path.
+
+The comparison profiles keep UART2 acquisition and the Link transport task on CPU 0 and MicroPython on CPU 1. The profiles change control, odometry and recorder placement.
+
+| Profile | Control and odometry CPU | Recorder CPU eligibility |
+| --- | --- | --- |
+| S1, initial USB-only candidate | 0 | 0 |
+| S2 | 1 | 0 |
+| S3 | 1 | 0 or 1 |
+
+Sweep S1–S3 in matched USB-only and Connected runs. Use S0 as a single-core reference for a specific comparison. Keep one production mapping if it meets both profiles' deadlines. Use timer and interrupt notifications, bounded bus transactions and lower-priority work budgets. Inspect the generated sdkconfig, task and interrupt affinity, and priorities for each build. Initialize and release peripheral interrupts from their pinned owner. ESP-IDF's lazy FPU context switch pins tasks that use hardware float. Pin the estimator explicitly and use float32 after accuracy validation.
+
+Use one writer for each state domain; cross-core bounded queues/notifications and short synchronized copies for snapshots. Never rely on volatile alone or disabling interrupts on only one core for shared-state safety. Never hold a shared lock while waiting for UART/I2C, VM, radio, logging or storage. Keep IRQ work minimal; native tasks must remain independent of VM GC. No flash writes while armed by default; cache-disabled flash operations can suspend tasks on both cores and block PSRAM/flash accesses. Core affinity is not fault isolation; retain independent shield expiry and hardware watchdogs.
+
+Before committing to placement, run matched builds and workloads: idle, sustained VM CPU loop/GC, normal sensor polling, absent chassis/timeout, Link streaming and recorder wrap, and (Connected) concurrent ESP-NOW/Wi-Fi traffic/reconnect. Record per-core and per-task runtime, acquisition age, control-period jitter p50/p95/p99/max, deadline misses, Link RTT, queue drops, heap/stack and safe stop behavior. Compare QEMU functional behavior and real board timing separately. A short single-core reference build is optional if useful, not another supported profile. Prefer the smallest design meeting the measured deadlines; no extra worker or change to MicroPython affinity unless profiling establishes need. Do not intentionally stall the physical CPU or flash a candidate unattended before recovery/safety qualification.
+
+Sources: [IDF SMP](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/system/freertos_idf.html), [system task priorities](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32/api-guides/performance/speed.html), [interrupt affinity](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32/api-reference/system/intr_alloc.html), [MicroPython core selection](https://github.com/micropython/micropython/blob/v1.29.0/ports/esp32/mphalport.h), [MicroPython thread creation](https://github.com/micropython/micropython/blob/v1.29.0/ports/esp32/mpthreadport.c), [flash constraints](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/peripherals/spi_flash/index.html).
+
+## Profiling-driven placement and budgets
+
+Include low-overhead native counters in the shared health/telemetry schema: interval per-core idle/busy time (report denominator and account for sleep), task runtime and affinity, execution vs response time, periodic deadline misses, max and percentile jitter, fresh per-sensor rate/age, bus wait, queue high water/drop, stack and heap minima, GC and storage events. Measure profiler overhead on/off. Use FreeRTOS runtime stats/idle counters for periodic summaries, esp_timer_get_time for elapsed time, and per-core cycle counts only on pinned tasks with known frequency and bounded intervals/wrap handling. Formatted runtime reports and full SystemView traces are development-only; never format/stream traces in a control task. IDF 5.5 UART SystemView traces one selected core at a time and shares limited serial bandwidth; use JTAG only if the physical board exposes a usable debug path. Otherwise use bounded native counters/trace summaries via Link, no competing UART0 owner or flash logging.
+
+Hold toolchain, clocks and power state, driver configuration, sensor inputs or recorded replay, radio workloads, rates and feature set fixed across the sweep. Run idle, Wi-Fi and ESP-NOW, estimator, display and audio where enabled, full concurrent workloads, GC, peripheral silence, congestion and reconnect. Repeat with burst and sustained workloads on physical hardware. Qualify stopping and control before comparing tail latency, fresh sample age and application headroom. Use QEMU timing to catch functional regressions. Select a qualified placement at startup or while disarmed. Keep critical tasks, driver interrupt owners and the estimator pinned, and adapt only bounded background telemetry, logging and optional DSP budgets during motion.
+
+## One authoritative multisensor state estimate
+
+Current host Mapper integrates wheel increments and conditionally blends gyro endpoints using a fixed weight. Sonar updates the occupancy grid but not pose. Preserve this as the baseline/reference, separate odometry from mapping, and extend the shared sample contract with individual timestamps, raw/calibrated values, covariance/quality, validity, and calibration ID. Measure asynchronous sample latency and clock uncertainty; do not pretend serial reply time is sensor acquisition time.
+
+Compare wheel-only and wheel-plus-gyro baselines on the same recordings. Establish a float64 planar EKF reference and freeze replay tolerances before qualifying the fixed-size float32 implementation. Use measured wheel increments and yaw gyro with bias, calibrated geometry and process and measurement noise. Start with position, heading, forward speed and gyro bias. Add states only when experiments establish observability. Predict at fresh gyro timestamps (initial target 100 Hz), update on fresh wheel samples (25–50 Hz target) and publish continuous local odom at 50–100 Hz with covariance and ages. Handle encoder rollover and restarts, stale samples, missing gyro input, zero-motion bias updates and irregular time steps. Model shared uncertainty in wheel-derived quantities. Use accelerometer cues for tilt, stationarity, impact and slip diagnostics, and validate their effect on uncertainty against held-out trajectories.
+
+Additional modalities provide gated corrections only when their observations are informative:
+- Sonar: beam-aware range prediction against a known or independently established map, with association, incidence/echo quality and innovation checks; one forward echo does not uniquely constrain planar pose. Do not feed a map built from the same uncertain observations back as independent truth. Unknown/outlier/missing echoes are mapping or hazard data, not pose fixes. Use a bounded timestamped correction path or host localization and map-to-odom transform; handle delayed observations with a short replay window or reject with explicit reason.
+- Quad RGB: calibrate per-channel reflectance/color and sensor geometry across lighting, use known lines/edges/intersections or identifiable surveyed floor markers for lateral/heading or position constraints where observable. Ordinary unmarked floor colors do not measure displacement; no assumed optical flow. Validate marker association and ambiguity; unknown markers remain observations.
+- Microphone: original CyberPi single-channel audio is not a bearing sensor. Optional native I2S/DMA feature extraction for motor/impact/stall diagnostics, or cooperative known acoustic landmarks with validated timing/geometry and multipath rejection. Do not fuse audio into pose by default, do not persist raw audio by default. ESP-NOW peer messages are not ranging or absolute localization.
+- Optional host/external map-based pose corrections or surveyed references use explicit covariance, frame, capture time and provenance; do not fuse the same data twice. Device owns continuous odom->base_link; a single localization authority owns map->odom when available. API exposes one coherent state with local odom and optional corrected map pose, quality and age. Odometry drifts without external constraints; no absolute localization claims without evidence.
+
+Calibrate wheel radius/track/scales, encoder signs, gyro bias/scale and axes/temperature, sonar offset/beam and range, RGB reflectance/geometry under actual surfaces and lighting. Reuse deterministic simulator/replay reference; acquire synchronized independent ground truth (overhead calibrated camera/fiducial tracking or surveyed paths) on physical bench. Compare wheel only; wheel+gyro baseline; adaptive estimator; add accel diagnostics, sonar map constraints and RGB landmark constraints separately; audio experimental only when repeatable gain. Use identical input sequences, held-out environments/paths and fault injections (straight, turns, square/loop, slip, stops, missing samples, unknown/ambiguous features). Report trajectory absolute/relative error with fixed initial frame/no hidden scale alignment, yaw/endpoint/loop drift, covariance consistency, rejection/availability, compute latency, deadline misses and memory. Add a modality only if held-out accuracy/robustness improves without violating timing. Keep measurement providers independently reusable; no full SLAM stack in mandatory Core.
+
+## Numeric and hardware optimization policy
+
+Use native float32 for estimator/covariance and calibrated robotics math initially; original LX6 has hardware single-precision FPU, double is software. Use float-suffixed constants and single-precision math APIs; inspect compiler warnings/ELF for accidental double promotion, preserve finite checks and covariance stability (no global fast-math). Use integer 64-bit monotonic microsecond timestamps, subtract before converting dt; unwrap encoder counts with appropriate width; use int16 raw IMU/audio and bounded integer wire fields, uint8/int8 occupancy/validity where suitable. Keep local origins to limit float32 position loss; use float64 host reference for accuracy checks. Fixed-point Q15/Q31 and reduced precision only after range, overflow, saturation, quantization and long-run drift analysis; not for covariance by default. Exploit sparse small fixed-size estimator matrices, scalar/sequential updates where independent, preallocate buffers, cache constants, avoid redundant serialization and dense inversion. Evaluate per-kernel -O2 vs size-optimized build, not global unsafe optimization. Hardware SPI/I2S DMA, UART interrupts, hardware I2C/ADC and timers reduce CPU polling; use compatible internal DMA memory. ULP remains low-power only.
+
+Benchmark native scalar C vs selected ESP-DSP optimized kernels on original ESP32: vendor cycle table illustrates that 256-sample s16 dot product (437 cycles) beats f32 (1047) but 256-complex-point fixed-point FFT (45746) is slower than f32 (23210); int16 16x16 matrix multiply is essentially tied with f32 (~24697 vs 24659 cycles). These are upstream kernel microbenchmarks, not OpenMBot results or guarantees. Include conversion, cache, buffering and library footprint in end-to-end comparisons; no unnecessary accelerator/library dependencies. Keep a portable scalar/reference fallback. Benchmark matched float32 vs float64 reference and candidate fixed-point or DSP kernels on actual revision 1.0; use accuracy equivalence thresholds established before runs and preserve calibration/uncertainty. Optimize only demonstrated hotspots.
+
+References: [ESP-IDF speed profiling](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-guides/performance/speed.html), [FreeRTOS stats and FPU](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/system/freertos_idf.html), [IDF 5.5 tracing](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-guides/app_trace.html), [ESP-DSP benchmark](https://docs.espressif.com/projects/esp-dsp/en/latest/esp32/esp-dsp-benchmarks.html), [REP-105](https://www.ros.org/reps/rep-0105.html). No new hardware evidence or implementation claimed. Keep this within the existing native runtime qualification, not a new active milestone.
+
+## Lifecycle and failure contracts
+
+Native services start independently of the VM's user program. A CPU-heavy Python loop, GC or Python exception must not block acquisition or diagnostic access. User program failure or reset revokes its command authority; replacement sessions and wake start disarmed. Native Link owns UART0 in operation; explicit disarmed maintenance transfers it to upstream REPL/mpremote, and safe recovery restores it. Managed mode restricts raw access to owned hardware; this is not a security sandbox for arbitrary native code. Independent motor-shield expiry and physical stopping must be proven, including on CPU failure; resetting the CyberPi alone is not a stop guarantee.
+
+## Minimal migration and acceptance
+
+1. Read-only native vertical slice: native task, one real sensor provider, normalized cached sample, thin MicroPython binding and virtual Link endpoint. Compare against current Python fixture. Prove service progress with VM busy/GC/held, missing chassis and silent/malformed peripheral.
+2. Generalize only needed devices: native mBuild scheduling, IMU, board capabilities, Link session ownership and maintenance. Keep physical motion disabled until recovery and supervised hardware qualification pass.
+3. Admit physical bounded motion through one native authority with independent shield expiry; test watchdog/reconnect/reset and stopping. Then integrate local encoder+gyro estimation using current host conformance and replay fixtures.
+4. Add bounded RAM recorder, USB subscription/export and health metrics. Add optional Wi-Fi/ESP-NOW, standby and other peripheral services only behind their own measured need and qualification.
+
+Measure fresh sample rates and age, end-to-end latency and deadline misses (p50/p95/p99/max), bus occupancy, stop behavior, stack/heap and image size. Use QEMU and the fast simulator for functional acceptance; record real board timing, electrical behavior and physical stopping separately. Reuse the board recovery gate, #61, existing G4 and future v0.2 planning. No remote destructive operations or new active milestone. Avoid a task per peripheral, a generic plugin framework, and speculative full native rewrites.
+
+## Current evidence
+
+The runtime pull requests contain separate software and emulator evidence for each stage. The [host mapper](../openmbot/mapping.py) remains the reference for local odometry and occupancy updates.
+
+| Scope | Candidate evidence | Supervised acceptance still open |
+| --- | --- | --- |
+| P1–P2 | Runtime health and counter width, explicit sleep accounting and S1–S3 placement comparisons. [Profiling](https://github.com/bjoernellens1/OpenMBot/pull/85) · [Counter width](https://github.com/bjoernellens1/OpenMBot/pull/118) · [Sleep](https://github.com/bjoernellens1/OpenMBot/pull/95) · [Connected load](https://github.com/bjoernellens1/OpenMBot/pull/86) | Board timing, profiling overhead, stopping and placement selection |
+| C1–C3 | Native sensor cache and Link with busy Python, receiver fault isolation and maintenance recovery. Matched ESP-IDF 5.5.4 and 5.5.6 read-only candidates. [Matched builds](https://github.com/bjoernellens1/OpenMBot/pull/100) · [IMU cache](https://github.com/bjoernellens1/OpenMBot/pull/87) · [Maintenance](https://github.com/bjoernellens1/OpenMBot/pull/111) | Physical USB, sensor bus and calibration |
+| C4–C5 | Emulated command ownership and leases, watchdog tests and hosted accuracy replay with an opt-in live wheel estimator. [Motion witness](https://github.com/bjoernellens1/OpenMBot/pull/69) · [Float32 accuracy](https://github.com/bjoernellens1/OpenMBot/pull/75) · [Live odometry](https://github.com/bjoernellens1/OpenMBot/pull/81) | Shield expiry, stopping and synchronized held-out physical trajectories |
+| C6 | Recorder wrap under Link traffic, slow export and disarmed FAT snapshot recovery. [Recorder wrap](https://github.com/bjoernellens1/OpenMBot/pull/104) · [Slow export](https://github.com/bjoernellens1/OpenMBot/pull/107) · [FAT snapshot](https://github.com/bjoernellens1/OpenMBot/pull/108) · [FAT exhaustion](https://github.com/bjoernellens1/OpenMBot/pull/119) | Board timing under recording and physical storage interruption |
+| C7 | Offline peer delivery and clock bounds, plus emulated Connected session renewal, TLS recovery and backpressure. [Peer age](https://github.com/bjoernellens1/OpenMBot/pull/113) · [Peer reconnect](https://github.com/bjoernellens1/OpenMBot/pull/120) · [TLS recovery](https://github.com/bjoernellens1/OpenMBot/pull/101) · [TLS backpressure](https://github.com/bjoernellens1/OpenMBot/pull/112) | Two-device ESP-NOW delivery, clock drift and radio coexistence |
+| C8 and recovery | Offline ULP build, emulated board I/O, timer wake and A/B recovery. [Board services](https://github.com/bjoernellens1/OpenMBot/pull/84) · [Wake disarm](https://github.com/bjoernellens1/OpenMBot/pull/102) · [Interrupted confirmation](https://github.com/bjoernellens1/OpenMBot/pull/114) | USB and ULP wake, standby power, dedicated installation and independent backup recovery |

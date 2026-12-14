@@ -1,12 +1,15 @@
 """Verify standard MicroPython programming and recovery on disposable QEMU flash."""
 
 import argparse
+from select import select
+from time import sleep
 import json
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from openmbot import link
 from scripts.probe_link_qemu import enter_maintenance
 from scripts.qemu_maintenance_relay import maintenance_port
 from scripts.qemu_console import boot_qemu, connect_uart, read_console
@@ -100,11 +103,74 @@ def run(qemu, mpremote, directory, report):
     report["restored_maintenance_ctrl_c"] = recovery["maintenance_ctrl_c_restored"]
 
 
+_NATIVE_WORKLOAD = """import gc
+import os
+import time
+
+start = time.ticks_ms()
+while time.ticks_diff(time.ticks_ms(), start) < 2250:
+    data = [bytearray(512) for _ in range(40)]
+    gc.collect()
+end = time.ticks_ms()
+with open("/link-workload.txt", "w") as file:
+    file.write(str(start) + " " + str(end))
+os.sync()
+"""
+
+
+def run_native(qemu, mpremote, directory, report):
+    uart = directory / "console.sock"
+    program = directory / "native-link-workload.py"
+    download = directory / "read-back"
+    program.write_text(_NATIVE_WORKLOAD, encoding="utf-8")
+    with boot_qemu(qemu, directory) as process:
+        with connect_uart(uart, process) as console:
+            probe = _start_link_probe(console, report)
+            retired_session = probe.session
+            retired_sequence = probe.sequence
+            enter_maintenance(probe, report)
+
+        with maintenance_port(uart, directory) as port:
+            _upload_startup(mpremote, port, program)
+            if _download(mpremote, port, "main.py", download) != program.read_bytes():
+                raise RuntimeError("mpremote upload changed the startup program")
+            _remote(mpremote, port, "reset")
+
+        with connect_uart(uart, process) as console:
+            probe = _start_link_probe(console, report)
+            if retired_session == probe.session:
+                raise RuntimeError("native Link reused the previous session after maintenance")
+            stale = link.encode(link.PING, retired_session, retired_sequence + 2, b"retired")
+            console.sendall(stale)
+            if probe.pending or select((console,), (), (), 0.1)[0]:
+                raise RuntimeError("native Link answered a retired pre-maintenance session")
+            ticks = []
+            for index in range(10):
+                probe.ping(index.to_bytes(1, "little"))
+                ticks.append(probe.status()["ticks_ms"])
+                # Sample the workload window even when the native transport is fast.
+                sleep(0.08)
+            enter_maintenance(probe, report)
+
+        with maintenance_port(uart, directory) as port:
+            result = _download(mpremote, port, "link-workload.txt", download)
+            start, end = map(int, result.split())
+            replies_during_workload = [tick for tick in ticks if start <= tick <= end]
+            if not replies_during_workload:
+                raise RuntimeError("native Link did not answer while the uploaded program ran")
+
+    report.update(program_uploaded_and_verified=True, return_via_hard_reset=True,
+                  fresh_session=True, stale_session_quiet=True, workload_window_ms=[start, end],
+                  responses_during_compute_and_gc=len(replies_during_workload))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True, help="Espressif qemu-system-xtensa executable")
     parser.add_argument("--flash", required=True, type=Path, help="prepared public 8 MiB emulated flash image")
     parser.add_argument("--mpremote", default="mpremote", help="upstream mpremote executable")
+    parser.add_argument("--native-core", action="store_true",
+                        help="exercise native Link handover and resume through hard reset")
     args = parser.parse_args()
     report = {"passed": False}
     try:
@@ -123,7 +189,8 @@ def main():
         with TemporaryDirectory(prefix="mbot-maintenance-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(base)
-            run(str(Path(qemu).resolve()), str(Path(mpremote).resolve()), directory, report)
+            witness = run_native if args.native_core else run
+            witness(str(Path(qemu).resolve()), str(Path(mpremote).resolve()), directory, report)
         report["source_image_unchanged"] = args.flash.read_bytes() == base
         if not report["source_image_unchanged"]:
             raise RuntimeError("the input flash image changed during the witness")

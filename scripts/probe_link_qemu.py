@@ -15,8 +15,9 @@ from scripts.qemu_console import local_socket_address
 _TIMEOUT_S = 10
 
 
-def run_traffic(probe, rounds, report):
-    probe.wait_for(link.STARTUP_DELIMITERS)
+def run_traffic(probe, rounds, report, *, wait_for_startup=True):
+    if wait_for_startup:
+        probe.wait_for(link.STARTUP_DELIMITERS)
     report["micropython_version"] = probe.hello()
     report["status_before"] = probe.status()
     if probe.capabilities & link.BATTERY_STATE:
@@ -54,6 +55,7 @@ def run_traffic(probe, rounds, report):
         f"p{percentile}": elapsed[(percentile * rounds + 99) // 100 - 1]
         for percentile in (50, 95, 99)
     }
+    report["round_trip_ms"]["max"] = elapsed[-1]
 
 
 @contextmanager

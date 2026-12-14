@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: MIT */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+extern volatile bool openmbot_link_maintenance;
+
+typedef struct {
+    uint32_t rx_high_water;
+    uint32_t rx_drops;
+    uint32_t tx_drops;
+} openmbot_link_health_t;
+
+void openmbot_link_start(void);
+void openmbot_link_set_gc_free(size_t bytes);
+void openmbot_link_receive_isr(const uint8_t *bytes, size_t length);
+openmbot_link_health_t openmbot_link_health(void);
+
+// The ESP32 port provides a nonblocking, all-or-none write into the UART FIFO.
+bool openmbot_link_uart_write(const uint8_t *bytes, size_t length);
