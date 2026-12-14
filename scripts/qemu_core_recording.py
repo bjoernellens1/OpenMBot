@@ -105,7 +105,7 @@ def _fill_over_link(probe, silence, peer, report):
     }
 
 
-def _record(console, initial, report):
+def _record(console, initial, report, peer):
 
     def read_page(first, limit, tail):
         cursor, text = _raw(console, f"page({first},{limit},{tail})\n", "recording page")
@@ -127,11 +127,36 @@ def _record(console, initial, report):
     slow_cursor = 0
     resumed, page = read_page(slow_cursor, 8, False)
     _require(resumed > slow_cursor and len(page) == 8 * RECORD.size, "slow export lost its cursor")
+    next_cursor = resumed + len(page) // RECORD.size
+    overtake = {"first_cursor": resumed, "next_requested_cursor": next_cursor}
+
+    def read_slow_page(cursor, limit, tail):
+        if cursor == slow_cursor:
+            return resumed, page
+        if cursor == next_cursor:
+            _await(lambda: _raw(console, "print(rec.status()[3])", "recorder progress during host pause")
+                   > cursor + capacity, peer, 4, "recorder did not overtake the paused export")
+        actual, values = read_page(cursor, limit, tail)
+        if cursor == next_cursor:
+            _require(actual > cursor and values, "resumed export did not observe a retired cursor")
+            overtake["first_retained_cursor_on_resume"] = actual
+        return actual, values
+
+    try:
+        collect_pages(read_slow_page, slow_cursor, next_cursor + 8)
+    except ValueError as error:
+        if str(error) != "the Core recording overtook the export":
+            raise
+    else:
+        raise RuntimeError("export silently continued after the recorder overtook its cursor")
+
     _, _, _, end, gaps, _, fault_end = _raw(console, "print(json.dumps(rec.status()))\n", "recording status")
     _, last = read_page(end - 1, 1, False)
     _require(RECORD.unpack(last)[1] + 1 == end + gaps, "missing slots disagree with the gap counter")
     _require(fault_end > fault_capacity, "fault tail did not wrap")
     first, records = collect_pages(read_page, end - capacity, end)
+    _require(first >= overtake["first_retained_cursor_on_resume"], "export retry used a retired cursor")
+    overtake["retry_first_cursor"] = first
     fault_first, tail = collect_pages(read_page, fault_end - fault_capacity, fault_end, tail=True)
     archive = encode_archive(first, records, fault_first, tail, gaps)
     replayed = replay(archive)
@@ -142,6 +167,7 @@ def _record(console, initial, report):
         ring_bytes=capacity * RECORD.size, written_at_fence=end,
         retired_records_at_fence=end - capacity, retired_faults_at_fence=fault_end - fault_capacity,
         resumed_after_slow_host=resumed, slow_host_skipped_records=resumed - slow_cursor, replay=replayed,
+        slow_host_export_overtaken=overtake,
     )
     return archive
 
@@ -190,7 +216,7 @@ except RuntimeError:
                              "allocation failure disturbed native acquisition")
                     report["allocator_failure_isolated"] = True
                     return None
-                return _record(console, initial, report)
+                return _record(console, initial, report, peer)
             finally:
                 stop.set()
                 peer.result(timeout=3)
