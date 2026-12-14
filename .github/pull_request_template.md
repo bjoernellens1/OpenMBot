@@ -1,14 +1,8 @@
-## Requirement
-Refs # (use Fixes only when all acceptance criteria are met)
-
-## Smallest complete change
-What changed? What was deliberately excluded? What redundant code was removed?
+## Outcome
+Refs # (Fixes only when acceptance is complete). What useful behavior changed?
 
 ## Evidence
-Commands and actual results; physical witness for hardware claims; baseline/profile for optimization.
+Link relevant existing evidence, run results and the remaining limitations. Test affected paths; required host CI covers common regression. Physical claims require physical evidence.
 
-## Review checklist
-- [ ] Scope matches active gate; no speculative abstractions.
-- [ ] Tests pass; documentation and diagrams match behavior.
-- [ ] Provenance and dependency changes reviewed.
-- [ ] Safety limitations and blockers are explicit.
+## Review
+Small coherent change; scope and dependencies appropriate; no needless duplication. Note only affected contracts, provenance or safety boundaries.

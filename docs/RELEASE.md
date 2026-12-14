@@ -1,6 +1,6 @@
 # OpenMBot v0.1 software reproduction
 
-The `0.1.0rc1` SDK is a software release candidate. An independent clean-install report is pending. [Release gate](https://github.com/bjoernellens1/OpenMBot/issues/10) · [Independent reproduction](https://github.com/bjoernellens1/OpenMBot/issues/47)
+The `0.1.0rc1` SDK is a software release candidate. An independent clean-install report is pending. A clearly labeled software prerelease can be published after the applicable clean-install and automated checks; independent feedback remains welcome and is not claimed before it arrives. [Release gate](https://github.com/bjoernellens1/OpenMBot/issues/10) · [Independent reproduction](https://github.com/bjoernellens1/OpenMBot/issues/47)
 
 ## Clean install and host checks
 
