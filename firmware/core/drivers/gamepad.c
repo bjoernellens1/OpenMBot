@@ -18,6 +18,7 @@
 #include <gap.h>
 #include <bt/uni_bt_setup.h>
 #include <uni.h>
+#include <uni_utils.h>
 
 #include "drivers.h"
 #include "gamepad.h"
@@ -50,6 +51,8 @@ static int64_t pairing_deadline_us;            // guarded by state_lock
 static uint32_t radio_changes;                 // guarded by state_lock
 static volatile bool mode_on;                  // gamepad mode, default off, persisted in NVS
 static volatile bool powered;                  // HCI working; written under state_lock
+static volatile bool sniff_active;             // ACL link in sniff mode; written on the BTstack thread
+static volatile bool coex_wifi;                // last coexistence preference was Wi-Fi
 
 // BTstack thread only.
 static gp_machine_t machine;
@@ -60,6 +63,7 @@ static btstack_timer_source_t watchdog;
 static btstack_context_callback_registration_t pair_registration;
 static btstack_context_callback_registration_t mode_registration;
 static btstack_packet_callback_registration_t hci_registration;
+static uint8_t sniff_requests;       // sniff attempts on the current connection
 static bool hci_on = true;           // uni_init() powers the HCI on
 static int64_t idle_since_us;        // mode on and no controller since then
 static volatile bool mode_request;
@@ -75,6 +79,31 @@ static void publish_mode(void) {
     portEXIT_CRITICAL(&state_lock);
 }
 
+// DS4 input report interval (docs/GAMEPAD.md). Bluepad32 resets the interval to 4 ms (250 Hz) in every
+// output report it sends, so this runs after each of them; flags 0 leaves lightbar and rumble alone.
+static void ds4_set_poll_rate(void) {
+    if (GP_DS4_POLL_MS == 0 || active == NULL || active->controller_type != CONTROLLER_TYPE_PS4Controller) {
+        return;
+    }
+    uint8_t report[79] = {0};  // transaction header, report id 0x11, 73 data bytes, CRC32
+    report[0] = 0xA2;          // DATA | OUTPUT
+    report[1] = 0x11;
+    report[2] = gp_ds4_poll_flags(GP_DS4_POLL_MS);
+    uint32_t crc = ~uni_crc32_le(0xffffffff, report, sizeof(report) - 4);
+    memcpy(&report[sizeof(report) - 4], &crc, sizeof(crc));
+    uni_hid_device_send_intr_report(active, report, sizeof(report));
+}
+
+// Sniff mode: the radio wakes only at the sniff anchor instead of every slot. A controller that
+// refuses stays in active mode (sniff_active false), and the coexistence preference follows.
+static void request_sniff(void) {
+    if (!GP_SNIFF_ENABLE || active == NULL || sniff_active || sniff_requests >= GP_SNIFF_MAX_REQUESTS) {
+        return;
+    }
+    ++sniff_requests;
+    gap_sniff_mode_enter(active->conn.handle, GP_SNIFF_MIN_SLOTS, GP_SNIFF_MAX_SLOTS, GP_SNIFF_ATTEMPT, GP_SNIFF_TIMEOUT);
+}
+
 // Lightbar: green armed, amber connected. Runs on mode changes only, not per report.
 static void update_lightbar(void) {
     if (active == NULL || active->report_parser.set_lightbar_color == NULL) {
@@ -85,6 +114,7 @@ static void update_lightbar(void) {
     } else {
         active->report_parser.set_lightbar_color(active, 255, 120, 0);
     }
+    ds4_set_poll_rate();
 }
 
 // Lease path: map one machine output onto the motion authority.
@@ -201,7 +231,9 @@ static void apply_radio(void) {
     uni_bt_allowlist_get_all(&addresses, &bonded);
     if (active != NULL) {
         state = GAMEPAD_SCAN_OFF;
-        prefer = ESP_COEX_PREFER_BALANCE;
+        // Sniffing at <= 100 Hz needs little airtime and tolerates a missed anchor (baseband retransmits,
+        // lease expiry is independent), so Wi-Fi wins conflicts; without sniff keep the link stable.
+        prefer = (GP_COEX_SNIFF_WIFI && sniff_active) ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE;
         uni_bt_stop_scanning_unsafe();
         gap_connectable_control(0);
         gap_discoverable_control(0);
@@ -223,6 +255,7 @@ static void apply_radio(void) {
         gap_connectable_control(0);
     }
     esp_coex_preference_set(prefer);
+    coex_wifi = prefer == ESP_COEX_PREFER_WIFI;
     portENTER_CRITICAL(&state_lock);
     if (scan_state != state) {
         ++radio_changes;
@@ -290,6 +323,8 @@ static void mode_power_off(void) {
         hci_on = false;
     }
     esp_coex_preference_set(ESP_COEX_PREFER_WIFI);
+    coex_wifi = true;
+    sniff_active = false;
     portENTER_CRITICAL(&state_lock);
     if (scan_state != GAMEPAD_SCAN_OFF) {
         ++radio_changes;
@@ -333,6 +368,20 @@ static void mode_callback(void *context) {
 static void hci_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
     (void)size;
+    if (packet_type == HCI_EVENT_PACKET && hci_event_packet_get_type(packet) == HCI_EVENT_MODE_CHANGE) {
+        if (active != NULL && hci_event_mode_change_get_handle(packet) == active->conn.handle) {
+            bool sniffing = hci_event_mode_change_get_status(packet) == ERROR_CODE_SUCCESS &&
+                hci_event_mode_change_get_mode(packet) == 2;
+            if (sniffing != sniff_active) {
+                sniff_active = sniffing;
+                apply_radio();
+            }
+            if (!sniffing) {
+                request_sniff();  // peer left sniff or refused: retry a few times, then stay active
+            }
+        }
+        return;
+    }
     if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != BTSTACK_EVENT_STATE) {
         return;
     }
@@ -399,12 +448,15 @@ static uni_error_t platform_on_device_ready(uni_hid_device_t *d) {
         return UNI_ERROR_IGNORE_DEVICE;  // never paired through gamepad_pair(True)
     }
     active = d;
+    sniff_active = false;
+    sniff_requests = 0;
     drivers_set_present(DRV_GAMEPAD, true, 0, 0);
     previous_report_us = 0;
     gp_connect(&machine, now_ms());
     publish_mode();
     update_lightbar();
-    apply_radio();  // connected: scanning off, balanced coexistence
+    apply_radio();  // connected: scanning off, balanced coexistence until sniff is confirmed
+    request_sniff();
     return UNI_ERROR_SUCCESS;
 }
 
@@ -415,6 +467,7 @@ static void platform_on_device_disconnected(uni_hid_device_t *d) {
     openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
     gp_disconnect(&machine);
     active = NULL;
+    sniff_active = false;
     idle_since_us = esp_timer_get_time();
     drivers_set_present(DRV_GAMEPAD, false, 0, 0);
     publish_mode();
@@ -497,6 +550,10 @@ void openmbot_gamepad_mode_set(bool on) {
     btstack_run_loop_execute_on_main_thread(&mode_registration);
 }
 
+bool openmbot_gamepad_radio_busy(void) {
+    return mode_on && powered;
+}
+
 bool openmbot_gamepad_mode_get(void) {
     return mode_on;
 }
@@ -524,6 +581,8 @@ openmbot_gamepad_health_t openmbot_gamepad_health(void) {
     health.mode = mode_on;
     health.powered = powered;
     health.radio_changes = radio_changes;
+    health.sniff = sniff_active;
+    health.coex_wifi = coex_wifi;
     int64_t left_us = pairing_deadline_us - esp_timer_get_time();
     health.pairing_left_s = scan_state == GAMEPAD_SCAN_PAIRING && left_us > 0 ? (uint32_t)((left_us + 999999) / 1000000) : 0;
     portEXIT_CRITICAL(&state_lock);

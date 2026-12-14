@@ -400,3 +400,96 @@ def test_build_wiring_and_surface():
     wifi = (CORE / "micropython-v1.29.0-wifi-link.patch").read_text()
     assert "MICROPY_PY_BLUETOOTH=0" in wifi
     assert "MICROPY_PY_BLUETOOTH=1" not in patch
+
+
+def _logic_constant(name):
+    match = re.search(rf"#define {name}\s+(\d+)", LOGIC.read_text())
+    assert match, name
+    return int(match.group(1))
+
+
+def test_poll_flags_helper_matches_ds4_contract():
+    harness = r'''
+#include <stdio.h>
+#include "gamepad_logic.h"
+int main(void) {
+    unsigned v[] = {0, 1, 4, 10, 16, 62, 63, 1000};
+    for (int i = 0; i < 8; ++i) printf("%u\n", gp_ds4_poll_flags(v[i]));
+    return 0;
+}
+'''
+    cc = shutil.which("gcc") or shutil.which("cc")
+    if cc is None:
+        pytest.skip("no host C compiler")
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        src = pathlib.Path(tmp) / "h.c"
+        src.write_text(harness)
+        exe = pathlib.Path(tmp) / "h"
+        subprocess.run([cc, "-I", str(CORE / "drivers"), str(src), "-o", str(exe)], check=True)
+        out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split()
+    assert [int(x) for x in out] == [0xC4, 0xC1, 0xC4, 0xCA, 0xD0, 0xFE, 0xC4, 0xC4]
+
+
+def test_airtime_constants_are_within_budget():
+    # <= 100 Hz input, sniff interval no more than 20 ms of added latency, even slot counts.
+    assert 10 <= _logic_constant("GP_DS4_POLL_MS") <= 62
+    low, high = _logic_constant("GP_SNIFF_MIN_SLOTS"), _logic_constant("GP_SNIFF_MAX_SLOTS")
+    assert low % 2 == 0 and high % 2 == 0 and low <= high and high * 0.625 <= 20
+    assert _logic_constant("GP_SNIFF_ENABLE") == 1 and _logic_constant("GP_COEX_SNIFF_WIFI") == 1
+
+
+def test_report_rate_requested_on_connect_and_after_each_lightbar_write():
+    source = _strip(SOURCE.read_text())
+    poll = _function(source, "static void ds4_set_poll_rate(")
+    assert "gp_ds4_poll_flags(GP_DS4_POLL_MS)" in poll and "report[1] = 0x11" in poll
+    assert "uni_hid_device_send_intr_report" in poll and "CONTROLLER_TYPE_PS4Controller" in poll
+    # Bluepad32 resets the interval in every output report, so it is re-sent after the lightbar write,
+    # which runs on connect.
+    assert "ds4_set_poll_rate();" in _function(source, "static void update_lightbar(")
+    assert "update_lightbar();" in _function(source, "static uni_error_t platform_on_device_ready(")
+
+
+def test_sniff_requested_on_connect_with_graceful_fallback():
+    source = _strip(SOURCE.read_text())
+    request = _function(source, "static void request_sniff(")
+    assert "gap_sniff_mode_enter(active->conn.handle, GP_SNIFF_MIN_SLOTS, GP_SNIFF_MAX_SLOTS" in request
+    assert "GP_SNIFF_MAX_REQUESTS" in request  # bounded retries, then stays in active mode
+    assert "request_sniff();" in _function(source, "static uni_error_t platform_on_device_ready(")
+    event = _function(source, "static void hci_event(")
+    assert "HCI_EVENT_MODE_CHANGE" in event and "sniff_active = sniffing" in event
+    assert "sniff_active = false;" in _function(source, "static void platform_on_device_disconnected(")
+
+
+def test_coex_follows_sniff_state():
+    source = _strip(SOURCE.read_text())
+    radio = _function(source, "static void apply_radio(")
+    assert "(GP_COEX_SNIFF_WIFI && sniff_active) ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE" in radio
+    assert "coex_wifi = prefer == ESP_COEX_PREFER_WIFI" in radio
+
+
+def test_mavlink_rate_profile_switches_on_bluetooth_power():
+    mav = _strip((CORE / "native_mavlink.c").read_text())
+    assert "openmbot_gamepad_radio_busy()" in mav and "MAV_BT_PROFILE" in mav
+    for name in ("WHEELS", "ODOMETRY", "IMU"):
+        full = int(re.search(rf"{name}_FULL_US = (\d+)", mav).group(1))
+        bt = int(re.search(rf"{name}_BT_US = (\d+)", mav).group(1))
+        assert bt == 100000 and bt >= full
+    # Heartbeat and status keep their rates in both profiles.
+    assert "schedule_t heartbeat = {1000000, 0};" in mav and "schedule_t status = {1000000, 100000};" in mav
+    gamepad = _strip(SOURCE.read_text())
+    assert "return mode_on && powered;" in _function(gamepad, "bool openmbot_gamepad_radio_busy(")
+
+
+def test_health_exposes_coexistence_state():
+    core = (CORE / "native_core.c").read_text()
+    for name in ("MP_QSTR_gamepad_report_hz", "MP_QSTR_gamepad_sniff", "MP_QSTR_gamepad_coex", "MP_QSTR_mavlink_rate_profile"):
+        assert name in core, name
+    assert '"wifi"' in core and '"balance"' in core and '"bt"' in core and '"full"' in core
+
+
+def test_link_tcp_replies_are_one_nodelay_segment():
+    tcp = (CORE / "native_link_tcp.c").read_text()
+    assert "TCP_NODELAY" in tcp
+    # A record (length, payload, tag) is assembled first and sent with a single send_all call.
+    assert "send_all(connection->fd, record, 1 + payload + TAG_BYTES)" in tcp

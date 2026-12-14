@@ -170,3 +170,36 @@ and BTstack on CPU 0.
   stays at its default and driving is unaffected.
 - A controller in range that was never paired is refused after connecting (not in the allow-list),
   but a rejected device can still briefly occupy the link.
+
+### Airtime while a controller is connected
+
+With gamepad mode on, Bluetooth is not free even when the link is idle: Wi-Fi measured ping avg 17 ms
+with the mode off against 55 ms (up to 94 ms) with Bluetooth powered and no pad, plus refused drive
+commands. The following switches reduce what a connected DS4 costs; each is one constant in
+`drivers/gamepad_logic.h` (or `native_mavlink.c`) and is pinned by `tests/test_gamepad.py`. All are
+unmeasured on the robot.
+
+| Switch | Constant | Default | Effect |
+|---|---|---|---|
+| DS4 report rate | `GP_DS4_POLL_MS` | 10 (100 Hz) | Output report 0x11 byte 2 is `0xC0 \| interval_ms` (the field Bluepad32 hard-codes to `0xC4`, 4 ms, 250 Hz; Linux `hid-sony` exposes the same field as `bt_poll_interval`, 1..62 ms). Sent with lightbar and rumble flags clear after every lightbar write, because Bluepad32 resets it in each of its own output reports. 0 disables. |
+| Sniff mode | `GP_SNIFF_ENABLE`, `GP_SNIFF_MIN/MAX_SLOTS`, `GP_SNIFF_ATTEMPT/TIMEOUT` | on, 10-15 ms, attempt 2, timeout 1 | `gap_sniff_mode_enter()` once the controller is ready (Bluepad32 already allows sniff in the default link policy). At most 15 ms added latency. A refusal leaves the link active; a peer-initiated exit is re-requested up to `GP_SNIFF_MAX_REQUESTS` times. |
+| Coexistence | `GP_COEX_SNIFF_WIFI` | prefer Wi-Fi when sniff is confirmed, balance otherwise | HID at 100 Hz in sniff needs little airtime and baseband retransmits cover a missed anchor, so Wi-Fi wins conflicts. Without sniff (refused) balance keeps the link stable. Pairing always balances. |
+| MAVLink profile | `MAV_BT_PROFILE`, `*_BT_US` | wheels, odometry, IMU 10 Hz (from 20, 20, 50 Hz) | Applied while Bluetooth is powered (`openmbot_gamepad_radio_busy()`); heartbeat, status and sonar unchanged. |
+| Link TCP | - | - | Already `TCP_NODELAY`; each record is assembled and sent with one `send`, so a reply is one segment. |
+
+`native_core.health()` shows the result: `gamepad_report_hz` (same value as `gamepad_rate_hz`),
+`gamepad_sniff` (bool), `gamepad_coex` (`wifi` or `balance`) and `mavlink_rate_profile` (`full` or `bt`).
+
+To measure on hardware (each step with the pad connected and idle, then driving, 60 s, `ping -i 0.2`):
+
+1. Baseline: gamepad mode off (expect ~17 ms); mode on without a pad.
+2. Pad connected: record `gamepad_report_hz` before (expect about 250 or more) and after (target about 100),
+   `gamepad_sniff`, `gamepad_coex`, `gamepad_drops`, ping avg/max, and Wi-Fi drive ok/refused (50 attempts).
+3. Flip one constant at a time (`GP_DS4_POLL_MS` 0 and 16, `GP_SNIFF_ENABLE` 0, `GP_COEX_SNIFF_WIFI` 0,
+   `MAV_BT_PROFILE` 0) to see which matters. Check the DS4 stick-to-lease latency by the `gamepad_drops`
+   counter and by feel; widen the sniff interval only if drops stay at 0.
+4. Verify OTA completes with the pad connected.
+
+Assumptions not verified here: that this DS4 accepts the poll interval field in the BT report 0x11 as
+Linux documents, that it accepts sniff (it may reject or leave sniff itself), and that the closed
+Wi-Fi/Bluetooth arbiter honours `ESP_COEX_PREFER_WIFI` during a sniff anchor.

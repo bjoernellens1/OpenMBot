@@ -28,7 +28,12 @@ typedef struct {
     uint8_t scan_state; /* GAMEPAD_SCAN_* */
     uint32_t pairing_left_s;
     uint32_t radio_changes; /* scan state transitions since boot */
+    bool sniff;             /* the controller's ACL link is in sniff mode */
+    bool coex_wifi;         /* coexistence prefers Wi-Fi (else balance) */
 } openmbot_gamepad_health_t;
+
+/* True while Bluetooth is powered (gamepad mode on and HCI working): the radio is shared with Wi-Fi. */
+bool openmbot_gamepad_radio_busy(void);
 
 /* Starts the BTstack/Bluepad32 task. Idempotent. */
 void openmbot_gamepad_start(void);

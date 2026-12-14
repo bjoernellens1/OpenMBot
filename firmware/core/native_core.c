@@ -818,6 +818,7 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_mavlink_rx, mav.rx);
     STORE(MP_QSTR_mavlink_peer, mp_obj_new_bool(mav.peer));
     UINT(MP_QSTR_mavlink_stack_free, mav.stack_free);
+    STORE(MP_QSTR_mavlink_rate_profile, mp_obj_new_str(mav.bt_profile ? "bt" : "full", mav.bt_profile ? 2 : 4));
     #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));
@@ -874,6 +875,9 @@ static mp_obj_t core_health(void) {
     STORE(MP_QSTR_gamepad_mode, mp_obj_new_bool(pad.mode));
     STORE(MP_QSTR_gamepad_powered, mp_obj_new_bool(pad.powered));
     STORE(MP_QSTR_gamepad_rate_hz, mp_obj_new_float(pad.rate_hz));
+    STORE(MP_QSTR_gamepad_report_hz, mp_obj_new_float(pad.rate_hz));
+    STORE(MP_QSTR_gamepad_sniff, mp_obj_new_bool(pad.sniff));
+    STORE(MP_QSTR_gamepad_coex, mp_obj_new_str(pad.coex_wifi ? "wifi" : "balance", pad.coex_wifi ? 4 : 7));
     UINT(MP_QSTR_gamepad_drops, pad.drops);
     {
         static const char *const names[] = {"off", "page_scan", "pairing"};

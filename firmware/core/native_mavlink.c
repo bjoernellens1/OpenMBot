@@ -29,6 +29,9 @@
 #include "imu.h"
 #endif
 #endif
+#if OPENMBOT_GAMEPAD
+#include "gamepad.h"
+#endif
 #include "native_mavlink.h"
 
 enum {
@@ -64,11 +67,14 @@ static mavlink_message_t out_message;
 static mavlink_message_t in_message;
 static mavlink_status_t in_status;
 
+static volatile bool bt_profile;  // reduced stream rates while Bluetooth is powered
+
 openmbot_mavlink_health_t openmbot_mavlink_health(void) {
     openmbot_mavlink_health_t health = {
         .tx = tx_count,
         .rx = rx_count,
         .peer = have_peer,
+        .bt_profile = bt_profile,
         .stack_free = mav_handle != NULL ? uxTaskGetStackHighWaterMark(mav_handle) : 0,
     };
     return health;
@@ -280,6 +286,15 @@ typedef struct {
     int64_t due_us;
 } schedule_t;
 
+// Rate profile (docs/GAMEPAD.md): while the Bluetooth radio is powered the Wi-Fi stream is thinned so
+// the shared radio has airtime left for Link TCP and the gamepad. Heartbeat and status stay as they are.
+#define MAV_BT_PROFILE 1  // 0 keeps the full rates while Bluetooth is on
+enum {
+    WHEELS_FULL_US = 50000, WHEELS_BT_US = 100000,
+    ODOMETRY_FULL_US = 50000, ODOMETRY_BT_US = 100000,
+    IMU_FULL_US = 20000, IMU_BT_US = 100000,
+};
+
 static bool due(schedule_t *entry, int64_t now_us) {
     if (now_us < entry->due_us) {
         return false;
@@ -294,13 +309,13 @@ static bool due(schedule_t *entry, int64_t now_us) {
 static void serve(void *arg) {
     schedule_t heartbeat = {1000000, 0};
     schedule_t status = {1000000, 100000};
-    schedule_t wheels = {50000, 0};
+    schedule_t wheels = {WHEELS_FULL_US, 0};
     schedule_t sonar = {100000, 30000};
     #if OPENMBOT_ESTIMATION
-    schedule_t odometry = {50000, 20000};
+    schedule_t odometry = {ODOMETRY_FULL_US, 20000};
     #endif
     #if OPENMBOT_IMU
-    schedule_t imu_stream = {20000, 5000};
+    schedule_t imu_stream = {IMU_FULL_US, 5000};
     #endif
     for (;;) {
         if (sock < 0) {
@@ -313,6 +328,19 @@ static void serve(void *arg) {
         }
         receive();
         int64_t now_us = esp_timer_get_time();
+        #if OPENMBOT_GAMEPAD
+        bool want_bt = MAV_BT_PROFILE && openmbot_gamepad_radio_busy();
+        if (want_bt != bt_profile) {
+            bt_profile = want_bt;
+            wheels.period_us = want_bt ? WHEELS_BT_US : WHEELS_FULL_US;
+            #if OPENMBOT_ESTIMATION
+            odometry.period_us = want_bt ? ODOMETRY_BT_US : ODOMETRY_FULL_US;
+            #endif
+            #if OPENMBOT_IMU
+            imu_stream.period_us = want_bt ? IMU_BT_US : IMU_FULL_US;
+            #endif
+        }
+        #endif
         if (have_peer && now_us - last_peer_us > PEER_TIMEOUT_US) {
             // Ground station gone: back to the broadcast heartbeat only.
             have_peer = false;

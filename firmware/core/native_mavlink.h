@@ -9,6 +9,7 @@ typedef struct {
     uint32_t tx;
     uint32_t rx;
     bool peer;
+    bool bt_profile;  // reduced stream rates while Bluetooth is powered
     uint32_t stack_free;
 } openmbot_mavlink_health_t;
 

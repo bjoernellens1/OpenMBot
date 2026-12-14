@@ -381,6 +381,6 @@ def test_build_wiring():
     mav = (ROOT / "firmware/core/native_mavlink.c").read_text()
     assert "mavlink_msg_odometry_pack(" in mav and "MAV_FRAME_LOCAL_FRD" in mav
     assert "mavlink_msg_scaled_imu_pack(" in mav and "mavlink_msg_attitude_pack(" in mav
-    assert "schedule_t imu_stream = {20000," in mav and "use_fused" in mav
+    assert "schedule_t imu_stream = {IMU_FULL_US," in mav and "IMU_FULL_US = 20000" in mav and "use_fused" in mav
     assert "imu.c" in cmake and "OPENMBOT_IMU" in cmake
-    assert "schedule_t odometry = {50000," in mav
+    assert "schedule_t odometry = {ODOMETRY_FULL_US," in mav

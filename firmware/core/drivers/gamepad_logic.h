@@ -19,6 +19,22 @@
 #define GP_STALE_MS 250
 #define GP_LEASE_MS 300           /* renewed at the controller report rate */
 
+/* Bluetooth airtime switches (docs/GAMEPAD.md "Cost and coexistence"); each is one constant. */
+#define GP_DS4_POLL_MS 10          /* DS4 input report interval; 0 keeps Bluepad32's 4 ms (250 Hz) */
+#define GP_SNIFF_ENABLE 1          /* request sniff mode on the ACL link once the controller is ready */
+#define GP_SNIFF_MIN_SLOTS 16      /* 0.625 ms slots, even: 10 ms */
+#define GP_SNIFF_MAX_SLOTS 24      /* 15 ms: at most this much added input latency */
+#define GP_SNIFF_ATTEMPT 2
+#define GP_SNIFF_TIMEOUT 1
+#define GP_SNIFF_MAX_REQUESTS 3    /* sniff requests per connection before giving up */
+#define GP_COEX_SNIFF_WIFI 1       /* 1: prefer Wi-Fi while connected and sniffing; 0: balance */
+
+/* Byte 2 of DS4 output report 0x11: 0xC0 (HID alone, CRC) plus the poll interval in ms (1..62).
+ * 0 or an out-of-range request keeps the controller default as sent by Bluepad32 (0xC4, 4 ms). */
+static inline uint8_t gp_ds4_poll_flags(uint32_t interval_ms) {
+    return (interval_ms >= 1 && interval_ms <= 62) ? (uint8_t)(0xC0 | interval_ms) : 0xC4;
+}
+
 typedef enum { GP_DISCONNECTED, GP_DISARMED, GP_ARMED } gp_mode_t;
 typedef enum { GP_ACT_NONE, GP_ACT_ARMED, GP_ACT_DRIVE, GP_ACT_STOP, GP_ACT_DISARM } gp_action_t;
 
