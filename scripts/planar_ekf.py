@@ -6,7 +6,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from statistics import median
 from time import perf_counter_ns
 
 import numpy as np
