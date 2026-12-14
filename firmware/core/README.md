@@ -85,6 +85,19 @@ The `--native-core` and Python fixture `--link` witnesses send the same eight so
 
 The mpremote witness verified the uploaded file and observed ten native Link responses during a 2.25-second Python compute and GC workload after hard reset. The retired session stayed quiet and Ctrl-C worked in maintenance. The final 5.5.6 binary passed bad-digest rejection, an interrupted write after three blocks, full readback, rollback, confirmed boot, and FAT persistence.
 
+### Matched read-only Core builds
+
+Build MicroPython 1.29.0 in fresh directories with the same network-free Core patches, UART0 transport and timer fixture on both pinned ESP-IDF versions. Use the SPIRAM variant with the trace facility enabled and runtime statistics disabled. Leave the optional motion, recorder, IMU, standby and Connected flags unset. The read-only firmware advertises battery, encoder and sonar capabilities. Both images passed 10,000 tagged Link exchanges, 20 reconnects, and native acquisition through startup failure and soft reset in Espressif QEMU 9.2.2.
+
+| ESP-IDF | Application | Bootloader | App slot free after 32 KiB reserve |
+| --- | ---: | ---: | ---: |
+| 5.5.6 | 628,960 B | 22,848 B | 2,484,000 B |
+| 5.5.4 | 626,272 B | 22,720 B | 2,486,688 B |
+
+The paired builds have identical partition table binaries with two 3 MiB app slots and 1,984 KiB of FAT. Both effective configurations enable rollback and the SPIRAM cache workaround. The SDK-pinned esptool and a separate esptool 5.7.0 `image-info` check found valid checksums and image hashes, an 8 MiB flash setting, and an ESP32 revision range of 0.0 through 3.99 in both bootloaders and apps. These checks cover image metadata. Board compatibility and physical recovery still need supervised qualification. The retained 623,808-byte MicroPython 1.28.0 application matched the previously recorded reference image at the slot A offset.
+
+Add `--mpy-cross /path/to/1.29.0/mpy-cross` to the native maintenance witness to compile its workload to portable MicroPython bytecode. The witness uploads the `.mpy` through `mpremote`, checks its readback, and installs a small startup import. The same bytecode ran after hard reset on both SDK builds. Each answered ten tagged Link requests during the compute and GC workload, ignored the retired session, and restored Ctrl-C in maintenance.
+
 ## C4 managed motion in QEMU
 
 The opt-in motion profile builds one authority that accepts the existing emulated Link commands and the MicroPython `native_motion` binding. The binding uses metres per second, radians per second and seconds. A caller must arm explicitly and can hold one finite lease of at most 500 ms. A second command cannot extend an active lease. STOP, a new Link session, maintenance and VM reset clear the setpoint and release ownership. The processor starts disarmed. The default Core profile exposes read-only telemetry.

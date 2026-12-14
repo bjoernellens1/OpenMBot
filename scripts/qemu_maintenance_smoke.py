@@ -1,6 +1,7 @@
 """Verify standard MicroPython programming and recovery on disposable QEMU flash."""
 
 import argparse
+import hashlib
 from select import select
 from time import sleep
 import json
@@ -118,11 +119,19 @@ os.sync()
 """
 
 
-def run_native(qemu, mpremote, directory, report):
+def run_native(qemu, mpremote, directory, report, *, mpy_cross=None):
     uart = directory / "console.sock"
-    program = directory / "native-link-workload.py"
+    workload = directory / "native_link_workload.py"
     download = directory / "read-back"
-    program.write_text(_NATIVE_WORKLOAD, encoding="utf-8")
+    workload.write_text(_NATIVE_WORKLOAD, encoding="utf-8")
+    program = workload
+    compiled = None
+    if mpy_cross is not None:
+        compiled = workload.with_suffix(".mpy")
+        subprocess.run([mpy_cross, "-s", workload.name, "-o", str(compiled), str(workload)],
+                       check=True, capture_output=True, timeout=15)
+        program = directory / "startup.py"
+        program.write_text(f"import {workload.stem}\n", encoding="utf-8")
     with boot_qemu(qemu, directory) as process:
         with connect_uart(uart, process) as console:
             probe = _start_link_probe(console, report)
@@ -131,6 +140,12 @@ def run_native(qemu, mpremote, directory, report):
             enter_maintenance(probe, report)
 
         with maintenance_port(uart, directory) as port:
+            if compiled is not None:
+                _remote(mpremote, port, "fs", "cp", str(compiled), f":/{compiled.name}")
+                saved = _download(mpremote, port, compiled.name, download)
+                if saved != compiled.read_bytes():
+                    raise RuntimeError("mpremote upload changed the compiled workload")
+                report["uploaded_mpy_sha256"] = hashlib.sha256(saved).hexdigest()
             _upload_startup(mpremote, port, program)
             if _download(mpremote, port, "main.py", download) != program.read_bytes():
                 raise RuntimeError("mpremote upload changed the startup program")
@@ -171,7 +186,10 @@ def main():
     parser.add_argument("--mpremote", default="mpremote", help="upstream mpremote executable")
     parser.add_argument("--native-core", action="store_true",
                         help="exercise native Link handover and resume through hard reset")
+    parser.add_argument("--mpy-cross", help="compile the native workload as portable MicroPython bytecode")
     args = parser.parse_args()
+    if args.mpy_cross and not args.native_core:
+        parser.error("--mpy-cross requires --native-core")
     report = {"passed": False}
     try:
         qemu, mpremote = shutil.which(args.qemu), shutil.which(args.mpremote)
@@ -186,11 +204,23 @@ def main():
         report["mpremote_version"] = subprocess.check_output(
             [mpremote, "--version"], text=True, timeout=5,
         ).strip()
+        mpy_cross = None
+        if args.mpy_cross:
+            mpy_cross = shutil.which(args.mpy_cross)
+            if mpy_cross is None:
+                raise ValueError("a runnable mpy-cross is required")
+            mpy_cross = str(Path(mpy_cross).resolve())
+            report["mpy_cross_version"] = subprocess.check_output(
+                [mpy_cross, "--version"], text=True, timeout=5,
+            ).strip()
         with TemporaryDirectory(prefix="mbot-maintenance-") as scratch:
             directory = Path(scratch)
             (directory / "flash.bin").write_bytes(base)
-            witness = run_native if args.native_core else run
-            witness(str(Path(qemu).resolve()), str(Path(mpremote).resolve()), directory, report)
+            qemu, mpremote = str(Path(qemu).resolve()), str(Path(mpremote).resolve())
+            if args.native_core:
+                run_native(qemu, mpremote, directory, report, mpy_cross=mpy_cross)
+            else:
+                run(qemu, mpremote, directory, report)
         report["source_image_unchanged"] = args.flash.read_bytes() == base
         if not report["source_image_unchanged"]:
             raise RuntimeError("the input flash image changed during the witness")
