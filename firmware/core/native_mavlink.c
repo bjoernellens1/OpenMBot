@@ -22,6 +22,7 @@
 #pragma GCC diagnostic pop
 
 #include "core_state.h"
+#include "debug_gates.h"
 #include "motion.h"
 #if OPENMBOT_ESTIMATION
 #include "estimation.h"
@@ -349,6 +350,11 @@ static void serve(void *arg) {
         }
         if (due(&heartbeat, now_us)) {
             send_heartbeat();
+        }
+        if (!debug_gate_open(DEBUG_GATE_MAVLINK)) {
+            // Debug mode: the heartbeat above stays, every other stream is off.
+            vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+            continue;
         }
         if (!have_peer) {
             // Wi-Fi sends broadcasts at the lowest basic rate; streaming ~150 packets/s as

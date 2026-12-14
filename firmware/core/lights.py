@@ -430,6 +430,14 @@ def _eyes_raw(levels):
     return _core().sonar_eyes(tuple(levels), block)
 
 
+def _gate_open(name):
+    """Debug-mode gate (docs/DEBUG.md): True unless native_core reports the gate closed."""
+    try:
+        return bool(_core().debug_gates().get(name, True))
+    except Exception:
+        return True
+
+
 def _character_tick(state, dt):
     """One behaviour tick: pick the expression, smooth per segment (tau ~120 ms) and
     send only when the quantised frame changed. Returns the frame on the LEDs now."""
@@ -461,7 +469,7 @@ def _character_loop(state):
             elif dt < 0.0:
                 dt = 0.0
         last_ms = now
-        if not state["paused"]:
+        if not state["paused"] and _gate_open("eyes"):
             try:
                 _character_tick(state, dt)
             except Exception:

@@ -10,6 +10,7 @@
 #include "py/runtime.h"
 
 #include "core_state.h"
+#include "debug_gates.h"
 #include "history.h"
 #include "native_link.h"
 
@@ -53,6 +54,11 @@ static void record_task(void *arg) {
     unsigned stale_before = 0;
     openmbot_link_health_t link_before = {0};
     for (;;) {
+        if (!debug_gate_open(DEBUG_GATE_RECORDER)) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            due = esp_timer_get_time();
+            continue;
+        }
         int64_t now = esp_timer_get_time();
         if (now < due) {
             vTaskDelay(pdMS_TO_TICKS((due - now) / 1000) + 1);

@@ -12,6 +12,7 @@
 #include "py/runtime.h"
 
 #include "core_state.h"
+#include "debug_gates.h"
 #include "native_link.h"
 #if OPENMBOT_LINK_TCP
 #include "native_ota.h"
@@ -141,6 +142,7 @@ static void acquire(void *arg) {
         mbuild_enumerate(modules, MBUILD_ENUM_MAX);
     }
     uint32_t quad_color_seen = 0;
+    uint32_t applied_gates = DEBUG_GATE_ALL;
     for (;;) {
         #if OPENMBOT_MOTION
         {
@@ -149,6 +151,8 @@ static void acquire(void *arg) {
             bool stop;
             int64_t now_us = esp_timer_get_time();
             bool request = openmbot_motion_wheel_request(&left_rpm, &right_rpm, &stop, now_us);
+            // Debug mode: speed frames only while MOTOR_FRAMES is open; stop frames always go out.
+            request = request && debug_gate_open(DEBUG_GATE_MOTOR_FRAMES);
             #if OPENMBOT_HISTORY
             openmbot_history_note_wheels(request ? (int32_t)lroundf(left_rpm * 10.0f) : 0,
                 request ? (int32_t)lroundf(right_rpm * 10.0f) : 0);
@@ -170,7 +174,7 @@ static void acquire(void *arg) {
             uint8_t light[MBUILD_FRAME_MAX];
             size_t light_length = 0;
             portENTER_CRITICAL(&snapshot_lock);
-            for (unsigned slot = 0; slot < LIGHT_SLOTS && light_length == 0; ++slot) {
+            for (unsigned slot = 0; slot < LIGHT_SLOTS && light_length == 0 && debug_gate_open(DEBUG_GATE_MODULE_LIGHTS); ++slot) {
                 if (lights[slot].pending) {
                     light_length = lights[slot].length;
                     memcpy(light, lights[slot].frame, light_length);
@@ -187,11 +191,13 @@ static void acquire(void *arg) {
             // frames they pushed since the last pass (drivers/ultrasonic.c, quad_color.c).
             uint8_t driver_frame[MBUILD_FRAME_MAX];
             int64_t driver_now_us = esp_timer_get_time();
-            size_t driver_length = ultrasonic_config_frame(&g_ultrasonic, driver_now_us, driver_frame);
+            size_t driver_length = debug_gate_open(DEBUG_GATE_ULTRASONIC)
+                ? ultrasonic_config_frame(&g_ultrasonic, driver_now_us, driver_frame) : 0;
             if (driver_length) {
                 note_write(DRV_ULTRASONIC, mbuild_write_frame(driver_frame, driver_length), driver_now_us);
             }
-            driver_length = quad_color_next_frame(&g_quad_color, driver_now_us, driver_frame);
+            driver_length = debug_gate_open(DEBUG_GATE_QUAD_COLOR)
+                ? quad_color_next_frame(&g_quad_color, driver_now_us, driver_frame) : 0;
             if (driver_length) {
                 note_write(DRV_QUAD_COLOR, mbuild_write_frame(driver_frame, driver_length), driver_now_us);
             }
@@ -212,6 +218,7 @@ static void acquire(void *arg) {
         #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
         modules_missing = modules_missing && !openmbot_motion_status().driving;
         #endif
+        modules_missing = modules_missing && debug_gate_open(DEBUG_GATE_MBUILD_ENUM);
         if (enum_state == 1 || (modules_missing && esp_timer_get_time() >= next_enum_retry_us)) {
             // Modules may answer late after a reset; retry discovery every 5 s until found.
             bool requested = enum_state == 1;
@@ -227,9 +234,17 @@ static void acquire(void *arg) {
         }
         // A pushing ultrasonic is not polled: publish its newest reading, no request on the wire.
         int64_t now_us = esp_timer_get_time();
+        uint32_t gates = debug_gates_mask();
         bool sonar_pushing = ultrasonic_push_active(&g_ultrasonic, now_us);
-        mbuild_set_polled(MBUILD_SONAR, !sonar_pushing);
-        if (sonar_pushing) {
+        mbuild_set_polled(MBUILD_SONAR, !sonar_pushing && (gates & DEBUG_GATE_ULTRASONIC) != 0);
+        if (gates != applied_gates) {
+            // Debug gates: apply the encoder and battery polling slots only when the mask changes.
+            applied_gates = gates;
+            mbuild_set_polled(MBUILD_LEFT_ENCODER, (gates & DEBUG_GATE_ENCODERS) != 0);
+            mbuild_set_polled(MBUILD_RIGHT_ENCODER, (gates & DEBUG_GATE_ENCODERS) != 0);
+            mbuild_set_polled(MBUILD_BATTERY, (gates & DEBUG_GATE_BATTERY) != 0);
+        }
+        if (sonar_pushing && (gates & DEBUG_GATE_ULTRASONIC)) {
             mbuild_result_t pushed;
             int32_t millimeters;
             int64_t receipt_us, stamp_us;
@@ -250,7 +265,7 @@ static void acquire(void *arg) {
         // Non-blocking: send due requests, consume every received byte, collect finished ones.
         // Waits for the next byte (at most one tick) only when the bus is idle.
         mbuild_completion_t done[MBUILD_COMPLETIONS_MAX];
-        size_t finished = mbuild_poll(now_us, g_quad_color.poll_pending ? 1 : 0, 1, done, MBUILD_COMPLETIONS_MAX);
+        size_t finished = mbuild_poll(now_us, g_quad_color.poll_pending && (gates & DEBUG_GATE_QUAD_COLOR) ? 1 : 0, 1, done, MBUILD_COMPLETIONS_MAX);
         for (size_t i = 0; i < finished; ++i) {
             const mbuild_completion_t *completion = &done[i];
             int64_t end_us = esp_timer_get_time();
@@ -651,6 +666,18 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_report_mode_obj, 2, 3, core_repo
 
 // drivers() -> {name: {ok, block|addr, errors, rate_hz, last_ms, ...}}: one health row per
 // hardware driver (docs/DRIVERS.md). last_ms is the age of the last good event (None = never).
+static uint32_t driver_gate_bit(driver_id_t id) {
+    switch (id) {
+        case DRV_SHIELD_MOTOR: return DEBUG_GATE_MOTOR_FRAMES;
+        case DRV_ENCODERS: return DEBUG_GATE_ENCODERS;
+        case DRV_ULTRASONIC: return DEBUG_GATE_ULTRASONIC;
+        case DRV_QUAD_COLOR: return DEBUG_GATE_QUAD_COLOR;
+        case DRV_BATTERY: return DEBUG_GATE_BATTERY;
+        case DRV_IMU: return DEBUG_GATE_IMU;
+        default: return 0;
+    }
+}
+
 static void store_row(mp_obj_t dict, qstr key, driver_id_t id, int64_t now_us) {
     #define STORE(row, key, value) mp_obj_dict_store(row, MP_OBJ_NEW_QSTR(key), (value))
     driver_health_t health = drivers_get(id);
@@ -664,6 +691,10 @@ static void store_row(mp_obj_t dict, qstr key, driver_id_t id, int64_t now_us) {
     STORE(row, MP_QSTR_errors, mp_obj_new_int_from_uint(health.errors));
     bool recent = health.last_us != 0 && now_us - health.last_us < 2000000;
     STORE(row, MP_QSTR_rate_hz, mp_obj_new_float(recent ? health.rate_mhz * 0.001f : 0.0f));
+    uint32_t gate_bit = driver_gate_bit(id);
+    if (gate_bit != 0) {
+        STORE(row, MP_QSTR_gated, mp_obj_new_bool(!debug_gate_open(gate_bit)));
+    }
     STORE(row, MP_QSTR_last_ms, health.last_us ? mp_obj_new_int_from_ll((now_us - health.last_us) / 1000) : mp_const_none);
     if (id == DRV_ULTRASONIC) {
         STORE(row, MP_QSTR_mode, MP_OBJ_NEW_QSTR(g_ultrasonic.pushing ? MP_QSTR_push : MP_QSTR_poll));
@@ -840,6 +871,8 @@ static mp_obj_t core_health(void) {
     #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
     #define UINT(key, value) STORE(key, mp_obj_new_int_from_uint(value))
     UINT(MP_QSTR_startup_error, error);
+    STORE(MP_QSTR_debug_mode, mp_obj_new_bool(debug_mode_active()));
+    UINT(MP_QSTR_debug_gates_open, debug_gates_mask());
     STORE(MP_QSTR_acquisition_core, MP_OBJ_NEW_SMALL_INT(core));
     UINT(MP_QSTR_vm_core, xPortGetCoreID());
     openmbot_link_health_t link = openmbot_link_health();
@@ -1036,8 +1069,85 @@ static mp_obj_t core_maint_baud(mp_obj_t rate_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(core_maint_baud_obj, core_maint_baud);
 
+// Debug mode (docs/DEBUG.md). Entering it, and closing ENCODERS or MOTOR_FRAMES, first disarms
+// motion so a running setpoint ends with a stop frame; the IMU gate follows imu_hold.
+static void debug_stop_motion(void) {
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+    openmbot_motion_disarm(MOTION_REQUESTED_STOP);
+    #endif
+}
+
+static void debug_apply_imu(void) {
+    #if OPENMBOT_IMU
+    static bool held;
+    bool want_hold = !debug_gate_open(DEBUG_GATE_IMU);
+    if (want_hold != held) {
+        MP_THREAD_GIL_EXIT();
+        openmbot_imu_hold(want_hold);
+        MP_THREAD_GIL_ENTER();
+        held = want_hold;
+    }
+    #endif
+}
+
+// debug_mode([on]) -> bool: query, enter (all gates closed) or leave (all gates open) debug mode.
+static mp_obj_t core_debug_mode(size_t n_args, const mp_obj_t *args) {
+    if (n_args > 0 && args[0] != mp_const_none) {
+        bool on = mp_obj_is_true(args[0]);
+        if (on != debug_mode_active()) {
+            if (on) {
+                debug_stop_motion();
+            }
+            debug_mode_set(on);
+            debug_apply_imu();
+        }
+    }
+    return mp_obj_new_bool(debug_mode_active());
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_debug_mode_obj, 0, 1, core_debug_mode);
+
+// debug_gate(name[, on]) -> bool: is the gate open; with `on`, open or close it (debug mode only).
+static mp_obj_t core_debug_gate(size_t n_args, const mp_obj_t *args) {
+    size_t length;
+    const char *name = mp_obj_str_get_data(args[0], &length);
+    uint32_t bit = debug_gate_find(name, length);
+    if (bit == 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("unknown debug gate"));
+    }
+    if (n_args > 1 && args[1] != mp_const_none) {
+        bool on = mp_obj_is_true(args[1]);
+        if (!debug_mode_active()) {
+            mp_raise_ValueError(MP_ERROR_TEXT("debug mode off"));
+        }
+        if (!on && (bit & DEBUG_GATE_ARM_REQUIRED)) {
+            debug_stop_motion();
+        }
+        debug_gate_set(bit, on);
+        if (bit == DEBUG_GATE_IMU) {
+            debug_apply_imu();
+        }
+    }
+    return mp_obj_new_bool(debug_gate_open(bit));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_debug_gate_obj, 1, 2, core_debug_gate);
+
+// debug_gates() -> {name: open}
+static mp_obj_t core_debug_gates(void) {
+    mp_obj_t dict = mp_obj_new_dict(0);
+    uint32_t mask = debug_gates_mask();
+    for (size_t i = 0; i < debug_gate_count(); ++i) {
+        const char *name = debug_gate_name(i);
+        mp_obj_dict_store(dict, mp_obj_new_str(name, strlen(name)), mp_obj_new_bool((mask & debug_gate_bit(i)) != 0));
+    }
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_debug_gates_obj, core_debug_gates);
+
 static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_core) },
+    { MP_ROM_QSTR(MP_QSTR_debug_mode), MP_ROM_PTR(&core_debug_mode_obj) },
+    { MP_ROM_QSTR(MP_QSTR_debug_gate), MP_ROM_PTR(&core_debug_gate_obj) },
+    { MP_ROM_QSTR(MP_QSTR_debug_gates), MP_ROM_PTR(&core_debug_gates_obj) },
     { MP_ROM_QSTR(MP_QSTR_battery), MP_ROM_PTR(&core_battery_obj) },
     { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },

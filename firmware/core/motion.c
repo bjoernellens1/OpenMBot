@@ -12,6 +12,7 @@
 
 #include "core_state.h"
 #include "motion.h"
+#include "debug_gates.h"
 
 #define CONTROL_CORE 0
 #define CONTROL_PERIOD_MS 10
@@ -122,7 +123,8 @@ openmbot_motion_status_t openmbot_motion_status(void) {
 
 bool openmbot_motion_arm(motion_owner_t owner) {
     portENTER_CRITICAL(&motion_lock);
-    bool accepted = authority.watchdog_ok && !authority.maintenance && authority.owner == 0;
+    bool accepted = authority.watchdog_ok && !authority.maintenance && authority.owner == 0
+        && debug_arm_allowed();
     if (accepted) {
         authority.owner = owner;
         authority.deadline_us = esp_timer_get_time() + MAX_LEASE_MS * 1000;

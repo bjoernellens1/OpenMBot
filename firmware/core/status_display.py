@@ -626,6 +626,15 @@ def set_wlan(wlan):
     _wlan = wlan
 
 
+def _display_open():
+    """False while the debug gate 'display' is closed (native_core.debug_gates)."""
+    try:
+        import native_core
+        return bool(native_core.debug_gates().get("display", True))
+    except Exception:
+        return True
+
+
 def _run():
     global _running, _leds, _boot_ms
     import time
@@ -647,6 +656,10 @@ def _run():
     _boot_ms = start_ms
     frame_leds = isinstance(leds, NativeLeds)
     while _running:
+        if not _display_open():  # debug mode (docs/DEBUG.md): display and LED bar off the bus
+            tick += 1
+            time.sleep_ms(100)
+            continue
         try:
             if tick % 5 == 0:  # LCD at 2 Hz
                 st = collect(speed, _wlan)
