@@ -1,0 +1,108 @@
+# DualShock 4 teleoperation (Bluetooth Classic, no computer)
+
+The robot's ESP32 is the Bluetooth host: a PS4 DualShock 4 pairs directly with it and drives it
+while Wi-Fi, Link TCP and MAVLink keep running. Stack: Bluepad32 (Apache-2.0) on BTstack, with the
+ESP32 controller exposed through VHCI. MicroPython's own `bluetooth` module stays disabled
+(`MICROPY_PY_BLUETOOTH=0`), and the feature is an opt-in build (`OPENMBOT_GAMEPAD=1`).
+
+## Pairing
+
+1. On the robot, run `native_core.gamepad_pair(True)` (REPL, a Link TCP `exec`, or a script).
+2. Put the controller in pairing mode: hold **Share + PS** until the lightbar flashes fast.
+3. The robot connects, stores the controller and closes the window; the lightbar turns amber.
+   `native_core.gamepad_pair(False)` closes the window by hand.
+
+Pairing replaces the stored controller: the robot keeps one controller address, and any other
+controller is dropped when it connects outside a pairing window. Afterwards press **PS** to
+reconnect; no computer is needed.
+
+## Controls
+
+| Input | Action |
+|---|---|
+| L1 + R1 held 1 s, sticks centred | Arm (lightbar green) |
+| Left stick up/down | Forward/reverse, up to 400 mm/s |
+| Right stick left/right | Turn, up to 1.6 rad/s |
+| R2 | Boost to the firmware maximum (850 mm/s, 4 rad/s) |
+| Circle | Stop and disarm |
+| PS | Disarm |
+
+Deadzone is 0.12 of full deflection on both sticks, rescaled so the motion starts from zero at its
+edge. Buttons held while the controller connects, or after a disarm, never arm until released.
+Letting go of L1/R1 restarts the 1 s hold. Armed with a stick off-centre does not start: arming
+needs both sticks centred so the robot never launches on arming.
+
+## Safety
+
+- The gamepad is a motion owner (`MOTION_GAMEPAD`) in the same authority as Link and Python. It
+  never takes ownership while another owner is armed: if arming or the first drive after a pause
+  finds another owner, the gamepad disarms and stays disarmed.
+- Every report renews a 300 ms lease; the authority's independent expiry stops the wheels if the
+  Bluetooth task stalls.
+- A disconnect, or an armed controller silent for more than 250 ms, disarms (stop reason
+  `link_lost`); the check runs on its own 50 ms timer in the Bluetooth task.
+- Stopping (sticks centred) releases the lease; moving again re-arms ownership only if nobody
+  else holds it. Circle and PS disarm and require releasing L1+R1 before the next arm.
+- Motion starts and stops are still limited by the same stall, encoder-staleness and watchdog
+  checks as the other owners.
+- Physical motion needs supervision as in [SECURITY.md](../SECURITY.md): test with the wheels
+  raised first.
+
+## Software surface
+
+- `native_core.gamepad()` returns `None` while no controller is connected, otherwise a dict with
+  `mode` (`armed` or `disarmed`), `buttons` (Bluepad32 bit mask: A=1, B=2 (circle), X=4, Y=8,
+  L1=16, R1=32), `misc` (bit 0 = PS), `dpad`, sticks `lx ly rx ry` (-512..511, up is negative),
+  `l2 r2` (0..1023) and `age_ms` since the latest report.
+- `native_core.gamepad_pair(on)` opens or closes the pairing window.
+- `native_core.health()` adds `gamepad_connected`, `gamepad_rate_hz` (reports per second) and
+  `gamepad_drops` (silent gaps above 250 ms while connected). `native_core.drivers()` has a
+  `gamepad` row with the same rate.
+
+## Build
+
+The feature needs a Bluepad32 checkout with its BTstack submodule (not vendored: BTstack's
+BlueKitchen licence allows personal, non-commercial use only, see [Provenance](PROVENANCE.md)).
+
+```sh
+git clone https://gitlab.com/ricardoquesada/bluepad32 && cd bluepad32
+git checkout d49ff7afb30ea29317d913b1fdea4434515cfe6e
+git submodule update --init external/btstack   # 9edb5d82ea6ec4466a393415d65030929330acdf
+```
+
+Apply `firmware/core/micropython-v1.29.0-gamepad.patch` after the Wi-Fi patch, then build with
+`OPENMBOT_GAMEPAD=1`, `OPENMBOT_BLUEPAD32_DIR=<checkout>` and
+`OPENMBOT_GAMEPAD_COMPONENTS=<repo>/firmware/core/gamepad` (OpenMBot's `btstack_config`, which
+overrides the port's). The patch adds `boards/sdkconfig.openmbot-gamepad` (Classic + LE controller
+through VHCI, software Wi-Fi/Bluetooth coexistence, Bluepad32 custom platform, BTstack audio off).
+Rebuilding after changing the fragment needs the build directory's `sdkconfig` removed.
+
+## Cost and coexistence
+
+Measured on the ESP-IDF 5.5.6 build (not yet on the robot):
+
+- Image: 1,654,144 bytes against 1,268,720 for the Wi-Fi build (+385 KB, +30 %); 1,491,584 bytes
+  of the 3 MiB slot remain.
+- Internal DRAM: static usage grows by about 93 KB (BT controller and BTstack), which is
+  heap that Wi-Fi and lwIP no longer have. OpenMBot's `btstack_config` shrinks BTstack's HCI
+  buffers from 24 KB to about 3.5 KB to fit; the stock configuration overflows DRAM by 11 KB.
+  PSRAM use is unchanged (BTstack allocates its small pools from the heap).
+- Coexistence: Wi-Fi and Bluetooth time-share the radio (`CONFIG_ESP_COEX_SW_COEXIST_ENABLE`).
+  The Wi-Fi task and lwIP stay on CPU 1, the Bluetooth controller and the gamepad task on CPU 0
+  with the acquisition task (gamepad priority is below it). Expect some Wi-Fi throughput and
+  latency loss while a controller streams; Link TCP does not depend on either for safety because
+  the motion lease expires independently. Check `native_core.health()` on the robot before relying
+  on this: `gamepad_rate_hz` (a DS4 sends tens to a few hundred reports per second) and `gamepad_drops`
+  against Wi-Fi traffic.
+
+## Limitations
+
+- One controller, DualShock 4 only qualified (Bluepad32 parses others, but nothing else is
+  tested). The stored controller is kept in NVS (BTstack link keys and the Bluepad32 allow-list);
+  OTA slot updates keep it, a flash erase does not.
+- The runtime behaviour (pairing, reconnect, lease timing, Wi-Fi coexistence, free heap) is not yet
+  measured on the robot; only the build and the host logic tests exist.
+- The lightbar needs the DS4 output report path; if the controller does not accept it the colour
+  stays at its default and driving is unaffected.
+- A controller in range that was never paired is refused after connecting (not in the allow-list),
+  but a rejected device can still briefly occupy the link.

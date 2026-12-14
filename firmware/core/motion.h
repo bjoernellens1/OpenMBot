@@ -9,6 +9,7 @@ typedef enum {
     MOTION_LINK = 1,
     MOTION_PYTHON,
     MOTION_LINK_TCP,
+    MOTION_GAMEPAD,
 } motion_owner_t;
 
 typedef enum {

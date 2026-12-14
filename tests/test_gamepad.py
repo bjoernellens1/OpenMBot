@@ -1,0 +1,323 @@
+"""DualShock 4 teleoperation (firmware/core/drivers/gamepad_logic.h, gamepad.c, docs/GAMEPAD.md).
+
+The pure C state machine and stick mapping are compiled with the host C compiler and compared with
+an independent Python mirror; static guards pin the no-allocation rule for the report callback and
+the lease path.
+"""
+import pathlib
+import random
+import re
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CORE = ROOT / "firmware/core"
+LOGIC = CORE / "drivers/gamepad_logic.h"
+SOURCE = CORE / "drivers/gamepad.c"
+
+HARNESS = r'''
+#include <stdio.h>
+#include <string.h>
+#include "gamepad_logic.h"
+int main(void) {
+    gp_machine_t m = {0};
+    char cmd[16];
+    while (scanf("%15s", cmd) == 1) {
+        if (!strcmp(cmd, "twist")) {
+            int ly, rx, r2, lin, ang;
+            scanf("%d %d %d", &ly, &rx, &r2);
+            gp_twist(ly, rx, r2, &lin, &ang);
+            printf("%d %d\n", lin, ang);
+        } else if (!strcmp(cmd, "connect")) {
+            unsigned t; scanf("%u", &t); gp_connect(&m, t); printf("-\n");
+        } else if (!strcmp(cmd, "disconnect")) {
+            gp_disconnect(&m); printf("-\n");
+        } else if (!strcmp(cmd, "timeout")) {
+            unsigned t; scanf("%u", &t); int fired = gp_timeout(&m, t); printf("%d %d\n", fired, m.mode);
+        } else if (!strcmp(cmd, "step")) {
+            gp_input_t in = {0};
+            int l1, r1, c, ps;
+            scanf("%u %d %d %d %d %d %d %d", &in.now_ms, &in.ly, &in.rx, &in.r2, &l1, &r1, &c, &ps);
+            in.l1 = l1; in.r1 = r1; in.circle = c; in.ps = ps;
+            gp_output_t o = gp_step(&m, &in);
+            printf("%d %d %d %d\n", o.action, o.linear_mm_s, o.angular_mrad_s, m.mode);
+        }
+    }
+    return 0;
+}
+'''
+
+NONE, ARMED, DRIVE, STOP, DISARM = range(5)
+DISCONNECTED, DISARMED, ARMED_MODE = range(3)
+DEADZONE_PM, FULL, TRIGGER = 120, 512, 1023
+
+
+def cdiv(a, b):
+    """C integer division (truncates toward zero)."""
+    q = abs(a) // abs(b)
+    return q if (a < 0) == (b < 0) else -q
+
+
+def axis_pm(axis):
+    mag = min(abs(axis), FULL)
+    pm = mag * 1000 // FULL
+    if pm <= DEADZONE_PM:
+        return 0
+    pm = (pm - DEADZONE_PM) * 1000 // (1000 - DEADZONE_PM)
+    return -pm if axis < 0 else pm
+
+
+def twist(ly, rx, r2):
+    boost = min(max(r2, 0), TRIGGER) * 1000 // TRIGGER
+    lin_cap = 400 + 450 * boost // 1000
+    ang_cap = 1600 + 2400 * boost // 1000
+    return cdiv(-axis_pm(ly) * lin_cap, 1000), cdiv(-axis_pm(rx) * ang_cap, 1000)
+
+
+class Mirror:
+    def __init__(self):
+        self.mode = DISCONNECTED
+        self.holding = self.need_release = self.driving = False
+        self.hold_start = self.last = 0
+
+    def connect(self, t):
+        self.mode, self.holding, self.need_release, self.driving, self.last = DISARMED, False, True, False, t
+
+    def disconnect(self):
+        self.mode, self.holding, self.driving = DISCONNECTED, False, False
+
+    def disarm(self):
+        self.mode, self.holding, self.need_release, self.driving = DISARMED, False, True, False
+
+    def timeout(self, t):
+        if self.mode == ARMED_MODE and (t - self.last) & 0xFFFFFFFF > 250:
+            self.disarm()
+            return True
+        return False
+
+    def step(self, t, ly, rx, r2, l1, r1, circle, ps):
+        if self.mode == DISCONNECTED:
+            return NONE, 0, 0
+        self.last = t
+        if circle or ps:
+            act = DISARM if self.mode == ARMED_MODE else NONE
+            self.disarm()
+            return act, 0, 0
+        if self.mode == DISARMED:
+            if not (l1 and r1):
+                self.holding = self.need_release = False
+            elif not self.need_release:
+                if not self.holding:
+                    self.holding, self.hold_start = True, t
+                elif t - self.hold_start >= 1000 and twist(ly, rx, 0) == (0, 0):
+                    self.mode, self.holding = ARMED_MODE, False
+                    return ARMED, 0, 0
+            return NONE, 0, 0
+        lin, ang = twist(ly, rx, r2)
+        if lin == 0 and ang == 0:
+            act = STOP if self.driving else NONE
+            self.driving = False
+        else:
+            act, self.driving = DRIVE, True
+        return act, lin, ang
+
+
+@pytest.fixture(scope="module")
+def harness(tmp_path_factory):
+    cc = shutil.which("gcc") or shutil.which("cc")
+    if cc is None:
+        pytest.skip("no host C compiler")
+    work = tmp_path_factory.mktemp("gamepad")
+    (work / "h.c").write_text(HARNESS)
+    exe = work / "h"
+    subprocess.run([cc, "-std=c11", "-Wall", "-Werror", "-I", str(LOGIC.parent), str(work / "h.c"), "-o", str(exe)],
+                   check=True)
+
+    def run(script):
+        out = subprocess.run([str(exe)], input=script, text=True, capture_output=True, check=True).stdout
+        return [tuple(int(v) for v in line.split()) if line != "-" else () for line in out.splitlines()]
+    return run
+
+
+def test_twist_matches_mirror_on_a_grid(harness):
+    axes = [-512, -511, -300, -78, -62, -61, -60, 0, 60, 61, 62, 78, 300, 511]
+    triggers = [0, 1, 512, 1023, 1100, -5]
+    cases = [(ly, rx, r2) for ly in axes for rx in axes for r2 in triggers]
+    got = harness("".join(f"twist {ly} {rx} {r2}\n" for ly, rx, r2 in cases))
+    assert got == [twist(*c) for c in cases]
+
+
+def test_twist_contract():
+    assert twist(0, 0, 0) == (0, 0)
+    assert twist(-512, 0, 0) == (400, 0)           # forward at the normal cap
+    assert twist(-512, 0, 1023) == (850, 0)        # R2 boosts to the firmware maximum
+    assert twist(0, -512, 0)[1] > 0                # right stick left turns left
+    assert twist(60, 0, 0) == (0, 0)               # inside the 0.12 deadzone (61 of 512)
+    assert twist(70, 0, 0)[0] < 0                  # just outside: reverse
+    assert twist(0, 0, 1023) == (0, 0)             # boost alone never moves
+
+
+def run_sequence(harness, events):
+    script, mirror, expected = [], Mirror(), []
+    for event in events:
+        script.append(" ".join(str(int(v)) if isinstance(v, bool) else str(v) for v in event))
+        name, *args = event
+        if name == "connect":
+            mirror.connect(*args)
+            expected.append(())
+        elif name == "disconnect":
+            mirror.disconnect()
+            expected.append(())
+        elif name == "timeout":
+            expected.append((int(mirror.timeout(*args)), mirror.mode))
+        else:
+            expected.append(mirror.step(*args) + (mirror.mode,))
+    return harness("\n".join(script) + "\n"), expected
+
+
+def step(t, ly=0, rx=0, r2=0, l1=0, r1=0, circle=0, ps=0):
+    return ("step", t, ly, rx, r2, l1, r1, circle, ps)
+
+
+def test_arm_requires_one_second_hold_and_centred_sticks(harness):
+    events = [step(0), ("connect", 0), step(10)]
+    events += [step(t, l1=1, r1=1) for t in range(100, 1100, 100)]       # 900 ms held
+    events += [step(1100, l1=1, r1=1)]                                    # exactly 1000 ms
+    got, expected = run_sequence(harness, events)
+    assert got == expected
+    assert got[0][0] == NONE and got[0][3] == DISCONNECTED                # ignored while disconnected
+    assert [g[0] for g in got[2:12]] == [NONE] * 10                       # not armed before 1 s
+    assert got[-1][0] == ARMED and got[-1][3] == ARMED_MODE
+
+
+def test_buttons_held_while_connecting_never_arm_until_released(harness):
+    events = [("connect", 0)] + [step(t, l1=1, r1=1) for t in range(0, 3000, 100)]
+    got, expected = run_sequence(harness, events)
+    assert got == expected and all(g[0] == NONE for g in got[1:])
+    got, expected = run_sequence(harness, events + [step(3000), step(3100, l1=1, r1=1), step(4100, l1=1, r1=1)])
+    assert got == expected and got[-1][0] == ARMED
+
+
+def test_off_centre_stick_blocks_arming_until_centred(harness):
+    events = [("connect", 0), step(0)]
+    events += [step(t, ly=-512, l1=1, r1=1) for t in range(0, 1500, 100)]   # held 1.4 s, stick forward
+    events += [step(1500, l1=1, r1=1), step(1600, l1=1, r1=1)]              # centred: arms now, once
+    got, expected = run_sequence(harness, events)
+    assert got == expected
+    assert [g[0] for g in got[2:-2]] == [NONE] * 15 and got[-2][0] == ARMED and got[-1][0] == NONE
+    # Letting go of the buttons restarts the full one second hold.
+    events = [("connect", 0), step(0), step(100, l1=1, r1=1), step(600), step(700, l1=1, r1=1), step(1600, l1=1, r1=1)]
+    got, expected = run_sequence(harness, events)
+    assert got == expected and got[-1][0] == NONE
+
+
+def test_drive_stop_and_circle_ps_disarm(harness):
+    arm = [("connect", 0), step(0), step(100, l1=1, r1=1), step(1100, l1=1, r1=1)]
+    events = arm + [step(1200, ly=-512), step(1300, ly=-200, rx=-300, r2=1023), step(1400), step(1500),
+                    step(1600, circle=1), step(1700, ly=-512), step(1800, ly=-512, ps=1)]
+    got, expected = run_sequence(harness, events)
+    assert got == expected
+    assert [g[0] for g in got[4:]] == [DRIVE, DRIVE, STOP, NONE, DISARM, NONE, NONE]
+    assert got[-3][3] == DISARMED and got[-3][1:3] == (0, 0)             # circle disarms and stops
+    assert got[-2][0] == NONE                                            # disarmed controller never drives
+
+
+def test_timeout_and_disconnect_disarm(harness):
+    arm = [("connect", 0), step(0), step(100, l1=1, r1=1), step(1100, l1=1, r1=1), step(1150, ly=-512)]
+    got, expected = run_sequence(harness, arm + [("timeout", 1400), ("timeout", 1401), ("timeout", 1402)])
+    assert got == expected and got[-3] == (0, ARMED_MODE) and got[-2] == (1, DISARMED) and got[-1] == (0, DISARMED)
+    got, expected = run_sequence(harness, arm + [("disconnect",), step(1200, ly=-512), ("timeout", 5000)])
+    assert got == expected and got[-2][0] == NONE and got[-1] == (0, DISCONNECTED)
+
+
+def test_random_sequences_match_the_mirror(harness):
+    rng = random.Random(4)
+    armed = driven = 0
+    for _ in range(40):
+        events, t = [("connect", 0)], 0
+        for _ in range(250):
+            t += rng.choice([20, 20, 20, 100, 300, 1100])
+            if rng.random() < 0.05:
+                events.append(("timeout", t))
+            elif rng.random() < 0.01:
+                events.append(("connect", t) if rng.random() < 0.5 else ("disconnect",))
+            else:
+                held = rng.random() < 0.7
+                events.append(step(t, rng.choice([0, 0, -512, 511, rng.randint(-512, 511)]),
+                                   rng.choice([0, 0, -512, 511, rng.randint(-512, 511)]),
+                                   rng.choice([0, 1023, rng.randint(0, 1023)]), held, held or rng.random() < 0.2,
+                                   rng.random() < 0.03, rng.random() < 0.02))
+        got, expected = run_sequence(harness, events)
+        assert got == expected
+        armed += sum(1 for g in got if g and g[0] == ARMED)
+        driven += sum(1 for g in got if g and g[0] == DRIVE)
+    assert armed >= 10 and driven >= 50  # the sequences exercise arming and driving, not only idling
+
+
+# --- static guards -----------------------------------------------------------------------------
+
+FORBIDDEN = re.compile(
+    r"\b(malloc|calloc|realloc|free|printf|snprintf|logi|loge|logd|ESP_LOG\w*|heap_caps_\w+|pvPortMalloc|"
+    r"m_new\w*|mp_obj_new_\w+|vTaskDelay|vTaskDelete|xTaskCreate\w*|nvs_\w+|uni_bt_\w+)\s*\(")
+
+
+def _strip(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _function(text, signature):
+    start = text.index(signature)
+    brace = text.index("{", start)
+    depth, i = 1, brace + 1
+    while depth:
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+    return text[brace:i]
+
+
+def test_report_callback_and_lease_path_do_not_allocate_or_log():
+    source = _strip(SOURCE.read_text())
+    for signature in ("static void on_controller_data(", "static void apply_output(", "static void watchdog_fire("):
+        assert not FORBIDDEN.search(_function(source, signature)), signature
+    assert not FORBIDDEN.search(_strip(LOGIC.read_text()))
+    # The lease is renewed per report with the documented length, not a longer one.
+    assert "openmbot_motion_drive(MOTION_GAMEPAD, out->linear_mm_s, out->angular_mrad_s, GP_LEASE_MS)" in source
+    assert re.search(r"#define GP_LEASE_MS 300\b", LOGIC.read_text())
+    assert re.search(r"#define GP_STALE_MS 250\b", LOGIC.read_text())
+
+
+def test_report_callback_takes_no_blocking_primitives():
+    source = _strip(SOURCE.read_text())
+    callback = _function(source, "static void on_controller_data(")
+    assert "xSemaphore" not in callback and "portENTER_CRITICAL(&state_lock)" in callback
+    for name in re.findall(r"portENTER_CRITICAL\(&(\w+)\)", callback):
+        assert name == "state_lock"
+
+
+def test_motion_owner_and_arbitration():
+    motion_h = (CORE / "motion.h").read_text()
+    assert "MOTION_GAMEPAD" in motion_h
+    source = _strip(SOURCE.read_text())
+    apply = _function(source, "static void apply_output(")
+    # Never take ownership while another owner is armed: arm() fails then and the machine stands down.
+    assert apply.count("openmbot_motion_arm(MOTION_GAMEPAD)") == 2 and "gp_disarm(&machine)" in apply
+    assert "MOTION_GAMEPAD" in _function(source, "static void platform_on_device_disconnected(")
+
+
+def test_build_wiring_and_surface():
+    cmake = (CORE / "micropython.cmake").read_text()
+    assert 'OPENMBOT_GAMEPAD' in cmake and "drivers/gamepad.c" in cmake
+    core = (CORE / "native_core.c").read_text()
+    for name in ("MP_QSTR_gamepad)", "MP_QSTR_gamepad_pair)", "MP_QSTR_gamepad_connected", "MP_QSTR_gamepad_rate_hz",
+                 "MP_QSTR_gamepad_drops", "DRV_GAMEPAD"):
+        assert name in core, name
+    patch = (CORE / "micropython-v1.29.0-gamepad.patch").read_text()
+    assert "sdkconfig.openmbot-gamepad" in patch and "BTstack_project" in patch
+    assert "CONFIG_BTDM_CTRL_MODE_BTDM=y" in patch and "CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y" in patch
+    # MicroPython's own bluetooth module stays disabled.
+    wifi = (CORE / "micropython-v1.29.0-wifi-link.patch").read_text()
+    assert "MICROPY_PY_BLUETOOTH=0" in wifi
+    assert "MICROPY_PY_BLUETOOTH=1" not in patch

@@ -98,3 +98,14 @@ if("$ENV{OPENMBOT_SIM_RECORDING}" STREQUAL "1")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_RECORDING_TEST_DELAY=1)
     endif()
 endif()
+
+# DualShock 4 teleoperation over Bluetooth Classic (docs/GAMEPAD.md). Needs the Bluepad32/BTstack
+# IDF components wired by micropython-v1.29.0-gamepad.patch (OPENMBOT_BLUEPAD32_DIR).
+if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
+    if(NOT "$ENV{OPENMBOT_MOTION}" STREQUAL "1" OR NOT "$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1")
+        message(FATAL_ERROR "OPENMBOT_GAMEPAD requires the physical OPENMBOT_MOTION profile")
+    endif()
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_GAMEPAD=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_GAMEPAD=1)
+    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/gamepad.c)
+endif()
