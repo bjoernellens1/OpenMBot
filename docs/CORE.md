@@ -36,13 +36,15 @@ flowchart TD
 | Normalization | Decode vendor values, SI units, frame conventions, calibration, range/validity checks; retain raw diagnostics when requested | Choose calibration or request a qualified procedure |
 | Local state | Wheel/gyro odometry, velocity, estimator validity and uncertainty, basic slip/stall indicators | Mission logic; optional higher-level estimation and external map corrections |
 | Actuation and safety | One command authority, finite leases, limits, arm/stop, fault state and independent expiry; use existing shield control loops | Submit bounded intent; never directly own the motor bus |
-| Communications | Native Link parser/session, bounded RX/TX, optional Wi-Fi and ESP-NOW peer service | Request/reply, state/events and peer application messages |
+| Communications | Native transport: Link v1 today, MAVLink 2 selected target; bounded RX/TX, optional Wi-Fi and ESP-NOW | State/events, managed commands, configuration and file services |
 | Telemetry and recording | Cached state, event sequence and timestamps, bounded stream, preallocated rolling RAM history and export | Select rates/fields, retrieve logs, host visualization |
 | Health and time | Monotonic clock, boot/session identity, deadline/queue counters, reset reason, clock-offset quality | Read diagnostics and correlate robot logs |
 | Board services | Buttons, LED, display transfer, light and optional audio; shared I2C/SPI arbitration | Draw UI, make sounds, respond to events |
 | Power and lifecycle | Disarmed startup, maintenance ownership, safe VM reset, watchdogs, optional standby/wake | Run/stop programs and request qualified power states |
 
 Core is not a second operating system or a complete robotics framework. No full SLAM, planners, exploration policies, GUI, Blockly, Arena, full ROS graph or generic DDS/message bus in the mandatory runtime. Keep mapping and global localization on the host initially. Optional onboard algorithms can consume the same state and request motion. The initial local estimator is dead reckoning, not absolute localization.
+
+The production communication target is [MAVLink 2](ARCHITECTURE.md#mavlink-2-communication-target). Keep current Link during physical bring-up and until migration parity; use generated bindings and the same normalized state, recorder, update and command authority. Optional micro-ROS/XRCE-DDS is a later adapter, not an internal middleware dependency. Detailed Link evidence below describes the implemented baseline, not a second production protocol to extend indefinitely.
 
 ## Data plane and API
 
