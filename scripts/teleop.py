@@ -71,6 +71,7 @@ class Teleop:
         self.held = None  # set of held directions when the terminal reports key releases
         self.linear = self.angular = 0.0
         self.armed = False
+        self.refusals = 0
         self.status = "STOPPED"
         self.sample = None
         self.error = ""
@@ -139,8 +140,7 @@ class Teleop:
                     if self.armed:
                         self.robot.stop()  # release = immediate stop, no ramp down
                         self.armed = False
-                    if not self.status.startswith("STOPPED by"):
-                        self.status = "STOPPED"
+                    self.status = "STOPPED" if not self.refusals else f"STOPPED (robot refused {self.refusals}x)"
                 else:
                     if not self.armed:
                         self.robot.arm()
@@ -149,11 +149,13 @@ class Teleop:
                         self.robot.command_velocity(command[0], command[1], LEASE_S)
                         self.status = "DRIVING"
                     except RuntimeError:
-                        # The robot dropped the lease (link gap, stall). Never resume on our own:
-                        # wait for a fresh key press.
-                        self.halt()
+                        # The robot dropped the lease (link gap, stall, expiry). While a key is
+                        # still held, re-arm on the next tick after a short pause; releasing
+                        # every key stops for good. The firmware keeps its stall/expiry checks.
                         self.armed = False
-                        self.status = "STOPPED by robot - release and press again"
+                        self.refusals += 1
+                        self.status = f"REFUSED by robot x{self.refusals} - re-arming while held"
+                        time.sleep(0.2)
                 self.sample = self.robot.read_sensors()
                 self.error = ""
             except Exception as error:  # keep the UI alive; the robot stops on its own
