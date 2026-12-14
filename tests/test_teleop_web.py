@@ -78,6 +78,131 @@ def test_reconnecting_robot_backs_off_and_reconnects(monkeypatch):
     assert made[1] is not made[0]
 
 
+def _serve(token=None):
+    robot = teleop_web.FakeRobot()
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0", token=token)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return robot, teleop, worker, server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def _post(base, obj, headers=None):
+    request = urllib.request.Request(base + "/cmd", json.dumps(obj).encode(), headers or {})
+    return json.loads(urllib.request.urlopen(request).read())
+
+
+def test_cmd_analog_clamped_and_stored():
+    robot, teleop, worker, server, base = _serve()
+    try:
+        _post(base, {"forward": 0.5, "turn": -0.25})
+        forward, turn, deadline = teleop.analog
+        assert forward == pytest.approx(0.5) and turn == pytest.approx(-0.25)
+        assert deadline > time.monotonic()
+
+        # Values outside [-1, 1] are clamped.
+        _post(base, {"forward": 7, "turn": -9})
+        assert teleop.analog[0] == pytest.approx(1.0)
+        assert teleop.analog[1] == pytest.approx(-1.0)
+
+        # Non-finite values become 0 (the JSON parser accepts NaN/Infinity literals).
+        _post(base, {"forward": float("nan"), "turn": float("inf")})
+        assert teleop.analog[0] == 0.0 and teleop.analog[1] == 0.0
+
+        # Keyboard-style ints still work and land in the held set as before.
+        _post(base, {"forward": 1, "turn": -1})
+        assert teleop.analog[0] == 1.0 and teleop.analog[1] == -1.0
+        assert (1, 0) in teleop.held and (0, -1) in teleop.held
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_analog_target_scaling_and_fallback():
+    robot = teleop_web.FakeRobot()
+    teleop = teleop_web.AnalogTeleop(robot)
+    teleop.key((0, 0), True)
+    now = time.monotonic()
+    assert teleop.target(now) == (0.0, 0.0)  # no analog, nothing held -> stop
+
+    teleop.analog = (0.5, -1.0, now + 5.0)
+    linear, angular = teleop.target(now)
+    assert linear == pytest.approx(0.5 * teleop.speed)
+    assert angular == pytest.approx(-1.0 * teleop.turn)
+
+    # After the deadline the analog override is ignored (held-key fallback -> nothing -> stop).
+    teleop.analog = (0.5, -1.0, now - 1.0)
+    assert teleop.target(now + 5.0) == (0.0, 0.0)
+
+    teleop.halt()
+    assert teleop.analog is None
+
+
+def test_analog_scales_velocity_through_server():
+    robot, teleop, worker, server, base = _serve()
+    try:
+        deadline = time.monotonic() + 0.6
+        state = None
+        while time.monotonic() < deadline:  # resend every 50 ms like the page does
+            state = _post(base, {"forward": 0.5, "speed": 0.1})
+            time.sleep(0.05)
+        assert state["status"] == "DRIVING", state
+        assert 0.0 < state["linear"] <= 0.5 * 0.1 + 0.01, state
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_analog_deadman_expiry():
+    robot, teleop, worker, server, base = _serve()
+    try:
+        for _ in range(4):  # drive a little so linear ramps up
+            _post(base, {"forward": 1.0, "speed": 0.1})
+            time.sleep(0.05)
+        time.sleep(teleop_web.DEADMAN_S + 0.2)  # no resend: analog + held leases expire
+        _post(base, {})
+        time.sleep(0.15)
+        assert teleop.linear == 0.0
+        state = _post(base, {})
+        assert state["status"] == "STOPPED" and state["linear"] == 0.0, state
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_token_required_when_configured():
+    robot, teleop, worker, server, base = _serve(token="abcd1234")
+    try:
+        # Page needs the right ?token=...
+        with pytest.raises(urllib.error.HTTPError) as excinfo:
+            urllib.request.urlopen(base + "/")
+        assert excinfo.value.code == 403
+        with pytest.raises(urllib.error.HTTPError) as excinfo:
+            urllib.request.urlopen(base + "/?token=wrong")
+        assert excinfo.value.code == 403
+        assert b"<html" in urllib.request.urlopen(base + "/?token=abcd1234").read()
+
+        # /cmd without any token -> 403.
+        with pytest.raises(urllib.error.HTTPError) as excinfo:
+            urllib.request.urlopen(urllib.request.Request(base + "/cmd", b"{}"))
+        assert excinfo.value.code == 403
+
+        # Right token via X-Teleop-Token header -> 200.
+        state = _post(base, {"forward": 1}, {"X-Teleop-Token": "abcd1234"})
+        assert "status" in state
+
+        # Right token in the JSON body -> 200; wrong header token -> 403.
+        assert "status" in _post(base, {"forward": 1, "token": "abcd1234"})
+        with pytest.raises(urllib.error.HTTPError) as excinfo:
+            urllib.request.urlopen(urllib.request.Request(
+                base + "/cmd", b"{}", {"X-Teleop-Token": "nope"}))
+        assert excinfo.value.code == 403
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_new_token_and_host_ip():
+    token = teleop_web.new_token()
+    assert len(token) == 8 and all(c in teleop_web.TOKEN_CHARS for c in token)
+    assert teleop_web.new_token() != teleop_web.new_token()
+    assert teleop_web.host_ip("10.1.2.3") == "10.1.2.3"
+
+
 def test_cmd_endpoint():
     robot = teleop_web.FakeRobot()
     teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0")

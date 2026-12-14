@@ -3,26 +3,36 @@
 
     python scripts/teleop_web.py            # then open http://127.0.0.1:8080
     python scripts/teleop_web.py --fake     # UI only, no robot
+    python scripts/teleop_web.py --listen 0.0.0.0:8080   # phones on the same Wi-Fi
 
-Hold arrow keys / WASD or the on-screen pad (mouse or touch) to drive; release to stop. The browser
-resends the held state every 50 ms; if it stops (tab hidden, page closed, network gap) the robot
-stops within 0.3 s, and the robot's own 300 ms lease stops it if this server dies.
+Hold arrow keys / WASD or the on-screen pad (mouse or touch) to drive; release to stop. A browser
+gamepad (left stick drive, right stick turn, RT full speed, B stop) and a touch joystick on narrow
+screens work too. Commands are analog floats in [-1, 1]; the browser resends them every 50 ms, and
+if it stops (tab hidden, page closed, network gap) the robot stops within 0.3 s. The robot's own
+300 ms lease stops it if this server dies. Listening outside loopback requires an access token
+(`?token=...` in the page URL, X-Teleop-Token header or token field on /cmd).
 """
 import argparse
 import json
 import math
 import os
+import secrets
+import socket
+import string
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 import teleop as T  # noqa: E402
 
 DEADMAN_S = 0.3
+TOKEN_CHARS = string.ascii_letters + string.digits
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
@@ -33,40 +43,78 @@ body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;paddin
 #pad{display:grid;grid-template-columns:repeat(3,110px);gap:10px;margin:18px 0}
 #pad button{height:110px;font-size:40px;border:0;border-radius:14px;background:#2a2a2a;color:#eee}
 #pad button.on{background:#2e7d32}#pad #stop{background:#8b1e1e;font-size:22px}
-label{display:block;font-size:20px;margin-top:10px}input[type=range]{width:340px}
+label{display:block;font-size:20px;margin-top:10px}input[type=range]{width:340px;max-width:90vw}
 .hint{color:#999;font-size:15px;margin-top:14px}
+#joy{display:none;justify-content:center;margin:26px 0}
+#joybase{width:220px;height:220px;border-radius:50%;background:#1c1c1c;border:3px solid #555;position:relative;touch-action:none}
+#knob{width:88px;height:88px;border-radius:50%;background:#2e7d32;position:absolute;left:66px;top:66px;touch-action:none;pointer-events:none}
+#knob.back{transition:transform .15s ease-out}
+@media (max-width:700px){#pad{display:none}#joy{display:flex}#state{font-size:34px}}
 </style></head><body>
 <div id="state">CONNECTING</div>
-<div class="row" id="vel"></div><div class="row" id="enc"></div><div class="row" id="err" style="color:#f88"></div>
+<div class="row" id="vel"></div><div class="row" id="enc"></div><div class="row" id="gpad" style="color:#8cf"></div><div class="row" id="err" style="color:#f88"></div>
 <div id="pad">
 <button data-d="1,1">&#8598;</button><button data-d="1,0">&#8593;</button><button data-d="1,-1">&#8599;</button>
 <button data-d="0,1">&#8592;</button><button id="stop">STOP</button><button data-d="0,-1">&#8594;</button>
 <button data-d="-1,-1">&#8601;</button><button data-d="-1,0">&#8595;</button><button data-d="-1,1">&#8600;</button>
 </div>
+<div id="joy"><div id="joybase"><div id="knob"></div></div></div>
 <label>max speed <b id="sv"></b> m/s<br><input id="speed" type="range" min="0.02" max="MAXS" step="0.01" value="0.12"></label>
 <label>turn rate <b id="tv"></b> rad/s<br><input id="turn" type="range" min="0.1" max="MAXT" step="0.05" value="0.8"></label>
-<div class="hint">Hold arrows / WASD (combine to blend) or the pad. Release = stop. Space = stop.</div>
+<div class="hint">Hold arrows / WASD (combine to blend) or the pad. Gamepad: left stick drive, right stick turn, RT full speed, B stop. Phone: drag the joystick. Release = stop. Space = stop.</div>
 <script>
 const keys=new Set(), K={ArrowUp:[1,0],w:[1,0],ArrowDown:[-1,0],s:[-1,0],ArrowLeft:[0,1],a:[0,1],ArrowRight:[0,-1],d:[0,-1]};
-let pad=null;
-addEventListener('keydown',e=>{if(e.key===' '){keys.clear();pad=null;e.preventDefault();return}
+let pad=null,joy=null,gp=null;
+const clamp=v=>Math.max(-1,Math.min(1,v));
+addEventListener('keydown',e=>{if(e.key===' '){keys.clear();pad=null;joy=null;resetKnob();e.preventDefault();return}
   const k=e.key.length==1?e.key.toLowerCase():e.key; if(K[k]){keys.add(k);e.preventDefault()}});
 addEventListener('keyup',e=>{const k=e.key.length==1?e.key.toLowerCase():e.key;keys.delete(k)});
-const clear=()=>{keys.clear();pad=null;mark()};
+const clear=()=>{keys.clear();pad=null;joy=null;resetKnob();mark()};
 addEventListener('blur',clear);document.addEventListener('visibilitychange',()=>{if(document.hidden)clear()});
 function mark(){document.querySelectorAll('#pad button[data-d]').forEach(b=>b.classList.toggle('on',pad===b.dataset.d))}
 document.querySelectorAll('#pad button').forEach(b=>{
   b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);pad=b.dataset.d||null;mark()});
   ['pointerup','pointercancel','lostpointercapture'].forEach(t=>b.addEventListener(t,()=>{pad=null;mark()}));});
+// touch joystick (narrow screens): pointer events, knob springs back to zero on release
+const joybase=document.getElementById('joybase'),knob=document.getElementById('knob'),JR=66;
+let joyId=null;
+function resetKnob(){knob.classList.add('back');knob.style.transform='translate(0px,0px)'}
+function joyMove(e){const r=joybase.getBoundingClientRect();
+  let dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);
+  const m=Math.hypot(dx,dy);if(m>JR){dx*=JR/m;dy*=JR/m}
+  knob.classList.remove('back');knob.style.transform=`translate(${dx}px,${dy}px)`;
+  joy={f:clamp(-dy/JR),t:clamp(-dx/JR)}}
+joybase.addEventListener('pointerdown',e=>{joyId=e.pointerId;joybase.setPointerCapture(joyId);joyMove(e);e.preventDefault()});
+joybase.addEventListener('pointermove',e=>{if(e.pointerId===joyId){joyMove(e);e.preventDefault()}});
+['pointerup','pointercancel','lostpointercapture'].forEach(t=>joybase.addEventListener(t,e=>{
+  if(e.pointerId!==joyId)return;joyId=null;joy=null;resetKnob()}));
+// gamepad: poll at the 50 ms command tick; deadzone 0.12 with rescaling
+const DZ=0.12;
+const dz=v=>Math.abs(v)<=DZ?0:(Math.abs(v)-DZ)/(1-DZ)*Math.sign(v);
+function pollGamepad(){gp=null;
+  if(!navigator.getGamepads)return;
+  for(const p of navigator.getGamepads()){if(!p)continue;
+    const ax=p.axes||[],bt=p.buttons||[];
+    const f=dz(-(ax[1]||0)),t=dz(-((ax.length>2?ax[2]:ax[0])||0));
+    gp={f:f,t:t,boost:!!(bt[7]&&((bt[7].value||0)>0.05||bt[7].pressed)),stop:!!(bt[1]&&bt[1].pressed),
+        id:p.id,active:Math.abs(f)>0.001||Math.abs(t)>0.001};
+    break}}
 const sp=document.getElementById('speed'),tr=document.getElementById('turn');
-function cmd(){let f=0,t=0;for(const k of keys){f+=K[k][0];t+=K[k][1]}
-  if(pad){const p=pad.split(',').map(Number);f+=p[0];t+=p[1]}
-  return {forward:Math.sign(f),turn:Math.sign(t),speed:+sp.value,turnrate:+tr.value}}
+const TOKEN=new URLSearchParams(location.search).get('token');
+function cmd(){let f=0,t=0,speed=+sp.value;
+  if(joy){f=joy.f;t=joy.t}
+  else if(gp&&gp.active){f=gp.f;t=gp.t;if(gp.stop){f=0;t=0}speed=+sp.value*(gp.boost?1:0.6)}
+  else{for(const k of keys){f+=K[k][0];t+=K[k][1]}
+    if(pad){const p=pad.split(',').map(Number);f+=p[0];t+=p[1]}}
+  return{forward:clamp(f),turn:clamp(t),speed:speed,turnrate:+tr.value}}
 let busy=false;
-setInterval(async()=>{document.getElementById('sv').textContent=(+sp.value).toFixed(2);
+setInterval(async()=>{pollGamepad();
+  document.getElementById('sv').textContent=(+sp.value).toFixed(2);
   document.getElementById('tv').textContent=(+tr.value).toFixed(2);
+  document.getElementById('gpad').textContent=gp?('Gamepad: '+gp.id):'';
   if(busy)return;busy=true;
-  try{const r=await fetch('/cmd',{method:'POST',body:JSON.stringify(cmd())});const s=await r.json();
+  const body=cmd();if(TOKEN)body.token=TOKEN;
+  try{const r=await fetch('/cmd',{method:'POST',body:JSON.stringify(body)});const s=await r.json();
     const st=document.getElementById('state');st.textContent=s.status;
     st.style.background=s.status.startsWith('DRIV')?'#2e7d32':s.status.startsWith('REF')||s.error?'#b26a00':'#444';
     document.getElementById('vel').textContent=`linear ${s.linear.toFixed(2)} m/s   turn ${s.angular.toFixed(2)} rad/s   refusals ${s.refusals}`;
@@ -74,6 +122,31 @@ setInterval(async()=>{document.getElementById('sv').textContent=(+sp.value).toFi
     document.getElementById('err').textContent=s.error||'';
   }catch(e){document.getElementById('state').textContent='NO SERVER'}busy=false},50);
 </script></body></html>"""
+
+
+class AnalogTeleop(T.Teleop):
+    """Teleop with an analog override from the browser: analog = (forward, turn, deadline).
+
+    target() returns the proportionally scaled analog values while now < deadline, otherwise the
+    held-key logic of Teleop (so keyboard behaviour and the 300 ms deadman are unchanged).
+    """
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        self.analog = None  # (forward, turn, deadline) with forward/turn in [-1, 1]
+
+    def target(self, now):
+        with self.lock:
+            analog = self.analog
+            if analog is not None and analog[2] > now:
+                forward, turn, _ = analog
+                return forward * self.speed, turn * self.turn
+        return super().target(now)
+
+    def halt(self):
+        with self.lock:
+            self.analog = None
+        super().halt()
 
 
 class FakeRobot:
@@ -124,12 +197,26 @@ class ReconnectingRobot:
                 pass
 
 
-def make_handler(teleop):
+def clamp_axis(value):
+    """Command axis to a finite float in [-1, 1]; anything unusable becomes 0."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(value):
+        return 0.0
+    return max(-1.0, min(1.0, value))
+
+
+def make_handler(teleop, token=None):
     page = PAGE.replace("MAXS", str(T.MAX_SPEED)).replace("MAXT", str(T.MAX_TURN)).encode()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def _auth(self, candidate):
+            return token is None or bool(candidate) and secrets.compare_digest(str(candidate), token)
 
         def reply(self, code, body, kind):
             self.send_response(code)
@@ -140,18 +227,26 @@ def make_handler(teleop):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path == "/":
+            url = urlparse(self.path)
+            if url.path == "/":
+                if not self._auth((parse_qs(url.query).get("token") or [None])[0]):
+                    return self.reply(403, b"forbidden", "text/plain")
                 self.reply(200, page, "text/html; charset=utf-8")
             else:
                 self.reply(404, b"not found", "text/plain")
 
         def do_POST(self):
-            if self.path != "/cmd":
+            if urlparse(self.path).path != "/cmd":
                 return self.reply(404, b"not found", "text/plain")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-                forward = max(-1, min(1, int(body.get("forward") or 0)))
-                turn = max(-1, min(1, int(body.get("turn") or 0)))
+                if not isinstance(body, dict):
+                    return self.reply(400, b"bad request", "text/plain")
+                candidate = self.headers.get("X-Teleop-Token") or body.get("token")
+                if not self._auth(candidate):
+                    return self.reply(403, b"forbidden", "text/plain")
+                forward = clamp_axis(body.get("forward"))
+                turn = clamp_axis(body.get("turn"))
                 speed, turnrate = body.get("speed"), body.get("turnrate")
             except (ValueError, TypeError):
                 return self.reply(400, b"bad request", "text/plain")
@@ -161,6 +256,7 @@ def make_handler(teleop):
                     teleop.speed = min(max(float(speed), 0.02), T.MAX_SPEED)
                 if isinstance(turnrate, (int, float)) and math.isfinite(turnrate):
                     teleop.turn = min(max(float(turnrate), 0.1), T.MAX_TURN)
+                teleop.analog = (forward, turn, deadline)
                 held = {(0, 0): math.inf}
                 if forward:
                     held[(forward, 0)] = deadline
@@ -181,14 +277,32 @@ def make_handler(teleop):
     return Handler
 
 
-def serve(robot, listen):
+def serve(robot, listen, token=None):
     host, port = listen.rsplit(":", 1)
-    teleop = T.Teleop(robot)
+    teleop = AnalogTeleop(robot)
     teleop.key((0, 0), True)
     worker = threading.Thread(target=teleop.loop, daemon=True)
     worker.start()
-    server = ThreadingHTTPServer((host, int(port)), make_handler(teleop))
+    server = ThreadingHTTPServer((host, int(port)), make_handler(teleop, token))
     return teleop, worker, server
+
+
+def new_token(length=8):
+    return "".join(secrets.choice(TOKEN_CHARS) for _ in range(length))
+
+
+def host_ip(host):
+    """Best-effort local IP for the URL we print; falls back to loopback."""
+    if host not in ("", "0.0.0.0", "::"):
+        return host
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("10.42.0.1", 9))  # no packets sent, just picks the outgoing interface
+        return probe.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        probe.close()
 
 
 def shutdown(robot, teleop, worker, server):
@@ -231,7 +345,9 @@ def main(argv=None):
     ap.add_argument("--host", default="10.42.0.230")
     ap.add_argument("--port", type=int, default=7447)
     ap.add_argument("--key", default="~/.config/openmbot/link.key")
-    ap.add_argument("--listen", default="127.0.0.1:8080", help="keep on localhost unless the LAN is trusted")
+    ap.add_argument("--listen", default="127.0.0.1:8080",
+                    help="127.0.0.1:8080 (localhost, no token) or 0.0.0.0:8080 for phones (token required)")
+    ap.add_argument("--token", help="access token for non-loopback --listen (default: random 8 chars)")
     ap.add_argument("--fake", action="store_true", help="no robot, UI only")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
@@ -243,8 +359,13 @@ def main(argv=None):
         from openmbot.native_robot import NativeRobot
         robot = ReconnectingRobot(lambda: NativeRobot.connect_tcp(
             args.host, args.port, key=os.path.expanduser(args.key), timeout_s=3.0, allow_motion=True))
-    teleop, worker, server = serve(robot, args.listen)
-    print(f"OpenMBot teleop: open http://{args.listen}/  (Ctrl-C to quit)")
+    host, _, port = args.listen.rpartition(":")
+    token = args.token or (None if host in LOOPBACK else new_token())
+    teleop, worker, server = serve(robot, args.listen, token)
+    if token:
+        print(f"OpenMBot teleop: open http://{host_ip(host)}:{port}/?token={token}  (Ctrl-C to quit)")
+    else:
+        print(f"OpenMBot teleop: open http://{args.listen}/  (Ctrl-C to quit)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
