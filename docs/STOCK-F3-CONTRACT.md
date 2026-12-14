@@ -29,3 +29,13 @@ The shared SDK fixture reads a common simulated state through the simulator, a s
 ## Motion evidence
 
 The upstream stock USB bench observed wheel control and an explicit stop. OpenMBot's [simulated F3 fixtures](https://github.com/bjoernellens1/OpenMBot/pull/31) exercise expiry, stop and disarmed reconnect with a fixture-side policy. A stock motion backend needs an independently expiring device-side command and separate stopping evidence. An uploaded CyberPi program using Upload Mode Broadcast is a candidate. Its first verification would be a read-only echo with stock firmware. [Makeblock Upload Mode guide](https://support.makeblock.com/hc/en-us/articles/13068969262359-Program-CyberPi-with-mBlock-5)
+
+## mBlock browser fixture
+
+Use the official web editor to check its Live Mode firmware comparison with a simulated CyberPi. The test starts a clean Chrome profile with a Web Serial fixture and never opens a physical serial port. The fixture answers discovery and version requests and ignores update and program commands. Install Playwright in the test environment and use the version currently listed by mBlock.
+
+```sh
+python -m scripts.mblock_version_witness --firmware-version 44.01.016 --expected 44.01.016
+```
+
+Use a different `--firmware-version` to confirm that the editor sees the simulated device version and the current support version separately. The JSON reports whether they match. This covers the editor’s firmware comparison. Hardware recovery and sensor qualification use the physical stock version.
