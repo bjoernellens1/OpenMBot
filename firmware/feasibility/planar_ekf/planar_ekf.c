@@ -142,10 +142,18 @@ static bool correct(planar_ekf_t *ekf, size_t count, const float observed[2],
     return true;
 }
 
+static int32_t encoder_delta(int32_t current, int32_t previous) {
+    // The shield angles advance modulo 2^32, with less than half the counter
+    // range between usable samples. Convert the result without narrowing
+    // an out-of-range unsigned value to signed.
+    const uint32_t delta = (uint32_t)current - (uint32_t)previous;
+    return delta <= INT32_MAX ? (int32_t)delta : (int32_t)((int64_t)delta - (INT64_C(1) << 32));
+}
+
 static uint32_t observe_wheels(planar_ekf_t *ekf, const ekf_sample_t *sample) {
     const uint64_t previous_us = ekf->wheel_us;
-    const int64_t left_delta = (int64_t)sample->left_deg - ekf->left_deg;
-    const int64_t right_delta = (int64_t)sample->right_deg - ekf->right_deg;
+    const int32_t left_delta = encoder_delta(sample->left_deg, ekf->left_deg);
+    const int32_t right_delta = encoder_delta(sample->right_deg, ekf->right_deg);
     const float gyro_integral = ekf->gyro_integral;
     const uint64_t gyro_window_us = ekf->gyro_window_us;
     ekf->wheel_us = sample->time_us;

@@ -49,9 +49,9 @@ if rtc.memory() != b"c4-soft-reset-fixture":
 class Shield:
     """Apply each new generation once using a lease on the host's monotonic clock."""
 
-    def __init__(self, room):
+    def __init__(self, room, *, encoder_offset_deg=0):
         self.model = Robot(room=room)
-        self.peer = Mbot2Peer(self.model)
+        self.peer = Mbot2Peer(self.model, encoder_offset_deg=encoder_offset_deg)
         self.clock = monotonic()
         self.generation = 0
         self.muted_encoders = ()
@@ -122,8 +122,8 @@ class Witness:
 
 
 @contextmanager
-def fixture(qemu, directory, addresses, room):
-    shield = Shield(room)
+def fixture(qemu, directory, addresses, room, *, encoder_offset_deg=0):
+    shield = Shield(room, encoder_offset_deg=encoder_offset_deg)
     stop = Event()
 
     def serve(bus):
@@ -171,7 +171,7 @@ def wait_sensors(robot):
     while monotonic() < deadline:
         sensor = robot.read_sensors()
         if sensor.left_encoder_rad is not None and sensor.right_encoder_rad is not None:
-            return
+            return sensor
         sleep(0.01)
     raise RuntimeError("fresh encoder feedback was unavailable")
 
@@ -335,15 +335,23 @@ def python_case(qemu, directory, addresses, report):
 
 
 def odometry_case(qemu, directory, addresses, report):
-    with fixture(qemu, directory, addresses, Room()) as (observe, initial, _):
+    # The straight segment advances both wheels more than 64 degrees. The
+    # following turn reverses the left wheel across the same counter boundary.
+    offset = (1 << 31) - 1 - 64
+    with fixture(qemu, directory, addresses, Room(), encoder_offset_deg=offset) as (observe, initial, _):
         with initial as robot:
-            wait_sensors(robot)
+            before = wait_sensors(robot)
+            assert before.left_encoder_rad > 0 and before.right_encoder_rad > 0, before
             sleep(0.15)
             drive(robot, observe, linear=0.1, lifetime=0.5)
             observe.await_state(lambda x: x[0] == 0 and x[3] == _LEASE, "odometry straight segment")
+            straight = wait_sensors(robot)
+            assert straight.left_encoder_rad < 0 and straight.right_encoder_rad < 0, straight
             drive(robot, observe, linear=0, angular=1.2, lifetime=0.5)
             truth = observe.await_state(lambda x: x[0] == 0 and x[3] == _LEASE,
                                         "odometry turn segment")[4]
+            turned = wait_sensors(robot)
+            assert turned.left_encoder_rad > 0 and turned.right_encoder_rad < 0, turned
             enter_maintenance(robot._client, report)
             console = robot._client.wire
             console.sendall(b"\x01")
@@ -353,7 +361,18 @@ def odometry_case(qemu, directory, addresses, report):
                 send_program(console, program)
                 return json.loads(read_program(console, "odometry snapshot"))
 
-            fresh = sample("import json, native_core, native_odom; print(json.dumps(native_odom.read()))")
+            def wait_fresh_odometry():
+                deadline = monotonic() + 1
+                value = sample()
+                while value is None or value["quality"] != "wheel_only":
+                    if monotonic() >= deadline:
+                        raise RuntimeError(f"fresh odometry did not follow the encoder pair: {value}")
+                    sleep(0.02)
+                    value = sample()
+                return value
+
+            sample("import json, native_core, native_odom; print('null')")
+            fresh = wait_fresh_odometry()
             x, y, yaw = fresh["pose"]
             position_error = hypot(x - truth.x_m, y - truth.y_m)
             yaw_error = abs(yaw - truth.yaw_rad)
@@ -375,9 +394,8 @@ def odometry_case(qemu, directory, addresses, report):
             assert sample("print(native_core.encoders()[1][2])") > stale["wheel_sequences"][1]
 
             observe.shield.mute_encoders(())
-            sleep(0.25)
-            recovered = sample()
-            assert recovered["quality"] == "wheel_only" and recovered["time_us"] > stale["time_us"], recovered
+            recovered = wait_fresh_odometry()
+            assert recovered["time_us"] > stale["time_us"], recovered
             assert hypot(recovered["pose"][0] - stale["pose"][0],
                          recovered["pose"][1] - stale["pose"][1]) < 0.003, recovered
             elapsed, before_cpu, after_cpu, free_stack = sample("""import time, gc
@@ -395,6 +413,7 @@ print(json.dumps([native_odom.read()['time_us'] - before, before_cpu,
             report["odometry"] = {
                 "position_error_m": position_error, "yaw_error_rad": yaw_error,
                 "stale_age_us": stale["wheel_age_us"], "right_progressed_while_left_silent": True,
+                "forward_encoder_rollover": ["left", "right"], "reverse_encoder_rollover": ["left"],
                 "recovered": True,
                 "advance_during_compute_and_gc_us": elapsed,
             }

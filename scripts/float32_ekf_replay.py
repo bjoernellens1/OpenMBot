@@ -78,7 +78,7 @@ def encode(row):
     return CSample(row.time_us, left, right, rate, int(wheels) | (int(gyro) << 1))
 
 
-def compare(kernel, rows, expected_rows, calibration):
+def compare(kernel, rows, expected_rows, calibration, *, encode_sample=encode):
     step = kernel.planar_ekf_update
     state_bytes = kernel.ekf_bytes()
     state = (c.c_uint64 * ((state_bytes + 7) // 8))()
@@ -98,7 +98,7 @@ def compare(kernel, rows, expected_rows, calibration):
     for row, expected in zip(rows, expected_rows, strict=True):
         if expected["time_us"] != row.time_us:
             raise ValueError("reference time differs from the original observations")
-        input_arg = c.byref(encode(row))
+        input_arg = c.byref(encode_sample(row))
         start = perf_counter_ns()
         updated = step(state, input_arg, output_arg)
         timing_ns.append(perf_counter_ns() - start)
@@ -146,6 +146,36 @@ def compare(kernel, rows, expected_rows, calibration):
     }
 
 
+def rollover_sample(row):
+    sample = encode(row)
+    if sample.available & 1:
+        # Both wheels on the frozen turn-and-reverse trace pass 200 degrees
+        # in both directions. Move that crossing to the signed wire boundary.
+        midpoint = 1 << 31
+        offset = midpoint - 1 - 200
+        sample.left_deg = (sample.left_deg + offset + midpoint) % (2 * midpoint) - midpoint
+        sample.right_deg = (sample.right_deg + offset + midpoint) % (2 * midpoint) - midpoint
+    return sample
+
+
+def rollover_crossings(rows):
+    left, right = [], []
+    for row in rows:
+        sample = rollover_sample(row)
+        if sample.available & 1:
+            left.append(sample.left_deg)
+            right.append(sample.right_deg)
+
+    report = {}
+    for side, angles in (("left", left), ("right", right)):
+        deltas = [end - start for start, end in zip(angles, angles[1:])]
+        report[side] = {"forward": sum(delta < -(1 << 31) for delta in deltas),
+                        "reverse": sum(delta > (1 << 31) for delta in deltas)}
+    if not all(report[side][direction] for side in report for direction in ("forward", "reverse")):
+        raise ValueError("rollover replay must cross the signed boundary in both directions on both wheels")
+    return report
+
+
 def continuous_loop(rows, repeats):
     offset_us = 2**54
     step_us = rows[1].time_us - rows[0].time_us
@@ -182,6 +212,11 @@ def main():
         kernel = build_kernel(args.cc, Path(work))
         reports = {name: compare(kernel, rows[name], expected, calibration)
                    for name, expected in reference["cases"].items()}
+        turns = rows["turn_and_reverse"]
+        crossings = rollover_crossings(turns)
+        rollover = compare(kernel, turns, reference["cases"]["turn_and_reverse"], calibration,
+                           encode_sample=rollover_sample)
+        rollover["signed_crossings"] = crossings
         long_rows = list(continuous_loop(rows["loop_with_slip"], 32))
         f64 = PlanarEkf(calibration)
         long_reference = (asdict(f64.update(row.time_us, row.left_rad, row.right_rad, row.yaw_rate_rps))
@@ -190,11 +225,12 @@ def main():
     long_report["simulated_duration_s"] = (long_rows[-1].time_us - long_rows[0].time_us) / 1e6
     long_report["initial_tick_us"] = long_rows[0].time_us
     frozen_passed = all(report["equivalence_passed"] for report in reports.values())
-    passed = frozen_passed and long_report["equivalence_passed"]
+    passed = frozen_passed and rollover["equivalence_passed"] and long_report["equivalence_passed"]
     print(json.dumps({
         "trace_sha256": input_digest,
         "reference_sha256": hashlib.sha256(reference_bytes).hexdigest(),
         "held_out_trajectories": reports,
+        "signed_encoder_rollover": rollover,
         "continuous_loop_stress": long_report,
         "frozen_equivalence_passed": frozen_passed,
         "passed": passed,
