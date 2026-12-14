@@ -14,6 +14,7 @@
 //    task to apply it.
 //  - Task priority 4: below acquisition (5) and control (6).
 #include "board_io.h"
+#include "drivers.h"
 
 #include <string.h>
 
@@ -347,6 +348,11 @@ bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask) {
         ok = xSemaphoreTake(lcd_done, pdMS_TO_TICKS(LCD_WAIT_MS)) == pdTRUE && lcd_applied == want;
     }
     xSemaphoreGive(api_lock);
+    if (ok) {
+        drivers_note_ok(DRV_LCD_PINS, esp_timer_get_time());
+    } else {
+        drivers_note_error(DRV_LCD_PINS);
+    }
     return ok;
 }
 

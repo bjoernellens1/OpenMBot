@@ -20,6 +20,10 @@
 #endif
 #include "mbuild.h"
 #include "mbuild_frames.h"
+#include "drivers.h"
+#include "quad_color.h"
+#include "shield_motor.h"
+#include "ultrasonic.h"
 #if OPENMBOT_BOARD_IO
 #include "board_io.h"
 #endif
@@ -36,9 +40,8 @@
 
 // The late-reply guard applies to the failed address/command/port only.
 #define FAILED_QUERY_COOLDOWN_US 80000
-#define MOTOR_REPEAT_US 50000
-// Shield-side expiry bridge between repeats; unconfirmed on hardware.
-#define MOTOR_SHIELD_MS 150
+// Shield-side expiry bridge between repeats (shield_motor.h: change + keep-alive); unconfirmed on hardware.
+#define MOTOR_SHIELD_MS SHIELD_MOTOR_EXPIRY_MS
 
 static const struct {
     uint32_t period_us;
@@ -60,6 +63,7 @@ static StackType_t acquisition_stack[STACK_BYTES / sizeof(StackType_t)];
 static esp_err_t startup_error;
 static int32_t acquisition_core = -1;
 static core_sample_t samples[MBUILD_SENSOR_COUNT];
+static shield_motor_t motor_driver;
 
 // Module lights: one pending frame per module, latest wins, guarded by snapshot_lock.
 enum { LIGHT_SONAR, LIGHT_COLOR, LIGHT_SLOTS };
@@ -95,7 +99,17 @@ static struct {
 } profile;
 #endif
 
+static void note_write(driver_id_t id, bool ok, int64_t now_us) {
+    if (ok) {
+        drivers_note_ok(id, now_us);
+    } else {
+        drivers_note_error(id);
+    }
+}
+
 static void acquire(void *arg) {
+    ultrasonic_init(&g_ultrasonic);
+    quad_color_init(&g_quad_color);
     esp_err_t error = mbuild_init();
     portENTER_CRITICAL(&snapshot_lock);
     startup_error = error;
@@ -109,13 +123,17 @@ static void acquire(void *arg) {
     uint8_t frame[MBUILD_FRAME_MAX];
     // Motor-safe startup.
     mbuild_write_motor(frame, mbuild_frame_car_stop(frame));
-    int64_t last_motor_us = 0;
+    shield_motor_init(&motor_driver);
+    drivers_set_present(DRV_SHIELD_MOTOR, true, 1, 0);
     #endif
+    drivers_set_present(DRV_ENCODERS, true, 1, 0);
+    drivers_set_present(DRV_BATTERY, true, 1, 0);
     // Enumerate the chained modules once, before polling starts (under 1 s).
     {
         mbuild_module_t modules[MBUILD_ENUM_MAX];
         mbuild_enumerate(modules, MBUILD_ENUM_MAX);
     }
+    uint32_t quad_color_seen = 0;
     int64_t due[MBUILD_SENSOR_COUNT];
     int64_t first_us = esp_timer_get_time();
     for (unsigned sensor = 0; sensor < MBUILD_SENSOR_COUNT; ++sensor) {
@@ -128,15 +146,15 @@ static void acquire(void *arg) {
             float left_rpm, right_rpm;
             bool stop;
             int64_t now_us = esp_timer_get_time();
-            if (openmbot_motion_wheel_request(&left_rpm, &right_rpm, &stop, now_us)
-                    && now_us - last_motor_us >= MOTOR_REPEAT_US) {
+            bool request = openmbot_motion_wheel_request(&left_rpm, &right_rpm, &stop, now_us);
+            shield_motor_action_t action = shield_motor_decide(&motor_driver, request, left_rpm, right_rpm, stop, now_us);
+            if (action == SHIELD_MOTOR_SEND_SPEED) {
                 // car_spd_mode_apiece takes body-frame wheel speeds; the shield mirrors port 2.
                 size_t length = mbuild_frame_car_speed(frame, left_rpm, right_rpm, MOTOR_SHIELD_MS);
-                mbuild_write_motor(frame, length);
-                last_motor_us = now_us;
-            } else if (stop) {
+                note_write(DRV_SHIELD_MOTOR, mbuild_write_motor(frame, length), now_us);
+            } else if (action == SHIELD_MOTOR_SEND_STOP) {
                 size_t length = mbuild_frame_car_stop(frame);
-                mbuild_write_motor(frame, length);
+                note_write(DRV_SHIELD_MOTOR, mbuild_write_motor(frame, length), now_us);
                 mbuild_write_motor(frame, length);
             }
         }
@@ -156,6 +174,25 @@ static void acquire(void *arg) {
             portEXIT_CRITICAL(&snapshot_lock);
             if (light_length) {
                 mbuild_write_frame(light, light_length);
+            }
+        }
+        {
+            // Report-mode configuration / polling requests of the pushing modules, then the
+            // frames they pushed since the last pass (drivers/ultrasonic.c, quad_color.c).
+            uint8_t driver_frame[MBUILD_FRAME_MAX];
+            int64_t driver_now_us = esp_timer_get_time();
+            size_t driver_length = ultrasonic_config_frame(&g_ultrasonic, driver_now_us, driver_frame);
+            if (driver_length) {
+                note_write(DRV_ULTRASONIC, mbuild_write_frame(driver_frame, driver_length), driver_now_us);
+            }
+            driver_length = quad_color_next_frame(&g_quad_color, driver_now_us, driver_frame);
+            if (driver_length) {
+                note_write(DRV_QUAD_COLOR, mbuild_write_frame(driver_frame, driver_length), driver_now_us);
+            }
+            mbuild_service_pushes();
+            if (g_quad_color.sequence != quad_color_seen) {
+                quad_color_seen = g_quad_color.sequence;
+                drivers_note_ok(DRV_QUAD_COLOR, g_quad_color.receipt_us);
             }
         }
         if (probe.state == 1) {
@@ -182,10 +219,37 @@ static void acquire(void *arg) {
             continue;
         }
 
+        if (sensor == MBUILD_SONAR && ultrasonic_push_active(&g_ultrasonic, start_us)) {
+            // The module pushes readings: publish the newest one, no request on the wire.
+            mbuild_result_t pushed;
+            int32_t millimeters;
+            int64_t receipt_us;
+            if (ultrasonic_take(&g_ultrasonic, &pushed, &millimeters, &receipt_us)) {
+                portENTER_CRITICAL(&snapshot_lock);
+                core_sample_t *sample = &samples[sensor];
+                sample->result = pushed;
+                sample->wire_value = millimeters;
+                sample->receipt_us = receipt_us;
+                ++sample->sequence;
+                portEXIT_CRITICAL(&snapshot_lock);
+                drivers_note_ok(DRV_ULTRASONIC, receipt_us);
+            }
+            due[sensor] += schedule[sensor].period_us;
+            if (due[sensor] <= start_us) {
+                due[sensor] = start_us + schedule[sensor].period_us;
+            }
+            continue;
+        }
+
         int64_t deadline_us = start_us + schedule[sensor].timeout_us;
         mbuild_reply_t reply = {0};
         mbuild_result_t result = mbuild_read(sensor, deadline_us, &reply);
         int64_t end_us = esp_timer_get_time();
+        if (result == MBUILD_MISSED) {
+            drivers_note_error(drivers_for_sensor(sensor));
+        } else {
+            drivers_note_ok(drivers_for_sensor(sensor), end_us);
+        }
 
         portENTER_CRITICAL(&snapshot_lock);
         core_sample_t *sample = &samples[sensor];
@@ -491,6 +555,131 @@ static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_obj, 1, 4, core_color_light);
 
+// color_light_raw(cmd, value[, block][, model]): exploration aid. Sends one quad-colour
+// command with one raw 7-bit BYTE parameter (cmd 16 set_light_color, 17 set_rgb_color, ...)
+// and no interpretation; the named color_light() mapping is provisional until mapped on hardware.
+static mp_obj_t core_color_light_raw(size_t n_args, const mp_obj_t *args) {
+    mp_int_t command = mp_obj_get_int(args[0]);
+    mp_int_t value = mp_obj_get_int(args[1]);
+    if (command < 0 || command > 127 || value < 0 || value > 127) {
+        mp_raise_ValueError(MP_ERROR_TEXT("cmd and value 0..127"));
+    }
+    mp_int_t model = n_args > 3 ? mp_obj_get_int(args[3]) : MBUILD_TYPE_QUAD_COLOR;
+    if (model != MBUILD_TYPE_QUAD_COLOR && model != MBUILD_TYPE_DUAL_RGB) {
+        mp_raise_ValueError(MP_ERROR_TEXT("model 0x6320 or 0x6311"));
+    }
+    uint8_t frame[MBUILD_FRAME_MAX];
+    size_t length = mbuild_frame_byte_command(frame, light_block(n_args, args, 2, (uint16_t)model),
+        (uint16_t)model, (uint8_t)command, (uint8_t)value);
+    return queue_light(LIGHT_COLOR, frame, length);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_raw_obj, 2, 4, core_color_light_raw);
+
+// color_sensor() -> (values, receipt_us, sequence, validity): the four raw BYTE values of the
+// quad colour sensor's get_color frame (pushed or polled); values are not interpreted yet.
+static mp_obj_t core_color_sensor(void) {
+    uint8_t values[4];
+    int64_t receipt_us;
+    uint32_t sequence;
+    bool any = quad_color_read(&g_quad_color, values, &receipt_us, &sequence);
+    bool fresh = any && esp_timer_get_time() - receipt_us < 1000000;
+    mp_obj_t items[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        items[i] = MP_OBJ_NEW_SMALL_INT(values[i]);
+    }
+    mp_obj_t fields[] = {
+        any ? mp_obj_new_tuple(4, items) : mp_const_none,
+        any ? mp_obj_new_int_from_ll(receipt_us) : mp_const_none,
+        mp_obj_new_int_from_uint(sequence),
+        MP_OBJ_NEW_QSTR(fresh ? MP_QSTR_fresh : any ? MP_QSTR_stale : MP_QSTR_unavailable),
+    };
+    return mp_obj_new_tuple(MP_ARRAY_SIZE(fields), fields);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_color_sensor_obj, core_color_sensor);
+
+// report_mode(name, mode[, period_ms]): name 'ultrasonic' or 'quad_color'; mode 0 = polling only,
+// 1 = module pushes every period_ms (assumed mode byte, see mbuild_frames.h). Re-sent on the next pass.
+static mp_obj_t core_report_mode(size_t n_args, const mp_obj_t *args) {
+    const char *name = mp_obj_str_get_str(args[0]);
+    mp_int_t mode = mp_obj_get_int(args[1]);
+    if (mode < 0 || mode > 127) {
+        mp_raise_ValueError(MP_ERROR_TEXT("mode 0..127"));
+    }
+    mp_int_t period = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
+    if (strcmp(name, "ultrasonic") == 0) {
+        ultrasonic_configure(&g_ultrasonic, (uint8_t)mode, period > 0 ? (uint32_t)period : g_ultrasonic.period_ms);
+    } else if (strcmp(name, "quad_color") == 0) {
+        quad_color_configure(&g_quad_color, (uint8_t)mode, period > 0 ? (uint32_t)period : g_quad_color.period_ms);
+    } else {
+        mp_raise_ValueError(MP_ERROR_TEXT("ultrasonic or quad_color"));
+    }
+    return mp_const_true;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_report_mode_obj, 2, 3, core_report_mode);
+
+// drivers() -> {name: {ok, block|addr, errors, rate_hz, last_ms, ...}}: one health row per
+// hardware driver (docs/DRIVERS.md). last_ms is the age of the last good event (None = never).
+static void store_row(mp_obj_t dict, qstr key, driver_id_t id, int64_t now_us) {
+    #define STORE(row, key, value) mp_obj_dict_store(row, MP_OBJ_NEW_QSTR(key), (value))
+    driver_health_t health = drivers_get(id);
+    mp_obj_t row = mp_obj_new_dict(0);
+    STORE(row, MP_QSTR_ok, mp_obj_new_bool(health.ok));
+    if (health.addr != 0) {
+        STORE(row, MP_QSTR_addr, mp_obj_new_int(health.addr));
+    } else {
+        STORE(row, MP_QSTR_block, mp_obj_new_int(health.block));
+    }
+    STORE(row, MP_QSTR_errors, mp_obj_new_int_from_uint(health.errors));
+    bool recent = health.last_us != 0 && now_us - health.last_us < 2000000;
+    STORE(row, MP_QSTR_rate_hz, mp_obj_new_float(recent ? health.rate_mhz * 0.001f : 0.0f));
+    STORE(row, MP_QSTR_last_ms, health.last_us ? mp_obj_new_int_from_ll((now_us - health.last_us) / 1000) : mp_const_none);
+    if (id == DRV_ULTRASONIC) {
+        STORE(row, MP_QSTR_mode, MP_OBJ_NEW_QSTR(g_ultrasonic.pushing ? MP_QSTR_push : MP_QSTR_poll));
+        STORE(row, MP_QSTR_push_rx, mp_obj_new_int_from_uint(g_ultrasonic.push_rx));
+        STORE(row, MP_QSTR_fallbacks, mp_obj_new_int_from_uint(g_ultrasonic.fallbacks));
+        STORE(row, MP_QSTR_no_echo, mp_obj_new_int_from_uint(g_ultrasonic.no_echo));
+    } else if (id == DRV_QUAD_COLOR) {
+        STORE(row, MP_QSTR_mode, MP_OBJ_NEW_QSTR(g_quad_color.pushing ? MP_QSTR_push : MP_QSTR_poll));
+        STORE(row, MP_QSTR_push_rx, mp_obj_new_int_from_uint(g_quad_color.push_rx));
+        STORE(row, MP_QSTR_poll_rx, mp_obj_new_int_from_uint(g_quad_color.poll_rx));
+        STORE(row, MP_QSTR_fallbacks, mp_obj_new_int_from_uint(g_quad_color.fallbacks));
+    } else if (id == DRV_SHIELD_MOTOR) {
+        STORE(row, MP_QSTR_sent_changed, mp_obj_new_int_from_uint(motor_driver.sent_changed));
+        STORE(row, MP_QSTR_sent_keepalive, mp_obj_new_int_from_uint(motor_driver.sent_keepalive));
+    }
+    #undef STORE
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), row);
+}
+
+static mp_obj_t core_drivers(void) {
+    int64_t now_us = esp_timer_get_time();
+    #if OPENMBOT_BOARD_IO
+    board_io_health_t board = board_io_health();
+    drivers_set_present(DRV_LCD_PINS, board.ready, 0, 0x58);
+    driver_health_t leds = {.ok = board.ready, .addr = 0x58, .errors = board.i2c_errors,
+        .rate_mhz = board.frame_hz * 1000u, .last_us = board.frame_hz ? now_us : 0};
+    drivers_publish(DRV_LEDS, &leds);
+    #endif
+    #if OPENMBOT_IMU
+    openmbot_imu_t imu = openmbot_imu_read();
+    driver_health_t imu_row = {.ok = imu.ok, .addr = 0x69, .errors = imu.i2c_errors, .events = imu.count,
+        .rate_mhz = (uint32_t)(imu.rate_hz * 1000.0f), .last_us = imu.last_us};
+    drivers_publish(DRV_IMU, &imu_row);
+    #endif
+    mp_obj_t dict = mp_obj_new_dict(0);
+    store_row(dict, MP_QSTR_shield_motor, DRV_SHIELD_MOTOR, now_us);
+    store_row(dict, MP_QSTR_encoders, DRV_ENCODERS, now_us);
+    store_row(dict, MP_QSTR_ultrasonic, DRV_ULTRASONIC, now_us);
+    store_row(dict, MP_QSTR_quad_color, DRV_QUAD_COLOR, now_us);
+    store_row(dict, MP_QSTR_battery, DRV_BATTERY, now_us);
+    store_row(dict, MP_QSTR_chain, DRV_CHAIN, now_us);
+    store_row(dict, MP_QSTR_leds, DRV_LEDS, now_us);
+    store_row(dict, MP_QSTR_lcd_pins, DRV_LCD_PINS, now_us);
+    store_row(dict, MP_QSTR_imu, DRV_IMU, now_us);
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_drivers_obj, core_drivers);
+
 #if OPENMBOT_LINK_TCP
 // link_tcp_start(port, key[, ota_port]): ota_port 0 or absent leaves Wi-Fi OTA off.
 static mp_obj_t core_link_tcp_start(size_t n_args, const mp_obj_t *args) {
@@ -737,6 +926,10 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
     { MP_ROM_QSTR(MP_QSTR_modules), MP_ROM_PTR(&core_modules_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light), MP_ROM_PTR(&core_color_light_obj) },
+    { MP_ROM_QSTR(MP_QSTR_color_light_raw), MP_ROM_PTR(&core_color_light_raw_obj) },
+    { MP_ROM_QSTR(MP_QSTR_color_sensor), MP_ROM_PTR(&core_color_sensor_obj) },
+    { MP_ROM_QSTR(MP_QSTR_report_mode), MP_ROM_PTR(&core_report_mode_obj) },
+    { MP_ROM_QSTR(MP_QSTR_drivers), MP_ROM_PTR(&core_drivers_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
     { MP_ROM_QSTR(MP_QSTR_maint_baud), MP_ROM_PTR(&core_maint_baud_obj) },

@@ -9,6 +9,9 @@
 
 #include "mbuild.h"
 #include "mbuild_frames.h"
+#include "drivers.h"
+#include "quad_color.h"
+#include "ultrasonic.h"
 
 #define MBUILD_UART UART_NUM_2
 
@@ -30,6 +33,9 @@ static const query_t queries[MBUILD_SENSOR_COUNT] = {
 static mbuild_module_t discovered[MBUILD_ENUM_MAX];
 static size_t discovered_count;
 static uint8_t sonar_block;  // 0 = not found; the sonar poll then keeps block 1.
+
+// Pushed frames (report mode): the same parser serves every module that pushes.
+static mbuild_stream_t push_stream;
 
 static uint8_t frame_checksum(const uint8_t *body, size_t length) {
     unsigned checksum = 0;
@@ -79,6 +85,40 @@ static size_t parse_assign_burst(const uint8_t *buf, size_t length,
         i = j + 1;
     }
     return found;
+}
+
+static bool push_listening(void) {
+    return (g_ultrasonic.block != 0 && g_ultrasonic.mode != MBUILD_REPORT_OFF) || g_quad_color.block != 0;
+}
+
+static void ingest_body(const uint8_t *body, size_t length, int64_t now_us) {
+    if (!ultrasonic_on_frame(&g_ultrasonic, body, length, now_us)) {
+        quad_color_on_frame(&g_quad_color, body, length, now_us);
+    }
+}
+
+// Parse whatever the UART already holds (pushed frames) instead of flushing it. Bounded:
+// the RX ring is MBUILD_RX_CAPACITY bytes. No allocation.
+static void drain_pushes(void) {
+    uint8_t chunk[32];
+    for (unsigned pass = 0; pass < MBUILD_RX_CAPACITY / sizeof(chunk) + 1; ++pass) {
+        int count = uart_read_bytes(MBUILD_UART, chunk, sizeof(chunk), 0);
+        if (count <= 0) {
+            break;
+        }
+        int64_t now_us = esp_timer_get_time();
+        for (int i = 0; i < count; ++i) {
+            if (mbuild_stream_feed(&push_stream, chunk[i])) {
+                ingest_body(push_stream.body, push_stream.length, now_us);
+            }
+        }
+    }
+}
+
+void mbuild_service_pushes(void) {
+    if (push_listening()) {
+        drain_pushes();
+    }
 }
 
 // Send one frame and wait for a whole F0..F7 reply frame; on success the reply body
@@ -200,6 +240,17 @@ void mbuild_enumerate(mbuild_module_t *table, size_t capacity) {
         discovered[i] = table[i];
     }
     sonar_block = mbuild_block_for_type(MBUILD_TYPE_LED_ULTRASONIC);
+    uint8_t quad_block = mbuild_block_for_type(MBUILD_TYPE_QUAD_COLOR);
+    ultrasonic_set_block(&g_ultrasonic, sonar_block);
+    quad_color_set_block(&g_quad_color, quad_block);
+    drivers_set_present(DRV_CHAIN, found > 0, (uint8_t)found, 0);
+    drivers_set_present(DRV_ULTRASONIC, sonar_block != 0, sonar_block != 0 ? sonar_block : 1, 0);
+    drivers_set_present(DRV_QUAD_COLOR, quad_block != 0, quad_block, 0);
+    if (found > 0) {
+        drivers_note_ok(DRV_CHAIN, esp_timer_get_time());
+    } else {
+        drivers_note_error(DRV_CHAIN);
+    }
 }
 
 uint8_t mbuild_block_for_type(uint16_t type) {
@@ -272,18 +323,12 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
         return MBUILD_SAMPLE;
     }
 
-    float centimeters;
-    memcpy(&centimeters, &bits, sizeof(centimeters));
-    if (centimeters == 300.0f) {
-        return MBUILD_NO_ECHO;
+    int32_t millimeters;
+    mbuild_result_t result = mbuild_decode_sonar(groups, &millimeters);
+    if (result == MBUILD_SAMPLE) {
+        reply->wire_value = millimeters;
     }
-    if (!(centimeters >= 3.0f && centimeters < 300.0f)) {
-        return MBUILD_MISSED;
-    }
-    // Match ESP32 MicroPython: multiply in binary32, then round ties to even.
-    int32_t mm = (int32_t)nearbyintf(centimeters * 10.0f);
-    reply->wire_value = mm < 3000 ? mm : 2999;
-    return MBUILD_SAMPLE;
+    return result;
 }
 
 bool mbuild_write_motor(const uint8_t *frame, size_t length) {
@@ -318,8 +363,12 @@ mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_
         sonar.bytes[5] = frame_checksum(sonar.bytes + 1, 4);
         query = &sonar;
     }
-    if (uart_flush_input(MBUILD_UART) != ESP_OK
-            || uart_write_bytes(MBUILD_UART, query->bytes, query->request_length)
+    if (push_listening()) {
+        drain_pushes();  // keep pushed frames; a flush would drop them
+    } else if (uart_flush_input(MBUILD_UART) != ESP_OK) {
+        return MBUILD_MISSED;
+    }
+    if (uart_write_bytes(MBUILD_UART, query->bytes, query->request_length)
             != query->request_length) {
         return MBUILD_MISSED;
     }
@@ -353,6 +402,9 @@ mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_
         } else if (in_frame && byte == 0xf7) {
             in_frame = false;
             if (length != body_length || memcmp(body, query->bytes + 1, 4) != 0) {
+                if (length >= 5 && push_listening() && body[length - 1] == (frame_checksum(body, length - 1))) {
+                    ingest_body(body, length, now);  // another module's pushed frame
+                }
                 continue;
             }
             unsigned checksum = 0;

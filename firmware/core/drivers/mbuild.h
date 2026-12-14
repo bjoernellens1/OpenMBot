@@ -9,6 +9,8 @@
 #include "esp_err.h"
 #include "sdkconfig.h"
 
+#include "mbuild_frames.h"
+
 typedef enum {
     MBUILD_BATTERY,
     MBUILD_LEFT_ENCODER,
@@ -16,12 +18,6 @@ typedef enum {
     MBUILD_SONAR,
     MBUILD_SENSOR_COUNT,
 } mbuild_sensor_t;
-
-typedef enum {
-    MBUILD_MISSED,
-    MBUILD_NO_ECHO,
-    MBUILD_SAMPLE,
-} mbuild_result_t;
 
 typedef struct {
     int64_t receipt_us;
@@ -50,6 +46,8 @@ bool mbuild_write_motor(const uint8_t *frame, size_t length);
 bool mbuild_write_frame(const uint8_t *frame, size_t length);
 // Bring-up: send a frame and capture raw reply bytes until the deadline.
 size_t mbuild_probe(const uint8_t *frame, size_t length, uint8_t *out, size_t capacity, int64_t deadline_us);
+// Parse pushed frames (report mode) already received; no-op when no module pushes.
+void mbuild_service_pushes(void);
 mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_reply_t *reply);
 
 // Boot discovery (acquisition task / UART2 owner only; no allocation, under 1 s total):
