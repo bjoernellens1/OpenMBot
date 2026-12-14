@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "driver/uart.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -566,6 +567,20 @@ static mp_obj_t core_status(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_status_obj, core_status);
 
+// maint_baud(rate): raise or lower UART0 during a firmware update. Allowed only
+// while Link maintenance is active and rate is one of the standard bauds.
+static mp_obj_t core_maint_baud(mp_obj_t rate_obj) {
+    mp_int_t rate = mp_obj_get_int(rate_obj);
+    if (!openmbot_link_maintenance
+            || (rate != 115200 && rate != 230400 && rate != 460800 && rate != 921600)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("maintenance baud 115200/230400/460800/921600"));
+    }
+    uart_wait_tx_done(UART_NUM_0, pdMS_TO_TICKS(1000));
+    uart_set_baudrate(UART_NUM_0, rate);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_maint_baud_obj, core_maint_baud);
+
 static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_core) },
     { MP_ROM_QSTR(MP_QSTR_battery), MP_ROM_PTR(&core_battery_obj) },
@@ -575,6 +590,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_color_light), MP_ROM_PTR(&core_color_light_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
+    { MP_ROM_QSTR(MP_QSTR_maint_baud), MP_ROM_PTR(&core_maint_baud_obj) },
     #if OPENMBOT_BOARD_IO
     { MP_ROM_QSTR(MP_QSTR_leds), MP_ROM_PTR(&core_leds_obj) },
     { MP_ROM_QSTR(MP_QSTR_leds_off), MP_ROM_PTR(&core_leds_off_obj) },
