@@ -28,6 +28,7 @@ typedef struct {
     ekf_output_t estimate;
     uint64_t time_us;
     uint64_t oldest_receipt_us;
+    uint64_t admitted_oldest_receipt_us;
     uint32_t sequences[2];
 } odometry_snapshot_t;
 
@@ -86,6 +87,9 @@ static void estimate(void *arg) {
             }
             next.time_us = sample.time_us;
             next.oldest_receipt_us = oldest;
+            if (next.estimate.wheel_update == EKF_SPEED_ONLY || next.estimate.wheel_update == EKF_JOINT) {
+                next.admitted_oldest_receipt_us = oldest;
+            }
             next.sequences[0] = wheels[0].sequence;
             next.sequences[1] = wheels[1].sequence;
             portENTER_CRITICAL(&odometry_lock);
@@ -114,9 +118,9 @@ static mp_obj_t read_odometry(void) {
     const ekf_output_t *state = &snapshot.estimate;
     const uint64_t now = esp_timer_get_time();
     const uint64_t age_us = now - snapshot.oldest_receipt_us;
-    const bool admitted = state->admitted_wheel_age_us != UINT64_MAX;
-    const bool fresh = admitted && age_us <= FRESHNESS_US
-        && now - (snapshot.time_us - state->admitted_wheel_age_us) <= FRESHNESS_US;
+    const bool admitted = snapshot.admitted_oldest_receipt_us != 0;
+    const uint64_t admitted_age_us = now - snapshot.admitted_oldest_receipt_us;
+    const bool fresh = admitted && admitted_age_us <= FRESHNESS_US;
     mp_obj_t pose[] = {
         mp_obj_new_float(state->state[EKF_X]),
         mp_obj_new_float(state->state[EKF_Y]),
@@ -132,10 +136,11 @@ static mp_obj_t read_odometry(void) {
         mp_obj_new_int_from_uint(snapshot.sequences[0]),
         mp_obj_new_int_from_uint(snapshot.sequences[1]),
     };
-    mp_obj_t dict = mp_obj_new_dict(7);
+    mp_obj_t dict = mp_obj_new_dict(8);
     #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
     STORE(MP_QSTR_time_us, mp_obj_new_int_from_ull(snapshot.time_us));
     STORE(MP_QSTR_wheel_age_us, mp_obj_new_int_from_ull(age_us));
+    STORE(MP_QSTR_admitted_wheel_age_us, admitted ? mp_obj_new_int_from_ull(admitted_age_us) : mp_const_none);
     STORE(MP_QSTR_wheel_sequences, mp_obj_new_tuple(2, sequences));
     STORE(MP_QSTR_pose, mp_obj_new_tuple(3, pose));
     STORE(MP_QSTR_forward_mps, fresh ? mp_obj_new_float(state->state[EKF_SPEED]) : mp_const_none);
