@@ -49,6 +49,14 @@ static esp_err_t startup_error;
 static int32_t acquisition_core = -1;
 static core_sample_t samples[MBUILD_SENSOR_COUNT];
 
+// Module lights: one pending frame per module, latest wins, guarded by snapshot_lock.
+enum { LIGHT_SONAR, LIGHT_COLOR, LIGHT_SLOTS };
+static struct {
+    uint8_t frame[MBUILD_FRAME_MAX];
+    uint8_t length;
+    bool pending;
+} lights[LIGHT_SLOTS];
+
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static struct {
     uint32_t attempts;
@@ -104,6 +112,23 @@ static void acquire(void *arg) {
             }
         }
         #endif
+        {
+            // Module lights go out between sensor reads, after any motor frame; one per pass.
+            uint8_t light[MBUILD_FRAME_MAX];
+            size_t light_length = 0;
+            portENTER_CRITICAL(&snapshot_lock);
+            for (unsigned slot = 0; slot < LIGHT_SLOTS && light_length == 0; ++slot) {
+                if (lights[slot].pending) {
+                    light_length = lights[slot].length;
+                    memcpy(light, lights[slot].frame, light_length);
+                    lights[slot].pending = false;
+                }
+            }
+            portEXIT_CRITICAL(&snapshot_lock);
+            if (light_length) {
+                mbuild_write_frame(light, light_length);
+            }
+        }
         mbuild_sensor_t sensor = MBUILD_BATTERY;
         for (unsigned candidate = 1; candidate < MBUILD_SENSOR_COUNT; ++candidate) {
             if (due[candidate] < due[sensor]) {
@@ -261,6 +286,73 @@ static mp_obj_t core_encoders(void) {
     return mp_obj_new_tuple(MP_ARRAY_SIZE(pair), pair);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_encoders_obj, core_encoders);
+
+static mp_obj_t queue_light(unsigned slot, const uint8_t *frame, size_t length) {
+    portENTER_CRITICAL(&snapshot_lock);
+    memcpy(lights[slot].frame, frame, length);
+    lights[slot].length = length;
+    lights[slot].pending = true;
+    portEXIT_CRITICAL(&snapshot_lock);
+    return mp_const_true;
+}
+
+static uint8_t light_block(size_t n_args, const mp_obj_t *args, size_t index) {
+    mp_int_t block = n_args > index ? mp_obj_get_int(args[index]) : 1;
+    if (block < 1 || block > 127) {
+        mp_raise_ValueError(MP_ERROR_TEXT("block 1..127"));
+    }
+    return (uint8_t)block;
+}
+
+// sonar_eyes(levels, block=1): levels is an int 0..100 for all eight eye channels or a
+// sequence of eight ints 0..100. Percent is scaled to the raw 0..255 byte (scale unverified).
+static mp_obj_t core_sonar_eyes(size_t n_args, const mp_obj_t *args) {
+    uint8_t levels[8];
+    mp_int_t values[8];
+    if (mp_obj_is_int(args[0])) {
+        for (unsigned i = 0; i < 8; ++i) {
+            values[i] = mp_obj_get_int(args[0]);
+        }
+    } else {
+        size_t length;
+        mp_obj_t *items;
+        mp_obj_get_array(args[0], &length, &items);
+        if (length != 8) {
+            mp_raise_ValueError(MP_ERROR_TEXT("need 8 values"));
+        }
+        for (unsigned i = 0; i < 8; ++i) {
+            values[i] = mp_obj_get_int(items[i]);
+        }
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        if (values[i] < 0 || values[i] > 100) {
+            mp_raise_ValueError(MP_ERROR_TEXT("level 0..100"));
+        }
+        levels[i] = (uint8_t)((values[i] * 255 + 50) / 100);
+    }
+    uint8_t frame[MBUILD_FRAME_MAX];
+    size_t length = mbuild_frame_sonar_eyes(frame, light_block(n_args, args, 1), levels);
+    return queue_light(LIGHT_SONAR, frame, length);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_sonar_eyes_obj, 1, 2, core_sonar_eyes);
+
+// color_light(mode, block=1, model=0x6320, rgb=False): mode 0..127 for the colour sensor's
+// set_light_color (or set_rgb_color when rgb is true). model is 0x6320 (quad) or 0x6311 (dual).
+static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
+    mp_int_t mode = mp_obj_get_int(args[0]);
+    if (mode < 0 || mode > 127) {
+        mp_raise_ValueError(MP_ERROR_TEXT("mode 0..127"));
+    }
+    mp_int_t model = n_args > 2 ? mp_obj_get_int(args[2]) : MBUILD_TYPE_QUAD_COLOR;
+    if (model != MBUILD_TYPE_QUAD_COLOR && model != MBUILD_TYPE_DUAL_RGB) {
+        mp_raise_ValueError(MP_ERROR_TEXT("model 0x6320 or 0x6311"));
+    }
+    uint8_t frame[MBUILD_FRAME_MAX];
+    size_t length = mbuild_frame_color_light(frame, light_block(n_args, args, 1), (uint16_t)model,
+        (uint8_t)mode, n_args > 3 && mp_obj_is_true(args[3]));
+    return queue_light(LIGHT_COLOR, frame, length);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_obj, 1, 4, core_color_light);
 
 #if OPENMBOT_LINK_TCP
 static mp_obj_t core_link_tcp_start(mp_obj_t port_obj, mp_obj_t key_obj) {
@@ -442,6 +534,8 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_battery), MP_ROM_PTR(&core_battery_obj) },
     { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
+    { MP_ROM_QSTR(MP_QSTR_sonar_eyes), MP_ROM_PTR(&core_sonar_eyes_obj) },
+    { MP_ROM_QSTR(MP_QSTR_color_light), MP_ROM_PTR(&core_color_light_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
     #if OPENMBOT_BOARD_IO
