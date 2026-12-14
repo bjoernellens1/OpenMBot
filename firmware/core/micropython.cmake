@@ -3,6 +3,7 @@ target_sources(usermod_openmbot_core INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/native_core.c
     ${CMAKE_CURRENT_LIST_DIR}/drivers/mbuild.c
     ${CMAKE_CURRENT_LIST_DIR}/drivers/mbuild_frames.c
+    ${CMAKE_CURRENT_LIST_DIR}/drivers/mbuild_engine.c
     ${CMAKE_CURRENT_LIST_DIR}/drivers/drivers.c
     ${CMAKE_CURRENT_LIST_DIR}/drivers/ultrasonic.c
     ${CMAKE_CURRENT_LIST_DIR}/drivers/quad_color.c

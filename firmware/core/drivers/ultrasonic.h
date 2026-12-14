@@ -11,7 +11,7 @@
  * replies every period_ms (report mode); the acquisition task parses them from the UART and
  * falls back to request/reply polling when no push arrives within two periods. Pure state
  * machine (no UART, no allocation): tests/test_drivers_push.py builds it on the host. */
-enum { ULTRASONIC_DEFAULT_PERIOD_MS = 50, ULTRASONIC_RECONFIGURE_US = 2000000 };
+enum { ULTRASONIC_DEFAULT_PERIOD_MS = 30, ULTRASONIC_RECONFIGURE_US = 2000000 };
 
 typedef struct {
     uint8_t block;          // 0 = not enumerated: polling at block 1, no report mode

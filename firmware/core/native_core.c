@@ -38,19 +38,19 @@
 #define ACQUISITION_CORE 0
 #define STACK_BYTES 3072
 
-// The late-reply guard applies to the failed address/command/port only.
-#define FAILED_QUERY_COOLDOWN_US 80000
 // Shield-side expiry bridge between repeats (shield_motor.h: change + keep-alive); unconfirmed on hardware.
 #define MOTOR_SHIELD_MS SHIELD_MOTOR_EXPIRY_MS
 
+// Freshness basis: a sample is current for 2 x period_us after its receipt (motion relies on the
+// encoder value, 80 ms). The poll rates live in drivers/mbuild.c (encoders 50 Hz, battery 1 Hz,
+// ultrasonic as fast as it answers, at most 40 Hz).
 static const struct {
     uint32_t period_us;
-    uint32_t timeout_us;
 } schedule[MBUILD_SENSOR_COUNT] = {
-    [MBUILD_BATTERY] = {500000, 25000},
-    [MBUILD_LEFT_ENCODER] = {40000, 18000},
-    [MBUILD_RIGHT_ENCODER] = {40000, 18000},
-    [MBUILD_SONAR] = {100000, 25000},
+    [MBUILD_BATTERY] = {1000000},
+    [MBUILD_LEFT_ENCODER] = {40000},
+    [MBUILD_RIGHT_ENCODER] = {40000},
+    [MBUILD_SONAR] = {200000},
 };
 
 _Static_assert(portNUM_PROCESSORS == 2, "OpenMBot Core requires ESP32 dual-core FreeRTOS");
@@ -134,11 +134,6 @@ static void acquire(void *arg) {
         mbuild_enumerate(modules, MBUILD_ENUM_MAX);
     }
     uint32_t quad_color_seen = 0;
-    int64_t due[MBUILD_SENSOR_COUNT];
-    int64_t first_us = esp_timer_get_time();
-    for (unsigned sensor = 0; sensor < MBUILD_SENSOR_COUNT; ++sensor) {
-        due[sensor] = first_us + sensor * 10000;
-    }
     for (;;) {
         #if OPENMBOT_MOTION
         {
@@ -189,7 +184,6 @@ static void acquire(void *arg) {
             if (driver_length) {
                 note_write(DRV_QUAD_COLOR, mbuild_write_frame(driver_frame, driver_length), driver_now_us);
             }
-            mbuild_service_pushes();
             if (g_quad_color.sequence != quad_color_seen) {
                 quad_color_seen = g_quad_color.sequence;
                 drivers_note_ok(DRV_QUAD_COLOR, g_quad_color.receipt_us);
@@ -217,27 +211,17 @@ static void acquire(void *arg) {
                 enum_state = 2;
             }
         }
-        mbuild_sensor_t sensor = MBUILD_BATTERY;
-        for (unsigned candidate = 1; candidate < MBUILD_SENSOR_COUNT; ++candidate) {
-            if (due[candidate] < due[sensor]) {
-                sensor = candidate;
-            }
-        }
-        int64_t start_us = esp_timer_get_time();
-        if (start_us < due[sensor]) {
-            int64_t delay_us = due[sensor] - start_us;
-            vTaskDelay(pdMS_TO_TICKS(delay_us / 1000) + 1);
-            continue;
-        }
-
-        if (sensor == MBUILD_SONAR && ultrasonic_push_active(&g_ultrasonic, start_us)) {
-            // The module pushes readings: publish the newest one, no request on the wire.
+        // A pushing ultrasonic is not polled: publish its newest reading, no request on the wire.
+        int64_t now_us = esp_timer_get_time();
+        bool sonar_pushing = ultrasonic_push_active(&g_ultrasonic, now_us);
+        mbuild_set_polled(MBUILD_SONAR, !sonar_pushing);
+        if (sonar_pushing) {
             mbuild_result_t pushed;
             int32_t millimeters;
             int64_t receipt_us;
             if (ultrasonic_take(&g_ultrasonic, &pushed, &millimeters, &receipt_us)) {
                 portENTER_CRITICAL(&snapshot_lock);
-                core_sample_t *sample = &samples[sensor];
+                core_sample_t *sample = &samples[MBUILD_SONAR];
                 sample->result = pushed;
                 sample->wire_value = millimeters;
                 sample->receipt_us = receipt_us;
@@ -245,62 +229,41 @@ static void acquire(void *arg) {
                 portEXIT_CRITICAL(&snapshot_lock);
                 drivers_note_ok(DRV_ULTRASONIC, receipt_us);
             }
-            due[sensor] += schedule[sensor].period_us;
-            if (due[sensor] <= start_us) {
-                due[sensor] = start_us + schedule[sensor].period_us;
+        }
+
+        // Non-blocking: send due requests, consume every received byte, collect finished ones.
+        // Waits for the next byte (at most one tick) only when the bus is idle.
+        mbuild_completion_t done[MBUILD_COMPLETIONS_MAX];
+        size_t finished = mbuild_poll(now_us, g_quad_color.poll_pending ? 1 : 0, 1, done, MBUILD_COMPLETIONS_MAX);
+        for (size_t i = 0; i < finished; ++i) {
+            const mbuild_completion_t *completion = &done[i];
+            int64_t end_us = esp_timer_get_time();
+            if (completion->result == MBUILD_MISSED) {
+                drivers_note_error(drivers_for_sensor(completion->sensor));
+            } else {
+                drivers_note_ok(drivers_for_sensor(completion->sensor), completion->receipt_us);
             }
-            continue;
-        }
-
-        int64_t deadline_us = start_us + schedule[sensor].timeout_us;
-        mbuild_reply_t reply = {0};
-        mbuild_result_t result = mbuild_read(sensor, deadline_us, &reply);
-        int64_t end_us = esp_timer_get_time();
-        if (result == MBUILD_MISSED) {
-            drivers_note_error(drivers_for_sensor(sensor));
-        } else {
-            drivers_note_ok(drivers_for_sensor(sensor), end_us);
-        }
-
-        portENTER_CRITICAL(&snapshot_lock);
-        core_sample_t *sample = &samples[sensor];
-        sample->result = result;
-        if (result != MBUILD_MISSED) {
-            sample->wire_value = reply.wire_value;
-            sample->angle_rad = reply.angle_rad;
-            sample->receipt_us = reply.receipt_us;
-            ++sample->sequence;
-        }
-        #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-        bool deadline_missed = result == MBUILD_MISSED && end_us >= deadline_us;
-        ++profile.attempts;
-        profile.misses += result == MBUILD_MISSED;
-        profile.deadline_misses += deadline_missed;
-        profile.partial_reply_deadline_misses += deadline_missed && reply.partial_frame;
-        profile.rx_budget_exhausted += reply.examined == MBUILD_RX_CAPACITY
-            && result == MBUILD_MISSED;
-        uint32_t transaction_us = end_us - start_us;
-        profile.transaction_us += transaction_us;
-        if (transaction_us > profile.max_transaction_us) {
-            profile.max_transaction_us = transaction_us;
-        }
-        if (reply.max_rx_buffered > profile.max_rx_buffered) {
-            profile.max_rx_buffered = reply.max_rx_buffered;
-        }
-        uint32_t lateness_us = start_us - due[sensor];
-        if (lateness_us > profile.max_start_lateness_us) {
-            profile.max_start_lateness_us = lateness_us;
-        }
-        #endif
-        portEXIT_CRITICAL(&snapshot_lock);
-
-        due[sensor] += schedule[sensor].period_us;
-        if (due[sensor] <= end_us) {
-            // Skip a missed period instead of issuing back-to-back queries.
-            due[sensor] = end_us + schedule[sensor].period_us;
-        }
-        if (result == MBUILD_MISSED && due[sensor] < end_us + FAILED_QUERY_COOLDOWN_US) {
-            due[sensor] = end_us + FAILED_QUERY_COOLDOWN_US;
+            portENTER_CRITICAL(&snapshot_lock);
+            core_sample_t *sample = &samples[completion->sensor];
+            sample->result = completion->result;
+            if (completion->result != MBUILD_MISSED) {
+                sample->wire_value = completion->wire_value;
+                sample->angle_rad = completion->angle_rad;
+                sample->receipt_us = completion->receipt_us;
+                ++sample->sequence;
+            }
+            #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+            ++profile.attempts;
+            profile.misses += completion->result == MBUILD_MISSED;
+            profile.deadline_misses += completion->result == MBUILD_MISSED;
+            uint32_t lateness_us = (uint32_t)(end_us - completion->receipt_us);
+            if (lateness_us > profile.max_start_lateness_us) {
+                profile.max_start_lateness_us = lateness_us;  // reply-read to publish delay
+            }
+            #else
+            (void)end_us;
+            #endif
+            portEXIT_CRITICAL(&snapshot_lock);
         }
     }
 }
@@ -687,6 +650,21 @@ static mp_obj_t core_drivers(void) {
     store_row(dict, MP_QSTR_leds, DRV_LEDS, now_us);
     store_row(dict, MP_QSTR_lcd_pins, DRV_LCD_PINS, now_us);
     store_row(dict, MP_QSTR_imu, DRV_IMU, now_us);
+    mbuild_bus_t bus = mbuild_bus();
+    mp_obj_t bus_row = mp_obj_new_dict(0);
+    #define BUS(key, value) mp_obj_dict_store(bus_row, MP_OBJ_NEW_QSTR(key), mp_obj_new_int_from_uint(value))
+    BUS(MP_QSTR_tx_bps, bus.tx_bps);
+    BUS(MP_QSTR_rx_bps, bus.rx_bps);
+    BUS(MP_QSTR_outstanding, bus.outstanding);
+    BUS(MP_QSTR_misses, bus.misses);
+    BUS(MP_QSTR_late, bus.late);
+    BUS(MP_QSTR_malformed, bus.malformed);
+    BUS(MP_QSTR_tx_bytes, bus.tx_bytes);
+    BUS(MP_QSTR_rx_bytes, bus.rx_bytes);
+    BUS(MP_QSTR_sonar_max_latency_us, bus.max_latency_us[MBUILD_SONAR]);
+    BUS(MP_QSTR_encoder_max_latency_us, bus.max_latency_us[MBUILD_LEFT_ENCODER]);
+    #undef BUS
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_bus), bus_row);
     return dict;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_drivers_obj, core_drivers);

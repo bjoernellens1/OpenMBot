@@ -87,10 +87,10 @@ int main(void) {
     printf("active_no_push %d\n", ultrasonic_push_active(&v, 1100000));
     mbuild_stream_t st2; memset(&st2, 0, sizeof st2);
     feed(&st2, "f0 03 63 0f 01 4d 19 5b 17 04 52 f7", &v, 1200000);
-    printf("active_after_push %d\n", ultrasonic_push_active(&v, 1250000));
-    printf("active_99ms %d\n", ultrasonic_push_active(&v, 1299000));
-    int act = ultrasonic_push_active(&v, 1301000);
-    printf("active_101ms %d fallbacks %u\n", act, v.fallbacks);
+    printf("active_after_push %d\n", ultrasonic_push_active(&v, 1230000));
+    printf("active_59ms %d\n", ultrasonic_push_active(&v, 1259000));
+    int act = ultrasonic_push_active(&v, 1261000);
+    printf("active_61ms %d fallbacks %u\n", act, v.fallbacks);
     printf("retry_early %zu\n", ultrasonic_config_frame(&v, 1500000, f));
     printf("retry_late %zu\n", ultrasonic_config_frame(&v, 3100000, f));
     ultrasonic_configure(&v, 0, 50);
@@ -218,12 +218,12 @@ def test_other_block_bad_checksum_and_noise(lines):
 def test_push_poll_state_machine(lines):
     assert _get(lines, "cfg_unenumerated") == "cfg_unenumerated 0"
     assert _get(lines, "active_before") == "active_before 0"
-    assert _get(lines, "cfg") == "cfg f0 03 63 0f 7f 01 32 00 00 00 00 27 f7"
+    assert _get(lines, "cfg") == "cfg f0 03 63 0f 7f 02 1e 00 00 00 00 14 f7"
     assert _get(lines, "cfg_again") == "cfg_again 0"
     assert _get(lines, "active_no_push") == "active_no_push 0"  # polling until a push arrives
     assert _get(lines, "active_after_push") == "active_after_push 1"
-    assert _get(lines, "active_99ms") == "active_99ms 1"
-    assert _get(lines, "active_101ms") == "active_101ms 0 fallbacks 1"  # no push in 2 periods
+    assert _get(lines, "active_59ms") == "active_59ms 1"
+    assert _get(lines, "active_61ms") == "active_61ms 0 fallbacks 1"  # no push in 2 periods
     assert _get(lines, "retry_early") == "retry_early 0"
     assert _get(lines, "retry_late") == "retry_late 13"  # report mode re-sent after 2 s
     assert _get(lines, "cfg_off") == "cfg_off f0 03 63 0f 7f 00 00 00 00 00 00 74 f7"
@@ -232,7 +232,7 @@ def test_push_poll_state_machine(lines):
 
 def test_quad_color_push_and_poll(lines):
     assert _get(lines, "q_idle") == "q_idle 0"
-    assert _get(lines, "q_cfg") == "q_cfg f0 04 63 20 7c 01 64 00 00 00 00 68 f7"
+    assert _get(lines, "q_cfg") == "q_cfg f0 04 63 20 7c 02 64 00 00 00 00 69 f7"
     assert _get(lines, "q_poll") == "q_poll f0 04 63 20 06 0d f7"
     assert _get(lines, "q_reply") == "q_reply 1 poll_rx 1 push_rx 0"
     assert _get(lines, "q_push") == "q_push 1 poll_rx 1 push_rx 1"

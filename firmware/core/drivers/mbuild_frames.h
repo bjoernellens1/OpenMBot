@@ -30,7 +30,7 @@ size_t mbuild_frame_color_light(uint8_t *out, uint8_t block, uint16_t model, uin
  * ('BYTE','long') argument encoding are from the owner's private registry
  * (makeblock/mbuild/registry.py:76-84 for 0x630F, :341-359 for 0x6320): a raw 7-bit mode byte
  * and a period in milliseconds 7-bit expanded to five bytes. The mode byte VALUE is not in the
- * registry; MBUILD_REPORT_PERIODIC is an assumption until a pushed frame is seen on hardware. */
+ * registry; MBUILD_REPORT_PERIODIC = 2 was measured on the ultrasonic (1, 3 and 0 do not push). */
 enum {
     MBUILD_CMD_ULTRASONIC_REPORT = 127,
     MBUILD_CMD_QUAD_ALL_DATA_REPORT = 123,
@@ -40,7 +40,7 @@ enum {
     MBUILD_CMD_QUAD_INTENSITY_REPORT = 127,
     MBUILD_CMD_QUAD_GET_COLOR = 6,
     MBUILD_REPORT_OFF = 0,
-    MBUILD_REPORT_PERIODIC = 1,
+    MBUILD_REPORT_PERIODIC = 2,  // measured on hardware: mode 2 pushes (ultrasonic, 32 Hz at 30 ms); 0, 1, 3 do not
 };
 size_t mbuild_frame_report_mode(uint8_t *out, uint8_t block, uint16_t type, uint8_t command,
                                 uint8_t mode, uint32_t period_ms);

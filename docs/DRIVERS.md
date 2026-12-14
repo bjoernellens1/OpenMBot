@@ -11,7 +11,7 @@ native_core.drivers()
 
 Every row has `ok`, `block` (mBuild) or `addr` (I2C), `errors`, `rate_hz` (good events per second, 0 when idle for 2 s) and `last_ms` (age of the last good event, `None` = never). Some rows add driver-specific fields. The registry is `drivers.c/h` (`drivers_note_ok`, `drivers_note_error`, `drivers_publish`, `drivers_get`); the acquisition loop and drivers write it, `native_core.drivers()` reads it. `native_core.health()` keeps its existing keys.
 
-Files: `mbuild.c/h` (UART2 bus, enumeration, polled reads), `mbuild_frames.c/h` (frame encoders, pushed-frame parser, sonar decode), `ultrasonic.c/h`, `quad_color.c/h`, `shield_motor.c/h`, `board_io.c/h` (I2C owner, LEDs, LCD pins), `imu.c/h`, `drivers.c/h`. The pure parts (no ESP-IDF calls) build on the host: `tests/test_drivers_push.py`, `tests/test_mbuild_*_frames.py`. Static guards (no allocation or printf in the acquisition loop and driver tick paths): `tests/test_drivers_guard.py`.
+Files: `mbuild.c/h` (UART2 bus, enumeration, pipelined request engine), `mbuild_engine.c/h` (pure scheduler and reply matcher), `mbuild_frames.c/h` (frame encoders, pushed-frame parser, sonar decode), `ultrasonic.c/h`, `quad_color.c/h`, `shield_motor.c/h`, `board_io.c/h` (I2C owner, LEDs, LCD pins), `imu.c/h`, `drivers.c/h`. The pure parts (no ESP-IDF calls) build on the host: `tests/test_drivers_push.py`, `tests/test_mbuild_*_frames.py`. Static guards (no allocation or printf in the acquisition loop and driver tick paths): `tests/test_drivers_guard.py`.
 
 ## On-chip offload summary
 
@@ -41,8 +41,8 @@ Fallback: a push is trusted while one arrived within two periods. Without pushes
 ## encoders
 
 - Hardware: shield encoder motors, ports 1/2; the right encoder is mirrored on the physical build.
-- Protocol: `encoder_motor_get_positon` (command 0x1a) polled every 40 ms per wheel, reply payload port byte plus a seven-bit binary32 degrees value.
-- API: `mbuild_read(MBUILD_LEFT_ENCODER | MBUILD_RIGHT_ENCODER, ...)`, `native_core.encoders()`.
+- Protocol: `encoder_motor_get_positon` (command 0x1a) requested every 20 ms per wheel (50 Hz, one outstanding request per wheel, replies matched by header and port), reply payload port byte plus a seven-bit binary32 degrees value.
+- API: `mbuild_poll`, `mbuild_set_polled`, `native_core.encoders()`.
 - Health: one row for both wheels (`errors` counts missed replies).
 - On-chip: none usable (no report mode on `0x6707`).
 
@@ -52,7 +52,7 @@ Fallback: a push is trusted while one arrived within two periods. Without pushes
 - Protocol: `get_centimeter` (command 1) reply `F0 blk 63 0F 01 <5 groups of binary32 cm> cs F7`; `set_report_mode` (command 127, `BYTE` mode, `long` period ms) makes the module push the same frame. Eyes: `set_led_bri` (command 2).
 - API: `ultrasonic_config_frame`, `ultrasonic_on_frame`, `ultrasonic_push_active`, `ultrasonic_take`; `mbuild_decode_sonar`; `native_core.sonar()`, `sonar_eyes()`, `report_mode('ultrasonic', mode, period_ms)`.
 - Health: `mode` (`push` or `poll`), `push_rx`, `fallbacks`, `no_echo`.
-- On-chip: periodic push every 50 ms (default) replaces a 100 ms request/reply poll.
+- On-chip: periodic push (report mode byte 2, measured on hardware: 1, 3 and 0 do not push; 32 Hz at a 30 ms period) is the default and replaces polling. Without pushes the engine requests `get_centimeter` as fast as the module answers (at most every 25 ms; the reply takes tens of ms: none within 80 ms, one within 250 ms) with a 300 ms timeout and a back-off to 500 ms after misses. A pushing module is not polled.
 - Sonar bug: the measured reply `f0 03 63 0f 01 00 00 58 1c 04 6e f7` is decoded correctly at block 3 (header `03 63 0f 01`, polled with that block since enumeration). Its five groups are the binary32 `300.0`, the module's out-of-range value, which the contract reports as `unavailable` with `None` (`tests/test_drivers_push.py::test_measured_block3_reply_decodes_to_no_echo`; the registry decoder gives 300.0 too). Sequence increments because the reply is valid. A real range appears with an object in front (3 cm to 3 m); `drivers()['ultrasonic']['no_echo']` counts out-of-range replies.
 
 ## quad_color
@@ -62,13 +62,13 @@ Fallback: a push is trusted while one arrived within two periods. Without pushes
 - API: `quad_color_next_frame`, `quad_color_on_frame`, `quad_color_read`; `native_core.color_light(mode, ...)` (named API, PROVISIONAL until mapped on hardware), `color_light_raw(cmd, value[, block][, model])`, `color_sensor()` -> `(values, receipt_us, sequence, validity)`, `report_mode('quad_color', mode, period_ms)`.
 - Camera observations (cmd 16 values 0..7: magenta, green, cyan, cyan, ?, blue, ?, cyan; cmd 17: 0 white, 1 magenta, 2 red, 3 red; never fully off) are not yet a mapping; use `color_light_raw` to explore.
 - Health: `mode`, `push_rx`, `poll_rx`, `fallbacks`. The meaning of the four colour bytes is not in the registry; they are exposed raw.
-- On-chip: pushes `get_color` every 100 ms; polls every 200 ms when pushes are absent.
+- On-chip: pushes `get_color` every 100 ms (report mode byte 2 as for the ultrasonic, unverified on this module); polls every 100 ms when pushes are absent.
 
 ## battery
 
 - Hardware: starter shield pack voltage.
-- Protocol: `power_get_battery_voltage` (command 0x71), seven-bit binary32 volts, every 500 ms; accepted 2.0 to 5.5 V.
-- API: `mbuild_read(MBUILD_BATTERY, ...)`, `native_core.battery()`.
+- Protocol: `power_get_battery_voltage` (command 0x71), seven-bit binary32 volts, every second (1 Hz); accepted 2.0 to 5.5 V.
+- API: `mbuild_poll`, `native_core.battery()`.
 - On-chip: none usable (no report mode on `0x6707`).
 
 ## chain
@@ -99,11 +99,18 @@ Fallback: a push is trusted while one arrived within two periods. Without pushes
 - API: `openmbot_imu_read`; health in `native_core.health()` (`imu_*`).
 - On-chip: FIFO, DLPF and sample-rate divider. Wake-on-motion / motion-detect interrupt not enabled: no register evidence in the notes.
 
+## bus (UART2 pipeline)
+
+`mbuild_poll` never blocks on one module. Every received byte goes through one stream parser; replies are matched by header (block, type, command, plus the port for encoders) whenever they arrive, so the slow ultrasonic no longer stalls encoders, battery or colour. At most one request per sensor and three on the bus are outstanding (the quad colour poll counts); an expired request counts a miss and is retried on its next slot (ultrasonic backs off, and accepts a reply up to one more timeout late; fast sensors take no late replies and wait one period). The receive ring is never flushed in the steady state (only enumeration and the bring-up probe flush, then forget in-flight requests). Freshness is unchanged: a sample's `receipt_us` is the time its reply was read; samples are current for 2 x the table period in `native_core.c` (encoders 80 ms).
+
+`native_core.drivers()['bus']`: `tx_bps`, `rx_bps` (bytes per second over the last second, tx includes motor and light frames), `outstanding`, `misses`, `late`, `malformed` (frames dropped by the parser), `tx_bytes`, `rx_bytes`, `sonar_max_latency_us`, `encoder_max_latency_us`.
+
 ## Hardware checklist
 
 1. `native_core.drivers()` lists nine rows; ultrasonic `block` 3, quad_color `block` 4.
 2. Wave a hand 10 to 50 cm in front of the ultrasonic: `sonar()` becomes `fresh` with a distance; with nothing in range it reports `unavailable` and `no_echo` grows.
-3. `drivers()['ultrasonic']['mode']` is `push` and `push_rx` grows at about 20 Hz. If it stays `poll` with `fallbacks` growing, try `report_mode('ultrasonic', 2, 50)` or other mode bytes.
+3. `drivers()['ultrasonic']['mode']` is `push` and `push_rx` grows at about 32 Hz. If it stays `poll` with `fallbacks` growing, try `report_mode('ultrasonic', 2, 30)` (mode byte 2 is the measured periodic mode).
 4. Same for `quad_color`; check `color_sensor()` changes over coloured paper.
 5. Raised-wheel drive: motion unchanged; `drivers()['shield_motor']['sent_keepalive']` grows while holding a speed, and the wheels do not stutter.
-6. Map `color_light_raw(16, v)` and `(17, v)` and report which value is off.
+6. Async acquisition: `drivers()['encoders']['rate_hz']` about 100 (two wheels x 50 Hz), `battery` about 1, `ultrasonic` at its natural rate (push 32 Hz, or poll 4 to 16 Hz) while encoders stay at 100; `bus['tx_bps']` and `['rx_bps']` a few kB/s at most, `outstanding` <= 3, `malformed` not growing, `bus['misses']` small. Compare `encoders` rate with the ultrasonic polling (`report_mode('ultrasonic', 0, 30)`) against the old firmware.
+7. Map `color_light_raw(16, v)` and `(17, v)` and report which value is off.

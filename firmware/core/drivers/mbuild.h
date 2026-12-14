@@ -19,18 +19,27 @@ typedef enum {
     MBUILD_SENSOR_COUNT,
 } mbuild_sensor_t;
 
+// One finished request: a decoded reply (SAMPLE / NO_ECHO) or MBUILD_MISSED (timeout, bad payload,
+// failed write). receipt_us is the time the reply bytes were read.
 typedef struct {
+    mbuild_sensor_t sensor;
+    mbuild_result_t result;
     int64_t receipt_us;
     int32_t wire_value;
     float angle_rad;
-    unsigned examined;
-    size_t max_rx_buffered;
-    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-    bool partial_frame;
-    #endif
-} mbuild_reply_t;
+} mbuild_completion_t;
 
-enum { MBUILD_RX_CAPACITY = 256 };
+enum { MBUILD_RX_CAPACITY = 256, MBUILD_COMPLETIONS_MAX = 8 };
+
+// Bus utilisation and pipeline health (native_core.drivers()['bus']).
+typedef struct {
+    uint32_t tx_bps, rx_bps;     // bytes per second over the last full second (tx incl. motor/light frames)
+    uint32_t outstanding;        // requests in flight now
+    uint32_t misses, late, malformed;
+    uint32_t tx_bytes, rx_bytes;
+    uint32_t sent[MBUILD_SENSOR_COUNT];
+    uint32_t max_latency_us[MBUILD_SENSOR_COUNT];
+} mbuild_bus_t;
 
 // One module found by mbuild_enumerate: its 16-bit type (e.g. 0x630F) and block.
 enum { MBUILD_ENUM_MAX = 8 };
@@ -46,9 +55,17 @@ bool mbuild_write_motor(const uint8_t *frame, size_t length);
 bool mbuild_write_frame(const uint8_t *frame, size_t length);
 // Bring-up: send a frame and capture raw reply bytes until the deadline.
 size_t mbuild_probe(const uint8_t *frame, size_t length, uint8_t *out, size_t capacity, int64_t deadline_us);
-// Parse pushed frames (report mode) already received; no-op when no module pushes.
-void mbuild_service_pushes(void);
-mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_reply_t *reply);
+// Non-blocking acquisition step (acquisition task only): consume every received byte, match
+// replies to outstanding requests, expire timed-out ones, send due requests (at most
+// MAX_OUTSTANDING on the bus, extra_outstanding counts requests sent elsewhere). Writes the
+// finished requests to out (capacity >= MBUILD_COMPLETIONS_MAX) and returns how many. When
+// there was nothing to send or receive it waits up to wait_ticks for the next byte.
+// Never flushes the receive ring: pushed frames and other modules' replies are kept.
+size_t mbuild_poll(int64_t now_us, unsigned extra_outstanding, int wait_ticks,
+                   mbuild_completion_t *out, size_t capacity);
+// Stop / resume polling one sensor (a pushing module is not polled).
+void mbuild_set_polled(mbuild_sensor_t sensor, bool polled);
+mbuild_bus_t mbuild_bus(void);
 
 // Boot discovery (acquisition task / UART2 owner only; no allocation, under 1 s total):
 // (a) query block 0; if a module answers, send assign_id(2) and collect every assign_id
