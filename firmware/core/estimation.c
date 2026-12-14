@@ -63,6 +63,7 @@ _Static_assert(sizeof(history_t) == 64, "estimation history format v2");
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_estimation_t published;
 static openmbot_fusion_t published_fusion;
+static openmbot_pose_fixed_t published_fixed;
 static history_t *history;
 static uint64_t history_written;
 static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
@@ -179,6 +180,17 @@ static void fuse_step(openmbot_fusion_t *f, float ds, float dyaw_w, float dt_s, 
     f->fw_rps = dt_s > 0.0f ? dyaw_f / dt_s : 0.0f;
 }
 
+// Round to nearest and saturate: the history stores int32 fixed point.
+static int32_t to_fixed(float value, float scale) {
+    float scaled = value * scale;
+    if (!(scaled < 2.0e9f)) {
+        scaled = 2.0e9f;
+    } else if (scaled < -2.0e9f) {
+        scaled = -2.0e9f;
+    }
+    return (int32_t)(scaled + (scaled < 0.0f ? -0.5f : 0.5f));
+}
+
 static void estimate(void *arg) {
     openmbot_estimation_t next = {0};
     openmbot_fusion_t fusion = {.bias_rps = GYRO_BIAS_PRIOR_RPS};
@@ -253,8 +265,20 @@ static void estimate(void *arg) {
                     .gx_m = fusion.gx_m, .gy_m = fusion.gy_m, .gyaw_rad = fusion.gyaw_rad, .gw_rps = fusion.gw_rps,
                     .fx_m = fusion.fx_m, .fy_m = fusion.fy_m, .fyaw_rad = fusion.fyaw_rad, .fw_rps = fusion.fw_rps,
                 };
+                const openmbot_pose_fixed_t fixed = {
+                    .valid = true, .pairs = next.pairs,
+                    .field = {
+                        to_fixed(next.x_m, 1000.0f), to_fixed(next.y_m, 1000.0f),
+                        to_fixed(next.yaw_rad, 10000.0f), to_fixed(next.v_mps, 1000.0f),
+                        to_fixed(next.w_rps, 1000.0f),
+                        to_fixed(fusion.fx_m, 1000.0f), to_fixed(fusion.fy_m, 1000.0f),
+                        to_fixed(fusion.fyaw_rad, 10000.0f), to_fixed(fusion.fw_rps, 1000.0f),
+                        (int32_t)record.flags,
+                    },
+                };
                 portENTER_CRITICAL(&lock);
                 published = next;
+                published_fixed = fixed;
                 published_fusion = fusion;
                 if (history != NULL) {
                     history[history_written++ % HISTORY_RECORDS] = record;
@@ -276,6 +300,13 @@ void openmbot_estimation_start(void) {
 openmbot_estimation_t openmbot_estimation_read(void) {
     portENTER_CRITICAL(&lock);
     const openmbot_estimation_t copy = published;
+    portEXIT_CRITICAL(&lock);
+    return copy;
+}
+
+openmbot_pose_fixed_t openmbot_estimation_pose_fixed(void) {
+    portENTER_CRITICAL(&lock);
+    const openmbot_pose_fixed_t copy = published_fixed;
     portEXIT_CRITICAL(&lock);
     return copy;
 }

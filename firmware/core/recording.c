@@ -10,6 +10,7 @@
 #include "py/runtime.h"
 
 #include "core_state.h"
+#include "history.h"
 #include "native_link.h"
 
 enum {
@@ -17,7 +18,7 @@ enum {
     FAULTS = 32,
     PAGE = 8,
     PERIOD_US = 20000,
-    STACK_BYTES = 2304,
+    STACK_BYTES = 4096,
     REC_GAP = 1 << 4,
     REC_LINK_DROP = 1 << 5,
 };
@@ -103,6 +104,7 @@ static void record_task(void *arg) {
             faults[faults_written++ % FAULTS] = record;
         }
         portEXIT_CRITICAL(&lock);
+        openmbot_history_tick(record.slot, due - PERIOD_US, samples);
         #if OPENMBOT_SIM_RECORDING_TEST_DELAY
         // Keep the delayed sample inside the window of the wrap witness.
         if (written == 1200) {
@@ -121,6 +123,7 @@ void openmbot_recording_start(void) {
     if (records == NULL) {
         return;
     }
+    openmbot_history_start();
     if (xTaskCreateStaticPinnedToCore(record_task, "core_record", sizeof(stack), NULL,
             2, stack, &task, 0) == NULL) {
         heap_caps_free(records);

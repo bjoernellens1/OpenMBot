@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
+#include <math.h>
 #include <string.h>
 
 #include "driver/uart.h"
@@ -36,6 +37,9 @@
 #endif
 #if OPENMBOT_GAMEPAD
 #include "gamepad.h"
+#endif
+#if OPENMBOT_HISTORY
+#include "history.h"
 #endif
 
 #define ACQUISITION_CORE 0
@@ -150,6 +154,10 @@ static void acquire(void *arg) {
             bool stop;
             int64_t now_us = esp_timer_get_time();
             bool request = openmbot_motion_wheel_request(&left_rpm, &right_rpm, &stop, now_us);
+            #if OPENMBOT_HISTORY
+            openmbot_history_note_wheels(request ? (int32_t)lroundf(left_rpm * 10.0f) : 0,
+                request ? (int32_t)lroundf(right_rpm * 10.0f) : 0);
+            #endif
             shield_motor_action_t action = shield_motor_decide(&motor_driver, request, left_rpm, right_rpm, stop, now_us);
             if (action == SHIELD_MOTOR_SEND_SPEED) {
                 // car_spd_mode_apiece takes body-frame wheel speeds; the shield mirrors port 2.
@@ -996,6 +1004,10 @@ static const mp_rom_map_elem_t core_globals[] = {
     #if OPENMBOT_ESTIMATION
     { MP_ROM_QSTR(MP_QSTR_odometry), MP_ROM_PTR(&openmbot_estimation_odometry_obj) },
     { MP_ROM_QSTR(MP_QSTR_odometry_history), MP_ROM_PTR(&openmbot_estimation_history_obj) },
+    #endif
+    #if OPENMBOT_HISTORY
+    { MP_ROM_QSTR(MP_QSTR_history_blocks), MP_ROM_PTR(&openmbot_history_blocks_obj) },
+    { MP_ROM_QSTR(MP_QSTR_history_status), MP_ROM_PTR(&openmbot_history_status_obj) },
     #endif
     #if OPENMBOT_BOARD_IO
     { MP_ROM_QSTR(MP_QSTR_leds), MP_ROM_PTR(&core_leds_obj) },
