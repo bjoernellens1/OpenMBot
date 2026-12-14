@@ -36,7 +36,8 @@ _OUTPUT_MASK = _DC | _RESET | _BACKLIGHT
 # P1_(n-8). The rail's channels 12, 13, 15 are the LCD's D/C, RESET and backlight and are
 # never reconfigured here.
 _SINK = 0x5B
-_DIE = {1: (9, 10, 11), 2: (12, 0, 1), 3: (2, 3, 4), 4: (5, 6, 7), 5: (13, 14, 15)}  # (R, G, B)
+# (R, G, B) sink channels; LED1 and LED5 green/blue are swapped vs. the notes (observed on hardware 2026-12-14)
+_DIE = {1: (9, 11, 10), 2: (12, 0, 1), 3: (2, 3, 4), 4: (5, 6, 7), 5: (13, 15, 14)}
 _SINK_MASK = 0xFFFF & ~(1 << 8)  # channel 8 is unused
 _ALL_HIGH = 0xFFFF
 _RAIL_MASK = 0xFFFF & ~((1 << 12) | (1 << 13) | (1 << 15))  # everything but the LCD pins
