@@ -15,6 +15,9 @@ from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_tra
 from scripts.qemu_console import read_console, read_program, send_program
 
 
+STARTUP_FAILURE = "core-startup-failure"
+
+
 def _raw(console, program, stage):
     send_program(console, program)
     return json.loads(read_program(console, stage))
@@ -284,15 +287,12 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
                 "no_echo": empty,
                 "echo_recovered": ranged,
             }
-            before_reset = _raw(console, """with open('main.py', 'w') as f:
- f.write("raise RuntimeError('core-startup-failure')\\n")
-print(native_core.battery()[2])
-""", "stage failed startup")
+            before_reset = _raw(console, "print(native_core.battery()[2])", "read sequence before soft reset")
             console.sendall(b"\x02")
             read_console(console, b">>> ", "friendly REPL")
             console.sendall(b"\x04")
             boot = read_console(console, b">>> ", "soft reset")
-            if b"RuntimeError: core-startup-failure" not in boot:
+            if f"RuntimeError: {STARTUP_FAILURE}".encode() not in boot:
                 raise RuntimeError("soft reset failed to run the intentionally broken startup")
             _enter_raw(console)
             after_reset = snapshot(console, lambda s: s[2] > before_reset, "progress after soft reset")

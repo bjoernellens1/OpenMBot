@@ -22,7 +22,7 @@ Use the [public QEMU recipe](../../docs/PUBLIC-QEMU-IMAGE.md) with these changes
 | 5.5.6 | `docker.io/espressif/idf@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84` |
 | 5.5.4 | `docker.io/espressif/idf@sha256:b9f2d6ea1c19e0c9f7959bdb74a9e3c775642f9d0f3b841937c5fa3363db892b` |
 
-Run with Espressif QEMU from the checkout.
+Run with Espressif QEMU and `mcopy` from the checkout. The witness stages a deliberately failing startup file on the disposable FAT image before boot. This isolates the soft-reset and acquisition checks from concurrent flash erase/write behavior.
 
 ```sh
 python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
