@@ -33,6 +33,7 @@ enum {
     HANDSHAKE_US = 2000000,
     SILENCE_US = 250000,
     POLL_MS = 10,
+    SEND_DEADLINE_US = 25000,
     DIR_CLIENT = 1,
     DIR_SERVER = 2,
 };
@@ -53,6 +54,9 @@ typedef struct {
 typedef struct {
     int fd;
     uint8_t session_key[MAC_BYTES];
+    mbedtls_md_context_t tx_md;
+    mbedtls_md_context_t rx_md;
+    bool broken;  // a failed send desynchronises the stream: close after the frame returns
     uint32_t rx_counter;
     uint32_t tx_counter;
     int64_t last_record_us;
@@ -62,6 +66,7 @@ typedef struct {
 } active_t;
 
 static StaticTask_t tcp_task;
+static TaskHandle_t tcp_handle;
 static StackType_t tcp_stack[STACK_BYTES / sizeof(StackType_t)];
 static bool started;
 static uint16_t listen_port;
@@ -85,6 +90,7 @@ static void count(uint32_t *field) {
     portEXIT_CRITICAL(&health_lock);
 }
 
+// One-shot HMAC: handshake only (a few per connection). Per-record MACs use persistent contexts.
 static bool hmac(const uint8_t *key, const uint8_t *data, size_t length, uint8_t out[MAC_BYTES]) {
     return mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, KEY_BYTES,
         data, length, out) == 0;
@@ -102,7 +108,7 @@ static bool handshake_mac(const uint8_t *key, const char *label, size_t label_le
 
 static bool send_all(int fd, const uint8_t *bytes, size_t length) {
     // Sockets are nonblocking: a peer that does not drain its window is dropped.
-    int64_t deadline = esp_timer_get_time() + 100000;
+    int64_t deadline = esp_timer_get_time() + SEND_DEADLINE_US;
     while (length) {
         ssize_t sent = send(fd, bytes, length, 0);
         if (sent > 0) {
@@ -114,6 +120,23 @@ static bool send_all(int fd, const uint8_t *bytes, size_t length) {
         } else {
             vTaskDelay(1);
         }
+    }
+    return true;
+}
+
+// Per-record MAC on a persistent context: no allocation on the hot path.
+static bool record_mac(mbedtls_md_context_t *md, const uint8_t *data, size_t length,
+        uint8_t out[MAC_BYTES]) {
+    return mbedtls_md_hmac_reset(md) == 0 && mbedtls_md_hmac_update(md, data, length) == 0
+        && mbedtls_md_hmac_finish(md, out) == 0;
+}
+
+static bool session_md_start(mbedtls_md_context_t *md, const uint8_t *key) {
+    mbedtls_md_init(md);
+    if (mbedtls_md_setup(md, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1) != 0
+            || mbedtls_md_hmac_starts(md, key, MAC_BYTES) != 0) {
+        mbedtls_md_free(md);
+        return false;
     }
     return true;
 }
@@ -151,6 +174,8 @@ static void close_active(void) {
         close(active.fd);
         // Socket close, failure and eviction disarm immediately; HELLO-level state dies with it.
         openmbot_motion_disarm_owner(MOTION_LINK_TCP, MOTION_LINK_LOST);
+        mbedtls_md_free(&active.tx_md);
+        mbedtls_md_free(&active.rx_md);
     }
     memset(&active, 0, sizeof(active));
     active.fd = -1;
@@ -158,8 +183,10 @@ static void close_active(void) {
 
 static void tcp_disarm_silence(void) {
     active.link.armed = false;
-    count(&health.link_lost);
-    openmbot_motion_disarm_owner(MOTION_LINK_TCP, MOTION_LINK_LOST);
+    // Motion may already have disarmed (or lost ownership): only a held lease counts as lost.
+    if (openmbot_motion_disarm_owner(MOTION_LINK_TCP, MOTION_LINK_LOST)) {
+        count(&health.link_lost);
+    }
 }
 
 static bool tcp_sink(void *context, const uint8_t *encoded, size_t length) {
@@ -176,12 +203,18 @@ static bool tcp_sink(void *context, const uint8_t *encoded, size_t length) {
     mac_input[5] = payload;
     memcpy(mac_input + 6, encoded, payload);
     uint8_t mac[MAC_BYTES];
-    if (connection->tx_counter == UINT32_MAX || !hmac(connection->session_key, mac_input, 6 + payload, mac)) {
+    if (connection->tx_counter == UINT32_MAX || !record_mac(&connection->tx_md, mac_input, 6 + payload, mac)) {
+        connection->broken = true;
         return false;
     }
     ++connection->tx_counter;
     memcpy(record + 1 + payload, mac, TAG_BYTES);
-    return send_all(connection->fd, record, 1 + payload + TAG_BYTES);
+    if (!send_all(connection->fd, record, 1 + payload + TAG_BYTES)) {
+        // The counter already advanced: the peer can no longer follow the stream.
+        connection->broken = true;
+        return false;
+    }
+    return true;
 }
 
 static void start_pending(int fd) {
@@ -220,6 +253,15 @@ static void authenticate_pending(void) {
     }
     // A newly authenticated connection evicts the previous one and disarms motion.
     close_active();
+    if (!session_md_start(&active.tx_md, session_key)) {
+        close_pending();
+        return;
+    }
+    if (!session_md_start(&active.rx_md, session_key)) {
+        mbedtls_md_free(&active.tx_md);
+        close_pending();
+        return;
+    }
     active.fd = pending.fd;
     pending.fd = -1;
     memcpy(active.session_key, session_key, sizeof(session_key));
@@ -271,7 +313,7 @@ static bool process_records(void) {
         }
         memcpy(mac_input + 5, active.buffer, 1 + payload);
         uint8_t mac[MAC_BYTES];
-        if (!hmac(active.session_key, mac_input, 6 + payload, mac)
+        if (!record_mac(&active.rx_md, mac_input, 6 + payload, mac)
                 || mbedtls_ct_memcmp(mac, active.buffer + 1 + payload, TAG_BYTES) != 0) {
             return false;
         }
@@ -279,6 +321,9 @@ static bool process_records(void) {
         active.last_record_us = esp_timer_get_time();
         // A malformed frame is ignored exactly like a bad frame on USB.
         openmbot_link_session_frame(&active.link, active.buffer + 1, payload);
+        if (active.broken) {
+            return false;
+        }
         memmove(active.buffer, active.buffer + total, active.have - total);
         active.have -= total;
     }
@@ -377,8 +422,13 @@ void openmbot_link_tcp_start(uint16_t port, const uint8_t key[KEY_BYTES]) {
     }
     listen_port = port;
     memcpy(link_key, key, KEY_BYTES);
-    if (xTaskCreateStaticPinnedToCore(serve, "link_tcp", sizeof(tcp_stack), NULL, TCP_PRIORITY,
-            tcp_stack, &tcp_task, TCP_CORE) != NULL) {
+    tcp_handle = xTaskCreateStaticPinnedToCore(serve, "link_tcp", sizeof(tcp_stack), NULL,
+        TCP_PRIORITY, tcp_stack, &tcp_task, TCP_CORE);
+    if (tcp_handle != NULL) {
         started = true;
     }
+}
+
+uint32_t openmbot_link_tcp_stack_free(void) {
+    return tcp_handle != NULL ? uxTaskGetStackHighWaterMark(tcp_handle) : 0;
 }

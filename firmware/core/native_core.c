@@ -305,6 +305,7 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_link_tcp_connections, tcp.connections);
     UINT(MP_QSTR_link_tcp_auth_failures, tcp.auth_failures);
     UINT(MP_QSTR_link_tcp_link_lost, tcp.link_lost);
+    UINT(MP_QSTR_link_tcp_stack_free, openmbot_link_tcp_stack_free());
     #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));

@@ -48,6 +48,7 @@ bool openmbot_link_session_frame(openmbot_link_session_t *session,
 void openmbot_link_tcp_start(uint16_t port, const uint8_t key[32]);
 openmbot_link_tcp_health_t openmbot_link_tcp_health(void);
 // Unlocked single-byte reads by the TCP task's owner; display use only.
+uint32_t openmbot_link_tcp_stack_free(void);
 bool openmbot_link_tcp_session_open(void);
 bool openmbot_link_tcp_session_armed(void);
 #endif
