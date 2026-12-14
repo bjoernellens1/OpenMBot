@@ -1,0 +1,240 @@
+{
+  "configById": {
+    "3D!top": {
+      "cameraState": {
+        "distance": 3.0,
+        "perspective": false,
+        "phi": 0,
+        "thetaOffset": 90,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.01,
+        "far": 5000
+      },
+      "followMode": "follow-position",
+      "followTf": "base_footprint",
+      "scene": {
+        "backgroundColor": "#0b0f14",
+        "enableStats": false,
+        "labelScaleFactor": 0.6,
+        "transforms": {
+          "showLabel": false,
+          "axisScale": 0.25,
+          "editable": false
+        },
+        "meshUpAxis": "z_up"
+      },
+      "transforms": {
+        "frame:left_wheel": {
+          "visible": false
+        },
+        "frame:right_wheel": {
+          "visible": false
+        },
+        "frame:caster": {
+          "visible": false
+        },
+        "frame:imu_link": {
+          "visible": false
+        },
+        "frame:sonar_link": {
+          "visible": false
+        },
+        "frame:base_link": {
+          "visible": false
+        },
+        "frame:base_footprint": {
+          "visible": false
+        },
+        "frame:odom": {
+          "visible": false
+        }
+      },
+      "topics": {
+        "/path": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 0.012,
+          "gradient": [
+            "#00e5ffff",
+            "#00e5ffff"
+          ]
+        },
+        "/scene": {
+          "visible": true
+        },
+        "/odom": {
+          "visible": false
+        }
+      },
+      "layers": {
+        "grid": {
+          "layerId": "foxglove.Grid",
+          "visible": true,
+          "frameId": "odom",
+          "size": 6,
+          "divisions": 60,
+          "color": "#1f2d3aff",
+          "lineWidth": 1,
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "order": 1
+        },
+        "robot": {
+          "layerId": "foxglove.Urdf",
+          "sourceType": "topic",
+          "topic": "/robot_description",
+          "visible": true,
+          "displayMode": "auto",
+          "fallbackColor": "#dfe6eeff",
+          "order": 2
+        }
+      },
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26
+      }
+    },
+    "Plot!wheels": {
+      "title": "Wheel speed",
+      "paths": [
+        {
+          "value": "/wheels.left_rpm",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "left rpm"
+        },
+        {
+          "value": "/wheels.right_rpm",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "right rpm"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20,
+      "sidebarDimension": 240
+    },
+    "Plot!motion": {
+      "title": "Body velocity",
+      "paths": [
+        {
+          "value": "/speed.linear_mps",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "linear m/s"
+        },
+        {
+          "value": "/speed.angular_rps",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "angular rad/s"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20,
+      "sidebarDimension": 240
+    },
+    "Plot!range": {
+      "title": "Ultrasonic range",
+      "paths": [
+        {
+          "value": "/range.range_m",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "range m"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20,
+      "sidebarDimension": 240
+    },
+    "RawMessages!wheels": {
+      "topicPath": "/wheels",
+      "diffEnabled": false,
+      "expansion": "all",
+      "showFullMessageForDiff": false
+    },
+    "RawMessages!odom": {
+      "topicPath": "/odom",
+      "diffEnabled": false,
+      "expansion": "all",
+      "showFullMessageForDiff": false
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "first": {
+      "direction": "column",
+      "first": "3D!top",
+      "second": {
+        "direction": "row",
+        "first": "RawMessages!wheels",
+        "second": "RawMessages!odom"
+      },
+      "splitPercentage": 65
+    },
+    "second": {
+      "direction": "column",
+      "first": "Plot!wheels",
+      "second": {
+        "direction": "column",
+        "first": "Plot!motion",
+        "second": "Plot!range"
+      },
+      "splitPercentage": 34
+    },
+    "splitPercentage": 55
+  }
+}

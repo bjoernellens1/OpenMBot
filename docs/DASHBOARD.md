@@ -87,3 +87,11 @@ The pure helpers (odometry → transforms, wheel RPM, path ring buffer, URDF
 expansion) and the dashboard loop run without hardware or the Foxglove SDK.
 The end-to-end `--sim` run that records a non-empty MCAP file is skipped
 automatically when `foxglove-sdk` is not installed.
+## Saved layouts
+
+Two Lichtblick/Foxglove layouts live in `docs/lichtblick/`. In Lichtblick open **Layouts → Import layout** and pick the file:
+
+- `openmbot-drive.json` — dark chase-camera 3D view that follows the robot (robot model from `/robot_description`, driven path, sonar beam), speed and range gauges, wheel-speed plot.
+- `openmbot-diagnostics.json` — top-down 3D view, wheel-speed, body-velocity and range plots, raw `/wheels` and `/odom`.
+
+`/robot_description` is re-sent every 2 s as `{"data": <urdf>}` (std_msgs/String shape), so a viewer that connects late still loads the model.

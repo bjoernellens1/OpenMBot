@@ -1,0 +1,197 @@
+{
+  "configById": {
+    "3D!drive": {
+      "cameraState": {
+        "distance": 0.9,
+        "perspective": true,
+        "phi": 62,
+        "thetaOffset": 180,
+        "targetOffset": [
+          0.15,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.01,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "followTf": "base_footprint",
+      "scene": {
+        "backgroundColor": "#0b0f14",
+        "enableStats": false,
+        "labelScaleFactor": 0.6,
+        "transforms": {
+          "showLabel": false,
+          "axisScale": 0.15,
+          "editable": false
+        },
+        "meshUpAxis": "z_up"
+      },
+      "transforms": {
+        "frame:left_wheel": {
+          "visible": false
+        },
+        "frame:right_wheel": {
+          "visible": false
+        },
+        "frame:caster": {
+          "visible": false
+        },
+        "frame:imu_link": {
+          "visible": false
+        },
+        "frame:sonar_link": {
+          "visible": false
+        },
+        "frame:base_link": {
+          "visible": false
+        },
+        "frame:base_footprint": {
+          "visible": false
+        },
+        "frame:odom": {
+          "visible": false
+        }
+      },
+      "topics": {
+        "/path": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 0.012,
+          "gradient": [
+            "#00e5ffff",
+            "#00e5ffff"
+          ]
+        },
+        "/scene": {
+          "visible": true
+        },
+        "/odom": {
+          "visible": false
+        }
+      },
+      "layers": {
+        "grid": {
+          "layerId": "foxglove.Grid",
+          "visible": true,
+          "frameId": "odom",
+          "size": 6,
+          "divisions": 60,
+          "color": "#1f2d3aff",
+          "lineWidth": 1,
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "order": 1
+        },
+        "robot": {
+          "layerId": "foxglove.Urdf",
+          "sourceType": "topic",
+          "topic": "/robot_description",
+          "visible": true,
+          "displayMode": "auto",
+          "fallbackColor": "#dfe6eeff",
+          "order": 2
+        }
+      },
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26
+      }
+    },
+    "Gauge!speed": {
+      "path": "/speed.linear_mps",
+      "minValue": -0.85,
+      "maxValue": 0.85,
+      "colorMap": "red-yellow-green",
+      "colorMode": "colormap",
+      "gradient": [
+        "#0000ffff",
+        "#ff00ffff"
+      ],
+      "reverse": false
+    },
+    "Gauge!range": {
+      "path": "/range.range_m",
+      "minValue": 0.0,
+      "maxValue": 3.0,
+      "colorMap": "red-yellow-green",
+      "colorMode": "colormap",
+      "gradient": [
+        "#0000ffff",
+        "#ff00ffff"
+      ],
+      "reverse": false
+    },
+    "Plot!wheels": {
+      "title": "Wheels",
+      "paths": [
+        {
+          "value": "/wheels.left_rpm",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "left rpm"
+        },
+        {
+          "value": "/wheels.right_rpm",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "right rpm"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20,
+      "sidebarDimension": 240
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "first": "3D!drive",
+    "second": {
+      "direction": "column",
+      "first": {
+        "direction": "row",
+        "first": "Gauge!speed",
+        "second": "Gauge!range"
+      },
+      "second": "Plot!wheels",
+      "splitPercentage": 45
+    },
+    "splitPercentage": 70
+  }
+}

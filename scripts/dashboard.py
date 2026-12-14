@@ -424,6 +424,7 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
     previous = None  # (t_monotonic, left_rad, right_rad)
     scene_ok = True
     stop_at = None if duration_s is None else time.monotonic() + duration_s
+    tick_count = 0
     while True:
         tick_started = time.monotonic()
         sample = source.sample(period_s)
@@ -464,12 +465,15 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
                 except Exception as exc:
                     scene_ok = False
                     print(f"warning: sonar scene unavailable ({exc})", flush=True)
-            if description is None:
-                description = load_robot_description()
-                if not sink.publish_json("/robot_description", {"urdf": description}):
-                    print("warning: no JSON channel support for /robot_description",
-                          flush=True)
+            # Re-sent every ~2 s so viewers that connect later still load the robot model.
+            # {"data": ...} matches std_msgs/String, which the Lichtblick/Foxglove URDF layer reads.
+            if description is None or tick_count % max(1, int(2.0 / period_s)) == 0:
+                description = description or load_robot_description()
+                sink.publish_json("/robot_description", {"data": description})
+            sink.publish_json("/speed", {"linear_mps": odom.linear, "angular_rps": odom.angular,
+                                         "linear_kmh": odom.linear * 3.6})
 
+        tick_count += 1
         remaining = period_s - (time.monotonic() - tick_started)
         if remaining > 0:
             time.sleep(remaining)
