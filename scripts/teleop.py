@@ -60,6 +60,15 @@ def approach(current, target, step):
     return target if abs(target - current) <= step else current + math.copysign(step, target - current)
 
 
+LOG = None
+
+
+def log(*fields):
+    if LOG:
+        LOG.write(f"{time.monotonic():.3f} " + " ".join(map(str, fields)) + "\n")
+        LOG.flush()
+
+
 class Teleop:
     def __init__(self, robot):
         self.robot = robot
@@ -154,9 +163,14 @@ class Teleop:
                         # every key stops for good. The firmware keeps its stall/expiry checks.
                         self.armed = False
                         self.refusals += 1
+                        log("REFUSED", f"{command[0]:+.3f}", f"{command[1]:+.3f}")
                         self.status = f"REFUSED by robot x{self.refusals} - re-arming while held"
                         time.sleep(0.2)
                 self.sample = self.robot.read_sensors()
+                s = self.sample
+                log("tick", f"{command[0]:+.3f}", f"{command[1]:+.3f}", self.status.split()[0],
+                    f"{s.left_encoder_rad:.3f}" if s and s.left_encoder_rad is not None else "-",
+                    f"{s.right_encoder_rad:.3f}" if s and s.right_encoder_rad is not None else "-")
                 self.error = ""
             except Exception as error:  # keep the UI alive; the robot stops on its own
                 self.armed = False
@@ -179,6 +193,7 @@ def ui(screen, teleop, title):
                 if key in DIRECTIONS:
                     if teleop.status.startswith("STOPPED by") and teleop.direction == (0, 0):
                         teleop.status = "STOPPED"
+                    log("press", key)
                     teleop.press(DIRECTIONS[key])
                 elif 0 < key < 128 and teleop.scale(chr(key).lower()):
                     pass
@@ -236,7 +251,9 @@ def ui_kitty(teleop, title, fd):
         while True:
             ready, _, _ = select.select([fd], [], [], 0.1)
             if ready:
-                for key, event in kitty_events(os.read(fd, 1024)):
+                data = os.read(fd, 1024)
+                log("input", data)
+                for key, event in kitty_events(data):
                     if event == 2:
                         continue
                     down = event == 1
@@ -327,6 +344,7 @@ def main(argv=None):
     ap.add_argument("--host", default="10.42.0.230")
     ap.add_argument("--port", type=int, default=7447)
     ap.add_argument("--key", default="~/.config/openmbot/link.key")
+    ap.add_argument("--log", help="write key events and every command/reply to this file")
     ap.add_argument("--usb", help="drive over USB instead of Wi-Fi (resets the CyberPi on open)")
     args = ap.parse_args(argv)
     if args.usb:
@@ -337,6 +355,9 @@ def main(argv=None):
                                         timeout_s=3.0, allow_motion=True)
         title = f"Wi-Fi {args.host}:{args.port}"
     with robot:
+        global LOG
+        if args.log:
+            LOG = open(args.log, "w")
         teleop = Teleop(robot)
         fd = sys.stdin.fileno()
         saved = termios.tcgetattr(fd)
@@ -344,6 +365,7 @@ def main(argv=None):
         try:
             tty.setraw(fd)
             kitty = kitty_supported(fd)
+            log("kitty", kitty)
             if kitty:
                 os.write(fd, b"\x1b[>11u\x1b[?25l")  # report press/repeat/release for all keys
         finally:
