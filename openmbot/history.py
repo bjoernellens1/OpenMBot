@@ -243,8 +243,12 @@ def decode(data, *, history=None):
 
 # --- export ---------------------------------------------------------------------------
 
-def to_csv(history, directory):
-    """Write one CSV per channel (`<directory>/<channel>.csv`); returns the paths."""
+def to_csv(history, directory, offset_us=0):
+    """Write one CSV per channel (`<directory>/<channel>.csv`); returns the paths.
+
+    t_us is device esp_timer time; offset_us is added to every time so the export can be written on
+    another clock (host time = device time + offset, e.g. from openmbot.clock_sync, docs/TIMING.md).
+    """
     import csv
     import os
 
@@ -257,13 +261,15 @@ def to_csv(history, directory):
         with open(path, "w", newline="") as handle:
             writer = csv.writer(handle)
             writer.writerow(("t_us",) + tuple(channel.fields))
-            writer.writerows(channel.rows())
+            writer.writerows((row[0] + offset_us,) + tuple(row[1:]) for row in channel.rows())
         paths.append(path)
     return paths
 
 
-def to_mcap(history, path):
-    """Write an MCAP file (JSON messages, one topic /history/<channel> each). Needs `mcap`."""
+def to_mcap(history, path, offset_us=0):
+    """Write an MCAP file (JSON messages, one topic /history/<channel> each). Needs `mcap`.
+
+    offset_us is added to the device times (see to_csv)."""
     import json
 
     try:
@@ -283,7 +289,7 @@ def to_mcap(history, path):
             channel_id = writer.register_channel(
                 topic="/history/" + channel.name, message_encoding="json", schema_id=schema)
             for row in channel.rows():
-                events.append((row[0], channel_id, channel.fields, row[1:]))
+                events.append((row[0] + offset_us, channel_id, channel.fields, row[1:]))
         events.sort(key=lambda event: event[0])
         for sequence, (t_us, channel_id, fields, values) in enumerate(events):
             writer.add_message(channel_id=channel_id, log_time=t_us * 1000, publish_time=t_us * 1000,

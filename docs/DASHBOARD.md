@@ -97,3 +97,9 @@ The 3D panels load the robot model from `http://localhost:8766/mbot2.urdf`, whic
 - `openmbot-diagnostics.json` — top-down 3D view, wheel-speed, body-velocity and range plots, raw `/wheels` and `/odom`.
 
 `/robot_description` is re-sent every 2 s as `{"data": <urdf>}` (std_msgs/String shape), so a viewer that connects late still loads the model.
+
+## Timestamps
+
+For a Link source whose firmware advertises device timestamps, message timestamps (`/tf`, `/odom`, `/path`) are the
+sample's device acquisition time mapped to the host wall clock (receipt time minus the sample's age); other sources
+use the receipt time. Details: [TIMING.md](TIMING.md).

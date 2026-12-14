@@ -20,13 +20,17 @@ typedef enum {
 } mbuild_sensor_t;
 
 // One finished request: a decoded reply (SAMPLE / NO_ECHO) or MBUILD_MISSED (timeout, bad payload,
-// failed write). receipt_us is the time the reply bytes were read.
+// failed write). receipt_us is the time the reply bytes were read; stamp_us is the acquisition
+// time (midpoint between the request and the back-dated first reply byte, docs/TIMING.md) and
+// rtt_us the request -> first reply byte round trip that bounds its error (+-rtt/2).
 typedef struct {
     mbuild_sensor_t sensor;
     mbuild_result_t result;
     int64_t receipt_us;
     int32_t wire_value;
     float angle_rad;
+    int64_t stamp_us;
+    uint32_t rtt_us;
 } mbuild_completion_t;
 
 enum { MBUILD_RX_CAPACITY = 256, MBUILD_COMPLETIONS_MAX = 8 };

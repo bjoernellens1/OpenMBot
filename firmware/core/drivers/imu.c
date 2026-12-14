@@ -15,6 +15,8 @@
 
 #include "board_io.h"
 #include "imu.h"
+#include "imu_clock.h"
+#include "../stamp.h"
 
 #define ADDR_IMU 0x69
 #define I2C_HZ 400000
@@ -199,6 +201,7 @@ static esp_err_t configure(void) {
 typedef struct {
     int64_t n, ax, ay, az, gx, gy, gz;
     sample_t last;
+    int64_t newest_ns;  // reconstructed time of the newest sample (0 = none)
 } batch_t;
 
 static inline void add(batch_t *b, const sample_t *s) {
@@ -214,6 +217,8 @@ static void imu_task(void *arg) {
     uint32_t window_count = 0;
     int64_t window_start = 0;
     openmbot_imu_t state = {0};
+    imu_clock_t clock;
+    imu_clock_init(&clock, 1000000000 / 200);
     for (;;) {
         // Wait for the board_io bus, then bring the chip up; retry every 2 s.
         void *bus = NULL;
@@ -251,6 +256,7 @@ static void imu_task(void *arg) {
         state.rate_hz = mode == IMU_MODE_FIFO ? NOMINAL_RATE_HZ : DIRECT_RATE_HZ;
         window_start = esp_timer_get_time();
         window_count = state.count;
+        imu_clock_gap(&clock);
         errors_in_row = 0;
         TickType_t release = xTaskGetTickCount();
         while (errors_in_row < MAX_ERRORS) {
@@ -263,12 +269,18 @@ static void imu_task(void *arg) {
             if (mode == IMU_MODE_FIFO) {
                 for (int burst = 0; burst < FIFO_MAX_BURSTS && !failed; ++burst) {
                     uint16_t count;
-                    if (fifo_count(&count) != ESP_OK) {
+                    const int64_t count_start_us = esp_timer_get_time();
+                    const esp_err_t count_error = fifo_count(&count);
+                    // The chip latches FIFO_COUNT in the middle of this transfer.
+                    const int64_t t_ref_us = (count_start_us + esp_timer_get_time()) / 2;
+                    if (count_error != ESP_OK) {
+                        imu_clock_gap(&clock);
                         failed = true;
                         break;
                     }
                     if (count >= FIFO_OVERFLOW_BYTES) {
                         ++state.fifo_overflows;
+                        imu_clock_gap(&clock);
                         failed = fifo_reset() != ESP_OK;
                         break;
                     }
@@ -276,6 +288,7 @@ static void imu_task(void *arg) {
                     if (samples == 0) {
                         if (count != 0) {  // partial sample only: realign
                             ++state.fifo_misaligned;
+                            imu_clock_gap(&clock);
                             failed = fifo_reset() != ESP_OK;
                         }
                         break;
@@ -285,9 +298,12 @@ static void imu_task(void *arg) {
                     }
                     uint8_t raw[FIFO_BURST_SAMPLES * FIFO_SAMPLE_BYTES];
                     if (read_regs(REG_FIFO_RW, raw, samples * FIFO_SAMPLE_BYTES, true) != ESP_OK) {
+                        imu_clock_gap(&clock);
                         failed = true;
                         break;
                     }
+                    batch.newest_ns = imu_clock_batch(&clock, t_ref_us * 1000, (uint32_t)samples,
+                        (uint32_t)(count / FIFO_SAMPLE_BYTES - samples));
                     for (size_t i = 0; i < samples; ++i) {
                         sample_t s;
                         decode(raw + i * FIFO_SAMPLE_BYTES, accel_first, &s);
@@ -295,6 +311,7 @@ static void imu_task(void *arg) {
                     }
                     if (count % FIFO_SAMPLE_BYTES != 0) {  // slipped by a byte: drop and realign
                         ++state.fifo_misaligned;
+                        imu_clock_gap(&clock);
                         failed = fifo_reset() != ESP_OK;
                         break;
                     }
@@ -305,9 +322,12 @@ static void imu_task(void *arg) {
             } else {
                 uint8_t raw[14];
                 sample_t s;
+                const int64_t read_start_us = esp_timer_get_time();
                 if (read_regs(REG_ACCEL_XOUT, raw, 14, false) != ESP_OK) {
                     failed = true;
                 } else {
+                    // Direct mode: the registers hold the newest sample, latched at the transfer start.
+                    batch.newest_ns = (read_start_us + stamp_i2c_us(14) / 2) * 1000;
                     for (int i = 0; i < 3; ++i) {
                         s.a[i] = be16(raw + 2 * i);
                         s.g[i] = be16(raw + 8 + 2 * i);
@@ -327,6 +347,10 @@ static void imu_task(void *arg) {
                 state.ax = batch.last.a[0]; state.ay = batch.last.a[1]; state.az = batch.last.a[2];
                 state.gx = batch.last.g[0]; state.gy = batch.last.g[1]; state.gz = batch.last.g[2];
                 state.last_us = now;
+                state.sample_us = batch.newest_ns / 1000 - (mode == IMU_MODE_FIFO ? imu_dlpf_delay_us[DLPF_42HZ] : 0);
+                state.period_ns = mode == IMU_MODE_FIFO ? clock.period_ns : 10000000;
+                state.clock_clamps = clock.clamp_hi + clock.clamp_lo;
+                state.stamp_jitter_us = (uint32_t)(clock.jitter_ns / 1000);
             }
             if (now - window_start >= 1000000) {
                 const float measured = (float)(state.count - window_count) * 1e6f / (float)(now - window_start);

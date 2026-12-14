@@ -26,6 +26,7 @@ typedef struct {
     // Latest sample.
     uint8_t values[4];
     int64_t receipt_us;
+    int64_t stamp_us;       // back-dated first byte of the newest frame
     uint32_t sequence;
     // Health.
     uint32_t push_rx, poll_rx, fallbacks, bad_frames;
@@ -40,6 +41,7 @@ void quad_color_configure(quad_color_t *q, uint8_t mode, uint32_t period_ms);
 // Frame to write now (report-mode configuration, or a get_color poll when pushes are absent);
 // returns its length, 0 when there is nothing to send.
 size_t quad_color_next_frame(quad_color_t *q, int64_t now_us, uint8_t *out);
-bool quad_color_on_frame(quad_color_t *q, const uint8_t *body, size_t length, int64_t now_us);
+bool quad_color_on_frame(quad_color_t *q, const uint8_t *body, size_t length, int64_t now_us,
+                         int64_t first_byte_us);
 // Latest sample under the driver lock; false when none has arrived.
 bool quad_color_read(const quad_color_t *q, uint8_t values[4], int64_t *receipt_us, uint32_t *sequence);

@@ -44,6 +44,8 @@ def main(argv=None):
     source.add_argument("--input", metavar="FILE", help="decode a raw dump written with --raw")
     parser.add_argument("--raw", metavar="FILE", help="save the raw blocks")
     parser.add_argument("--out", metavar="DIR", help="write one CSV per channel here")
+    parser.add_argument("--offset-us", type=int, default=0, metavar="US",
+                        help="add this to every device time (host time = device time + offset; docs/TIMING.md)")
     parser.add_argument("--mcap", metavar="FILE", help="write an MCAP file (needs the mcap package)")
     args = parser.parse_args(argv)
     if args.host:
@@ -63,9 +65,9 @@ def main(argv=None):
     for name, channel in result.channels.items():
         print("  %-8s %7d samples" % (name, len(channel)))
     if args.out:
-        history.to_csv(result, args.out)
+        history.to_csv(result, args.out, args.offset_us)
     if args.mcap:
-        history.to_mcap(result, args.mcap)
+        history.to_mcap(result, args.mcap, args.offset_us)
     return 0
 
 

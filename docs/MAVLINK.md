@@ -48,10 +48,12 @@ Any valid MAVLink packet makes its sender the destination. TIMESYNC with `tc1 ==
 
 ## Health
 
-`native_core.health()` reports `mavlink_tx`, `mavlink_rx`, `mavlink_peer` (a valid packet has been received) and `mavlink_stack_free` (stack high-water mark, bytes). `native_core.health()` also reports `imu_ok`, `imu_who_am_i`, `imu_mode`, `imu_fifo_overflows`, `imu_fifo_misaligned`, `imu_i2c_errors`, `imu_gyro_config`, `imu_rate_hz`, `gyro_bias` (dps), `gyro_bias_valid` and `stationary`.
+`native_core.health()` reports `mavlink_tx`, `mavlink_rx`, `mavlink_peer` (a valid packet has been received) and `mavlink_stack_free` (stack high-water mark, bytes). `native_core.health()` also reports `imu_ok`, `imu_who_am_i`, `imu_mode`, `imu_fifo_overflows`, `imu_fifo_misaligned`, `imu_i2c_errors`, `imu_gyro_config`, `imu_rate_hz`, `imu_odr_hz_est`, `imu_stamp_jitter_us`, `gyro_bias` (dps), `gyro_bias_valid` and `stationary`.
 
 ## Viewing
 
 - `python scripts/mavlink_monitor.py` prints the decoded stream (script from the Wi-Fi Link branch).
 - QGroundControl: add a UDP comm link on port 14550, or rely on its default autoconnect, which listens on 14550.
 - Any pymavlink client: `mavutil.mavlink_connection("udpin:0.0.0.0:14550")`.
+
+Timestamps: `WHEEL_DISTANCE`, `DISTANCE_SENSOR`, `SCALED_IMU` and `ATTITUDE` carry the acquisition time of the sample (device clock), not the send time; `TIMESYNC` is answered with the same clock. See [TIMING.md](TIMING.md).

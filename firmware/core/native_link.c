@@ -26,6 +26,9 @@ enum {
     LINK_MAINTENANCE = 4,
     LINK_READ_STATE = 5,
     LINK_REBOOT = 9,  // TCP only; accepted while disarmed (docs/LINK-TCP.md)
+    LINK_CLOCK = 10,  // empty request; reply = u64 rx_us, u64 tx_us (device esp_timer, docs/TIMING.md)
+    LINK_CAP_STAMPED = 0x10,  // HELLO capability: CLOCK op and stamped READ_STATE selectors
+    LINK_STAMPED = 0x80,      // READ_STATE selector flag: legacy reply + u64 acquisition stamps
     #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     LINK_ARM = 6,
     LINK_DRIVE = 7,
@@ -135,6 +138,12 @@ static uint32_t read_le32(const uint8_t *bytes) {
 
 static void write_le32(uint8_t *bytes, uint32_t value) {
     for (size_t i = 0; i < 4; ++i) {
+        bytes[i] = value >> (8 * i);
+    }
+}
+
+static void write_le64(uint8_t *bytes, uint64_t value) {
+    for (size_t i = 0; i < 8; ++i) {
         bytes[i] = value >> (8 * i);
     }
 }
@@ -253,9 +262,14 @@ static bool fresh(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t n
     return sample->result == MBUILD_SAMPLE && openmbot_core_sample_current(sensor, sample, now);
 }
 
+// READ_STATE. Selector byte with LINK_STAMPED set returns the legacy reply followed by the
+// acquisition stamps (u64 LE, device esp_timer microseconds; 0 = no sample): battery +8,
+// encoders +16 (left, right), sonar +8. Legacy requests and replies are unchanged.
 static size_t read_state(uint8_t *payload, size_t length) {
     int64_t now = esp_timer_get_time();
-    if (length == 0) {
+    const bool stamped = length == 1 && (payload[0] & LINK_STAMPED);
+    const uint8_t selector = stamped ? payload[0] & ~LINK_STAMPED : length == 1 ? payload[0] : 0;
+    if (length == 0 || (stamped && selector == LINK_BATTERY)) {
         core_sample_t sample;
         openmbot_core_snapshot(MBUILD_BATTERY, 1, &sample);
         bool valid = fresh(MBUILD_BATTERY, &sample, now);
@@ -264,12 +278,16 @@ static size_t read_state(uint8_t *payload, size_t length) {
         // Link keeps its percent byte: linear 3.3 V = 0 % to 4.2 V = 100 %, clamped.
         int32_t percent = (sample.wire_value - 3300 + 4) / 9;
         payload[5] = valid ? (sample.wire_value <= 3300 ? 0 : percent > 100 ? 100 : percent) : 0;
+        if (stamped) {
+            write_le64(payload + 6, valid ? (uint64_t)sample.stamp_us : 0);
+            return 14;
+        }
         return 6;
     }
     if (length != 1) {
         return 0;
     }
-    if (payload[0] == LINK_ENCODERS) {
+    if (selector == LINK_ENCODERS) {
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
         bool left = fresh(MBUILD_LEFT_ENCODER, &wheels[0], now);
@@ -280,6 +298,11 @@ static size_t read_state(uint8_t *payload, size_t length) {
         payload[4] = left | (right << 1);
         write_le32(payload + 5, left ? wheels[0].wire_value : 0);
         write_le32(payload + 9, right ? wheels[1].wire_value : 0);
+        if (stamped) {
+            write_le64(payload + 13, left ? (uint64_t)wheels[0].stamp_us : 0);
+            write_le64(payload + 21, right ? (uint64_t)wheels[1].stamp_us : 0);
+            return 29;
+        }
         return 13;
     }
     if (payload[0] == LINK_FLAGS) {
@@ -295,7 +318,7 @@ static size_t read_state(uint8_t *payload, size_t length) {
         payload[2] = remaining >> 8;
         return 3;
     }
-    if (payload[0] == LINK_SONAR) {
+    if (selector == LINK_SONAR) {
         core_sample_t sample;
         openmbot_core_snapshot(MBUILD_SONAR, 1, &sample);
         bool valid = fresh(MBUILD_SONAR, &sample, now);
@@ -304,6 +327,10 @@ static size_t read_state(uint8_t *payload, size_t length) {
         payload[4] = valid;
         payload[5] = millimeters;
         payload[6] = millimeters >> 8;
+        if (stamped) {
+            write_le64(payload + 7, valid ? (uint64_t)sample.stamp_us : 0);
+            return 15;
+        }
         return 7;
     }
     return 0;
@@ -341,6 +368,7 @@ uint32_t openmbot_link_usb_frame_age_ms(void) {
 }
 
 static void dispatch(link_state_t *link) {
+    const int64_t rx_us = esp_timer_get_time();
     uint8_t frame[MAX_FRAME];
     size_t frame_length = decode_cobs(link->bytes, link->length, frame);
     if (frame_length < HEADER_BYTES + CRC_BYTES || frame[0] != LINK_VERSION) {
@@ -376,7 +404,7 @@ static void dispatch(link_state_t *link) {
         payload[0] = MICROPY_VERSION_MAJOR;
         payload[1] = MICROPY_VERSION_MINOR;
         payload[2] = MICROPY_VERSION_MICRO;
-        payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR;
+        payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR | LINK_CAP_STAMPED;
         #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         link->armed = false;
         openmbot_motion_disarm(MOTION_SESSION_CHANGED);
@@ -398,6 +426,10 @@ static void dispatch(link_state_t *link) {
             if (payload_length == 0) {
                 return;
             }
+        } else if (operation == LINK_CLOCK && payload_length == 0) {
+            write_le64(payload, (uint64_t)rx_us);
+            write_le64(payload + 8, (uint64_t)esp_timer_get_time());  // tx stamp, just before framing
+            payload_length = 16;
         } else if (operation == LINK_MAINTENANCE && payload_length == 0 && !link->remote) {
             maintenance = true;
         } else if (operation == LINK_REBOOT && payload_length == 0 && link->remote) {

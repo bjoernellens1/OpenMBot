@@ -7,6 +7,7 @@ from geometry_msgs.msg import Quaternion, Twist, TransformStamped, TwistStamped
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.clock import Clock, ClockType
+from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -127,7 +128,7 @@ class RobotBridge(Node):
         except Exception as error:
             self._link_lost("Sensor read failed: %s" % error)
             return
-        stamp = self.get_clock().now().to_msg()
+        stamp = self._sample_stamp(sample)
         if sample.left_encoder_rad is not None and sample.right_encoder_rad is not None:
             self._publish_motion(stamp, sample)
         if sample.range_m is not None:
@@ -140,6 +141,15 @@ class RobotBridge(Node):
             sonar.max_range = 3.0
             sonar.range = sample.range_m
             self._sonar.publish(sonar)
+
+    def _sample_stamp(self, sample):
+        """Message stamp: the device acquisition time (docs/TIMING.md) when the sample carries one."""
+        now = self.get_clock().now()
+        if getattr(sample, "clock_domain", None) == "device_synced":
+            age_s = self._now_s() - sample.timestamp_s  # NativeRobot's clock is the host monotonic clock
+            if 0.0 <= age_s < 1.0:
+                now = now - Duration(seconds=age_s)
+        return now.to_msg()
 
     def _publish_motion(self, stamp, sample):
         joints = JointState()

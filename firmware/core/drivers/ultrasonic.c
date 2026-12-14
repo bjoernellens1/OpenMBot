@@ -4,6 +4,7 @@
 
 #include "drivers.h"
 #include "ultrasonic.h"
+#include "../stamp.h"
 
 ultrasonic_t g_ultrasonic;
 
@@ -53,7 +54,8 @@ size_t ultrasonic_config_frame(ultrasonic_t *u, int64_t now_us, uint8_t *out) {
         u->mode == MBUILD_REPORT_OFF ? 0 : u->period_ms);
 }
 
-bool ultrasonic_on_frame(ultrasonic_t *u, const uint8_t *body, size_t length, int64_t now_us) {
+bool ultrasonic_on_frame(ultrasonic_t *u, const uint8_t *body, size_t length, int64_t now_us,
+                         int64_t first_byte_us) {
     // block, 0x63, 0x0f, 0x01 (get_centimeter), five float groups, checksum.
     if (u->block == 0 || length != 10 || body[0] != u->block || body[1] != 0x63
             || body[2] != 0x0f || body[3] != 0x01) {
@@ -69,6 +71,7 @@ bool ultrasonic_on_frame(ultrasonic_t *u, const uint8_t *body, size_t length, in
         u->result = result;
         u->millimeters = mm;
         u->receipt_us = now_us;
+        u->stamp_us = stamp_echo_us(first_byte_us, mm);
         u->last_push_us = now_us;
         ++u->push_rx;
         u->no_echo += result == MBUILD_NO_ECHO;
@@ -87,13 +90,15 @@ bool ultrasonic_push_active(ultrasonic_t *u, int64_t now_us) {
     return active;
 }
 
-bool ultrasonic_take(ultrasonic_t *u, mbuild_result_t *result, int32_t *millimeters, int64_t *receipt_us) {
+bool ultrasonic_take(ultrasonic_t *u, mbuild_result_t *result, int32_t *millimeters, int64_t *receipt_us,
+                     int64_t *stamp_us) {
     drivers_lock();
     bool had = u->pending;
     if (had) {
         *result = u->result;
         *millimeters = u->millimeters;
         *receipt_us = u->receipt_us;
+        *stamp_us = u->stamp_us;
         u->pending = false;
     }
     drivers_unlock();

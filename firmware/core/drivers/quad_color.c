@@ -72,7 +72,8 @@ size_t quad_color_next_frame(quad_color_t *q, int64_t now_us, uint8_t *out) {
     return 0;
 }
 
-bool quad_color_on_frame(quad_color_t *q, const uint8_t *body, size_t length, int64_t now_us) {
+bool quad_color_on_frame(quad_color_t *q, const uint8_t *body, size_t length, int64_t now_us,
+                         int64_t first_byte_us) {
     // block, 0x63, 0x20, 0x06 (get_color), four BYTE values, checksum.
     if (q->block == 0 || length != 9 || body[0] != q->block || body[1] != 0x63
             || body[2] != 0x20 || body[3] != MBUILD_CMD_QUAD_GET_COLOR) {
@@ -81,6 +82,7 @@ bool quad_color_on_frame(quad_color_t *q, const uint8_t *body, size_t length, in
     drivers_lock();
     memcpy(q->values, body + 4, 4);
     q->receipt_us = now_us;
+    q->stamp_us = first_byte_us;
     ++q->sequence;
     if (q->poll_pending) {
         q->poll_pending = false;

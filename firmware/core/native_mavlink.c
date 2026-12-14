@@ -150,7 +150,7 @@ static void send_wheels(int64_t now_us) {
         wheels[0].angle_rad * WHEEL_RADIUS_M,
         wheels[1].angle_rad * WHEEL_RADIUS_M,
     };
-    int64_t stamp = wheels[0].receipt_us > wheels[1].receipt_us ? wheels[0].receipt_us : wheels[1].receipt_us;
+    int64_t stamp = wheels[0].stamp_us > wheels[1].stamp_us ? wheels[0].stamp_us : wheels[1].stamp_us;
     mavlink_msg_wheel_distance_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
         (uint64_t)stamp, 2, distance);
     send_message();
@@ -200,7 +200,7 @@ static void send_imu(int64_t now_us) {
     const float ag = 1.0f / imu.accel_lsb_per_g;
     const float ax = imu.ax * ag, ay = imu.ay * ag, az = imu.az * ag;  // g, chip = FLU
     const float gz_ccw = GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps;                 // rad/s, CCW positive
-    const uint32_t boot_ms = (uint32_t)(imu.last_us / 1000);
+    const uint32_t boot_ms = (uint32_t)(imu.sample_us / 1000);  // acquisition time of the newest sample
     mavlink_msg_scaled_imu_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
         (int16_t)(ax * 1000.0f), (int16_t)(-ay * 1000.0f), (int16_t)(-az * 1000.0f),
         (int16_t)(imu.gx * rad * 1000.0f), (int16_t)(-imu.gy * rad * 1000.0f), (int16_t)(-gz_ccw * 1000.0f),
@@ -229,7 +229,7 @@ static void send_sonar(int64_t now_us) {
         cm = SONAR_MAX_CM;
     }
     mavlink_msg_distance_sensor_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
-        (uint32_t)(sonar.receipt_us / 1000), SONAR_MIN_CM, SONAR_MAX_CM, (uint16_t)cm,
+        (uint32_t)(sonar.stamp_us / 1000), SONAR_MIN_CM, SONAR_MAX_CM, (uint16_t)cm,
         MAV_DISTANCE_SENSOR_ULTRASOUND, 0, MAV_SENSOR_ROTATION_NONE, 0, 0, 0, NULL, 0);
     send_message();
 }

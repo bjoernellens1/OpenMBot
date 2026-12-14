@@ -123,6 +123,45 @@ class LinkClient:
             raise ValueError("invalid range state payload")
         return {"ticks_ms": ticks, "range_m": millimetres / 1000 if valid else None}
 
+    def clock(self):
+        """One CLOCK exchange: device receive and transmit times (esp_timer us)."""
+        value = self.request(link.CLOCK)
+        if len(value) != 16:
+            raise ValueError("invalid clock reply length")
+        return struct.unpack("<QQ", value)
+
+    def _stamped(self, selector, fmt):
+        value = self.request(link.READ_STATE, bytes((selector | link.STAMPED,)))
+        if len(value) != struct.calcsize(fmt):
+            raise ValueError("invalid stamped state length")
+        return struct.unpack(fmt, value)
+
+    def battery_state_stamped(self):
+        ticks, valid, percent, stamp = self._stamped(link.BATTERY_STATE, "<IBBQ")
+        if valid not in (0, 1) or percent > 100 or (not valid and percent):
+            raise ValueError("invalid battery state payload")
+        return {"ticks_ms": ticks, "battery_percent": percent if valid else None,
+                "device_time_us": stamp if valid else None}
+
+    def encoder_state_stamped(self):
+        ticks, valid, left, right, left_us, right_us = self._stamped(link.ENCODER_STATE, "<IBiiQQ")
+        if valid & ~3 or (left and not (valid & 1)) or (right and not (valid & 2)):
+            raise ValueError("invalid encoder state payload")
+        return {
+            "ticks_ms": ticks,
+            "left_encoder_rad": radians(left) if valid & 1 else None,
+            "right_encoder_rad": radians(right) if valid & 2 else None,
+            "left_device_time_us": left_us if valid & 1 else None,
+            "right_device_time_us": right_us if valid & 2 else None,
+        }
+
+    def range_state_stamped(self):
+        ticks, valid, millimetres, stamp = self._stamped(link.RANGE_STATE, "<IBHQ")
+        if valid not in (0, 1) or (valid and not 30 <= millimetres < 3000) or (not valid and millimetres):
+            raise ValueError("invalid range state payload")
+        return {"ticks_ms": ticks, "range_m": millimetres / 1000 if valid else None,
+                "device_time_us": stamp if valid else None}
+
     def flags_state(self):
         value = self.request(link.READ_STATE, bytes((link.FLAGS_STATE,)))
         if len(value) != 3:

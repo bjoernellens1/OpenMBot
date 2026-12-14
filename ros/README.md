@@ -151,3 +151,9 @@ Odometry provides X, Y and yaw from the shared estimator, plus forward and yaw r
 Sonar reports the nearest simulated echo within the 30° beam and the 0–3 m model range. No detected echo publishes `+Inf` with variance unspecified. Occupancy cells use row-major order from the lower-left origin with `-1` for unknown and `0`–`100` for occupancy. [REP-117](https://www.ros.org/reps/rep-0117.html)
 
 Use one `/cmd_vel` publisher per simulator. The command subscriber uses best-effort delivery with depth 1. It accepts finite `linear.x` up to ±0.5 m/s and `angular.z` up to ±2 rad/s, with other components zero and a `base_link` or empty frame ID. Each stamp must be newer than startup, the most recent accepted command and the most recent stop-service cutoff. Future stamps and commands aged 250 ms or more are rejected. The SDK receives only the remaining lifetime, which also bounds motion after a publisher disappears. A fresh zero command or the stop service stops the simulator. A new valid command can resume it.
+
+## Message stamps from device time
+
+`robot_bridge` (physical robot over Link TCP) stamps JointState, Odometry, Range and TF with the sample's device
+acquisition time converted to the host clock when the firmware advertises timestamps (`SensorSample.clock_domain ==
+"device_synced"`, see [docs/TIMING.md](../docs/TIMING.md)); otherwise it uses the receipt time. The stock/USB reader and the simulator keep host-receipt stamps.

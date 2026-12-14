@@ -37,7 +37,7 @@ static int feed(mbuild_stream_t *st, const char *hex, ultrasonic_t *u, int64_t n
     int hits = 0;
     for (size_t i = 0; i < n; ++i) {
         if (mbuild_stream_feed(st, b[i])) {
-            hits += ultrasonic_on_frame(u, st->body, st->length, now);
+            hits += ultrasonic_on_frame(u, st->body, st->length, now, now - 100);
         }
     }
     return hits;
@@ -59,14 +59,14 @@ int main(void) {
     memset(&st, 0, sizeof st);
     ultrasonic_init(&u);
     ultrasonic_set_block(&u, 3);
-    mbuild_result_t r; int32_t mm; int64_t rt;
+    mbuild_result_t r; int32_t mm; int64_t rt, stamp;
     printf("hit_measured %d\n", feed(&st, "f0 03 63 0f 01 00 00 58 1c 04 6e f7", &u, 1000));
-    int got = ultrasonic_take(&u, &r, &mm, &rt);
+    int got = ultrasonic_take(&u, &r, &mm, &rt, &stamp);
     printf("take_measured %d result %d mm %d rt %lld\n", got, r, mm, (long long)rt);
-    got = ultrasonic_take(&u, &r, &mm, &rt);
+    got = ultrasonic_take(&u, &r, &mm, &rt, &stamp);
     printf("take_again %d\n", got);
     printf("hit_valid %d\n", feed(&st, "f0 03 63 0f 01 4d 19 5b 17 04 52 f7", &u, 2000));
-    got = ultrasonic_take(&u, &r, &mm, &rt);
+    got = ultrasonic_take(&u, &r, &mm, &rt, &stamp);
     printf("take_valid %d result %d mm %d\n", got, r, mm);
     printf("hit_wrong_block %d\n", feed(&st, "f0 01 63 0f 01 00 00 20 0a 04 22 f7", &u, 3000));
     int bad_hit = feed(&st, "f0 03 63 0f 01 4d 19 5b 17 04 53 f7", &u, 3000);
@@ -106,9 +106,9 @@ int main(void) {
     n = quad_color_next_frame(&q, 1000000, f); dump("q_cfg", f, n);
     n = quad_color_next_frame(&q, 1300000, f); dump("q_poll", f, n);
     uint8_t body[16]; size_t bl = unhex("04 63 20 06 01 02 03 04 17", body);
-    int hit = quad_color_on_frame(&q, body, bl, 1301000);
+    int hit = quad_color_on_frame(&q, body, bl, 1301000, 1300900);
     printf("q_reply %d poll_rx %u push_rx %u\n", hit, q.poll_rx, q.push_rx);
-    hit = quad_color_on_frame(&q, body, bl, 1400000);
+    hit = quad_color_on_frame(&q, body, bl, 1400000, 1399900);
     printf("q_push %d poll_rx %u push_rx %u\n", hit, q.poll_rx, q.push_rx);
     printf("q_quiet %zu\n", quad_color_next_frame(&q, 1450000, f));
     uint8_t vals[4]; int64_t rtq; uint32_t seq;

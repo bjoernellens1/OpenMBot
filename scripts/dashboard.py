@@ -469,6 +469,11 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
         tick_started = time.monotonic()
         sample = source.sample(period_s)
         timestamp_ns = time.time_ns()
+        if getattr(sample, "clock_domain", None) == "device_synced":
+            # Device acquisition time (docs/TIMING.md): age of the sample on the host monotonic clock.
+            age_s = time.monotonic() - sample.timestamp_s
+            if 0.0 <= age_s < 1.0:
+                timestamp_ns -= int(age_s * 1e9)
         left, right = sample.left_encoder_rad, sample.right_encoder_rad
         if left is not None and right is not None:
             x, y, yaw = odom.update(left, right, tick_started)

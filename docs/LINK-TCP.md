@@ -53,3 +53,10 @@ decoder (CRC, session, correlation).
   firmware disarms motion and restarts (the confirmed A/B slot boots). Any received byte resets
   the timer. `native_core.status()['maintenance_idle_s']` and the LCD banner show the countdown.
 - Host: `NativeRobot.reboot()`, `NativeRobot.status_flags()`, `scripts/robot_recover.py`.
+
+## Device timestamps (compatible extension)
+
+HELLO capability bit `0x10` marks firmware with stamps. `READ_STATE` selectors with bit `0x80` (`0x81`/`0x82`/`0x84`)
+return the legacy reply plus u64 LE acquisition stamps in device microseconds (battery +8, encoders +16, sonar +8).
+`CLOCK` (op 10, empty request) replies with u64 `rx_us` and u64 `tx_us` of the device clock for host clock
+synchronisation. Old selectors and replies are unchanged; see [TIMING.md](TIMING.md).

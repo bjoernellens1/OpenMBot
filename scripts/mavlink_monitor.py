@@ -52,6 +52,41 @@ class RateTracker:
         return out
 
 
+class TimesyncTracker:
+    """MAVLink TIMESYNC round trips: offset (robot minus host clock) and RTT, min-RTT filtered.
+
+    The robot answers a request (tc1 == 0, ts1 = host ns) with tc1 = its esp_timer ns and the same ts1.
+    offset = tc1 - (ts1 + now) / 2, correct to +-RTT/2; the sample with the smallest RTT in the
+    window is the best one (docs/TIMING.md).
+    """
+
+    def __init__(self, window=32):
+        self._window = window
+        self._samples = []  # (rtt_ns, offset_ns)
+        self._sent = {}
+
+    def request(self, now_ns):
+        if len(self._sent) > 8:
+            self._sent.clear()
+        self._sent[now_ns] = now_ns
+        return now_ns
+
+    def reply(self, tc1, ts1, now_ns):
+        if ts1 not in self._sent or tc1 == 0:
+            return False
+        del self._sent[ts1]
+        rtt = now_ns - ts1
+        self._samples.append((rtt, tc1 - (ts1 + now_ns) // 2))
+        del self._samples[:-self._window]
+        return True
+
+    def summary(self):
+        if not self._samples:
+            return None
+        rtt, offset = min(self._samples)
+        return {"offset_us": round(offset / 1000, 1), "rtt_us": round(rtt / 1000, 1), "samples": len(self._samples)}
+
+
 def _fmt_autopilot(value) -> str:
     entry = mavlink2.enums["MAV_AUTOPILOT"].get(value)
     return entry.name if entry is not None else str(value)
@@ -154,12 +189,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="append all received packets to a .tlog file")
     p.add_argument("--log-dir", default=None, metavar="DIR",
                    help="write openmbot-YYYYmmdd-HHMMSS.tlog in DIR")
+    p.add_argument("--no-timesync", action="store_true",
+                   help="do not send TIMESYNC requests (default: one per second, reports offset and RTT)")
     p.add_argument("--replay", default=None, metavar="PATH.tlog",
                    help="inspect a .tlog file offline instead of listening")
     return p
 
 
-def _snapshot(elapsed: float, tracker: RateTracker, last_msgs: dict) -> dict:
+def _snapshot(elapsed: float, tracker: RateTracker, last_msgs: dict, timesync=None) -> dict:
     """Build one per-second record: rates plus summaries of last messages."""
     rates = tracker.rates(time.monotonic())
     types = {}
@@ -168,11 +205,18 @@ def _snapshot(elapsed: float, tracker: RateTracker, last_msgs: dict) -> dict:
         if msg_type in last_msgs:
             entry["summary"] = summarize(last_msgs[msg_type])
         types[msg_type] = entry
-    return {"elapsed_s": round(elapsed, 3), "types": types}
+    record = {"elapsed_s": round(elapsed, 3), "types": types}
+    if timesync is not None and timesync.summary() is not None:
+        record["timesync"] = timesync.summary()
+    return record
 
 
-def _emit_text(rates: dict, last_msgs: dict, out) -> None:
+def _emit_text(rates: dict, last_msgs: dict, out, timesync=None) -> None:
     """Print one line per message type: name, rate in Hz, summary."""
+    if timesync is not None and timesync.summary() is not None:
+        info = timesync.summary()
+        print(f"{'TIMESYNC':16s} offset={info['offset_us']}us rtt={info['rtt_us']}us n={info['samples']}",
+              file=out, flush=True)
     for msg_type, rate in rates.items():
         summary = summarize(last_msgs[msg_type]) if msg_type in last_msgs else ""
         print(f"{msg_type:16s} {rate:6.1f} Hz  {summary}", file=out, flush=True)
@@ -198,6 +242,8 @@ def monitor(argv=None, out=None):
     )
 
     tracker = RateTracker(window_s=1.0)
+    timesync = None if args.no_timesync else TimesyncTracker()
+    last_sync_request = 0.0
     last_msgs: dict = {}
     records: list = []
     start = time.monotonic()
@@ -216,8 +262,16 @@ def monitor(argv=None, out=None):
                 msg = mav.recv_match(blocking=True, timeout=timeout)
             except mavlink2.MAVError:
                 msg = None
+            if timesync is not None and now - last_sync_request >= 1.0:
+                last_sync_request = now
+                try:
+                    mav.mav.timesync_send(0, timesync.request(time.monotonic_ns()))
+                except OSError:
+                    pass
             if msg is not None:
                 name = msg.get_type()
+                if name == "TIMESYNC" and timesync is not None:
+                    timesync.reply(msg.tc1, msg.ts1, time.monotonic_ns())
                 tracker.add(name, time.monotonic())
                 last_msgs[name] = msg
                 if writer is not None:
@@ -225,21 +279,21 @@ def monitor(argv=None, out=None):
             now = time.monotonic()
             if now - last_emit >= 1.0:
                 if args.as_json:
-                    record = _snapshot(now - start, tracker, last_msgs)
+                    record = _snapshot(now - start, tracker, last_msgs, timesync)
                     if deadline is not None:
                         records.append(record)
                     print(json.dumps(record), file=out, flush=True)
                 else:
-                    _emit_text(tracker.rates(now), last_msgs, out)
+                    _emit_text(tracker.rates(now), last_msgs, out, timesync)
                 last_emit = now
         now = time.monotonic()
         if now - last_emit > 0.0:
             if args.as_json:
-                record = _snapshot(now - start, tracker, last_msgs)
+                record = _snapshot(now - start, tracker, last_msgs, timesync)
                 records.append(record)
                 print(json.dumps(record), file=out, flush=True)
             else:
-                _emit_text(tracker.rates(now), last_msgs, out)
+                _emit_text(tracker.rates(now), last_msgs, out, timesync)
     except KeyboardInterrupt:
         pass
     finally:

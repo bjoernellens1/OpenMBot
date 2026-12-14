@@ -13,6 +13,7 @@
 #include "mbuild_frames.h"
 #include "drivers.h"
 #include "quad_color.h"
+#include "../stamp.h"
 #include "ultrasonic.h"
 
 #define MBUILD_UART UART_NUM_2
@@ -86,9 +87,10 @@ static size_t parse_assign_burst(const uint8_t *buf, size_t length,
     return found;
 }
 
-static void ingest_body(const uint8_t *body, size_t length, int64_t now_us) {
-    if (!ultrasonic_on_frame(&g_ultrasonic, body, length, now_us)) {
-        quad_color_on_frame(&g_quad_color, body, length, now_us);
+// first_byte_us: back-dated arrival of the frame's first byte (pushed frames are stamped there).
+static void ingest_body(const uint8_t *body, size_t length, int64_t now_us, int64_t first_byte_us) {
+    if (!ultrasonic_on_frame(&g_ultrasonic, body, length, now_us, first_byte_us)) {
+        quad_color_on_frame(&g_quad_color, body, length, now_us, first_byte_us);
     }
 }
 
@@ -145,9 +147,9 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
 
 static void add_completion(mbuild_completion_t *out, size_t capacity, size_t *count,
                            mbuild_sensor_t sensor, mbuild_result_t result, int64_t now_us,
-                           int32_t wire_value, float angle_rad) {
+                           int32_t wire_value, float angle_rad, int64_t stamp_us, uint32_t rtt_us) {
     if (*count < capacity) {
-        out[*count] = (mbuild_completion_t){sensor, result, now_us, wire_value, angle_rad};
+        out[*count] = (mbuild_completion_t){sensor, result, now_us, wire_value, angle_rad, stamp_us, rtt_us};
         ++*count;
     }
 }
@@ -166,22 +168,31 @@ static void pump(int64_t wait_ticks, mbuild_completion_t *out, size_t capacity, 
             int more = uart_read_bytes(MBUILD_UART, chunk + 1, sizeof(chunk) - 1, 0);
             got += more > 0 ? more : 0;
         }
-        int64_t now_us = esp_timer_get_time();
+        // Take the time and the driver's backlog at the same moment: bytes that arrived while the
+        // task was not running are still buffered, and each frame is back-dated by its byte count.
+        const int64_t now_us = esp_timer_get_time();
+        size_t buffered = 0;
+        uart_get_buffered_data_len(MBUILD_UART, &buffered);
         mbuild_engine_note_rx(&engine, (size_t)got, now_us);
         for (int i = 0; i < got; ++i) {
             if (!mbuild_stream_feed(&rx_stream, chunk[i])) {
                 continue;
             }
+            const int64_t first_byte_us = stamp_first_byte_us(now_us, (uint32_t)rx_stream.length + 2u,
+                (uint32_t)(got - 1 - i), (uint32_t)buffered, 0);
             int slot = mbuild_engine_match(&engine, rx_stream.body, rx_stream.length, now_us);
             if (slot < 0) {
-                ingest_body(rx_stream.body, rx_stream.length, now_us);
+                ingest_body(rx_stream.body, rx_stream.length, now_us, first_byte_us);
                 continue;
             }
             int32_t wire_value = 0;
             float angle_rad = 0;
             mbuild_result_t result = decode_payload((mbuild_sensor_t)slot, rx_stream.body + 4, &wire_value, &angle_rad);
+            const int64_t request_us = engine.slot[slot].sent_us;
+            const int64_t first_us = first_byte_us < request_us ? request_us : first_byte_us;
             mbuild_engine_complete(&engine, (unsigned)slot, now_us, result != MBUILD_MISSED);
-            add_completion(out, capacity, count, (mbuild_sensor_t)slot, result, now_us, wire_value, angle_rad);
+            add_completion(out, capacity, count, (mbuild_sensor_t)slot, result, now_us, wire_value, angle_rad,
+                stamp_midpoint_us(request_us, first_us), stamp_rtt_us(request_us, first_us));
         }
     }
 }
@@ -224,7 +235,7 @@ size_t mbuild_poll(int64_t now_us, unsigned extra_outstanding, int wait_ticks,
     unsigned expired = mbuild_engine_expire(&engine, now_us);
     for (unsigned sensor = 0; sensor < MBUILD_SENSOR_COUNT; ++sensor) {
         if (expired & (1u << sensor)) {
-            add_completion(out, capacity, &count, (mbuild_sensor_t)sensor, MBUILD_MISSED, now_us, 0, 0);
+            add_completion(out, capacity, &count, (mbuild_sensor_t)sensor, MBUILD_MISSED, now_us, 0, 0, 0, 0);
         }
     }
     unsigned sent = 0;
@@ -238,7 +249,7 @@ size_t mbuild_poll(int64_t now_us, unsigned extra_outstanding, int wait_ticks,
             mbuild_engine_note_tx(&engine, length, now_us);
         } else {
             mbuild_engine_complete(&engine, (unsigned)slot, now_us, false);
-            add_completion(out, capacity, &count, (mbuild_sensor_t)slot, MBUILD_MISSED, now_us, 0, 0);
+            add_completion(out, capacity, &count, (mbuild_sensor_t)slot, MBUILD_MISSED, now_us, 0, 0, 0, 0);
         }
         ++sent;
     }
@@ -414,6 +425,13 @@ esp_err_t mbuild_init(void) {
     }
     if (error == ESP_OK) {
         error = uart_driver_install(MBUILD_UART, MBUILD_RX_CAPACITY, 0, 0, NULL, 0);
+    }
+    if (error == ESP_OK) {
+        // Deliver bytes to the task promptly: interrupt at 2 bytes in the FIFO (default 120) and
+        // after 2 idle symbols (default 10), so a short reply reaches the ring buffer within
+        // about 2 byte times instead of waiting for the FIFO to fill or a long idle timeout.
+        uart_set_rx_full_threshold(MBUILD_UART, 2);
+        uart_set_rx_timeout(MBUILD_UART, 2);
     }
     return error;
 }

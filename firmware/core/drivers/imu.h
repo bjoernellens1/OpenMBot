@@ -22,7 +22,11 @@ typedef struct {
     int16_t ax, ay, az, gx, gy, gz;  // latest sample (chip axes, raw counts)
     float rate_hz;          // measured sample rate (1 s window)
     float gyro_lsb_per_dps, accel_lsb_per_g;
-    int64_t last_us;        // host receipt time of the newest sample
+    int64_t last_us;        // host receipt time of the newest sample (when the task finished reading)
+    int64_t sample_us;      // acquisition time of the newest sample, esp_timer us (docs/TIMING.md)
+    int32_t period_ns;      // tracked sample period (chip clock drift corrected); sample k back: sample_us - k * period_ns / 1000
+    uint32_t stamp_jitter_us;  // slow mean |phase correction| per batch: stamp noise estimate
+    uint32_t clock_clamps;  // phase corrections applied by the tracker (diagnostic)
     uint32_t fifo_overflows, fifo_misaligned, i2c_errors, reinits;
 } openmbot_imu_t;
 

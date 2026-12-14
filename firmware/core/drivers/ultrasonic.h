@@ -26,6 +26,7 @@ typedef struct {
     mbuild_result_t result;
     int32_t millimeters;
     int64_t receipt_us;
+    int64_t stamp_us;       // acquisition time: first byte minus half the echo flight time
     // Health.
     uint32_t push_rx, fallbacks, bad_frames, no_echo;
     bool pushing;           // last decision: push in use
@@ -43,8 +44,10 @@ void ultrasonic_configure(ultrasonic_t *u, uint8_t mode, uint32_t period_ms);
 size_t ultrasonic_config_frame(ultrasonic_t *u, int64_t now_us, uint8_t *out);
 // Offer one complete frame body from the UART stream; true when it was an ultrasonic reply
 // at this driver's block (stored as the pending push sample).
-bool ultrasonic_on_frame(ultrasonic_t *u, const uint8_t *body, size_t length, int64_t now_us);
+bool ultrasonic_on_frame(ultrasonic_t *u, const uint8_t *body, size_t length, int64_t now_us,
+                         int64_t first_byte_us);
 // True while pushes arrive: a push within two periods after configuration. Records fallbacks.
 bool ultrasonic_push_active(ultrasonic_t *u, int64_t now_us);
 // Take the pending push sample, if any.
-bool ultrasonic_take(ultrasonic_t *u, mbuild_result_t *result, int32_t *millimeters, int64_t *receipt_us);
+bool ultrasonic_take(ultrasonic_t *u, mbuild_result_t *result, int32_t *millimeters, int64_t *receipt_us,
+                     int64_t *stamp_us);

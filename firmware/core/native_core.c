@@ -232,13 +232,15 @@ static void acquire(void *arg) {
         if (sonar_pushing) {
             mbuild_result_t pushed;
             int32_t millimeters;
-            int64_t receipt_us;
-            if (ultrasonic_take(&g_ultrasonic, &pushed, &millimeters, &receipt_us)) {
+            int64_t receipt_us, stamp_us;
+            if (ultrasonic_take(&g_ultrasonic, &pushed, &millimeters, &receipt_us, &stamp_us)) {
                 portENTER_CRITICAL(&snapshot_lock);
                 core_sample_t *sample = &samples[MBUILD_SONAR];
                 sample->result = pushed;
                 sample->wire_value = millimeters;
                 sample->receipt_us = receipt_us;
+                sample->stamp_us = stamp_us;
+                sample->rtt_us = 0;
                 ++sample->sequence;
                 portEXIT_CRITICAL(&snapshot_lock);
                 drivers_note_ok(DRV_ULTRASONIC, receipt_us);
@@ -264,6 +266,8 @@ static void acquire(void *arg) {
                 sample->wire_value = completion->wire_value;
                 sample->angle_rad = completion->angle_rad;
                 sample->receipt_us = completion->receipt_us;
+                sample->stamp_us = completion->stamp_us;
+                sample->rtt_us = completion->rtt_us;
                 ++sample->sequence;
             }
             #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
@@ -865,6 +869,8 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_imu_i2c_errors, imu.i2c_errors);
     UINT(MP_QSTR_imu_gyro_config, imu.gyro_cfg);
     STORE(MP_QSTR_imu_rate_hz, mp_obj_new_float(imu.rate_hz));
+    STORE(MP_QSTR_imu_odr_hz_est, mp_obj_new_float(imu.period_ns > 0 ? 1e9f / (float)imu.period_ns : 0.0f));
+    UINT(MP_QSTR_imu_stamp_jitter_us, imu.stamp_jitter_us);
     STORE(MP_QSTR_gyro_bias, mp_obj_new_float(fusion.bias_rps * 57.29577951308232f));
     STORE(MP_QSTR_gyro_bias_valid, mp_obj_new_bool(fusion.bias_valid));
     STORE(MP_QSTR_stationary, mp_obj_new_bool(fusion.stationary));
