@@ -129,6 +129,24 @@ def run_core(console, bus, uart_path, report, pings, read_query, requests):
                       encoders["right_encoder_rad"], report["range_state"]["range_m"])
             if values != (48, 0.0, 0.0, 1.5):
                 raise RuntimeError(f"native Link data differed from the mBuild fixture: {values}")
+            probe.wire.sendall(b"\0" + b"\x7f" * 512 + b"\0")
+            sleep(0.1)
+            probe.ping(b"resync after overlong")
+            report["overlong_frame_recovered"] = True
+
+            robot.drive(0.0, math.pi / 6, 1.0)
+            deadline = monotonic() + 4
+            while monotonic() < deadline:
+                turning = probe.encoder_state()
+                if (turning["left_encoder_rad"], turning["right_encoder_rad"]) == (-math.pi / 3, math.pi / 3):
+                    break
+            else:
+                raise RuntimeError(f"Link did not preserve signed encoder values: {turning}")
+            if probe.range_state()["range_m"] is None:
+                raise RuntimeError("Link lost the valid sonar echo")
+            report["signed_encoder_link"] = turning
+            robot.drive(0.0, -math.pi / 6, 1.0)
+
             connections.callback(console.close)
             for attempt in range(20):
                 probe = reconnect(probe, connections, str(uart_path), report, partial=attempt % 2 == 0)

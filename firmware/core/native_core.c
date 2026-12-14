@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 
+#include <string.h>
+
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -7,21 +9,14 @@
 #include "freertos/task.h"
 #include "py/runtime.h"
 
-#include "mbuild.h"
+#include "core_state.h"
+#include "native_link.h"
 
 #define ACQUISITION_CORE 0
 #define STACK_BYTES 3072
 
 // The late-reply guard applies to the failed address/command/port only.
 #define FAILED_QUERY_COOLDOWN_US 80000
-
-typedef struct {
-    int32_t wire_value;
-    float angle_rad;
-    int64_t receipt_us;
-    uint32_t sequence;
-    mbuild_result_t result;
-} sample_t;
 
 static const struct {
     uint32_t period_us;
@@ -42,7 +37,7 @@ static TaskHandle_t acquisition_handle;
 static StackType_t acquisition_stack[STACK_BYTES / sizeof(StackType_t)];
 static esp_err_t startup_error;
 static int32_t acquisition_core = -1;
-static sample_t samples[MBUILD_SENSOR_COUNT];
+static core_sample_t samples[MBUILD_SENSOR_COUNT];
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static struct {
@@ -92,7 +87,7 @@ static void acquire(void *arg) {
         int64_t end_us = esp_timer_get_time();
 
         portENTER_CRITICAL(&snapshot_lock);
-        sample_t *sample = &samples[sensor];
+        core_sample_t *sample = &samples[sensor];
         sample->result = result;
         if (result != MBUILD_MISSED) {
             sample->wire_value = reply.wire_value;
@@ -144,9 +139,19 @@ void app_main(void) {
     openmbot_micropython_main();
 }
 
-static mp_obj_t sample_object(mbuild_sensor_t sensor, const sample_t *sample, int64_t now_us) {
+void openmbot_core_snapshot(mbuild_sensor_t first, size_t count, core_sample_t *output) {
+    portENTER_CRITICAL(&snapshot_lock);
+    memcpy(output, &samples[first], count * sizeof(*output));
+    portEXIT_CRITICAL(&snapshot_lock);
+}
+
+bool openmbot_core_sample_current(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t now_us) {
+    return sample->receipt_us && now_us - sample->receipt_us < 2 * schedule[sensor].period_us;
+}
+
+static mp_obj_t sample_object(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t now_us) {
     bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
-    bool current = sample->receipt_us && now_us - sample->receipt_us < 2 * schedule[sensor].period_us;
+    bool current = openmbot_core_sample_current(sensor, sample, now_us);
     bool valid = current && sample->result == MBUILD_SAMPLE;
     qstr validity = MP_QSTR_unavailable;
     mp_obj_t value = mp_const_none;
@@ -174,9 +179,8 @@ static mp_obj_t sample_object(mbuild_sensor_t sensor, const sample_t *sample, in
 }
 
 static mp_obj_t read_sample(mbuild_sensor_t sensor) {
-    portENTER_CRITICAL(&snapshot_lock);
-    sample_t sample = samples[sensor];
-    portEXIT_CRITICAL(&snapshot_lock);
+    core_sample_t sample;
+    openmbot_core_snapshot(sensor, 1, &sample);
     return sample_object(sensor, &sample, esp_timer_get_time());
 }
 
@@ -191,14 +195,12 @@ static mp_obj_t core_sonar(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(core_sonar_obj, core_sonar);
 
 static mp_obj_t core_encoders(void) {
-    portENTER_CRITICAL(&snapshot_lock);
-    sample_t left = samples[MBUILD_LEFT_ENCODER];
-    sample_t right = samples[MBUILD_RIGHT_ENCODER];
-    portEXIT_CRITICAL(&snapshot_lock);
+    core_sample_t wheels[2];
+    openmbot_core_snapshot(MBUILD_LEFT_ENCODER, MP_ARRAY_SIZE(wheels), wheels);
     int64_t now_us = esp_timer_get_time();
     mp_obj_t pair[] = {
-        sample_object(MBUILD_LEFT_ENCODER, &left, now_us),
-        sample_object(MBUILD_RIGHT_ENCODER, &right, now_us),
+        sample_object(MBUILD_LEFT_ENCODER, &wheels[0], now_us),
+        sample_object(MBUILD_RIGHT_ENCODER, &wheels[1], now_us),
     };
     return mp_obj_new_tuple(MP_ARRAY_SIZE(pair), pair);
 }
@@ -227,6 +229,10 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_startup_error, error);
     STORE(MP_QSTR_acquisition_core, MP_OBJ_NEW_SMALL_INT(core));
     UINT(MP_QSTR_vm_core, xPortGetCoreID());
+    openmbot_link_health_t link = openmbot_link_health();
+    UINT(MP_QSTR_link_rx_high_water, link.rx_high_water);
+    UINT(MP_QSTR_link_rx_drops, link.rx_drops);
+    UINT(MP_QSTR_link_tx_drops, link.tx_drops);
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));
     UINT(MP_QSTR_attempts, health.attempts);
