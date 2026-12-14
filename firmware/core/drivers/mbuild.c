@@ -336,7 +336,7 @@ void mbuild_enumerate(mbuild_module_t *table, size_t capacity) {
         // identification request it answers at that block.
         for (uint8_t block = 2; block <= 8 && found < capacity; ++block) {
             length = frame_query_version(frame, block);
-            if (!ask_frame(frame, length, reply, sizeof(reply), esp_timer_get_time() + 25000)) {
+            if (!ask_frame(frame, length, reply, sizeof(reply), esp_timer_get_time() + 80000)) {
                 continue;
             }
             // Ultrasonic get_centimeter: f0 BLOCK 63 0F 01 CS F7 (measured: block 3).

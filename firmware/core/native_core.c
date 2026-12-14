@@ -206,8 +206,9 @@ static void acquire(void *arg) {
             probe.state = 2;
         }
         static int64_t next_enum_retry_us;
+        // Retry while either known module is missing (one found must not stop the search).
         bool modules_missing = mbuild_block_for_type(MBUILD_TYPE_LED_ULTRASONIC) == 0
-            && mbuild_block_for_type(MBUILD_TYPE_QUAD_COLOR) == 0;
+            || mbuild_block_for_type(MBUILD_TYPE_QUAD_COLOR) == 0;
         #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
         modules_missing = modules_missing && !openmbot_motion_status().driving;
         #endif
@@ -217,7 +218,9 @@ static void acquire(void *arg) {
             enum_state = 0;
             mbuild_module_t modules[MBUILD_ENUM_MAX];
             mbuild_enumerate(modules, MBUILD_ENUM_MAX);
-            next_enum_retry_us = esp_timer_get_time() + 5000000;
+            // 5 s retries for the first minute after boot, then once a minute (an absent module
+            // must not keep pausing acquisition).
+            next_enum_retry_us = esp_timer_get_time() + (esp_timer_get_time() < 60000000 ? 5000000 : 60000000);
             if (requested) {
                 enum_state = 2;
             }
