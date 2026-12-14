@@ -44,7 +44,7 @@ Built with `OPENMBOT_ESTIMATION` (on by default with `OPENMBOT_MOTION`; `OPENMBO
 
 ## Messages received
 
-Any valid MAVLink packet makes its sender the destination. TIMESYNC with `tc1 == 0` is answered with `tc1` = robot time in nanoseconds and `ts1` echoed. Everything else is ignored: M1 accepts no commands.
+Any valid MAVLink packet makes its sender the destination. TIMESYNC with `tc1 == 0` is answered with `tc1` = robot time in nanoseconds and `ts1` echoed. `COMMAND_LONG` with `MAV_CMD_USER_1` (31010, the OpenMBot stay-awake command, see Check-in) is executed and acknowledged. Everything else is ignored.
 
 ## Health
 
@@ -57,3 +57,12 @@ Any valid MAVLink packet makes its sender the destination. TIMESYNC with `tc1 ==
 - Any pymavlink client: `mavutil.mavlink_connection("udpin:0.0.0.0:14550")`.
 
 Timestamps: `WHEEL_DISTANCE`, `DISTANCE_SENSOR`, `SCALED_IMU` and `ATTITUDE` carry the acquisition time of the sample (device clock), not the send time; `TIMESYNC` is answered with the same clock. See [TIMING.md](TIMING.md).
+
+## Check-in
+
+Full protocol and power interaction: [CHECKIN.md](CHECKIN.md).
+
+- After a deep-sleep timer wake the robot, once Wi-Fi has an IP, sends `HEARTBEAT` with `system_status = MAV_STATE_STANDBY` and `STATUSTEXT "checkin <boot count> <battery mV>"` to the last known ground station (IPv4 and port kept in RTC memory; fallback `255.255.255.255:14550`), then listens for 3 s.
+- `COMMAND_LONG` with `command = MAV_CMD_USER_1` (31010, OpenMBot stay-awake, `param1` = seconds, 0 or out of range = 600) calls `openmbot_power_keep_awake()` and is answered with `COMMAND_ACK` (`result_param2` = seconds). It is accepted at any time. Any other valid packet from a peer during the check-in window also holds the robot awake for 600 s.
+- `python scripts/robot_wake.py --watch` prints check-ins; `--wake [seconds]` answers the next check-in (or an awake robot) with the stay-awake command and waits for the ACK.
+- Only one process can bind UDP 14550: stop `mavlink_monitor.py` or QGroundControl first, or give one of them another port (`robot_wake.py --port`, `mavlink_monitor.py --listen udpin:0.0.0.0:<port>`).
