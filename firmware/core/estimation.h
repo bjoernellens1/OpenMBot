@@ -19,7 +19,31 @@ typedef struct {
     uint32_t pairs;
 } openmbot_estimation_t;
 
+// Gyro-only and fused estimates (same local frame, same wheel distance, yaw from the IMU gyro).
+// gyro-only: wheel linear speed + gyro yaw ("gyro odometry"). fused: yaw rate is a complementary
+// blend of the bias-corrected gyro and the wheel-derived rate (gyro-dominant; gyro-only while the
+// wheels slip). v is shared with the wheel-only estimate (same ds / dt).
+// Single sign constant: chip +Z rotation == counter-clockwise when the board lies flat with
+// accel Z = +1 g (standard MPU right-handed axes; ASSUMED, not verified by a rotation test).
+#define GYRO_Z_SIGN 1.0f
+
+typedef struct {
+    bool gyro_valid;    // the gyro has contributed at least once
+    bool gyro_fresh;    // the last pair had gyro data (otherwise yaw advanced from the wheels)
+    bool bias_valid;    // bias was measured at rest (otherwise a prior)
+    bool stationary;    // wheels still, accel at 1 g and steady, gyro quiet for the window
+    bool slip;          // wheel and gyro yaw rates disagree strongly
+    float bias_rps;
+    float gx_m, gy_m, gyaw_rad, gw_rps;
+    float fx_m, fy_m, fyaw_rad, fw_rps;
+    float accel_g;      // mean |accel| of the last pair, in g
+    // Internal rest-window state.
+    float still_s, still_rate_s, rest_min_g, rest_max_g;
+    uint8_t slip_pairs;
+} openmbot_fusion_t;
+
 void openmbot_estimation_start(void);
+openmbot_fusion_t openmbot_fusion_read(void);
 // Short critical section copying a few words; no allocation, safe from any task.
 openmbot_estimation_t openmbot_estimation_read(void);
 

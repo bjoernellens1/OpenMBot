@@ -350,6 +350,10 @@ bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask) {
     return ok;
 }
 
+void *board_io_bus(void) {
+    return is_ready ? (void *)bus : NULL;
+}
+
 board_io_health_t board_io_health(void) {
     board_io_health_t health = {
         .frame_hz = stat_frame_hz,  // DIM register writes per second

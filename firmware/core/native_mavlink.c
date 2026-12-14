@@ -25,6 +25,9 @@
 #include "motion.h"
 #if OPENMBOT_ESTIMATION
 #include "estimation.h"
+#if OPENMBOT_IMU
+#include "imu.h"
+#endif
 #endif
 #include "native_mavlink.h"
 
@@ -146,7 +149,7 @@ static void send_wheels(int64_t now_us) {
 }
 
 #if OPENMBOT_ESTIMATION
-// Wheel-only odometry in MAV_FRAME_LOCAL_FRD (x forward, y right, z down). The estimator's
+// Odometry (fused when the gyro is fresh, else wheel-only) in MAV_FRAME_LOCAL_FRD (x forward, y right, z down). The estimator's
 // y and counter-clockwise yaw are negated; velocity is in MAV_FRAME_BODY_FRD. Unknown
 // covariance is NaN in the first element.
 static void send_odometry(int64_t now_us) {
@@ -154,18 +157,55 @@ static void send_odometry(int64_t now_us) {
     if (!state.valid || now_us - state.oldest_receipt_us > 80000) {
         return;
     }
-    const float half = -0.5f * state.yaw_rad;
+    // Fused (gyro yaw) once the gyro has contributed to the last pair, else wheel-only.
+    const openmbot_fusion_t fusion = openmbot_fusion_read();
+    const bool use_fused = fusion.gyro_valid && fusion.gyro_fresh;
+    const float x = use_fused ? fusion.fx_m : state.x_m;
+    const float y = use_fused ? fusion.fy_m : state.y_m;
+    const float yaw = use_fused ? fusion.fyaw_rad : state.yaw_rad;
+    const float w = use_fused ? fusion.fw_rps : state.w_rps;
+    const float half = -0.5f * yaw;
     const float q[4] = {cosf(half), 0.0f, 0.0f, sinf(half)};
     float pose_covariance[21] = {NAN};
     float velocity_covariance[21] = {NAN};
     mavlink_msg_odometry_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
         (uint64_t)state.time_us, MAV_FRAME_LOCAL_FRD, MAV_FRAME_BODY_FRD,
-        state.x_m, -state.y_m, 0.0f, q,
+        x, -y, 0.0f, q,
         state.rate_valid ? state.v_mps : NAN, 0.0f, 0.0f,
-        NAN, NAN, state.rate_valid ? -state.w_rps : NAN,
+        NAN, NAN, state.rate_valid ? -w : NAN,
         pose_covariance, velocity_covariance, 0, MAV_ESTIMATOR_TYPE_NAIVE, 0);
     send_message();
 }
+
+#if OPENMBOT_IMU
+// SCALED_IMU + ATTITUDE at 50 Hz. Chip axes are ASSUMED robot FLU (x forward, y left, z up with
+// accel Z = +1 g flat); the messages are FRD: y and z negated. Gyro Z is bias-corrected and
+// sign-matched to the estimator's counter-clockwise yaw.
+static void send_imu(int64_t now_us) {
+    const openmbot_imu_t imu = openmbot_imu_read();
+    if (!imu.ok || imu.gyro_lsb_per_dps <= 0.0f || imu.accel_lsb_per_g <= 0.0f
+        || now_us - imu.last_us > 100000) {
+        return;
+    }
+    const openmbot_fusion_t fusion = openmbot_fusion_read();
+    const float rad = 0.017453292519943295f / imu.gyro_lsb_per_dps;
+    const float ag = 1.0f / imu.accel_lsb_per_g;
+    const float ax = imu.ax * ag, ay = imu.ay * ag, az = imu.az * ag;  // g, chip = FLU
+    const float gz_ccw = GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps;                 // rad/s, CCW positive
+    const uint32_t boot_ms = (uint32_t)(imu.last_us / 1000);
+    mavlink_msg_scaled_imu_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
+        (int16_t)(ax * 1000.0f), (int16_t)(-ay * 1000.0f), (int16_t)(-az * 1000.0f),
+        (int16_t)(imu.gx * rad * 1000.0f), (int16_t)(-imu.gy * rad * 1000.0f), (int16_t)(-gz_ccw * 1000.0f),
+        0, 0, 0, 0);
+    send_message();
+    const float roll = atan2f(ay, az);
+    const float pitch = atan2f(ax, sqrtf(ay * ay + az * az));
+    const float yaw = fusion.gyro_valid ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
+    mavlink_msg_attitude_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
+        roll, pitch, yaw, imu.gx * rad, -imu.gy * rad, -gz_ccw);
+    send_message();
+}
+#endif
 #endif
 
 static void send_sonar(int64_t now_us) {
@@ -256,6 +296,9 @@ static void serve(void *arg) {
     #if OPENMBOT_ESTIMATION
     schedule_t odometry = {50000, 20000};
     #endif
+    #if OPENMBOT_IMU
+    schedule_t imu_stream = {20000, 5000};
+    #endif
     for (;;) {
         if (sock < 0) {
             // Wi-Fi may not be up yet: retry until the stack accepts the bind.
@@ -279,6 +322,11 @@ static void serve(void *arg) {
         #if OPENMBOT_ESTIMATION
         if (due(&odometry, now_us)) {
             send_odometry(now_us);
+        }
+        #endif
+        #if OPENMBOT_IMU
+        if (due(&imu_stream, now_us)) {
+            send_imu(now_us);
         }
         #endif
         if (due(&sonar, now_us)) {

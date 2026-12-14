@@ -51,6 +51,12 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_BOARD_IO=1)
         target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/board_io.c)
     endif()
+    # Onboard IMU gyro/accel on the board_io bus; feeds gyro-only and fused odometry.
+    if(NOT "$ENV{OPENMBOT_ESTIMATION}" STREQUAL "0" AND NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_IMU=1)
+        list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_IMU=1)
+        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/imu.c)
+    endif()
 endif()
 
 # This profile only exports a memory setpoint for the QEMU witness.

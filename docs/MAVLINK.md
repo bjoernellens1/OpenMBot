@@ -18,7 +18,9 @@ Stage M1 of the [MAVLink 2 plan](../ROADMAP.md): a native heartbeat and read-onl
 | SYS_STATUS | 1 Hz | `voltage_battery` in mV from the shield sample; `battery_remaining` linear from 3.3 V (0 %) to 4.2 V (100 %); unknown values are reported as invalid |
 | BATTERY_STATUS | 1 Hz | cell voltage 0 in mV, remaining percent |
 | WHEEL_DISTANCE | 20 Hz | two wheels, distance = encoder angle (rad) x 0.0325 m, `time_usec` = receipt time of the newer sample; sent only while both samples are current |
-| ODOMETRY | 20 Hz | wheel-only odometry, see below; sent only while the last encoder pair is at most 80 ms old |
+| ODOMETRY | 20 Hz | fused odometry (wheel-only while the gyro is not fresh), see below; sent only while the last encoder pair is at most 80 ms old |
+| SCALED_IMU | 50 Hz | onboard IMU, FRD axes; accel mG, gyro mrad/s (z bias-corrected); sent only while the IMU is delivering |
+| ATTITUDE | 50 Hz | roll/pitch from the accelerometer, yaw = fused yaw (clockwise positive); same gating |
 | DISTANCE_SENSOR | 10 Hz | forward ultrasound, centimetres clamped to 3 to 300; sent only while the sonar sample is current |
 
 ### ODOMETRY
@@ -28,7 +30,17 @@ Built with `OPENMBOT_ESTIMATION` (on by default with `OPENMBOT_MOTION`; `OPENMBO
 - `frame_id` = `MAV_FRAME_LOCAL_FRD` (x forward, y right, z down), origin at the first encoder pair after boot; `child_frame_id` = `MAV_FRAME_BODY_FRD`. The estimator's left-positive y and counter-clockwise yaw are negated; z = 0, orientation is a yaw-only quaternion.
 - Velocity: forward speed in `vx`, `yawspeed` negated to match FRD; other rates are NaN.
 - `time_usec` = robot clock (esp_timer) receipt time of the newer encoder sample; `estimator_type` = `MAV_ESTIMATOR_TYPE_NAIVE`; covariances are NaN (unknown); `quality` 0 (unset); `reset_counter` 0.
-- Gyro-only and fused estimates are not produced: the IMU gyro is not read on this build. They are reported as unavailable (`None`) by `native_core.odometry()`, not faked.
+- Pose and `yawspeed` are the fused estimate while the last pair had gyro data, otherwise wheel-only. `native_core.odometry()` returns all three (`wheel_only`, `gyro_only`, `fused`, each `(x, y, yaw, v, w)`; the latter two are `None` until the gyro contributed) plus an `imu` stats dict and a top-level `stationary` flag.
+
+### IMU, gyro-only and fused estimates
+
+`imu.c` (task `core_imu`, CPU1, priority 3) adds the IMU at I2C 0x69 as a third device on the `board_io` bus (GPIO18/19, 400 kHz, never SoftI2C). The chip preprocesses: DLPF 42 Hz (CONFIG 0x1A = 3), 200 Hz sample rate (SMPLRT_DIV = 4), gyro +/-500 dps, accel+gyro FIFO (FIFO_EN 0x78), drained every 20 ms in 8-sample burst reads (FIFO_COUNT 0x72). Scales are derived from the register read-back. If the FIFO delivers nothing at init, the task falls back to direct 14-byte reads at 100 Hz (`imu_mode` 2 instead of 1). Burst reads are checked against byte-wise reads at init; if they disagree reads are byte-wise. DMP is not used.
+
+- Bias: prior -0.177 dps (this unit's stock offset) until measured. Re-estimated only at true rest: wheels unchanged AND |accel| within 1 g +/- 0.06 with max-min under 0.04 g AND gyro within 3 dps of the bias on all axes, for more than 1 s (first time: mean over the window; afterwards an EMA with 2 s time constant, clamped to 5 dps). This sets `stationary`.
+- Gyro-only: yaw integrated from gyro z (`GYRO_Z_SIGN` = +1, counter-clockwise positive, assumed standard right-handed MPU axes, not verified by a rotation test), x/y from the wheel linear distance with gyro yaw.
+- Fused: yaw rate = 0.98 gyro + 0.02 wheel; 1.0 gyro while `slip` is set. Slip: wheel and gyro yaw rate differ by more than 0.3 rad/s + 25 % of the gyro rate for 3 consecutive pairs (cleared when it agrees again).
+- SCALED_IMU/ATTITUDE assume chip axes are robot x forward, y left, z up (accel Z = +1 g flat) and negate y and z for FRD. Roll/pitch are accelerometer-only (no dynamic correction).
+- `native_core.odometry_history()` records are 64 bytes: `<Q5fI4f4f` = time_us, wheel x y yaw v w, flags, gyro-only x y yaw w, fused x y yaw w. Flags: bit0 rate valid, bit1 gyro fresh, bit2 bias valid, bit3 slip, bit4 stationary.
 
 ## Messages received
 
@@ -36,7 +48,7 @@ Any valid MAVLink packet makes its sender the destination. TIMESYNC with `tc1 ==
 
 ## Health
 
-`native_core.health()` reports `mavlink_tx`, `mavlink_rx`, `mavlink_peer` (a valid packet has been received) and `mavlink_stack_free` (stack high-water mark, bytes).
+`native_core.health()` reports `mavlink_tx`, `mavlink_rx`, `mavlink_peer` (a valid packet has been received) and `mavlink_stack_free` (stack high-water mark, bytes). `native_core.health()` also reports `imu_ok`, `imu_who_am_i`, `imu_mode`, `imu_fifo_overflows`, `imu_fifo_misaligned`, `imu_i2c_errors`, `imu_gyro_config`, `imu_rate_hz`, `gyro_bias` (dps), `gyro_bias_valid` and `stationary`.
 
 ## Viewing
 
