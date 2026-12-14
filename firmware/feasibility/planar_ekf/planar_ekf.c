@@ -176,7 +176,8 @@ static uint32_t observe_wheels(planar_ekf_t *ekf, const ekf_sample_t *sample) {
     const float left = (float)left_delta * left_scale;
     const float right = (float)right_delta * right_scale;
     const float speed = (left + right) * 0.5f;
-    ekf->wheel_rate = (right - left) / track;
+    const float turn_rate = (right - left) / track;
+    const bool have_gyro_interval = gyro_window_us == interval_us;
 
     // Difference of two independent quantized encoder angles. Keep the
     // speed and yaw cross term when it is a joint observation.
@@ -187,12 +188,18 @@ static uint32_t observe_wheels(planar_ekf_t *ekf, const ekf_sample_t *sample) {
     const float noise[2][2] = {
         {speed_var, cross}, {cross, (left_var + right_var) / (track * track) + 0.000225f},
     };
-    const float observed[2] = {speed, gyro_integral / elapsed - ekf->wheel_rate};
-    if (gyro_window_us == interval_us && correct(ekf, 2, observed, noise, 9.21f)) {
+    const float observed[2] = {speed, gyro_integral / elapsed - turn_rate};
+    if (have_gyro_interval && correct(ekf, 2, observed, noise, 9.21f)) {
+        ekf->wheel_rate = turn_rate;
         ekf->admitted_us = sample->time_us;
         return EKF_JOINT;
     }
+    // A speed-only update after joint rejection must not admit wheel yaw.
+    ekf->wheel_rate = 0.0f;
     if (correct(ekf, 1, observed, noise, 6.63f)) {
+        if (!have_gyro_interval) {
+            ekf->wheel_rate = turn_rate;
+        }
         ekf->admitted_us = sample->time_us;
         return EKF_SPEED_ONLY;
     }
