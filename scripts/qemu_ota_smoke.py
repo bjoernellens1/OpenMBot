@@ -34,13 +34,13 @@ _A_DATA = """with open("/ota-a.txt", "rb") as f:
 _B_DATA = """with open("/ota-b.txt", "rb") as f:
     assert f.read()==b"slot B user data"
 """
-_INSTALL = r"""import hashlib
-active=P(P.RUNNING)
+_UPDATE_TARGET = """active=P(P.RUNNING)
 target=active.get_next_update()
 assert active.info()[2:5]==(0x10000,0x300000,"ota_0")
 assert target.info()[2:5]==(0x310000,0x300000,"ota_1")
 assert P(P.BOOT).info()[4]=="ota_0"
-length=os.stat("/update.bin")[6]
+"""
+_INSTALL = "import hashlib\n" + _UPDATE_TARGET + r"""length=os.stat("/update.bin")[6]
 assert length==expected_bytes and 0<length<=0x300000-32768
 h=hashlib.sha256()
 with open("/update.bin","rb") as f:
@@ -77,12 +77,7 @@ else:
         print("activate")
 os.sync()
 """
-_WRITE_ONE_SECTOR = """active=P(P.RUNNING)
-target=active.get_next_update()
-assert active.info()[2:5]==(0x10000,0x300000,"ota_0")
-assert target.info()[2:5]==(0x310000,0x300000,"ota_1")
-assert P(P.BOOT).info()[4]=="ota_0"
-with open("/update.bin","rb") as f:
+_WRITE_ONE_SECTOR = _UPDATE_TARGET + """with open("/update.bin","rb") as f:
     data=f.read(4096)
 assert len(data)==4096
 target.writeblocks(0,data)
