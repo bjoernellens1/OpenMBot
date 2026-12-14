@@ -5,9 +5,11 @@
 
 #include "driver/uart.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
 #include "sdkconfig.h"
 
 #include "mbuild.h"
+#include "mbuild_engine.h"
 #include "mbuild_frames.h"
 #include "drivers.h"
 #include "quad_color.h"
@@ -33,9 +35,6 @@ static const query_t queries[MBUILD_SENSOR_COUNT] = {
 static mbuild_module_t discovered[MBUILD_ENUM_MAX];
 static size_t discovered_count;
 static uint8_t sonar_block;  // 0 = not found; the sonar poll then keeps block 1.
-
-// Pushed frames (report mode): the same parser serves every module that pushes.
-static mbuild_stream_t push_stream;
 
 static uint8_t frame_checksum(const uint8_t *body, size_t length) {
     unsigned checksum = 0;
@@ -87,38 +86,167 @@ static size_t parse_assign_burst(const uint8_t *buf, size_t length,
     return found;
 }
 
-static bool push_listening(void) {
-    return (g_ultrasonic.block != 0 && g_ultrasonic.mode != MBUILD_REPORT_OFF) || g_quad_color.block != 0;
-}
-
 static void ingest_body(const uint8_t *body, size_t length, int64_t now_us) {
     if (!ultrasonic_on_frame(&g_ultrasonic, body, length, now_us)) {
         quad_color_on_frame(&g_quad_color, body, length, now_us);
     }
 }
 
-// Parse whatever the UART already holds (pushed frames) instead of flushing it. Bounded:
-// the RX ring is MBUILD_RX_CAPACITY bytes. No allocation.
-static void drain_pushes(void) {
+// Pipelined engine (mbuild_engine.c): one request per sensor slot, replies matched by header.
+enum { MAX_OUTSTANDING = 3 };
+static const struct {
+    uint32_t period_us, timeout_us, max_backoff_us;
+} sched[MBUILD_SENSOR_COUNT] = {
+    [MBUILD_BATTERY] = {1000000, 50000, 0},
+    [MBUILD_LEFT_ENCODER] = {20000, 20000, 0},
+    [MBUILD_RIGHT_ENCODER] = {20000, 20000, 0},
+    // Slow module: no reply within 80 ms, reply within 250 ms (measured). Send again as soon
+    // as it answers (at most every 25 ms); after a miss back off up to 500 ms.
+    [MBUILD_SONAR] = {25000, 300000, 500000},
+};
+static mbuild_engine_t engine;
+static mbuild_stream_t rx_stream;  // every received byte goes through this one parser
+static bool engine_ready;
+static mbuild_bus_t bus_published;
+
+// Forget in-flight requests and partial frames (after a bring-up path flushed the ring).
+static void engine_resync(void) {
+    memset(&rx_stream, 0, sizeof(rx_stream));
+    if (engine_ready) {
+        mbuild_engine_reset(&engine, esp_timer_get_time());
+    }
+}
+
+static void request_frame(mbuild_sensor_t sensor, uint8_t *out, size_t *length) {
+    const query_t *query = &queries[sensor];
+    memcpy(out, query->bytes, query->request_length);
+    if (sensor == MBUILD_SONAR && sonar_block > 1) {
+        // Poll the ultrasonic block found at boot instead of the hard-coded block 1.
+        out[1] = sonar_block;
+        out[5] = frame_checksum(out + 1, 4);
+    }
+    *length = query->request_length;
+}
+
+static void engine_start(int64_t now_us) {
+    mbuild_engine_init(&engine, MAX_OUTSTANDING);
+    for (unsigned sensor = 0; sensor < MBUILD_SENSOR_COUNT; ++sensor) {
+        const query_t *query = &queries[sensor];
+        bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
+        mbuild_engine_set_slot(&engine, sensor, query->bytes + 1, encoder ? (int8_t)(sensor - MBUILD_LEFT_ENCODER) : -1,
+            (uint8_t)(4 + query->payload_length + 1), sched[sensor].period_us, sched[sensor].timeout_us,
+            sched[sensor].max_backoff_us, now_us + sensor * 3000);
+    }
+    engine_ready = true;
+}
+
+static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *payload,
+                                     int32_t *wire_value, float *angle_rad);
+
+static void add_completion(mbuild_completion_t *out, size_t capacity, size_t *count,
+                           mbuild_sensor_t sensor, mbuild_result_t result, int64_t now_us,
+                           int32_t wire_value, float angle_rad) {
+    if (*count < capacity) {
+        out[*count] = (mbuild_completion_t){sensor, result, now_us, wire_value, angle_rad};
+        ++*count;
+    }
+}
+
+// Read what the UART holds (waiting up to wait_ticks for the first byte), parse it and match
+// replies; everything that is not a requested reply is a push or another module's frame.
+static void pump(int64_t wait_ticks, mbuild_completion_t *out, size_t capacity, size_t *count) {
     uint8_t chunk[32];
-    for (unsigned pass = 0; pass < MBUILD_RX_CAPACITY / sizeof(chunk) + 1; ++pass) {
-        int count = uart_read_bytes(MBUILD_UART, chunk, sizeof(chunk), 0);
-        if (count <= 0) {
+    for (unsigned pass = 0; pass < 2 * MBUILD_RX_CAPACITY / sizeof(chunk) && *count + 4 <= capacity; ++pass) {
+        int got = uart_read_bytes(MBUILD_UART, chunk, pass == 0 && wait_ticks ? 1 : sizeof(chunk),
+                                  pass == 0 ? (TickType_t)wait_ticks : 0);
+        if (got <= 0) {
             break;
         }
+        if (got == 1 && pass == 0 && wait_ticks) {
+            int more = uart_read_bytes(MBUILD_UART, chunk + 1, sizeof(chunk) - 1, 0);
+            got += more > 0 ? more : 0;
+        }
         int64_t now_us = esp_timer_get_time();
-        for (int i = 0; i < count; ++i) {
-            if (mbuild_stream_feed(&push_stream, chunk[i])) {
-                ingest_body(push_stream.body, push_stream.length, now_us);
+        mbuild_engine_note_rx(&engine, (size_t)got, now_us);
+        for (int i = 0; i < got; ++i) {
+            if (!mbuild_stream_feed(&rx_stream, chunk[i])) {
+                continue;
             }
+            int slot = mbuild_engine_match(&engine, rx_stream.body, rx_stream.length, now_us);
+            if (slot < 0) {
+                ingest_body(rx_stream.body, rx_stream.length, now_us);
+                continue;
+            }
+            int32_t wire_value = 0;
+            float angle_rad = 0;
+            mbuild_result_t result = decode_payload((mbuild_sensor_t)slot, rx_stream.body + 4, &wire_value, &angle_rad);
+            mbuild_engine_complete(&engine, (unsigned)slot, now_us, result != MBUILD_MISSED);
+            add_completion(out, capacity, count, (mbuild_sensor_t)slot, result, now_us, wire_value, angle_rad);
         }
     }
 }
 
-void mbuild_service_pushes(void) {
-    if (push_listening()) {
-        drain_pushes();
+static void publish_bus(void) {
+    mbuild_bus_t bus = {.tx_bps = engine.tx_bps, .rx_bps = engine.rx_bps, .outstanding = engine.outstanding,
+        .tx_bytes = engine.tx_bytes, .rx_bytes = engine.rx_bytes, .malformed = rx_stream.bad};
+    for (unsigned i = 0; i < MBUILD_SENSOR_COUNT; ++i) {
+        bus.misses += engine.slot[i].misses;
+        bus.late += engine.slot[i].late;
+        bus.max_latency_us[i] = engine.slot[i].max_latency_us;
+        bus.sent[i] = engine.slot[i].sent;
     }
+    drivers_lock();
+    bus_published = bus;
+    drivers_unlock();
+}
+
+mbuild_bus_t mbuild_bus(void) {
+    drivers_lock();
+    mbuild_bus_t copy = bus_published;
+    drivers_unlock();
+    return copy;
+}
+
+void mbuild_set_polled(mbuild_sensor_t sensor, bool polled) {
+    if (engine_ready && sensor < MBUILD_SENSOR_COUNT) {
+        mbuild_engine_enable(&engine, sensor, polled);
+    }
+}
+
+size_t mbuild_poll(int64_t now_us, unsigned extra_outstanding, int wait_ticks,
+                   mbuild_completion_t *out, size_t capacity) {
+    if (!engine_ready) {
+        engine_start(now_us);
+    }
+    size_t count = 0;
+    pump(0, out, capacity, &count);
+    now_us = esp_timer_get_time();
+    unsigned expired = mbuild_engine_expire(&engine, now_us);
+    for (unsigned sensor = 0; sensor < MBUILD_SENSOR_COUNT; ++sensor) {
+        if (expired & (1u << sensor)) {
+            add_completion(out, capacity, &count, (mbuild_sensor_t)sensor, MBUILD_MISSED, now_us, 0, 0);
+        }
+    }
+    unsigned sent = 0;
+    int slot;
+    while (sent < 2 && (slot = mbuild_engine_next(&engine, now_us, extra_outstanding)) >= 0) {
+        uint8_t frame[8];
+        size_t length;
+        request_frame((mbuild_sensor_t)slot, frame, &length);
+        mbuild_engine_sent(&engine, (unsigned)slot, now_us);
+        if (uart_write_bytes(MBUILD_UART, frame, length) == (int)length) {
+            mbuild_engine_note_tx(&engine, length, now_us);
+        } else {
+            mbuild_engine_complete(&engine, (unsigned)slot, now_us, false);
+            add_completion(out, capacity, &count, (mbuild_sensor_t)slot, MBUILD_MISSED, now_us, 0, 0);
+        }
+        ++sent;
+    }
+    if (sent == 0 && count == 0 && wait_ticks > 0) {
+        pump(wait_ticks, out, capacity, &count);
+    }
+    publish_bus();
+    return count;
 }
 
 // Send one frame and wait for a whole F0..F7 reply frame; on success the reply body
@@ -240,6 +368,11 @@ void mbuild_enumerate(mbuild_module_t *table, size_t capacity) {
         discovered[i] = table[i];
     }
     sonar_block = mbuild_block_for_type(MBUILD_TYPE_LED_ULTRASONIC);
+    if (engine_ready && sonar_block > 1) {
+        const uint8_t header[4] = {sonar_block, 0x63, 0x0f, 0x01};
+        mbuild_engine_set_header(&engine, MBUILD_SONAR, header);
+    }
+    engine_resync();
     uint8_t quad_block = mbuild_block_for_type(MBUILD_TYPE_QUAD_COLOR);
     ultrasonic_set_block(&g_ultrasonic, sonar_block);
     quad_color_set_block(&g_quad_color, quad_block);
@@ -283,7 +416,7 @@ esp_err_t mbuild_init(void) {
 }
 
 static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *payload,
-                                     mbuild_reply_t *reply) {
+                                     int32_t *wire_value, float *angle_rad) {
     bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
     if (encoder && payload[0] != sensor - MBUILD_LEFT_ENCODER) {
         return MBUILD_MISSED;
@@ -304,7 +437,7 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
         if (!(volts >= 2.0f && volts <= 5.5f)) {
             return MBUILD_MISSED;
         }
-        reply->wire_value = (int32_t)nearbyintf(volts * 1000.0f); // millivolts
+        *wire_value = (int32_t)nearbyintf(volts * 1000.0f); // millivolts
         return MBUILD_SAMPLE;
     }
 
@@ -318,30 +451,41 @@ static mbuild_result_t decode_payload(mbuild_sensor_t sensor, const uint8_t *pay
             degrees = (int32_t)(0u - (uint32_t)degrees);
         }
         #endif
-        reply->wire_value = degrees;
-        reply->angle_rad = (float)degrees * 0.017453292519943295f;
+        *wire_value = degrees;
+        *angle_rad = (float)degrees * 0.017453292519943295f;
         return MBUILD_SAMPLE;
     }
 
     int32_t millimeters;
     mbuild_result_t result = mbuild_decode_sonar(groups, &millimeters);
     if (result == MBUILD_SAMPLE) {
-        reply->wire_value = millimeters;
+        *wire_value = millimeters;
     }
     return result;
 }
 
+static bool write_counted(const uint8_t *frame, size_t length) {
+    bool ok = uart_write_bytes(MBUILD_UART, frame, length) == (int)length;
+    if (ok) {
+        mbuild_engine_note_tx(&engine, length, esp_timer_get_time());
+    }
+    return ok;
+}
+
 bool mbuild_write_motor(const uint8_t *frame, size_t length) {
-    return uart_write_bytes(MBUILD_UART, frame, length) == (int)length;
+    return write_counted(frame, length);
 }
 
 bool mbuild_write_frame(const uint8_t *frame, size_t length) {
-    return uart_write_bytes(MBUILD_UART, frame, length) == (int)length;
+    return write_counted(frame, length);
 }
 
+// Bring-up / enumeration paths only (never the steady-state loop): they flush the receive
+// ring to capture one clean reply, so every outstanding request is forgotten afterwards.
 size_t mbuild_probe(const uint8_t *frame, size_t length, uint8_t *out, size_t capacity, int64_t deadline_us) {
     if (uart_flush_input(MBUILD_UART) != ESP_OK
             || uart_write_bytes(MBUILD_UART, frame, length) != (int)length) {
+        engine_resync();
         return 0;
     }
     size_t used = 0;
@@ -351,83 +495,6 @@ size_t mbuild_probe(const uint8_t *frame, size_t length, uint8_t *out, size_t ca
             used += (size_t)count;
         }
     }
+    engine_resync();
     return used;
-}
-
-mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_reply_t *reply) {
-    const query_t *query = &queries[sensor];
-    query_t sonar = queries[sensor];
-    if (sensor == MBUILD_SONAR && sonar_block > 1) {
-        // Poll the ultrasonic block found at boot instead of the hard-coded block 1.
-        sonar.bytes[1] = sonar_block;
-        sonar.bytes[5] = frame_checksum(sonar.bytes + 1, 4);
-        query = &sonar;
-    }
-    if (push_listening()) {
-        drain_pushes();  // keep pushed frames; a flush would drop them
-    } else if (uart_flush_input(MBUILD_UART) != ESP_OK) {
-        return MBUILD_MISSED;
-    }
-    if (uart_write_bytes(MBUILD_UART, query->bytes, query->request_length)
-            != query->request_length) {
-        return MBUILD_MISSED;
-    }
-
-    uint8_t body[11]; // Four header bytes, up to six payload bytes, checksum.
-    const size_t body_length = 4 + query->payload_length + 1;
-    size_t length = 0;
-    bool in_frame = false;
-    while (reply->examined < MBUILD_RX_CAPACITY && esp_timer_get_time() < deadline_us) {
-        #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-        size_t buffered;
-        if (uart_get_buffered_data_len(MBUILD_UART, &buffered) == ESP_OK
-                && buffered > reply->max_rx_buffered) {
-            reply->max_rx_buffered = buffered;
-        }
-        #endif
-
-        uint8_t byte;
-        int count = uart_read_bytes(MBUILD_UART, &byte, 1, 1);
-        int64_t now = esp_timer_get_time();
-        if (count < 0 || now >= deadline_us) {
-            break;
-        }
-        if (count == 0) {
-            continue;
-        }
-        ++reply->examined;
-        if (byte == 0xf0) {
-            in_frame = true;
-            length = 0;
-        } else if (in_frame && byte == 0xf7) {
-            in_frame = false;
-            if (length != body_length || memcmp(body, query->bytes + 1, 4) != 0) {
-                if (length >= 5 && push_listening() && body[length - 1] == (frame_checksum(body, length - 1))) {
-                    ingest_body(body, length, now);  // another module's pushed frame
-                }
-                continue;
-            }
-            unsigned checksum = 0;
-            for (size_t i = 0; i < length - 1; ++i) {
-                checksum += body[i];
-            }
-            if (body[length - 1] == (checksum & 0x7f)) {
-                mbuild_result_t result = decode_payload(sensor, body + 4, reply);
-                if (result != MBUILD_MISSED) {
-                    reply->receipt_us = now;
-                    return result;
-                }
-            }
-        } else if (in_frame && byte < 0x80 && length < body_length) {
-            body[length++] = byte;
-        } else {
-            in_frame = false;
-        }
-    }
-    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-    bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
-    reply->partial_frame = in_frame && length >= 4 && memcmp(body, query->bytes + 1, 4) == 0
-        && (!encoder || (length >= 5 && body[4] == sensor - MBUILD_LEFT_ENCODER));
-    #endif
-    return MBUILD_MISSED;
 }

@@ -39,16 +39,15 @@ def test_acquisition_paths_have_no_allocation_or_printf():
     forbidden = re.compile(FORBIDDEN.pattern.replace(r"|vTaskDelay", ""))
     assert not forbidden.search(acquire)
     mbuild = _strip((DRIVERS / "mbuild.c").read_text())
-    for signature in ("static void drain_pushes(void)", "static void ingest_body(",
-                      "mbuild_result_t mbuild_read("):
+    for signature in ("static void pump(", "static void ingest_body(", "size_t mbuild_poll("):
         assert not FORBIDDEN.search(_function(mbuild, signature)), signature
 
 
-def test_pushes_are_parsed_not_flushed_when_a_module_pushes():
+def test_every_byte_goes_through_one_parser_and_is_never_flushed():
     mbuild = _strip((DRIVERS / "mbuild.c").read_text())
-    read = _function(mbuild, "mbuild_result_t mbuild_read(")
-    assert "push_listening()" in read and "drain_pushes()" in read
-    assert read.index("drain_pushes()") < read.index("uart_flush_input")
+    pump = _function(mbuild, "static void pump(")
+    assert "mbuild_stream_feed(&rx_stream" in pump and "ingest_body(" in pump
+    assert "uart_flush_input" not in _function(mbuild, "size_t mbuild_poll(") + pump
 
 
 def test_motor_frames_go_through_the_change_policy():
@@ -60,7 +59,7 @@ def test_motor_frames_go_through_the_change_policy():
 
 def test_build_wiring_and_surface():
     cmake = (CORE / "micropython.cmake").read_text()
-    for name in ("drivers.c", "ultrasonic.c", "quad_color.c", "shield_motor.c", "mbuild.c", "mbuild_frames.c"):
+    for name in ("drivers.c", "ultrasonic.c", "quad_color.c", "shield_motor.c", "mbuild.c", "mbuild_frames.c", "mbuild_engine.c"):
         assert f"drivers/{name}" in cmake
     core = (CORE / "native_core.c").read_text()
     for qstr in ("MP_QSTR_drivers", "MP_QSTR_color_light_raw", "MP_QSTR_color_sensor", "MP_QSTR_report_mode"):

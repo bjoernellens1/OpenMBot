@@ -12,7 +12,7 @@
  * (command 6: four BYTE values) every period_ms; without pushes the driver polls get_color
  * every QUAD_COLOR_POLL_US and the replies take the same parser. The meaning of the four
  * bytes is NOT in the registry: they are exposed raw. Pure state machine, host-testable. */
-enum { QUAD_COLOR_DEFAULT_PERIOD_MS = 100, QUAD_COLOR_POLL_US = 200000, QUAD_COLOR_RECONFIGURE_US = 2000000 };
+enum { QUAD_COLOR_DEFAULT_PERIOD_MS = 100, QUAD_COLOR_POLL_US = 100000, QUAD_COLOR_RECONFIGURE_US = 2000000 };
 
 typedef struct {
     uint8_t block;          // 0 = not enumerated: driver idle
