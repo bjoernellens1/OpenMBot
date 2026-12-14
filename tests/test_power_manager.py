@@ -115,7 +115,7 @@ def test_pm_configuration_bounds():
     assert "esp_pm_configure(&pm)" in body
     assert ".max_freq_mhz = POWER_PM_MAX_MHZ" in body
     assert ".min_freq_mhz = POWER_PM_MIN_MHZ" in body
-    assert ".light_sleep_enable = level >= POWER_IDLE" in body
+    assert ".light_sleep_enable = true" in body  # PM locks decide per level (power.c)
 
 
 def test_boot_wake_cause_sets_checkin_and_idle_start():
