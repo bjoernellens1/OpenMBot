@@ -273,7 +273,10 @@ static bool ask_frame(const uint8_t *frame, size_t length, uint8_t *out, size_t 
             used = 0;
         } else if (in_frame && byte == 0xf7) {
             in_frame = false;
-            if (used > 1) {
+            // Modules in push mode stream frames at any time: only accept a frame from the
+            // block we asked (byte 1 of the request), so a pushed frame from another module
+            // is not taken for our reply.
+            if (used > 1 && out[0] == frame[1]) {
                 out[used++] = 0xf7;
                 return true;
             }
@@ -344,7 +347,7 @@ void mbuild_enumerate(mbuild_module_t *table, size_t capacity) {
             frame[5] = frame_checksum(frame + 1, 4);
             frame[6] = 0xf7;
             if (ask_frame(frame, 7, reply, sizeof(reply), esp_timer_get_time() + 250000)  // a range reading takes tens of ms (measured: no reply within 80 ms, reply within 250 ms)
-                    && reply[1] == 0x63 && reply[2] == 0x0f && reply[3] == 0x01) {
+                    && reply[1] == 0x63 && reply[2] == 0x0f) {  // any 0x630F frame (pushes included)
                 table[found].type = MBUILD_TYPE_LED_ULTRASONIC;
                 table[found].block = block;
                 ++found;
@@ -355,7 +358,7 @@ void mbuild_enumerate(mbuild_module_t *table, size_t capacity) {
             frame[4] = 0x04;
             frame[5] = frame_checksum(frame + 1, 4);
             if (ask_frame(frame, 7, reply, sizeof(reply), esp_timer_get_time() + 250000)
-                    && reply[1] == 0x63 && reply[2] == 0x20 && reply[3] == 0x04) {
+                    && reply[1] == 0x63 && reply[2] == 0x20) {  // any 0x6320 frame (pushes included)
                 table[found].type = MBUILD_TYPE_QUAD_COLOR;
                 table[found].block = block;
                 ++found;
