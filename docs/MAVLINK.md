@@ -25,7 +25,7 @@ Stage M1 of the [MAVLink 2 plan](../ROADMAP.md): a native heartbeat and read-onl
 
 ### ODOMETRY
 
-Built with `OPENMBOT_ESTIMATION` (on by default with `OPENMBOT_MOTION`; `OPENMBOT_ESTIMATION=0` leaves it out). A CPU0 task (`core_est`, priority 4) integrates the encoder samples at the acquisition rate (25 Hz) into a planar wheel-only pose: uncalibrated nominal geometry, wheel radius 32.5 mm, half track 56 mm, right encoder already negated so forward is positive on both. Midpoint integration, 32-bit counter wrap handled modulo 2^32. Rates (v, w) are withheld across gaps longer than 160 ms.
+Built with `OPENMBOT_ESTIMATION` (on by default with `OPENMBOT_MOTION`; `OPENMBOT_ESTIMATION=0` leaves it out). A CPU0 task (`core_est`, priority 4) integrates the encoder samples at the acquisition rate (50 Hz) into a planar wheel-only pose: uncalibrated nominal geometry, wheel radius 32.5 mm, half track 56 mm, right encoder already negated so forward is positive on both. Midpoint integration, 32-bit counter wrap handled modulo 2^32. Rates (v, w) are withheld across gaps longer than 160 ms.
 
 - `frame_id` = `MAV_FRAME_LOCAL_FRD` (x forward, y right, z down), origin at the first encoder pair after boot; `child_frame_id` = `MAV_FRAME_BODY_FRD`. The estimator's left-positive y and counter-clockwise yaw are negated; z = 0, orientation is a yaw-only quaternion.
 - Velocity: forward speed in `vx`, `yawspeed` negated to match FRD; other rates are NaN.
