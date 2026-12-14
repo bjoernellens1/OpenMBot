@@ -298,6 +298,14 @@ static void acquire(void *arg) {
             #endif
             portEXIT_CRITICAL(&snapshot_lock);
         }
+        #if OPENMBOT_ESTIMATION
+        for (size_t i = 0; i < finished; ++i) {
+            if (done[i].sensor == MBUILD_LEFT_ENCODER || done[i].sensor == MBUILD_RIGHT_ENCODER) {
+                openmbot_estimation_notify();  // event-driven estimator; its timeout is the fallback
+                break;
+            }
+        }
+        #endif
     }
 }
 
@@ -925,6 +933,35 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_link_rx_high_water, link.rx_high_water);
     UINT(MP_QSTR_link_rx_drops, link.rx_drops);
     UINT(MP_QSTR_link_tx_drops, link.tx_drops);
+    UINT(MP_QSTR_link_wakeups, link.wakeups);
+    UINT(MP_QSTR_tick_rate_hz, configTICK_RATE_HZ);
+    #if OPENMBOT_ESTIMATION
+    {
+        openmbot_estimation_stats_t est = openmbot_estimation_stats();
+        UINT(MP_QSTR_est_pair_age_us_max, est.pair_age_max_us);
+        UINT(MP_QSTR_est_pair_age_us_mean, est.pair_age_mean_us);
+        UINT(MP_QSTR_est_imu_age_us_max, est.imu_age_max_us);
+        UINT(MP_QSTR_est_wakeups, est.wakeups);
+    }
+    #endif
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    {
+        static const char *const names[] = {"core_est", "core_acquire", "core_imu", "board_io", "mavlink",
+            "link_tcp", "core_link", "core_control", "core_record", "mp_task", "IDLE0", "IDLE1"};
+        TaskStatus_t states[24];
+        const UBaseType_t count = uxTaskGetSystemState(states, MP_ARRAY_SIZE(states), NULL);
+        mp_obj_t cpu = mp_obj_new_dict(MP_ARRAY_SIZE(names));
+        for (UBaseType_t i = 0; i < count; ++i) {
+            for (size_t n = 0; n < MP_ARRAY_SIZE(names); ++n) {
+                if (strcmp(states[i].pcTaskName, names[n]) == 0) {
+                    mp_obj_dict_store(cpu, mp_obj_new_str(names[n], strlen(names[n])),
+                        mp_obj_new_int_from_uint(states[i].ulRunTimeCounter));
+                }
+            }
+        }
+        STORE(MP_QSTR_task_cpu_us, cpu);
+    }
+    #endif
     #if OPENMBOT_LINK_TCP
     openmbot_link_tcp_health_t tcp = openmbot_link_tcp_health();
     UINT(MP_QSTR_link_tcp_connections, tcp.connections);
