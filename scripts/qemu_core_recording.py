@@ -26,11 +26,12 @@ _REPL = """import json, binascii, native_recording as rec
 def page(first, limit, tail):
     start, data = rec.page(first, limit, tail)
     print(json.dumps([start, binascii.hexlify(data).decode()]))
-def last_status():
-    cur = rec.status()[3]
-    return rec.page(max(0, cur-1), 1, False)[1]
 print(json.dumps(rec.status()))
 """
+_RING_CAPACITY = 4096
+_FAULT_CAPACITY = 32
+_RECORD_PERIOD_MS = 20
+_LINK_WRAP_WINDOW_MS = _RING_CAPACITY * _RECORD_PERIOD_MS + 3000
 _SNAPSHOT_HELPER = Path(__file__).resolve().parents[1] / "firmware/core/save_recording.py"
 _FAT_OFFSET = 0x610000
 _SNAPSHOT_BYTES = 48 + (128 + 32) * RECORD.size
@@ -54,32 +55,85 @@ def _await(predicate, peer, seconds, message):
     raise RuntimeError(message)
 
 
-def _record(console, silence, peer, initial, report):
-    def status():
-        return _raw(console, "print(json.dumps(rec.status()))\n", "recording status")
+def _fill_over_link(probe, silence, peer, report):
+    start = probe.status()["ticks_ms"]
+    previous_tick, pings = start, 0
+    deadline = monotonic() + 130
+
+    def poll():
+        nonlocal previous_tick, pings
+        if peer.done():
+            peer.result()
+            raise RuntimeError("virtual mBuild peer stopped")
+        released = monotonic()
+        _require(released < deadline, "native Link did not reach the recorder wrap window")
+        probe.ping(pings.to_bytes(4, "little"))
+        sonar = probe.range_state()["range_m"]
+        tick = probe.status()["ticks_ms"]
+        _require(tick > previous_tick, "native Link clock did not advance during recording")
+        previous_tick = tick
+        pings += 1
+        sleep(max(0, released + 0.05 - monotonic()))
+        return sonar, tick
+
+    def hold_sonar(expected):
+        first = None
+        deadline = monotonic() + 4
+        while monotonic() < deadline:
+            actual, tick = poll()
+            if actual != expected:
+                first = None
+            elif first is None:
+                first = tick
+            elif tick - first >= 2 * _RECORD_PERIOD_MS:
+                return
+        raise RuntimeError(f"Link did not sustain the expected sonar observation {expected}")
+
+    for cycle in range(_FAULT_CAPACITY + 1):
+        silence.set()
+        hold_sonar(None)
+        if cycle == 0:
+            wheels = probe.encoder_state()
+            _require(wheels["left_encoder_rad"] == wheels["right_encoder_rad"] == 0.0
+                     and probe.battery_state()["battery_percent"] == 48,
+                     "the sonar outage disturbed other native Link sensors")
+        silence.clear()
+        hold_sonar(1.5)
+
+    probe.wire.sendall(b"\0" + b"\x7f" * 512 + b"\0")
+    sleep(0.10)
+    while previous_tick < start + _LINK_WRAP_WINDOW_MS:
+        poll()
+    hold_sonar(1.5)
+    report["link_while_recording"] = {
+        "start_us": start * 1000, "last_status_us": previous_tick * 1000,
+        "tagged_pings": pings, "sonar_loss_and_recovery_cycles": _FAULT_CAPACITY + 1,
+    }
+
+
+def _record(console, initial, report):
 
     def read_page(first, limit, tail):
         cursor, text = _raw(console, f"page({first},{limit},{tail})\n", "recording page")
         return cursor, bytes.fromhex(text)
 
-    def sonar_state():
-        encoded = _raw(console, "print(json.dumps(binascii.hexlify(last_status()).decode()))\n",
-                       "recorded sonar validity")
-        return (RECORD.unpack(bytes.fromhex(encoded))[-3] >> 6) & 3 if encoded else 0
+    capacity, fault_capacity = initial[2], initial[5]
+    _require((capacity, fault_capacity) == (_RING_CAPACITY, _FAULT_CAPACITY), "unexpected recording capacity")
+    active = report["link_while_recording"]
+    for label, cursor, tail in (("ring", capacity, False), ("fault_tail", fault_capacity, True)):
+        first_wrapped, page = read_page(cursor, 1, tail)
+        _require(first_wrapped == cursor and len(page) == RECORD.size, f"missing first wrapped {label} record")
+        row = RECORD.unpack(page)
+        _require(active["start_us"] <= row[0] <= active["last_status_us"], f"{label} wrap fell outside native Link")
+        active[f"{label}_wrap_us"] = row[0]
+        if not tail:
+            _require(row[-1] > 0, "ring did not record the Link overflow before wrapping")
+            active["link_rx_drops_at_wrap"] = row[-1]
 
-    capacity, slow_cursor, fault_capacity = initial[2], initial[3], initial[5]
-    _require((capacity, fault_capacity) == (4096, 32), "unexpected recording capacity")
-    _await(lambda: sonar_state() == 1, peer, 3, "recording missed fresh sonar")
-    for _ in range(fault_capacity + 1):
-        silence.set()
-        _await(lambda: sonar_state() == 2, peer, 3, "recording missed sonar loss")
-        silence.clear()
-        _await(lambda: sonar_state() == 1, peer, 3, "recording missed sonar recovery")
-
-    _await(lambda: status()[3] >= slow_cursor + capacity + 12, peer, 115, "recording did not wrap")
+    slow_cursor = 0
     resumed, page = read_page(slow_cursor, 8, False)
     _require(resumed > slow_cursor and len(page) == 8 * RECORD.size, "slow export lost its cursor")
-    _, _, _, end, gaps, _, fault_end = status()
+    _, _, _, end, gaps, _, fault_end = _raw(console, "print(json.dumps(rec.status()))\n", "recording status")
     _, last = read_page(end - 1, 1, False)
     _require(RECORD.unpack(last)[1] + 1 == end + gaps, "missing slots disagree with the gap counter")
     _require(fault_end > fault_capacity, "fault tail did not wrap")
@@ -275,6 +329,8 @@ def _run(qemu, directory, report, *, allocation_failure, save_snapshot):
                 probe.ping(b"recording probe")
                 _await(lambda: probe.range_state()["range_m"] == 1.5, peer, 4,
                        "Link stopped receiving sonar telemetry")
+                if not allocation_failure:
+                    _fill_over_link(probe, silence, peer, report)
                 enter_maintenance(probe, report)
                 _enter_raw(console)
                 initial = _raw(console, _REPL, "recording REPL initialization")
@@ -303,7 +359,7 @@ print(json.dumps([before, native_core.sonar()[2], rec.status()[3]]))
                     report["allocator_failure_isolated"] = True
                     report["snapshot_unavailable_without_recording"] = True
                     return None, None
-                archive = _record(console, silence, peer, initial, report)
+                archive = _record(console, initial, report)
                 saved = _save_snapshot(console) if save_snapshot else None
                 return archive, saved
             finally:
