@@ -1,4 +1,4 @@
-"""Reference model of the assign_id reply parser in firmware/core/mbuild.c.
+"""Reference model of the assign_id reply parser in firmware/core/drivers/mbuild.c.
 
 The C logic (mbuild_parse_assign_reply + the frame scan inside mbuild_enumerate)
 cannot be compiled for the host, so this test keeps a Python mirror of it and runs
@@ -13,7 +13,7 @@ def _checksum(body):
 
 
 def parse_assign_reply(frame):
-    """Mirror of mbuild_parse_assign_reply (firmware/core/mbuild.c).
+    """Mirror of mbuild_parse_assign_reply (firmware/core/drivers/mbuild.c).
 
     A whole assign_id reply is F0 BLOCK 10 TYPE_HI TYPE_LO CS F7 (7 bytes, all body
     bytes 7-bit). Returns (type, block) or None.
@@ -27,7 +27,7 @@ def parse_assign_reply(frame):
 
 
 def parse_assign_burst(buf, capacity=8):
-    """Mirror of the burst scan inside mbuild_enumerate (firmware/core/mbuild.c).
+    """Mirror of the burst scan inside mbuild_enumerate (firmware/core/drivers/mbuild.c).
 
     Scans captured bytes for whole F0..F7 frames and returns the parsed entries as
     a {type: block} table (at most capacity entries, first wins per type).

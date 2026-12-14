@@ -355,7 +355,7 @@ def test_fusion_step_is_pure_float_math():
 
 
 def test_imu_driver_static_guard():
-    text = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", (ROOT / "firmware/core/imu.c").read_text(), flags=re.S))
+    text = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", (ROOT / "firmware/core/drivers/imu.c").read_text(), flags=re.S))
     start = text.index("static void imu_task(")
     end = text.index("void openmbot_imu_start")
     loop = text[start:end]

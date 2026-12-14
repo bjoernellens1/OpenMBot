@@ -1,8 +1,8 @@
 add_library(usermod_openmbot_core INTERFACE)
 target_sources(usermod_openmbot_core INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/native_core.c
-    ${CMAKE_CURRENT_LIST_DIR}/mbuild.c
-    ${CMAKE_CURRENT_LIST_DIR}/mbuild_frames.c
+    ${CMAKE_CURRENT_LIST_DIR}/drivers/mbuild.c
+    ${CMAKE_CURRENT_LIST_DIR}/drivers/mbuild_frames.c
     ${CMAKE_CURRENT_LIST_DIR}/native_link.c
 )
 target_compile_definitions(usermod_openmbot_core INTERFACE
@@ -10,7 +10,7 @@ target_compile_definitions(usermod_openmbot_core INTERFACE
     MICROPY_ESP_IDF_ENTRY=openmbot_micropython_main
     OPENMBOT_CORE_UART2=1
 )
-target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR})
+target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/drivers)
 target_link_libraries(usermod INTERFACE usermod_openmbot_core)
 
 if("$ENV{OPENMBOT_SIM_ODOMETRY}" STREQUAL "1")
@@ -49,13 +49,13 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
     if(NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_BOARD_IO=1)
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_BOARD_IO=1)
-        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/board_io.c)
+        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/board_io.c)
     endif()
     # Onboard IMU gyro/accel on the board_io bus; feeds gyro-only and fused odometry.
     if(NOT "$ENV{OPENMBOT_ESTIMATION}" STREQUAL "0" AND NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_IMU=1)
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_IMU=1)
-        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/imu.c)
+        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/imu.c)
     endif()
 endif()
 

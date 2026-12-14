@@ -1,8 +1,8 @@
-"""Static guard for the LED hardware-dimming task (firmware/core/board_io.c)."""
+"""Static guard for the LED hardware-dimming task (firmware/core/drivers/board_io.c)."""
 import pathlib
 import re
 
-SOURCE = pathlib.Path(__file__).resolve().parents[1] / "firmware/core/board_io.c"
+SOURCE = pathlib.Path(__file__).resolve().parents[1] / "firmware/core/drivers/board_io.c"
 FORBIDDEN = ("malloc", "calloc", "realloc", "printf", "ESP_LOG", "heap_caps", "float", "double", "pvPortMalloc")
 LOOP = "dim_task"
 MAX_PRIORITY = 4  # below acquisition (5) and control (6)
