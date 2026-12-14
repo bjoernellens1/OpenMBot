@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
+#include <limits.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -369,15 +370,15 @@ static MP_DEFINE_CONST_FUN_OBJ_2(core_radio_verify_obj, core_radio_verify);
 #endif
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-static uint32_t task_runtime(TaskHandle_t task) {
+static mp_obj_t task_runtime(TaskHandle_t task) {
     TaskStatus_t status;
     vTaskGetInfo(task, &status, pdFALSE, eRunning);
-    return status.ulRunTimeCounter;
+    return mp_obj_new_int_from_ull(status.ulRunTimeCounter);
 }
 
 static void store_task_profile(mp_obj_t dict, TaskHandle_t task, qstr runtime, qstr stack) {
     if (task != NULL) {
-        mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(runtime), mp_obj_new_int_from_uint(task_runtime(task)));
+        mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(runtime), task_runtime(task));
         mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(stack), mp_obj_new_int_from_uint(uxTaskGetStackHighWaterMark(task)));
     }
 }
@@ -446,8 +447,9 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_sensor_validity, sensors.status);
     UINT(MP_QSTR_min_internal_heap_bytes, heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     UINT(MP_QSTR_min_psram_heap_bytes, heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
-    UINT(MP_QSTR_idle0_us, task_runtime(xTaskGetIdleTaskHandleForCore(0)));
-    UINT(MP_QSTR_idle1_us, task_runtime(xTaskGetIdleTaskHandleForCore(1)));
+    STORE(MP_QSTR_task_runtime_counter_bits, MP_OBJ_NEW_SMALL_INT(sizeof(configRUN_TIME_COUNTER_TYPE) * CHAR_BIT));
+    STORE(MP_QSTR_idle0_us, task_runtime(xTaskGetIdleTaskHandleForCore(0)));
+    STORE(MP_QSTR_idle1_us, task_runtime(xTaskGetIdleTaskHandleForCore(1)));
     #if OPENMBOT_SLEEP_PROFILE
     portENTER_CRITICAL(&snapshot_lock);
     bool idle_sample_overlaps_sleep = health.light_sleep_active || health.light_sleep_calls != profile.light_sleep_calls;

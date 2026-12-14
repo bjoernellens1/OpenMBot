@@ -12,6 +12,14 @@ class SleepProfileTests(unittest.TestCase):
         end = {**start, "uptime_us": 600, "idle0_us": 50, "idle1_us": 150}
         self.assertEqual(_utilization_window(start, end)["awake_busy_percent"], [25.0, 50.0])
 
+    def test_idle_accumulators_retain_high_bits_on_a_long_awake_interval(self):
+        start = {"uptime_us": 500, "light_sleep_call_us": 0, "light_sleep_calls": 0,
+                 "idle_sample_overlaps_sleep": False, "idle0_us": 20, "idle1_us": 30,
+                 "task_runtime_counter_bits": 64}
+        end = {**start, "uptime_us": 500 + (1 << 33), "idle0_us": 20 + 3 * (1 << 31),
+               "idle1_us": 30 + (1 << 32)}
+        self.assertEqual(_utilization_window(start, end)["awake_busy_percent"], [25.0, 50.0])
+
     def test_never_uses_idle_readings_from_around_sleep(self):
         start = {"uptime_us": 500, "light_sleep_call_us": 110, "light_sleep_calls": 3,
                  "idle_sample_overlaps_sleep": False, "idle0_us": 100, "idle1_us": 120}

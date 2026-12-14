@@ -1,0 +1,18 @@
+diff --git a/ports/esp32/modesp32.c b/ports/esp32/modesp32.c
+--- a/ports/esp32/modesp32.c
++++ b/ports/esp32/modesp32.c
+@@ -278,3 +278,3 @@ static mp_obj_t esp32_idf_task_info(void) {
+     TaskStatus_t *task_array = m_new(TaskStatus_t, task_count_max);
+-    uint32_t total_time;
++    configRUN_TIME_COUNTER_TYPE total_time;
+     const size_t task_count = uxTaskGetSystemState(task_array, task_count_max, &total_time);
+@@ -288,3 +288,3 @@ static mp_obj_t esp32_idf_task_info(void) {
+             #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+-            mp_obj_new_int_from_uint(task_array[i].ulRunTimeCounter),
++            mp_obj_new_int_from_ull(task_array[i].ulRunTimeCounter),
+             #else
+@@ -307,3 +307,3 @@ static mp_obj_t esp32_idf_task_info(void) {
+         #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+-        MP_OBJ_NEW_SMALL_INT(total_time),
++        mp_obj_new_int_from_ull(total_time),
+         #else

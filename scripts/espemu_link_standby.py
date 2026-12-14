@@ -110,13 +110,17 @@ def _utilization_window(start, end):
     elapsed = end["uptime_us"] - start["uptime_us"]
     call_time = end["light_sleep_call_us"] - start["light_sleep_call_us"]
     calls = (end["light_sleep_calls"] - start["light_sleep_calls"]) % (1 << 32)
-    _require(0 < elapsed < (1 << 32) and 0 <= call_time <= elapsed, "invalid sleep profiling interval")
+    bits = start.get("task_runtime_counter_bits", 32)
+    _require(bits in (32, 64) and bits == end.get("task_runtime_counter_bits", 32),
+             "inconsistent task runtime counter width")
+    counter_period = 1 << bits
+    _require(0 < elapsed < counter_period and 0 <= call_time <= elapsed, "invalid sleep profiling interval")
     mixed = bool(calls or call_time or start["idle_sample_overlaps_sleep"] or end["idle_sample_overlaps_sleep"])
     result = {"elapsed_us": elapsed, "standby_call_us": call_time, "standby_calls": calls,
               "mixed_with_sleep_call": mixed, "awake_busy_percent": None}
     if mixed:
         return result
-    idle = [(end[key] - start[key]) % (1 << 32) for key in ("idle0_us", "idle1_us")]
+    idle = [(end[key] - start[key]) % counter_period for key in ("idle0_us", "idle1_us")]
     result["idle_counter_delta_us"] = idle
     # A running idle slice can be credited after an endpoint was sampled.
     result["awake_busy_percent"] = [100 * (elapsed - value) / elapsed if value <= elapsed else None for value in idle]
@@ -131,8 +135,10 @@ def _check_sleep_profile(console, link_elapsed, health):
 
 def capture():
     health = native_core.health()
-    return {key: health[key] for key in ('uptime_us', 'idle0_us', 'idle1_us', 'light_sleep_calls',
-                                         'idle_sample_overlaps_sleep', 'light_sleep_call_us')}
+    values = {key: health[key] for key in ('uptime_us', 'idle0_us', 'idle1_us', 'light_sleep_calls',
+                                          'idle_sample_overlaps_sleep', 'light_sleep_call_us')}
+    values['task_runtime_counter_bits'] = health.get('task_runtime_counter_bits', 32)
+    return values
 
 def awake_work():
     end = time.ticks_add(time.ticks_ms(), 160)
