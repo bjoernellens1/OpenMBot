@@ -1,6 +1,7 @@
 import unittest
 
 from scripts.core_recording import RECORD, collect_pages, encode_archive, replay
+from scripts.qemu_core_recording import _retained_fault_overlap
 
 
 def record(slot, *, faults=0):
@@ -47,3 +48,15 @@ class CoreRecordingTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "overtook"):
             collect_pages(page, 0, 12)
+
+    def test_snapshot_matches_retained_faults_after_older_faults_retire(self):
+        ring = encode_archive(0, b"", 10, record(10, faults=8) + record(11, faults=16), 0)
+        snapshot = encode_archive(0, b"", 11, record(11, faults=16) + record(12, faults=16), 0)
+        self.assertEqual(_retained_fault_overlap(ring, replay(ring), snapshot, replay(snapshot)), 1)
+
+        later = encode_archive(0, b"", 12, record(12, faults=16) + record(13, faults=16), 0)
+        self.assertEqual(_retained_fault_overlap(ring, replay(ring), later, replay(later)), 0)
+
+        changed = encode_archive(0, b"", 11, record(11, faults=32) + record(12, faults=16), 0)
+        with self.assertRaisesRegex(RuntimeError, "changed faults"):
+            _retained_fault_overlap(ring, replay(ring), changed, replay(changed))

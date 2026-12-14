@@ -26,6 +26,9 @@ _REPL = """import json, binascii, native_recording as rec
 def page(first, limit, tail):
     start, data = rec.page(first, limit, tail)
     print(json.dumps([start, binascii.hexlify(data).decode()]))
+def recorder_counts():
+    _, _, _, written, gaps, _, faults = rec.status()
+    return written, gaps, faults
 print(json.dumps(rec.status()))
 """
 _RING_CAPACITY = 4096
@@ -201,7 +204,7 @@ class ShortWrite:
     def write(self, data):
         return self.file.write(data[:64])
 
-before_short_write = rec.status()[3:5]
+before_short_write = recorder_counts()
 open = ShortWrite
 try:
     save('/short.ombr')
@@ -214,9 +217,9 @@ finally:
 assert 'short.ombr' not in os.listdir('/')
 assert 'short.ombr.part' not in os.listdir('/')
 
-before_save = rec.status()[3:5]
+before_save = recorder_counts()
 size = save('/capture.ombr')
-after_save = rec.status()[3:5]
+after_save = recorder_counts()
 with open('/capture.ombr', 'rb') as saved:
     digest = hashlib.sha256(saved.read()).digest().hex()
 try:
@@ -235,7 +238,7 @@ print(json.dumps({
         'before_short_write': before_short_write,
         'before_save': before_save,
         'after_save': after_save,
-        'after_verification': rec.status()[3:5],
+        'after_verification': recorder_counts(),
     },
 }))
 """)
@@ -276,7 +279,21 @@ save('/interrupted.ombr', 8)
             process.wait(timeout=5)
 
 
-def _readback_snapshot(qemu, directory, saved, report):
+def _retained_fault_overlap(ring_archive, ring, snapshot_archive, snapshot):
+    ring_first = ring["first_fault_cursor"]
+    ring_end = ring_first + ring["fault_records"]
+    snapshot_first = snapshot["first_fault_cursor"]
+    _require(snapshot_first >= ring_first, "snapshot restored a retired fault cursor")
+    overlap = max(0, ring_end - snapshot_first)
+    if overlap:
+        retained = overlap * RECORD.size
+        snapshot_tail = len(snapshot_archive) - snapshot["fault_records"] * RECORD.size
+        _require(snapshot_archive[snapshot_tail:snapshot_tail + retained] == ring_archive[-retained:],
+                 "snapshot changed faults retained from the ring export")
+    return overlap
+
+
+def _readback_snapshot(qemu, directory, saved, report, ring_archive):
     size, digest = saved["bytes"], saved["sha256"]
     recorder = saved["recorder"]
     _require(size == _SNAPSHOT_BYTES and recorder["after_verification"][0] > recorder["before_save"][0],
@@ -332,30 +349,40 @@ print(json.dumps(size))
     archive = output.read_bytes()
     _require(hashlib.sha256(archive).hexdigest() == digest, "host readback differs from guest snapshot")
     summary = replay(archive)
-    _require(summary["records"] == 128 and summary["fault_records"] == 32 and summary["fault_mask"] & 8,
-             "bounded archive lost recent frames or the fault tail")
+    _require(summary["records"] == 128 and summary["fault_records"] == _FAULT_CAPACITY,
+             "bounded archive has the wrong number of samples or faults")
+    ring = report["replay"]
+    ring_fault_end = ring["first_fault_cursor"] + ring["fault_records"]
+    snapshot_fault_end = summary["first_fault_cursor"] + summary["fault_records"]
+    overlapping_faults = _retained_fault_overlap(ring_archive, ring, archive, summary)
+
     stages = (
         ("ring_export", recorder["after_ring_export"]),
         ("snapshot_preparation", recorder["before_short_write"]),
         ("short_write_and_cleanup", recorder["before_save"]),
-        ("in_memory_snapshot", (summary["first_cursor"] + summary["records"], summary["gap_slots_at_export"])),
-        ("fat_publication", recorder["after_save"]),
+        ("snapshot_capture_fence", (summary["first_cursor"] + summary["records"],
+                                    summary["gap_slots_at_export"], snapshot_fault_end)),
+        ("snapshot_copy_and_fat_publication", recorder["after_save"]),
         ("verification_and_refused_overwrite", recorder["after_verification"]),
     )
     previous_written = report["written_at_fence"]
-    previous_gaps = report["replay"]["gap_slots_at_export"]
+    previous_gaps = ring["gap_slots_at_export"]
+    previous_faults = ring_fault_end
     progress = {}
-    for stage, (written, gaps) in stages:
-        _require(written >= previous_written and gaps >= previous_gaps,
+    for stage, (written, gaps, faults) in stages:
+        _require(written >= previous_written and gaps >= previous_gaps and faults >= previous_faults,
                  f"recorder counters regressed during {stage}")
-        progress[stage] = {"samples": written - previous_written, "skipped_slots": gaps - previous_gaps}
-        previous_written, previous_gaps = written, gaps
+        progress[stage] = {"samples": written - previous_written, "skipped_slots": gaps - previous_gaps,
+                           "fault_records": faults - previous_faults}
+        previous_written, previous_gaps, previous_faults = written, gaps, faults
     report["snapshot"] = {
         "bytes": size, "sha256": digest, "records": summary["records"], "fault_records": summary["fault_records"],
         "gap_slots_at_export": summary["gap_slots_at_export"],
         "cold_boot_readback": True, "fat_consistent": True, "short_write_removed": True, "overwrite_refused": True,
         "interrupted_prefix_bytes": 64, "interrupted_snapshot_unpublished": True, "retry_replayed": True,
         "recorder_progress": progress,
+        "overlapping_fault_records": overlapping_faults,
+        "retired_fault_records": ring["fault_records"] - overlapping_faults,
     }
     return archive
 
@@ -417,7 +444,7 @@ print(json.dumps([before, native_core.sonar()[2], rec.status()[3]]))
                 archive = _record(console, initial, report, peer)
                 saved = None
                 if save_snapshot:
-                    after_ring_export = _raw(console, "print(json.dumps(rec.status()[3:5]))",
+                    after_ring_export = _raw(console, "print(json.dumps(recorder_counts()))",
                                              "recorder progress after ring export")
                     saved = _save_snapshot(console)
                     saved["recorder"]["after_ring_export"] = after_ring_export
@@ -452,7 +479,7 @@ def main():
             snapshot = None
             if saved is not None:
                 _interrupt_snapshot(qemu, directory)
-                snapshot = _readback_snapshot(qemu, directory, saved, report)
+                snapshot = _readback_snapshot(qemu, directory, saved, report, archive)
         _require(args.flash.read_bytes() == base, "source flash image changed")
         if args.expect_gap:
             _require(archive is not None and report["replay"]["gap_slots_in_records"] > 0,
