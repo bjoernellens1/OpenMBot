@@ -16,15 +16,15 @@
 #define CONTROL_CORE 0
 #define CONTROL_PERIOD_MS 10
 #define STACK_BYTES 3072
-#define MAX_LINEAR_MM_S 400
-#define MAX_ANGULAR_MRAD_S 2000
+#define MAX_LINEAR_MM_S 600
+#define MAX_ANGULAR_MRAD_S 4000
 #define MAX_LEASE_MS 500
 #define STALL_TIMEOUT_US 220000
 #if OPENMBOT_MOTION
 // UNCALIBRATED nominal mBot2 geometry; replace with bench measurements.
 #define WHEEL_RADIUS_MM 32.5f
 #define HALF_TRACK_MM 56.0f
-#define MAX_WHEEL_RPM 60.0f
+#define MAX_WHEEL_RPM 180.0f
 // Equivalent of 20 rpm at the nominal wheel radius, rounded up.
 #define STALL_CHECK_MIN_MM_S 69
 #else

@@ -4,7 +4,9 @@
     python scripts/teleop.py                     # Wi-Fi, 10.42.0.230, ~/.config/openmbot/link.key
     python scripts/teleop.py --usb /dev/ttyUSB0
 
-Hold Up/W forward, Down/S backward, Left/A turn left, Right/D turn right; release to stop.
+Layout as ros2 teleop_twist_keyboard (u i o / j k l / m , .) plus arrows; hold to drive, release to
+stop, hold several keys to blend forward and turn. q/z scale both speeds, w/x linear, e/c angular,
+1-9,0 speed limit 1-10, k or Space stop, Esc or Ctrl-C quit.
 In terminals with the kitty keyboard protocol (ghostty, kitty, WezTerm, foot) real key releases are
 used and forward+turn can be held together; elsewhere a timing fallback is used.
 1-5 pick the speed level, Space stops immediately, Q quits.
@@ -28,10 +30,13 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from openmbot import _motion_wire  # noqa: E402
 from openmbot.native_robot import NativeRobot  # noqa: E402
 
-SPEEDS = (0.02, 0.04, 0.07, 0.11, 0.16)  # m/s per level; all under the firmware's 60 rpm wheel clamp
-TURNS = (0.15, 0.3, 0.5, 0.8, 1.2)       # rad/s per level for in-place turns
+# keys 1-9, 0: ten speed limits (m/s, rad/s); level 10 is near the firmware's 180 rpm wheel clamp
+PRESETS = tuple((round(0.06 * n, 2), round(0.4 * n, 1)) for n in range(1, 11))  # level 10 = 0.60 m/s, 4.0 rad/s
+MAX_SPEED = _motion_wire.MAX_LINEAR_MM_S / 1000
+MAX_TURN = _motion_wire.MAX_ANGULAR_MRAD_S / 1000           # host caps; the firmware clamps wheel rpm on top
 ACCEL = 0.6                              # m/s^2 linear ramp, for a smooth feel
 ANGULAR_ACCEL = 8.0                      # rad/s^2
 LEASE_S = 0.3
@@ -40,11 +45,14 @@ NUDGE_S = 0.12                           # a single tap moves for this long, the
 REPEAT_DELAY_S = 0.7                     # a second press within this counts as auto-repeat (hold)
 RELEASE_S = 0.15                         # held after the latest auto-repeat
 
-DIRECTIONS = {
-    curses.KEY_UP: (1, 0), ord("w"): (1, 0), ord("W"): (1, 0),
-    curses.KEY_DOWN: (-1, 0), ord("s"): (-1, 0), ord("S"): (-1, 0),
-    curses.KEY_LEFT: (0, 1), ord("a"): (0, 1), ord("A"): (0, 1),
-    curses.KEY_RIGHT: (0, -1), ord("d"): (0, -1), ord("D"): (0, -1),
+TWIST = {  # teleop_twist_keyboard layout, plus arrows and WASD
+    ord("i"): (1, 0), ord("u"): (1, 1), ord("o"): (1, -1),
+    ord("j"): (0, 1), ord("l"): (0, -1),
+    ord(","): (-1, 0), ord("m"): (-1, -1), ord("."): (-1, 1),
+}
+DIRECTIONS = {**TWIST,
+    curses.KEY_UP: (1, 0), curses.KEY_DOWN: (-1, 0),
+    curses.KEY_LEFT: (0, 1), curses.KEY_RIGHT: (0, -1),
 }
 
 
@@ -55,7 +63,7 @@ def approach(current, target, step):
 class Teleop:
     def __init__(self, robot):
         self.robot = robot
-        self.level = 0
+        self.speed, self.turn = PRESETS[1]  # limit 2
         self.direction = (0, 0)
         self.first_press = 0.0
         self.last_press = 0.0
@@ -84,6 +92,20 @@ class Teleop:
                 self.held = set()
             (self.held.add if down else self.held.discard)(direction)
 
+    def scale(self, key):
+        """teleop_twist_keyboard scaling: q/z both, w/x linear, e/c angular (+/-10%); 1-9,0 speed limit 1-10."""
+        f = {"q": (1.1, 1.1), "z": (0.9, 0.9), "w": (1.1, 1.0), "x": (0.9, 1.0),
+             "e": (1.0, 1.1), "c": (1.0, 0.9)}.get(key)
+        with self.lock:
+            if f:
+                self.speed = max(0.01, min(MAX_SPEED, self.speed * f[0]))
+                self.turn = max(0.05, min(MAX_TURN, self.turn * f[1]))
+            elif len(key) == 1 and key.isdigit():
+                self.speed, self.turn = PRESETS[(int(key) or 10) - 1]
+            else:
+                return False
+        return True
+
     def halt(self):
         with self.lock:
             if self.held is not None:
@@ -96,13 +118,13 @@ class Teleop:
             if self.held is not None:
                 forward = sum(d[0] for d in self.held)
                 turn = sum(d[1] for d in self.held)
-                return (max(-1, min(1, forward)) * SPEEDS[self.level],
-                        max(-1, min(1, turn)) * TURNS[self.level])
+                return (max(-1, min(1, forward)) * self.speed,
+                        max(-1, min(1, turn)) * self.turn)
             held = (now - self.last_press <= RELEASE_S) if self.repeating else (now - self.first_press <= NUDGE_S)
             if self.direction == (0, 0) or not held:
                 self.direction = (0, 0)
                 return 0.0, 0.0
-            return self.direction[0] * SPEEDS[self.level], self.direction[1] * TURNS[self.level]
+            return self.direction[0] * self.speed, self.direction[1] * self.turn
 
     def loop(self):
         while self.running:
@@ -150,14 +172,14 @@ def ui(screen, teleop, title):
         while True:
             key = screen.getch()
             while key != -1:
-                if key in (ord("q"), ord("Q")):
+                if key in (27, 3):  # Esc or Ctrl-C
                     return
                 if key in DIRECTIONS:
                     if teleop.status.startswith("STOPPED by") and teleop.direction == (0, 0):
                         teleop.status = "STOPPED"
                     teleop.press(DIRECTIONS[key])
-                elif ord("1") <= key <= ord("5"):
-                    teleop.level = key - ord("1")
+                elif 0 < key < 128 and teleop.scale(chr(key).lower()):
+                    pass
                 else:
                     teleop.halt()
                 key = screen.getch()
@@ -171,7 +193,7 @@ def ui(screen, teleop, title):
 
 
 KITTY_ARROWS = {"A": (1, 0), "B": (-1, 0), "C": (0, -1), "D": (0, 1)}
-KITTY_KEYS = {119: (1, 0), 115: (-1, 0), 97: (0, 1), 100: (0, -1)}
+KITTY_KEYS = {k: v for k, v in TWIST.items()}
 
 
 def kitty_supported(fd):
@@ -196,6 +218,9 @@ def kitty_events(data):
             event = int(fields[1].split(":")[1] or 1)
         if final == "u":
             code = int(fields[0].split(":")[0]) if fields and fields[0] else 0
+            mods = int(fields[1].split(":")[0] or 1) if len(fields) > 1 else 1
+            if code == 99 and (mods - 1) & 4:
+                code = 3  # Ctrl-C
             yield code, event
         elif final in KITTY_ARROWS:
             yield final, event
@@ -219,12 +244,10 @@ def ui_kitty(teleop, title, fd):
                         teleop.key(KITTY_KEYS[key], down)
                     elif not down:
                         continue
-                    elif key in (113, 81):
+                    elif key in (27, 3):  # Esc or Ctrl-C
                         return
-                    elif 49 <= key <= 53:
-                        teleop.level = key - 49
-                    elif key == 3:  # Ctrl-C arrives as a key event in this mode
-                        return
+                    elif isinstance(key, int) and 0 < key < 128 and teleop.scale(chr(key)):
+                        pass
                     else:
                         teleop.halt()
                         teleop.key((0, 0), True)
@@ -247,7 +270,7 @@ def status_lines(teleop, title):
         f"OpenMBot teleop  {title}",
         "",
         f"  STATE   {teleop.status}",
-        f"  level   {teleop.level + 1}/5 = {SPEEDS[teleop.level]:.2f} m/s, turn {TURNS[teleop.level]:.2f} rad/s",
+        f"  max     {teleop.speed:.2f} m/s   turn {teleop.turn:.2f} rad/s",
         f"  linear  {teleop.linear:+.2f} m/s",
         f"  turn    {teleop.angular:+.2f} rad/s",
         "",
@@ -256,8 +279,10 @@ def status_lines(teleop, title):
         if s and s.left_encoder_rad is not None and s.right_encoder_rad is not None else "  encoders  --",
         f"  range     {s.range_m:.2f} m" if s and s.range_m is not None else "  range     --",
         "",
-        "  HOLD Up/W Down/S Left/A Right/D to drive (combine forward+turn), release to stop",
-        "  1-5 speed level    SPACE stop    Q quit",
+        "  HOLD to drive, release to stop:   u i o    (arrows too; hold several to blend)",
+        "                                     j k l    k / SPACE = stop",
+        "                                     m , .",
+        "  q/z all faster/slower 10%   w/x linear   e/c turn   1-9,0 speed limit 1-10   Esc/Ctrl-C quit",
     ]
     if teleop.error:
         lines.append(f"  ! {teleop.error}")
@@ -271,7 +296,7 @@ def draw(screen, teleop, title):
         f"OpenMBot teleop  {title}",
         "",
         f"  STATE   {teleop.status}",
-        f"  level   {teleop.level + 1}/5 = {SPEEDS[teleop.level]:.2f} m/s, turn {TURNS[teleop.level]:.2f} rad/s",
+        f"  max     {teleop.speed:.2f} m/s   turn {teleop.turn:.2f} rad/s",
         f"  linear  {teleop.linear:+.2f} m/s",
         f"  turn    {teleop.angular:+.2f} rad/s",
         "",
@@ -280,8 +305,10 @@ def draw(screen, teleop, title):
         if s and s.left_encoder_rad is not None and s.right_encoder_rad is not None else "  encoders  --",
         f"  range     {s.range_m:.2f} m" if s and s.range_m is not None else "  range     --",
         "",
-        "  HOLD Up/W Down/S Left/A Right/D to drive, release to stop",
-        "  1-5 speed level    SPACE stop    Q quit",
+        "  HOLD to drive, release to stop:   u i o    (arrows too; hold several to blend)",
+        "                                     j k l    k / SPACE = stop",
+        "                                     m , .",
+        "  q/z all faster/slower 10%   w/x linear   e/c turn   1-9,0 speed limit 1-10   Esc/Ctrl-C quit",
     ]
     if teleop.error:
         lines.append(f"  ! {teleop.error}")

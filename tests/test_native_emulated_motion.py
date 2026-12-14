@@ -72,7 +72,7 @@ class EmulatedMotionTests(unittest.TestCase):
             self.assertEqual(robot.read_sensors(), SensorSample(None, None, 1.25, 4.0, "host_receipt"))
             for params in (
                 (math.nan, 0.0, 0.1), (0.0, math.inf, 0.1),
-                (0.401, 0.0, 0.1), (0.0, -2.001, 0.1),
+                (0.601, 0.0, 0.1), (0.0, -4.001, 0.1),
                 (0.0, 0.0, 0.0009), (0.0, 0.0, 0.5001),
             ):
                 with self.subTest(params=params), self.assertRaises(ValueError):
