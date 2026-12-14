@@ -1,7 +1,7 @@
 diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
 --- a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
 +++ b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
-@@ -4,8 +4,14 @@
+@@ -4,8 +4,16 @@
 
  list(APPEND MICROPY_DEF_BOARD
      MICROPY_PY_BLUETOOTH=0
@@ -33,7 +33,7 @@ diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
 +        network_wlan.c
 +        modsocket.c
 +        lwip_patch.c
-++    )
++    )
 +endif()
  list(TRANSFORM MICROPY_SOURCE_PORT PREPEND ${MICROPY_PORT_DIR}/)
  list(APPEND MICROPY_SOURCE_PORT ${CMAKE_BINARY_DIR}/pins.c)
