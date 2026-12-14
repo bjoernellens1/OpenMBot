@@ -1,0 +1,370 @@
+"""Verify C4 command authority and an independently clocked QEMU shield model."""
+
+import argparse
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import json
+from pathlib import Path
+from select import select
+import shutil
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Event, Lock
+from time import monotonic, sleep
+
+from openmbot import NativeRobot, _motion_wire as motion, link
+from openmbot.sim import Robot, Room, _BODY_RADIUS_M
+from openmbot.virtual_mbuild import Mbot2Peer
+from scripts.probe_link_qemu import Probe, enter_maintenance
+from scripts.qemu_ota_smoke import filesystem_kind, guest, stage_file
+from scripts.qemu_console import (
+    boot_qemu, connect_uart, local_socket_address, read_console, read_program, send_program,
+)
+from scripts.qemu_latch_monitor import LatchMonitor, word_symbol_address
+from scripts.qemu_mbuild_smoke import _ENCODER_REQUESTS, _FLASH_SIZE, _read_mbuild_query
+
+
+_REFUSED = "Native emulated command refused"
+_SYMBOLS = ("c4_output_generation", "c4_output_setpoint", "c4_output_lease_ms", "c4_stop_reason")
+_STOP, _LEASE, _STALE, _STALL, _SESSION, _VM_RESET = range(1, 7)
+_PYTHON_PROGRAM = """import time, gc, machine, native_motion
+
+rtc = machine.RTC()
+if rtc.memory() != b"c4-soft-reset-fixture":
+    rtc.memory(b"c4-soft-reset-fixture")
+    time.sleep_ms(1450)
+    assert native_motion.arm()
+    assert native_motion.drive(0, 1.5, 0.5)
+    begin = time.ticks_ms()
+    while time.ticks_diff(time.ticks_ms(), begin) < 280:
+        values = [bytearray(512) for _ in range(32)]
+        gc.collect()
+    machine.soft_reset()
+"""
+
+
+class Shield:
+    """Apply each new generation once using a lease on the host's monotonic clock."""
+
+    def __init__(self, room):
+        self.model = Robot(room=room)
+        self.peer = Mbot2Peer(self.model)
+        self.clock = monotonic()
+        self.generation = 0
+        self.feedback = True
+        self.lock = Lock()
+
+    def _advance(self):
+        now = monotonic()
+        self.model.advance(now - self.clock)
+        self.clock = now
+
+    def feed(self, request):
+        with self.lock:
+            self._advance()
+            if request in _ENCODER_REQUESTS and not self.feedback:
+                return None
+            return self.peer.feed(request)
+
+    def set_feedback(self, enabled):
+        with self.lock:
+            self.feedback = enabled
+
+    def snapshot(self):
+        with self.lock:
+            self._advance()
+            return self.model.read()
+
+    def apply(self, generation, word, lifetime_ms):
+        with self.lock:
+            self._advance()
+            if generation == 0:
+                self.model.stop()
+            elif generation != self.generation:
+                linear, angular = struct.unpack("<hh", word.to_bytes(4, "little"))
+                if not 1 <= lifetime_ms <= motion.MAX_LIFETIME_MS:
+                    raise RuntimeError("the shield received an unbounded lease")
+                self.model.command_velocity(linear / 1000, angular / 1000, lifetime_ms / 1000)
+                self.generation = generation
+            return self.model.read()
+
+
+class Witness:
+    def __init__(self, monitor, addresses, shield):
+        self.monitor = monitor
+        self.addresses = addresses
+        self.shield = shield
+
+    def observe(self, *, deliver=True):
+        epoch, setpoint, lease, reason = self.addresses
+        for _ in range(3):
+            generation = self.monitor.read_word(epoch)
+            word = self.monitor.read_word(setpoint)
+            duration = self.monitor.read_word(lease)
+            stop_reason = self.monitor.read_word(reason)
+            if generation == self.monitor.read_word(epoch):
+                snapshot = (self.shield.apply(generation, word, duration) if deliver
+                            else self.shield.snapshot())
+                return generation, word, duration, stop_reason, snapshot
+        raise RuntimeError("the motion generation changed during every mailbox observation")
+
+    def await_state(self, condition, label, timeout=1.2, *, deliver=True):
+        deadline = monotonic() + timeout
+        while monotonic() < deadline:
+            state = self.observe(deliver=deliver)
+            if condition(state):
+                return state
+            sleep(0.005)
+        raise RuntimeError(f"the emulated authority did not reach {label}: {state}")
+
+
+@contextmanager
+def fixture(qemu, directory, addresses, room):
+    shield = Shield(room)
+    stop = Event()
+
+    def serve(bus):
+        while not stop.is_set():
+            if select((bus,), (), (), 0.1)[0]:
+                reply = shield.feed(_read_mbuild_query(bus))
+                if reply is None:
+                    continue
+                if not reply:
+                    raise RuntimeError("the native guest sent an unexpected mBuild request")
+                bus.sendall(reply)
+
+    with boot_qemu(qemu, directory, uart2=True, monitor=True) as process:
+        console = directory / "console.sock"
+        deadline = monotonic() + 8
+        while not console.is_socket():
+            if process.poll() is not None or monotonic() >= deadline:
+                raise RuntimeError("QEMU did not open the motion console")
+            sleep(0.01)
+        with local_socket_address(console) as address, NativeRobot.connect_emulated(
+            address, wait_for_startup=True,
+        ) as initial:
+            with connect_uart(directory / "mbuild.sock", process) as bus:
+                with LatchMonitor(directory / "monitor.sock") as monitor, ThreadPoolExecutor(1) as pool:
+                    peer = pool.submit(serve, bus)
+                    try:
+                        yield Witness(monitor, addresses, shield), initial, address
+                    finally:
+                        stop.set()
+                        peer.result(timeout=3)
+
+
+def refused(action):
+    try:
+        action()
+    except RuntimeError as error:
+        if str(error) == _REFUSED:
+            return
+        raise
+    raise RuntimeError("the authority accepted a command that should have been refused")
+
+
+def wait_sensors(robot):
+    deadline = monotonic() + 2
+    while monotonic() < deadline:
+        sensor = robot.read_sensors()
+        if sensor.left_encoder_rad is not None and sensor.right_encoder_rad is not None:
+            return
+        sleep(0.01)
+    raise RuntimeError("fresh encoder feedback was unavailable")
+
+
+def drive(robot, observe, linear=0.1, angular=0, lifetime=0.45):
+    wait_sensors(robot)
+    robot.arm()
+    robot.command_velocity(linear, angular, lifetime)
+    return observe.await_state(lambda state: state[0] != 0, "active command")
+
+
+def health(console):
+    console.sendall(b"\x01")
+    read_console(console, b"CTRL-B to exit\r\n>", "enter motion diagnostics")
+    send_program(console, "import json, native_motion; print(json.dumps(native_motion.health()))")
+    return json.loads(read_program(console, "motion health"))
+
+
+def host_cases(qemu, directory, addresses, report):
+    with fixture(qemu, directory, addresses, Room()) as (observe, initial, address):
+        with initial as robot:
+            refused(lambda: robot.command_velocity(0.1, 0, 0.45))
+            wait_sensors(robot)
+            robot.arm()
+            wire = robot._client
+            assert wire.request(motion.DRIVE, struct.pack(motion.DRIVE_FORMAT, 401, 0, 100)) == motion.REFUSED
+            assert wire.request(motion.DRIVE, b"") == motion.REFUSED
+            robot.command_velocity(0, 1.5, 0.45)
+            active = observe.await_state(lambda x: x[0] != 0, "turn setpoint")
+            refused(lambda: robot.command_velocity(0.1, 0, 0.45))
+            for _ in range(10):
+                observe.observe()
+                sleep(0.005)
+            robot.stop()
+            stopped = observe.await_state(lambda x: x[:2] == (0, 0) and x[3] == _STOP, "explicit stop")
+            assert stopped[4].left_encoder_rad < 0 < stopped[4].right_encoder_rad
+            assert stopped[4].left_wheel_rad_s == stopped[4].right_wheel_rad_s == 0
+            refused(lambda: robot.command_velocity(0.1, 0, 0.45))
+            report["explicit_stop"] = {"generation": active[0], "yaw_rad": stopped[4].yaw_rad}
+
+            active = drive(robot, observe, lifetime=0.35)
+            with observe.monitor.paused():
+                # No guest timer, CPU or bus traffic can end the virtual shield lease.
+                deadline = monotonic() + 0.55
+                while monotonic() < deadline:
+                    current = observe.observe()
+                    assert current[:3] == active[:3]
+                    if current[4].left_wheel_rad_s == current[4].right_wheel_rad_s == 0:
+                        break
+                    sleep(0.008)
+                else:
+                    raise RuntimeError("the virtual shield retained output while the guest was paused")
+            report["independent_virtual_shield_lease"] = {"stopped_while_guest_output_was_active": True}
+            observe.await_state(lambda x: x[0] == 0, "guest clears power after peer stop")
+
+            drive(robot, observe, lifetime=0.4)
+            robot.stop()
+            lost = observe.await_state(lambda x: x[0] == 0, "native stop during bus loss", deliver=False)
+            assert lost[4].linear_mps > 0
+            elapsed = observe.await_state(lambda x: x[4].linear_mps == 0,
+                                          "virtual shield expires without a stop frame", deliver=False)
+            assert elapsed[0] == 0
+            report["lost_stop_delivery"] = {"virtual_shield_expired": True}
+
+            drive(robot, observe, lifetime=0.3)
+            stalled = observe.await_state(
+                lambda x: x[0] == 0 and x[3] == _LEASE and x[4].linear_mps == 0,
+                "lease expiry while the host leaves Link connected",
+            )
+            assert stalled[4].left_wheel_rad_s == stalled[4].right_wheel_rad_s == 0
+            refused(lambda: robot.command_velocity(0.1, 0, 0.3))
+            report["host_stall"] = {"link_connected": True, "stopped_and_disarmed": True}
+
+            drive(robot, observe)
+            observe.shield.set_feedback(False)
+            observe.await_state(lambda x: x[0] == 0 and x[3] == _STALE, "missing encoder stop")
+            observe.shield.set_feedback(True)
+            report["encoder_loss"] = {"native_disarmed": True}
+
+            wire.sequence = 0x3FFFFFFE
+            drive(robot, observe)
+            assert wire.sequence >= 0x40000000
+            wire.hello()
+            observe.await_state(lambda x: x[0] == 0 and x[3] == _SESSION, "fresh HELLO revokes the active lease")
+            refused(lambda: robot.command_velocity(0.1, 0, 0.45))
+            report["renewed_session"] = {"active_lease_revoked": True}
+
+            active = drive(robot, observe, lifetime=0.3)
+            retired_session = wire.session
+            retired_sequence = wire.sequence
+        stopped = observe.await_state(lambda x: x[0] == 0 and x[3] == _LEASE, "lease expiry after detach")
+        report["detached"] = {"generation": active[0], "stopped": stopped[4].linear_mps == 0}
+
+        with NativeRobot.connect_emulated(address) as robot:
+            fresh = robot._client.wire
+            refused(lambda: robot.command_velocity(0.1, 0, 0.4))
+            assert robot._client.session != retired_session
+            stale = link.encode(motion.DRIVE, retired_session, retired_sequence + 1,
+                                struct.pack(motion.DRIVE_FORMAT, 100, 0, 300))
+            fresh.sendall(stale)
+            if select((fresh,), (), (), 0.12)[0]:
+                raise RuntimeError("the device answered a retired motion session")
+            drive(robot, observe)
+            enter_maintenance(robot._client, report)
+            observe.await_state(lambda x: x[0] == 0, "maintenance handover clears output")
+            report["control_health"] = health(fresh)
+            send_program(fresh, "import native_motion; assert not native_motion.arm(); "
+                               "print(native_motion.watchdog_witness(False))")
+            if read_program(fresh, "disarmed watchdog trigger") != "True":
+                raise RuntimeError("QEMU watchdog test was refused during disarmed maintenance")
+            probe = Probe(fresh)
+            probe.wait_for(link.STARTUP_DELIMITERS)
+            probe.hello()
+            assert observe.observe()[0] == 0
+            assert probe.request(motion.DRIVE, struct.pack(motion.DRIVE_FORMAT, 100, 0, 300)) == motion.REFUSED
+            enter_maintenance(probe, report)
+            report["watchdog_recovered"] = health(fresh)[1]
+            if not report["watchdog_recovered"]:
+                raise RuntimeError("guest reset cause did not confirm the task watchdog")
+            send_program(fresh, "import native_motion; native_motion.watchdog_witness(True)")
+            probe = Probe(fresh)
+            probe.wait_for(link.STARTUP_DELIMITERS)
+            probe.hello()
+            assert observe.observe()[0] == 0
+            enter_maintenance(probe, report)
+            report["interrupt_watchdog_recovered"] = health(fresh)[7]
+            if not report["interrupt_watchdog_recovered"]:
+                raise RuntimeError("guest reset cause did not confirm the interrupt watchdog")
+
+
+def stall_case(qemu, directory, addresses, report):
+    with fixture(qemu, directory, addresses, Room(max_x_m=_BODY_RADIUS_M)) as (observe, initial, _):
+        with initial as robot:
+            drive(robot, observe, lifetime=0.5)
+            stalled = observe.await_state(lambda x: x[0] == 0 and x[3] == _STALL, "fresh-encoder stall")
+            assert stalled[4].collided
+            assert stalled[4].left_encoder_rad == stalled[4].right_encoder_rad == 0
+            wait_sensors(robot)
+            refused(lambda: robot.command_velocity(0.1, 0, 0.45))
+            report["mechanical_stall"] = {"fresh_encoders": True, "disarmed": True}
+
+
+def python_case(qemu, directory, addresses, report):
+    path = directory / "program.py"
+    path.write_text(_PYTHON_PROGRAM, encoding="utf-8")
+    kind = filesystem_kind((directory / "flash.bin").read_bytes())
+    if kind == "littlefs2":
+        guest(qemu, directory, "provision shared filesystem",
+              "os.sync()\nprint('ready')\n", native_link=True, outcome="ready")
+    stage_file(directory, kind, path, "main.py")
+    with fixture(qemu, directory, addresses, Room()) as (observe, initial, _):
+        with initial as robot:
+            active = observe.await_state(lambda x: x[0] != 0, "Python command", timeout=5)
+            assert active[1] == int.from_bytes(struct.pack("<hh", 0, 1500), "little")
+            refused(robot.arm)
+            robot._client.ping(b"Link while Python owns motion")
+            stopped = observe.await_state(lambda x: x[0] == 0 and x[3] == _VM_RESET, "Python soft reset")
+            assert stopped[4].left_wheel_rad_s == stopped[4].right_wheel_rad_s == 0
+            refused(lambda: robot.command_velocity(0.1, 0, 0.45))
+            report["python_and_link"] = {"same_authority": True, "soft_reset_disarmed": True}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--qemu", required=True)
+    parser.add_argument("--flash", required=True, type=Path)
+    parser.add_argument("--elf", required=True, type=Path)
+    args = parser.parse_args()
+    report = {"passed": False}
+    try:
+        qemu = shutil.which(args.qemu)
+        if qemu is None or args.flash.stat().st_size != _FLASH_SIZE:
+            raise ValueError("the witness requires Espressif QEMU and an 8 MiB emulated image")
+        qemu = str(Path(qemu).resolve())
+        report["qemu_version"] = subprocess.check_output(
+            [qemu, "--version"], text=True, timeout=5,
+        ).splitlines()[0]
+        report["flash_sha256"] = hashlib.sha256(args.flash.read_bytes()).hexdigest()
+        addresses = [word_symbol_address(args.elf, symbol) for symbol in _SYMBOLS]
+        with TemporaryDirectory(prefix="mbot-motion-") as work:
+            for test in (host_cases, stall_case, python_case):
+                directory = Path(work) / test.__name__
+                directory.mkdir()
+                shutil.copyfile(args.flash, directory / "flash.bin")
+                test(qemu, directory, addresses, report)
+        report["source_image_unchanged"] = hashlib.sha256(args.flash.read_bytes()).hexdigest() == report["flash_sha256"]
+        if not report["source_image_unchanged"]:
+            raise RuntimeError("the managed motion witness changed its source flash")
+        report["passed"] = True
+    except (AssertionError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        report["error"] = str(error) or type(error).__name__
+    print(json.dumps(report, indent=2))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
