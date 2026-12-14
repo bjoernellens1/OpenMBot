@@ -437,6 +437,7 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_board_io_frame_hz, board.frame_hz);
     UINT(MP_QSTR_board_io_i2c_errors, board.i2c_errors);
     UINT(MP_QSTR_board_io_max_slot_us, board.max_slot_us);
+    UINT(MP_QSTR_board_io_late, board.late);
     #endif
     #undef UINT
     #undef STORE

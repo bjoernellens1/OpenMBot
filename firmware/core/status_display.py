@@ -36,9 +36,9 @@ _OUTPUT_MASK = _DC | _RESET | _BACKLIGHT
 # P1_(n-8). The rail's channels 12, 13, 15 are the LCD's D/C, RESET and backlight and are
 # never reconfigured here.
 _SINK = 0x5B
-# (R, G, B) sink channels; LED1 and LED5 green/blue are swapped vs. the notes (observed on hardware 2026-12-14)
-_DIE = {1: (9, 11, 10), 2: (12, 0, 1), 3: (2, 3, 4), 4: (5, 6, 7), 5: (13, 15, 14)}
-_SINK_MASK = 0xFFFF & ~(1 << 8)  # channel 8 is unused
+# (R, G, B) sink channels, verified with a camera on the robot 2026-12-14 (the notes were off by one on P1).
+_DIE = {1: (8, 9, 10), 2: (11, 0, 1), 3: (2, 3, 4), 4: (5, 6, 7), 5: (12, 13, 14)}  # camera-verified 2026-12-14; channel 15 unused
+_SINK_MASK = 0xFFFF & ~(1 << 15)  # channel 15 is unused (channel 8 is LED1 red)
 _ALL_HIGH = 0xFFFF
 _RAIL_MASK = 0xFFFF & ~((1 << 12) | (1 << 13) | (1 << 15))  # everything but the LCD pins
 _RAIL_DIM = (0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2E)
@@ -82,6 +82,65 @@ def led_rgb(word):
     for index in range(1, 6):
         out.extend(colours.get(index, (0, 0, 0)))
     return tuple(out)
+
+
+# Robot-state LED colours for led_frame (native PWM driver, 8-bit channels).
+_PURPLE, _CYAN, _ORANGE = (160, 0, 255), (0, 200, 200), (255, 90, 0)
+_ARMED_RGB, _TAIL_RED = (90, 55, 0), (60, 0, 0)
+# motion_stop_t -> fault LED index (expired, encoder-stale, wheel-stalled, link-lost); others -> 5.
+_FAULT_LED = {2: 1, 3: 3, 4: 2, 9: 4}
+
+
+def led_frame(st, car, t_ms, booting=False):
+    """One LED-bar frame: 15 ints (R, G, B for LEDs 1..5, 0..255) at time `t_ms`; pure.
+
+    `st` is a collect() dict, `car` the CarLights word ("BRAKE"/"REVERSE"/"CRUISE") or None.
+    Rows are checked in order and the first match wins.
+    """
+    st = st or {}
+    leds = [(0, 0, 0)] * 5
+    low_battery_row = False  # the orange low-battery overlay applies to the last four rows only
+    if booting:
+        lit = (t_ms // 150) % 6
+        if lit < 5:
+            leds[lit] = _WHITE  # white sweep across the bar
+    elif st.get("maintenance"):
+        pos = (t_ms // 120) % 8  # chases 1..5..1..2, one step every 120 ms
+        leds[pos if pos < 5 else 8 - pos] = _PURPLE
+    elif st.get("stop", STOP_IDLE) in _FAULT_STOPS:
+        if (t_ms // 125) % 2 == 0:  # 4 Hz blink; the reason LED is white while lit
+            leds = [_RED] * 5
+            leds[_FAULT_LED.get(st.get("stop", STOP_IDLE), 5) - 1] = _WHITE
+    elif car == "BRAKE":
+        leds = [_RED] * 5
+    elif car == "REVERSE":
+        leds[0] = leds[4] = _TAIL_RED
+        leds[2] = _WHITE
+    elif car == "CRUISE":
+        leds = [_TAIL_RED] * 5
+    elif st.get("tcp_armed") or st.get("owner", OWNER_NONE) != OWNER_NONE:
+        leds = [_ARMED_RGB] * 5
+    elif not st.get("ip"):
+        low_battery_row = True
+        if t_ms < 20000:  # 1 Hz blue while Wi-Fi is still coming up
+            if (t_ms // 500) % 2 == 0:
+                leds[2] = _BLUE
+        elif (t_ms // 1000) % 2 == 0:  # 0.5 Hz red, no Wi-Fi
+            leds[2] = _RED
+    elif st.get("tcp_open"):
+        low_battery_row = True
+        leds[2] = _CYAN  # client connected
+    else:  # ready: white breathing on LED 3
+        low_battery_row = True
+        phase = (t_ms % 3000) / 3000.0
+        tri = 2 * phase if phase < 0.5 else 2 * (1 - phase)  # triangle 0..1..0 over 3000 ms
+        level = 20 + int(80 * tri)
+        leds[2] = (level, level, level)
+    if low_battery_row:
+        battery = st.get("battery")
+        if battery is not None and battery < 20 and (t_ms // 500) % 2 == 0:
+            leds[4] = _ORANGE  # 1 Hz low-battery warning
+    return tuple(channel for colour in leds for channel in colour)
 
 
 def native_board_io():
@@ -400,6 +459,12 @@ class NativeLeds:
         # app owns the LEDs or the bus task is not ready, and repaints after led.release().
         self._native.leds(led_rgb(word), False)
 
+    def show_frame(self, frame):
+        """Sends a ready-made led_frame() 15-tuple; same ownership semantics as show()."""
+        if self._closed:
+            return
+        self._native.leds(frame, False)
+
     def off(self):
         self._closed = True
         try:
@@ -497,6 +562,8 @@ def _run():
     shown = None
     st = {}
     tick = 0
+    start_ms = time.ticks_ms()
+    frame_leds = isinstance(leds, NativeLeds)
     while _running:
         try:
             if tick % 5 == 0:  # LCD at 2 Hz
@@ -509,11 +576,15 @@ def _run():
                     shown = st
             if leds is not None:  # LEDs at 10 Hz
                 import native_core
-                word = mode_of(st)[0]
                 lights = car.update(native_core.encoders(), native_core.status().get("driving", False), 100)
-                if lights and word not in ("FAULT", "MAINT"):
-                    word = lights
-                leds.show(word)
+                if frame_leds:
+                    t_ms = time.ticks_diff(time.ticks_ms(), start_ms)
+                    leds.show_frame(led_frame(st, lights, t_ms, booting=t_ms < 1500))
+                else:  # SoftI2C fallback keeps the mode words
+                    word = mode_of(st)[0]
+                    if lights and word not in ("FAULT", "MAINT"):
+                        word = lights
+                    leds.show(word)
         except Exception:
             shown = None
         tick += 1
