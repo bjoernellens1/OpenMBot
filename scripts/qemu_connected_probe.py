@@ -84,6 +84,7 @@ class Station:
 class Radio:
     def __init__(self, address):
         self.address, self.enabled, self.incoming = address, False, []
+        self.deliver = True
         self.tx = self.rx = 0
         self.last_state = None
 
@@ -106,7 +107,8 @@ class Radio:
     def send(self, peer, packet, blocking):
         assert self.enabled and peer == self.peer and not blocking and len(packet) < 250
         self.tx += 1
-        radios[peer].incoming.append((self.address, packet))
+        if self.deliver:
+            radios[peer].incoming.append((self.address, packet))
         if packet[1] == STATE:
             self.last_state = packet
         return True
@@ -136,7 +138,7 @@ updates = {}
 def observe(update):
     updates[update[0]] = update[3]
 
-def wait_sonar(status, previous=None, millimetres=1500):
+def wait_sonar(status, previous=None, millimetres=1500, reverse_after=0):
     end = native_core.monotonic_us() + 1500000
     while native_core.monotonic_us() < end:
         left.step()
@@ -145,7 +147,7 @@ def wait_sonar(status, previous=None, millimetres=1500):
         event = updates.get(EVENT)
         edge = [flags >> 6 for flags in event] if event else None
         if (state and state[7] == millimetres and state[-1] == ((status << 6) | 0x15)
-                and left.health()["accepted_packets"]["state"]
+                and left.health()["accepted_packets"]["state"] > reverse_after
                 and (previous is None or edge == [previous, status])):
             return {"sonar_mm": state[7], "sonar_sequence": state[3], "validity_mask": state[-1],
                     "sonar_edge": edge if previous is not None else None}
@@ -172,6 +174,54 @@ print(json.dumps({
 """
 
 
+_PAIRED_RECONNECT = """nodes = (left, right)
+retired = radios[addresses[0]].last_state
+before = [node.health() for node in nodes]
+for radio in radios.values():
+    radio.deliver = False
+    radio.incoming.clear()
+
+deadline = native_core.monotonic_us() + 3000000
+while native_core.monotonic_us() < deadline:
+    left.step()
+    right.step()
+    offline = [node.health() for node in nodes]
+    expired = [after["expired_clock_proofs"] - prior["expired_clock_proofs"]
+               for prior, after in zip(before, offline)]
+    if expired == [1, 1]:
+        break
+    sleep_ms(5)
+else:
+    raise RuntimeError("both Connected peers did not expire their clock proofs")
+
+for radio in radios.values():
+    radio.deliver = True
+updates.clear()
+reading = wait_sonar(1, millimetres=900, reverse_after=offline[0]["accepted_packets"]["state"])
+online = [node.health() for node in nodes]
+
+peer = radios[addresses[1]]
+peer.incoming.clear()
+peer.incoming.append((addresses[0], retired))
+right.step(observe)
+challenged = right.health()
+print(json.dumps({
+    "proofs_before": [health["clock_offset_us"] for health in before],
+    "proofs_offline": [health["clock_offset_us"] for health in offline],
+    "proofs_after": [health["clock_offset_us"] for health in online],
+    "expired_proofs": expired,
+    "offline_telemetry_unchanged": all(old["accepted_packets"] == new["accepted_packets"]
+                                      for old, new in zip(before, offline)),
+    "new_states": [new["accepted_packets"]["state"] - old["accepted_packets"]["state"]
+                   for old, new in zip(offline, online)],
+    "sonar": reading,
+    "retired_session_rejections": challenged["receive_decisions"].get("session", 0)
+        - online[1]["receive_decisions"].get("session", 0),
+    "retired_packet_changed_state": online[1]["accepted_packets"] != challenged["accepted_packets"],
+}))
+"""
+
+
 def _paired_sonar(console, sonar_silent, sonar_near):
     report = _raw(console, _PAIRED_WITNESS, "paired Connected state and authentication")
     sonar_silent.set()
@@ -179,6 +229,7 @@ def _paired_sonar(console, sonar_silent, sonar_near):
     sonar_near.set()
     sonar_silent.clear()
     report["recovered"] = _raw(console, "print(json.dumps(wait_sonar(1, 2, 900)))", "paired sonar recovery")
+    reconnect = report["reconnect"] = _raw(console, _PAIRED_RECONNECT, "paired Connected transport recovery")
     report["radio_closed"] = _raw(console, """left.close()
 right.close()
 print(json.dumps(not (radios[addresses[0]].active() or radios[addresses[1]].active() or real_espnow().active())))
@@ -193,6 +244,13 @@ print(json.dumps(not (radios[addresses[0]].active() or radios[addresses[1]].acti
             or not report["reverse_states"] or report["challenge_changed_state"] or not report["radio_closed"]
             or any(report[key] != 1 for key in ("rejected_tags", "foreign_packets", "replays"))):
         raise RuntimeError(f"paired Connected firmware witness failed: {report}")
+    if (reconnect["proofs_offline"] != [None, None] or reconnect["expired_proofs"] != [1, 1]
+            or not all(bounds and bounds[0] <= 0 <= bounds[1]
+                       for bounds in reconnect["proofs_before"] + reconnect["proofs_after"])
+            or not reconnect["offline_telemetry_unchanged"] or min(reconnect["new_states"]) <= 0
+            or reconnect["sonar"]["sonar_sequence"] <= recovered
+            or reconnect["retired_session_rejections"] != 1 or reconnect["retired_packet_changed_state"]):
+        raise RuntimeError(f"paired Connected transport recovery failed: {reconnect}")
     return report
 
 

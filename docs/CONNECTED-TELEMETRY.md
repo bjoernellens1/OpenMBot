@@ -55,6 +55,8 @@ The 1,288,016-byte MicroPython 1.29.0 and ESP-IDF 5.5.6 build passed 128 Link pi
 
 The QEMU witness pairs two frozen `Connected` adapters through an in-memory transport inside one guest. Both use the firmware's native HMAC functions and live UART2 acquisition cache. The receiving adapter accepts a 1,500 mm sonar reading, then receives the stale transition during virtual sensor silence. When the sensor resumes at 900 mm, the adapter receives a fresh transition and a newer sonar sequence. Battery and encoder flags stay fresh in the sampled states. The witness checks that a bad tag, a foreign source and a replay leave the accepted telemetry counts unchanged. Its offset interval uses the shared guest clock. ESP-NOW encryption and delivery, independent clock drift and radio coexistence at 10, 20 and 50 Hz remain supervised tests.
 
+The transport outage trial drops packets in both directions until both adapters expire their clock proofs. Accepted telemetry counts stay unchanged during the cut. After delivery resumes, both adapters establish new bounds and receive fresh states. An authenticated state captured before the cut is rejected under the new session.
+
 ## Emulated Wi-Fi and firmware TLS
 
 Use the ESP Emulator v1.5.0 executable with a disposable copy of the Connected flash image. The witness creates a test CA, a server certificate, and a loopback TLS receiver for the duration of the run. [Espressif emulator networking](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/NETWORKING.md)
