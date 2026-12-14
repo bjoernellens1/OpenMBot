@@ -310,6 +310,7 @@ class _Sink:
         self._handle = handle
         self._messages = messages_module
         self._channels = {}
+        self._json_channels = {}
 
     def _lookup(self, name: str):
         candidates = [name]
@@ -389,7 +390,21 @@ class _Sink:
     def publish_json(self, topic: str, payload) -> bool:
         """Publish a dict; the SDK sends it as a JSON channel."""
         import foxglove
-        foxglove.log(topic, payload)
+        channel = self._json_channels.get(topic)
+        if channel is None:
+            # A named schema makes the topic selectable in Raw Messages panels (schema-less
+            # JSON channels get a generated name that those panels ignore).
+            try:
+                schema = foxglove.Schema(name="openmbot" + topic.replace("/", "."), encoding="jsonschema",
+                                         data=b'{"type":"object"}')
+                channel = foxglove.Channel(topic, message_encoding="json", schema=schema)
+            except Exception:
+                channel = False
+            self._json_channels[topic] = channel
+        if channel:
+            channel.log(payload)
+        else:
+            foxglove.log(topic, payload)
         return True
 
     def close(self):
@@ -516,7 +531,8 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
                 description = description or load_robot_description()
                 sink.publish_json("/robot_description", {"data": description})
             sink.publish_json("/speed", {"linear_mps": odom.linear, "angular_rps": odom.angular,
-                                         "linear_kmh": odom.linear * 3.6})
+                                         "linear_kmh": odom.linear * 3.6,
+                                         "yaw_deg": math.degrees(yaw), "x_m": x, "y_m": y})
 
         if diag is not None:
             snap = diag.snapshot()

@@ -2,12 +2,12 @@
   "configById": {
     "3D!drive": {
       "cameraState": {
-        "distance": 0.9,
+        "distance": 1.5,
         "perspective": true,
         "phi": 62,
-        "thetaOffset": 180,
+        "thetaOffset": 90,
         "targetOffset": [
-          0.15,
+          0.35,
           0,
           0
         ],
@@ -29,7 +29,7 @@
       "followMode": "follow-pose",
       "followTf": "base_footprint",
       "scene": {
-        "backgroundColor": "#0b0f14",
+        "backgroundColor": "#070b10",
         "enableStats": false,
         "labelScaleFactor": 0.6,
         "transforms": {
@@ -69,7 +69,7 @@
         "/path": {
           "visible": true,
           "type": "line",
-          "lineWidth": 0.012,
+          "lineWidth": 0.015,
           "gradient": [
             "#00e5ffff",
             "#00e5ffff"
@@ -87,9 +87,9 @@
           "layerId": "foxglove.Grid",
           "visible": true,
           "frameId": "odom",
-          "size": 6,
-          "divisions": 60,
-          "color": "#1f2d3aff",
+          "size": 10,
+          "divisions": 50,
+          "color": "#1b2a3aff",
           "lineWidth": 1,
           "position": [
             0,
@@ -124,53 +124,111 @@
       }
     },
     "Gauge!speed": {
+      "foxglovePanelTitle": "Speed m/s",
       "path": "/speed.linear_mps",
-      "minValue": -0.85,
-      "maxValue": 0.85,
+      "minValue": -0.5,
+      "maxValue": 0.5,
       "colorMap": "red-yellow-green",
-      "colorMode": "colormap",
+      "colorMode": "gradient",
       "gradient": [
-        "#0000ffff",
-        "#ff00ffff"
+        "#1e90ff",
+        "#00e5ff"
       ],
       "reverse": false
     },
     "Gauge!range": {
+      "foxglovePanelTitle": "Sonar range m",
       "path": "/range.range_m",
-      "minValue": 0.0,
-      "maxValue": 3.0,
+      "minValue": 0,
+      "maxValue": 3,
       "colorMap": "red-yellow-green",
       "colorMode": "colormap",
       "gradient": [
-        "#0000ffff",
-        "#ff00ffff"
+        "#1e90ff",
+        "#00e5ff"
       ],
       "reverse": false
     },
-    "Plot!wheels": {
-      "title": "Wheels",
-      "paths": [
+    "Gauge!battery": {
+      "foxglovePanelTitle": "Battery %",
+      "path": "/diagnostics.battery_percent",
+      "minValue": 0,
+      "maxValue": 100,
+      "colorMap": "red-yellow-green",
+      "colorMode": "colormap",
+      "gradient": [
+        "#1e90ff",
+        "#00e5ff"
+      ],
+      "reverse": false
+    },
+    "Indicator!link": {
+      "foxglovePanelTitle": "Link",
+      "path": "/diagnostics.state",
+      "style": "bulb",
+      "fallbackColor": "#9aa5b1",
+      "fallbackLabel": "unknown",
+      "rules": [
         {
-          "value": "/wheels.left_rpm",
-          "enabled": true,
-          "timestampMethod": "receiveTime",
-          "label": "left rpm"
+          "operator": "=",
+          "rawValue": "connected",
+          "color": "#2fbf71",
+          "label": "Connected"
         },
         {
-          "value": "/wheels.right_rpm",
+          "operator": "=",
+          "rawValue": "sim",
+          "color": "#2fbf71",
+          "label": "Simulated"
+        },
+        {
+          "operator": "=",
+          "rawValue": "connecting",
+          "color": "#f59e0b",
+          "label": "Connecting"
+        },
+        {
+          "operator": "=",
+          "rawValue": "reconnecting",
+          "color": "#f59e0b",
+          "label": "Reconnecting"
+        },
+        {
+          "operator": "=",
+          "rawValue": "disconnected",
+          "color": "#ef4444",
+          "label": "Disconnected"
+        }
+      ]
+    },
+    "Plot!speed": {
+      "title": "Speed",
+      "paths": [
+        {
+          "value": "/speed.linear_mps",
           "enabled": true,
           "timestampMethod": "receiveTime",
-          "label": "right rpm"
+          "label": "linear m/s",
+          "color": "#4cc9f0",
+          "lineSize": 2
+        },
+        {
+          "value": "/speed.angular_rps",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "turn rad/s",
+          "color": "#ffb703",
+          "lineSize": 2
         }
       ],
       "showXAxisLabels": true,
       "showYAxisLabels": true,
       "showLegend": true,
       "legendDisplay": "floating",
-      "showPlotValuesInLegend": true,
+      "showPlotValuesInLegend": false,
       "isSynced": true,
       "xAxisVal": "timestamp",
-      "followingViewWidth": 20,
+      "followingViewWidth": 15,
       "sidebarDimension": 240
     }
   },
@@ -189,9 +247,18 @@
         "first": "Gauge!speed",
         "second": "Gauge!range"
       },
-      "second": "Plot!wheels",
-      "splitPercentage": 45
+      "second": {
+        "direction": "column",
+        "first": {
+          "direction": "row",
+          "first": "Gauge!battery",
+          "second": "Indicator!link"
+        },
+        "second": "Plot!speed",
+        "splitPercentage": 40
+      },
+      "splitPercentage": 42
     },
-    "splitPercentage": 70
+    "splitPercentage": 72
   }
 }

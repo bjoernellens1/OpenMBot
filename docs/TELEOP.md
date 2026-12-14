@@ -33,6 +33,12 @@ Start it with `python scripts/teleop.py` (Wi-Fi) or `--usb /dev/ttyUSB0`.
 
 ## Browser app (`scripts/teleop_web.py`)
 
+One responsive page: status pill (DRIVING / STOPPED / REFUSED / NO LINK / MAINTENANCE), link dot with RTT, battery, a large joystick (mouse or touch), an always-visible STOP button, commanded-vs-measured velocity bars (measured from the encoder deltas in the `/cmd` reply), a 10 s speed chart, slow/normal/fast presets and the Debug table. `--fake` shows the link as `sim/fake`. On phones the settings sit in a drawer; landscape works.
+
+![Desktop](img/teleop-desktop.png)
+![Phone](img/teleop-phone.png)
+![Phone landscape](img/teleop-landscape.png)
+
 ```
 python scripts/teleop_web.py            # http://127.0.0.1:8080
 python scripts/teleop_web.py --fake     # UI only, no robot
@@ -67,8 +73,7 @@ status area when connected.
 3. Open that exact URL (token included) on the phone. The page then sends the token with every
    command; a `/cmd` without the right token (header `X-Teleop-Token` or JSON field `token`) is
    rejected with 403. Loopback (`127.0.0.1`) needs no token.
-4. On narrow screens (≤ 700 px) the 3x3 pad is hidden and a large touch joystick appears at the
-   bottom: drag the knob to drive (up = forward, right = turn right), release and the knob
+4. The touch/mouse joystick is the main control (the old 3x3 pad is gone; keys still work): drag the knob to drive (up = forward, right = turn right), release and the knob
    springs back to zero. Page scrolling during the drag is suppressed.
 
 Firewall: the teleop web server is **TCP**, not UDP, so open the TCP port:

@@ -237,7 +237,7 @@ def test_cmd_endpoint():
         diag = reply["diagnostics"]
         assert {"state", "host", "reconnects", "last_error", "rtt_ms", "rtt_max_ms",
                 "sample_age_ms", "refusals", "battery_percent", "uptime_s"} <= set(diag)
-        assert diag["state"] == "connecting"  # FakeRobot never reports a session
+        assert diag["state"] == "sim"  # FakeRobot is a simulated session
         json.dumps(diag)
 
         # forward is clamped to [-1, 1] before being stored in the held set.
@@ -272,3 +272,23 @@ def test_page_javascript_parses():
         handle.write(script)
     result = subprocess.run([node, "--check", handle.name], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_page_has_key_elements_and_substitutions():
+    robot, teleop, worker, server, base = _serve()
+    try:
+        html = urllib.request.urlopen(base + "/").read().decode()
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+    for element_id in ("state", "joybase", "stop", "speed", "turn", "chart", "cdot", "batpct", "dbg"):
+        assert f'id="{element_id}"' in html, element_id
+    assert "aria-label" in html and "MAXS" not in html and "WHEELR" not in html
+    assert "http://" not in html.replace("http://www.w3.org", "") and "https://" not in html  # no CDNs
+
+
+def test_fake_session_reports_sim_state():
+    robot, teleop, worker, server, base = _serve()
+    try:
+        assert _post(base, {})["diagnostics"]["state"] == "sim"
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
