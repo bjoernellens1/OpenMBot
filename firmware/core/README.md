@@ -45,7 +45,20 @@ The QEMU configuration schedules a battery poll every 500 ms, each encoder every
 
 `native_core.encoders()` returns left and right snapshots from one cache copy. Its values are forward-positive wheel angles in radians. `native_core.sonar()` returns a snapshot in metres. Both extend the four battery fields with the integer used by legacy Link. The source and identity conversion follow the fixture's shield port and sonar address. The encoder wire snapshot keeps the signed integer degrees exactly. A valid no-echo increments the sonar sequence and reports unavailable. An expired or missed observation preserves the previous receipt but makes the value stale. Cold devices with no received sample report unavailable. The SDK keeps using its host receipt clock.
 
-The pinned QEMU device inventory has generic I²C devices and no compatible CyberPi IMU model. IMU publication remains unavailable in this profile. Sampling the physical IMU and calibrating axes and bias require the dedicated board qualification.
+The pinned QEMU device inventory has generic I²C devices. The IMU is exercised separately with a synthetic MPU6887 on ESP Emulator.
+
+### Opt-in native IMU trial
+
+Apply [the I²C ownership patch](micropython-v1.29.0-imu-i2c.patch) to the same MicroPython source and build with `OPENMBOT_SIM_IMU=1`. The pinned `core_imu` task owns I²C1 on GPIO18/19, expects address `0x69` and identity `0x2e`, and polls at 100 Hz independently of the VM and UART2 owner. It checks data-ready before publishing the acceleration and angular-velocity vectors. Transfers have a 10 ms budget. An I²C error expires the cached value and backs off before checking identity and configuring again. An idle data-ready bit leaves the prior sequence and receipt untouched, and the reading expires after 30 ms.
+
+`native_imu.read()` reports `acceleration_mps2` and `gyro_rad_s` with the sensor frame, nominal fixture calibration, receipt in monotonic microseconds, sequence and status. An unavailable or stale value has no vectors. A ready zero vector is valid. The calibration applies to the fixture. The board trial still needs to confirm coherent burst reads, data-ready behavior, bias and the transform into the robot frame.
+
+```sh
+python -m scripts.espemu_imu_probe --emulator /path/to/esp-emu \
+    --cosim-tools /path/to/esp-emulator/tools --flash /path/to/imu/flash.bin
+```
+
+The witness checks wrong identity, I²C ownership, signed and zero readings, sampling during Python compute and garbage collection, a held VM scheduler, stale-on-missing-data and recovery. The IMU is a separate read-only diagnostic pending board qualification.
 
 ## C3 native Link and maintenance
 

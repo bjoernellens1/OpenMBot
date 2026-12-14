@@ -144,6 +144,9 @@ static void acquire(void *arg) {
 }
 
 void openmbot_micropython_main(void);
+#if OPENMBOT_SIM_IMU
+void openmbot_imu_start(void);
+#endif
 #if OPENMBOT_SIM_RECORDING
 void openmbot_recording_start(void);
 #endif
@@ -158,6 +161,9 @@ void app_main(void) {
     if (acquisition_handle == NULL) {
         startup_error = ESP_ERR_NO_MEM;
     }
+    #if OPENMBOT_SIM_IMU
+    openmbot_imu_start();
+    #endif
     #if OPENMBOT_SIM_MOTION
     openmbot_motion_start();
     #endif
@@ -391,6 +397,9 @@ static mp_obj_t core_health(void) {
     }
     store_task_profile(dict, xTaskGetHandle("mp_task"), MP_QSTR_vm_cpu_us, MP_QSTR_min_vm_stack_bytes);
     store_task_profile(dict, xTaskGetHandle("core_link"), MP_QSTR_link_cpu_us, MP_QSTR_min_link_stack_bytes);
+    #if OPENMBOT_SIM_IMU
+    store_task_profile(dict, xTaskGetHandle("core_imu"), MP_QSTR_imu_cpu_us, MP_QSTR_min_imu_stack_bytes);
+    #endif
     #if OPENMBOT_SIM_MOTION
     store_task_profile(dict, xTaskGetHandle("core_control"), MP_QSTR_control_cpu_us, MP_QSTR_min_control_stack_bytes);
     #endif

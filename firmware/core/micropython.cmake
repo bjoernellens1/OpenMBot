@@ -12,6 +12,12 @@ target_compile_definitions(usermod_openmbot_core INTERFACE
 target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(usermod INTERFACE usermod_openmbot_core)
 
+if("$ENV{OPENMBOT_SIM_IMU}" STREQUAL "1")
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_IMU=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_SIM_IMU=1)
+    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/imu.c)
+endif()
+
 set(openmbot_placement "$ENV{OPENMBOT_SIM_PLACEMENT}")
 if(NOT openmbot_placement STREQUAL "")
     if(NOT openmbot_placement MATCHES "^S[123]$" OR
