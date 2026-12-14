@@ -13,9 +13,10 @@ has() { for a in "${args[@]}"; do [[ $a == "$1"* ]] && return 0; done; return 1;
 has rviz:= || args+=(rviz:=false)
 has foxglove:= || args+=(foxglove:=true)
 
-run=(podman run --rm -it --net=host
+run=(podman run --rm --net=host --name "${TWIN_NAME:-openmbot-twin}" --security-opt label=disable
   -v "$repo":/src/openmbot:ro
   -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-63}" -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+[[ -t 0 ]] && run+=(-it)
 [[ -d $HOME/.config/openmbot ]] && run+=(-v "$HOME/.config/openmbot":/root/.config/openmbot:ro)
 
 # RViz on a Wayland or X11 host: pass through whichever sockets exist.

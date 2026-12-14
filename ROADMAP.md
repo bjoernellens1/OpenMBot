@@ -61,20 +61,9 @@ Keep stock F3 for unmodified robots and OpenMBot Link for native operation. Use 
 
 COBS/CRC, session identity, correlation and bounded frames. Retain upstream mpremote/REPL maintenance. The existing 10,000-exchange and 20-reconnect witnesses are useful integration/regression evidence, not required for every edit. Re-run them for relevant transport changes and the release candidate.
 
-### Link streaming and optional micro-ROS (decided 2026-12-14)
+### Communication protocol: MAVLink 2 (decided 2026-12-14, supersedes "Link stays primary")
 
-OpenMBot Link stays the primary protocol; ROS 2 is a supported ecosystem, not a mandatory dependency. One native state, one acquisition pipeline and one motor authority; USB Link, Wi-Fi Link, ESP-NOW and an optional micro-ROS adapter are transports over it, not separate runtimes.
-
-| Decision | Outcome |
-|---|---|
-| Replace Link | No |
-| Improve Link for streaming | Yes, next |
-| micro-ROS as mandatory middleware | No |
-| Optional micro-ROS over Wi-Fi/UDP (USB stays Link/maintenance) | Evaluate, timeboxed |
-
-Link improvements first: event-driven RX notification instead of the `vTaskDelay(1)` poll, one combined robot-state message (encoders, wheel-only/gyro/fused estimates, range, battery, motion state) instead of several round trips, and an asynchronous telemetry subscription. Keep compact native state on the wire and expand it to standard ROS messages on the host (`nav_msgs/Odometry` alone is ~700 B).
-
-Timeboxed comparison, one representative workload on the same transport and runtime: A current request/reply, B Link combined state + async publish, C micro-ROS (Espressif `micro_ros_espidf_component`, Jazzy) with an equivalent compact message, D micro-ROS with standard messages. Measure at 20/50/100 Hz: incremental firmware size, internal heap, per-core CPU, latency, message age, dropped samples, control jitter, using the existing native profiler. No new qualification matrix. Until then neither protocol is declared faster on CyberPi.
+MAVLink 2 becomes the primary protocol ([PR #132](https://github.com/bjoernellens1/OpenMBot/pull/132)): upstream generated C library on the robot, `pymavlink` on the host, common dialect plus a small OpenMBot dialect only where needed, async telemetry, parameter protocol, MAVLink FTP, TIMESYNC, MAVLink over ESP-NOW; A/B updates and ROM recovery unchanged; ROS 2 through the host bridge, optional micro-ROS later. Stages: M1 heartbeat + read-only telemetry, M2 sensors/odometry/diagnostics, M3 managed motion + acks, M4 parameters/FTP/maintenance, M5 Wi-Fi/ESP-NOW, M6 optional micro-ROS. OpenMBot Link stays operational until MAVLink reaches parity, then retires as the production protocol. One native state, one acquisition pipeline and one motor authority; protocols and transports are adapters. Because USB UART0 carries Link until parity, M1 runs first over Wi-Fi UDP (14550) next to Link TCP, then moves to USB when Link hands over.
 
 ## Native firmware size
 
@@ -147,7 +136,7 @@ Measure only a demonstrated bottleneck or a requirement: fresh sample age/rate, 
 
 ## Not in this release
 
-Full Blockly/browser IDE, mandatory micro-ROS (an optional adapter is evaluated above), advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+Full Blockly/browser IDE, mandatory micro-ROS (optional adapter is MAVLink stage M6), advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
 
 ### Deferred educational companion: OpenMBot Arena
 
