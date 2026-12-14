@@ -109,6 +109,12 @@ needs both sticks centred so the robot never launches on arming.
 
 ## Build
 
+Two host stacks implement this feature behind the same API; see [GAMEPAD-STACKS.md](GAMEPAD-STACKS.md) for the comparison.
+The default is ESP-IDF's own Bluedroid (Apache-2.0, `micropython-v1.29.0-bluedroid.patch`, no external checkout):
+build with `OPENMBOT_GAMEPAD=1`. The Bluepad32 + BTstack stack below is selected with
+`OPENMBOT_GAMEPAD_STACK=bluepad32` and needs the gamepad patch instead. Apply exactly one of the two patches after wifi-link.
+
+
 The feature needs a Bluepad32 checkout with its BTstack submodule (not vendored: BTstack's
 BlueKitchen licence allows personal, non-commercial use only, see [Provenance](PROVENANCE.md)).
 

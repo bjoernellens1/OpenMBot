@@ -119,14 +119,23 @@ if("$ENV{OPENMBOT_SIM_RECORDING}" STREQUAL "1")
 endif()
 
 # DualShock 4 teleoperation over Bluetooth Classic (docs/GAMEPAD.md). Needs the Bluepad32/BTstack
-# IDF components wired by micropython-v1.29.0-gamepad.patch (OPENMBOT_BLUEPAD32_DIR).
+# IDF components wired by micropython-v1.29.0-bluedroid.patch (default stack) or
+# micropython-v1.29.0-gamepad.patch (OPENMBOT_GAMEPAD_STACK=bluepad32, OPENMBOT_BLUEPAD32_DIR).
 if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
     if(NOT "$ENV{OPENMBOT_MOTION}" STREQUAL "1" OR NOT "$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1")
         message(FATAL_ERROR "OPENMBOT_GAMEPAD requires the physical OPENMBOT_MOTION profile")
     endif()
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_GAMEPAD=1)
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_GAMEPAD=1)
-    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/gamepad.c)
+    # Host stack: Bluedroid (ESP-IDF, Apache-2.0, default) or Bluepad32 + BTstack (non-commercial, opt-in).
+    if("$ENV{OPENMBOT_GAMEPAD_STACK}" STREQUAL "" OR "$ENV{OPENMBOT_GAMEPAD_STACK}" STREQUAL "bluedroid")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_GAMEPAD_BLUEDROID=1)
+        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/gamepad_bluedroid.c)
+    elseif("$ENV{OPENMBOT_GAMEPAD_STACK}" STREQUAL "bluepad32")
+        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/gamepad.c)
+    else()
+        message(FATAL_ERROR "OPENMBOT_GAMEPAD_STACK must be bluedroid or bluepad32")
+    endif()
     # esp_coexist.h (Wi-Fi/Bluetooth airtime preference); the component is linked, only the include path is missing.
     target_include_directories(usermod_openmbot_core INTERFACE $ENV{IDF_PATH}/components/esp_coex/include)
 endif()

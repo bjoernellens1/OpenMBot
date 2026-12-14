@@ -4,7 +4,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* DualShock 4 teleoperation over Bluetooth Classic (Bluepad32 on BTstack, docs/GAMEPAD.md). */
+/* DualShock 4 teleoperation over Bluetooth Classic (docs/GAMEPAD.md). Implemented by gamepad_bluedroid.c
+ * (ESP-IDF Bluedroid, default) or gamepad.c (Bluepad32 on BTstack), selected by OPENMBOT_GAMEPAD_STACK
+ * (docs/GAMEPAD-STACKS.md). */
 typedef struct {
     bool connected;
     uint8_t mode;       /* gp_mode_t: 0 disconnected, 1 disarmed, 2 armed */
@@ -35,7 +37,7 @@ typedef struct {
 /* True while Bluetooth is powered (gamepad mode on and HCI working): the radio is shared with Wi-Fi. */
 bool openmbot_gamepad_radio_busy(void);
 
-/* Starts the BTstack/Bluepad32 task. Idempotent. */
+/* Starts the gamepad task. Idempotent. */
 void openmbot_gamepad_start(void);
 /* Pairing window: scan for a controller in pairing mode and replace the stored one. */
 void openmbot_gamepad_pair(bool on);
