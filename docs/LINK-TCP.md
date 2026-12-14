@@ -39,3 +39,17 @@ decoder (CRC, session, correlation).
   eviction also disarm immediately. The lease (≤500 ms) remains the backstop.
 - Teleoperation clients renew DRIVE at 10–20 Hz with a 300 ms lifetime.
 - MAINTENANCE is refused over TCP. Provisioning and firmware updates use USB with motion disarmed.
+
+## Recovery operations
+
+- `REBOOT` (op 9, empty payload, TCP only; USB ignores it): reply payload is one byte, `0x01` ACK or
+  `0x00` REFUSED. It is accepted only while no motion owner holds the lease and nothing is driving
+  (a robot stuck in USB maintenance is always disarmed). After an ACK the robot disarms motion and
+  restarts about 200 ms later; the TCP session ends. Older firmware does not answer (timeout).
+- `READ_STATE` selector `0x08` (flags): reply `flags` (u8: bit0 maintenance, bit1 motion owner
+  held, bit2 driving) and `maintenance_idle_s` (u16 LE, seconds left before the maintenance
+  auto-exit, 0 when not counting). Existing STATUS/READ_STATE replies are unchanged.
+- Maintenance auto-exit: in USB maintenance, if no UART0 byte arrives for 60 s (`MAINT_IDLE_S`),
+  firmware disarms motion and restarts (the confirmed A/B slot boots). Any received byte resets
+  the timer. `native_core.status()['maintenance_idle_s']` and the LCD banner show the countdown.
+- Host: `NativeRobot.reboot()`, `NativeRobot.status_flags()`, `scripts/robot_recover.py`.

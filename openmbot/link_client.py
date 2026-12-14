@@ -123,6 +123,27 @@ class LinkClient:
             raise ValueError("invalid range state payload")
         return {"ticks_ms": ticks, "range_m": millimetres / 1000 if valid else None}
 
+    def flags_state(self):
+        value = self.request(link.READ_STATE, bytes((link.FLAGS_STATE,)))
+        if len(value) != 3:
+            raise ValueError("invalid flags state length")
+        flags, remaining = value[0], value[1] | value[2] << 8
+        if flags & ~7:
+            raise ValueError("invalid flags state payload")
+        return {
+            "maintenance": bool(flags & link.FLAG_MAINTENANCE),
+            "armed": bool(flags & link.FLAG_ARMED),
+            "driving": bool(flags & link.FLAG_DRIVING),
+            "maintenance_idle_s": remaining,
+        }
+
+    def reboot(self):
+        """Request a restart; True if the robot accepted (it was disarmed)."""
+        value = self.request(link.REBOOT)
+        if value not in (b"\x00", b"\x01"):
+            raise ValueError("invalid reboot reply")
+        return value == b"\x01"
+
     def ping(self, payload):
         if self.request(link.PING, payload) != payload:
             raise ValueError("unexpected PING echo")

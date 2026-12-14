@@ -901,6 +901,7 @@ static mp_obj_t core_status(void) {
     STORE(MP_QSTR_maintenance, mp_obj_new_bool(motion.maintenance || openmbot_link_maintenance));
     STORE(MP_QSTR_stop_reason, MP_OBJ_NEW_SMALL_INT(motion.stop));
     #endif
+    STORE(MP_QSTR_maintenance_idle_s, MP_OBJ_NEW_SMALL_INT(openmbot_link_maintenance_remaining_s()));
     uint32_t usb_age = openmbot_link_usb_frame_age_ms();
     STORE(MP_QSTR_usb_frame_age_ms, usb_age == UINT32_MAX ? mp_const_none : mp_obj_new_int_from_uint(usb_age));
     #if OPENMBOT_LINK_TCP
