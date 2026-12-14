@@ -10,6 +10,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#ifndef traceISR_EXIT_TO_SCHEDULER  // IDF 5.5 portYIELD_FROM_ISR uses it; FreeRTOS.h hides the default here
+#define traceISR_EXIT_TO_SCHEDULER()
+#endif
 #include "py/mpconfig.h"
 #include "py/obj.h"
 #include "py/smallint.h"
@@ -54,6 +57,7 @@ enum {
     TRANSPORT_CORE = 0,
     RX_CAPACITY = 256,
     RX_BUDGET = 128,
+    NOTIFY_TIMEOUT_MS = 20,  // fallback wake when no RX notification arrives
     STACK_BYTES = 3072,
 };
 
@@ -71,6 +75,7 @@ static DRAM_ATTR openmbot_link_health_t health;
 static uint32_t vm_gc_free;
 
 static StaticTask_t transport_task;
+static DRAM_ATTR volatile TaskHandle_t transport_handle;
 static StackType_t transport_stack[STACK_BYTES / sizeof(StackType_t)];
 
 _Static_assert(OPENMBOT_LINK_MAX_ENCODED == MAX_ENCODED, "Link session buffer matches the frame bound");
@@ -94,6 +99,15 @@ void IRAM_ATTR openmbot_link_receive_isr(const uint8_t *bytes, size_t length) {
         health.rx_high_water = occupied;
     }
     portEXIT_CRITICAL_ISR(&rx_lock);
+    // Wake the transport task instead of letting it poll every tick.
+    TaskHandle_t handle = transport_handle;
+    if (length > 0 && handle != NULL) {
+        BaseType_t woken = pdFALSE;
+        vTaskNotifyGiveFromISR(handle, &woken);
+        if (woken) {
+            portYIELD_FROM_ISR(woken);
+        }
+    }
 }
 
 static int read_byte(link_state_t *link) {
@@ -503,9 +517,11 @@ static void transport(void *arg) {
     static const uint8_t startup[4];
     openmbot_link_uart_write(startup, sizeof(startup));
     for (;;) {
+        bool drained = false;
         for (unsigned budget = 0; budget < RX_BUDGET; ++budget) {
             int byte = read_byte(&link);
             if (byte < 0) {
+                drained = true;
                 break;
             }
             if (byte == 0) {
@@ -523,13 +539,20 @@ static void transport(void *arg) {
                 link.bytes[link.length++] = byte;
             }
         }
-        vTaskDelay(1);
+        if (!drained) {
+            vTaskDelay(1);  // budget exhausted with bytes pending: yield one tick, as before
+        } else if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(NOTIFY_TIMEOUT_MS)) != 0) {
+            portENTER_CRITICAL(&rx_lock);
+            ++health.wakeups;
+            portEXIT_CRITICAL(&rx_lock);
+        }
     }
 }
 
 void openmbot_link_start(void) {
-    if (xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
-            NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE) == NULL) {
+    transport_handle = xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
+        NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE);
+    if (transport_handle == NULL) {
         // A failed native startup leaves the existing maintenance console available.
         #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         openmbot_motion_set_maintenance(true);

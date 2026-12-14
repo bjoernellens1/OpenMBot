@@ -20,7 +20,7 @@
 #include "imu.h"
 
 enum {
-    POLL_MS = 10,
+    WAIT_MS = 15,  // notification timeout; the old 10 ms poll cadence is only the fallback
     MAX_PAIR_SKEW_US = 25000,
     MAX_RATE_GAP_US = 160000,
     FRESHNESS_US = 80000,
@@ -69,6 +69,9 @@ static history_t *history;
 static uint64_t history_written;
 static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
 static StaticTask_t task;
+static volatile TaskHandle_t task_handle;
+// Latency instrumentation, written only by the estimator task (32-bit stores, read racily).
+static volatile uint32_t stat_wakeups, stat_pair_age_max_us, stat_pair_age_mean_us, stat_imu_age_max_us;
 
 // Integration step shared with the host mirror (tests/test_estimation.py). Increments are
 // signed wheel rotations in degrees since the previous pair; dt_us is the pair spacing.
@@ -200,8 +203,11 @@ static void estimate(void *arg) {
     #endif
     uint32_t sequences[2] = {0};
     int32_t last_deg[2] = {0};
-    TickType_t release = xTaskGetTickCount();
+    uint64_t pair_age_sum_us = 0;
     for (;;) {
+        // Woken by the acquisition task after each encoder completion; the timeout is the fallback.
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WAIT_MS));
+        ++stat_wakeups;
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
         const int64_t now = esp_timer_get_time();
@@ -218,6 +224,9 @@ static void estimate(void *arg) {
             if (newest - oldest <= MAX_PAIR_SKEW_US && newest > next.time_us) {
                 #if OPENMBOT_IMU
                 const openmbot_imu_t imu = openmbot_imu_read();
+                if (imu.last_us != 0 && now >= imu.last_us && (uint64_t)(now - imu.last_us) > stat_imu_age_max_us) {
+                    stat_imu_age_max_us = (uint32_t)(now - imu.last_us);
+                }
                 #endif
                 if (next.valid) {
                     // Counters wrap modulo 2^32: unsigned subtraction keeps the signed delta.
@@ -257,6 +266,15 @@ static void estimate(void *arg) {
                     sequences[i] = wheels[i].sequence;
                     last_deg[i] = wheels[i].wire_value;
                 }
+                {
+                    const int64_t age = esp_timer_get_time() - oldest;
+                    const uint32_t age_us = age > 0 ? (uint32_t)age : 0;
+                    pair_age_sum_us += age_us;
+                    if (age_us > stat_pair_age_max_us) {
+                        stat_pair_age_max_us = age_us;
+                    }
+                    stat_pair_age_mean_us = (uint32_t)(pair_age_sum_us / next.pairs);
+                }
                 const history_t record = {
                     .time_us = (uint64_t)newest, .x_m = next.x_m, .y_m = next.y_m,
                     .yaw_rad = next.yaw_rad, .v_mps = next.v_mps, .w_rps = next.w_rps,
@@ -287,15 +305,26 @@ static void estimate(void *arg) {
                 portEXIT_CRITICAL(&lock);
             }
         }
-        if (!xTaskDelayUntil(&release, pdMS_TO_TICKS(POLL_MS))) {
-            release = xTaskGetTickCount();
-        }
     }
 }
 
 void openmbot_estimation_start(void) {
     history = heap_caps_malloc(HISTORY_RECORDS * sizeof(history_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    xTaskCreateStaticPinnedToCore(estimate, "core_est", sizeof(stack), NULL, 4, stack, &task, 0);
+    task_handle = xTaskCreateStaticPinnedToCore(estimate, "core_est", sizeof(stack), NULL, 4, stack, &task, 0);
+}
+
+void openmbot_estimation_notify(void) {
+    const TaskHandle_t handle = task_handle;
+    if (handle != NULL) {
+        xTaskNotifyGive(handle);
+    }
+}
+
+openmbot_estimation_stats_t openmbot_estimation_stats(void) {
+    return (openmbot_estimation_stats_t){
+        .wakeups = stat_wakeups, .pair_age_max_us = stat_pair_age_max_us,
+        .pair_age_mean_us = stat_pair_age_mean_us, .imu_age_max_us = stat_imu_age_max_us,
+    };
 }
 
 openmbot_estimation_t openmbot_estimation_read(void) {
