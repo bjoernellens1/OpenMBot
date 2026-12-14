@@ -47,3 +47,15 @@ def test_task_priority_below_acquisition_and_control():
 def test_loop_task_does_no_float_via_helpers():
     text = _text()
     assert not re.search(r"\b(float|double)\b", text)
+
+
+def test_task_never_blocks_on_caller_locks():
+    body = _body(_text(), LOOP)
+    assert "xSemaphoreTake" not in body and "portMAX_DELAY" not in body
+    assert "api_lock" not in body
+
+
+def test_binary_code_modulation_planes():
+    text = _text()
+    assert re.search(r"plane_units\[BOARD_IO_PLANES\] = \{1, 2, 4, 8\}", text)
+    assert "isr_late" in text

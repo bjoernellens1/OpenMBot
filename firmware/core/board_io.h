@@ -7,12 +7,14 @@
 #include <stdint.h>
 
 #define BOARD_IO_LEDS 5
-#define BOARD_IO_LEVELS 16  // PWM duty levels (slots per frame)
+#define BOARD_IO_PLANES 4   // binary code modulation bit planes, durations 1,2,4,8 units
+#define BOARD_IO_LEVELS 15  // duty 0..15 (all planes lit = full on)
 
 typedef struct {
     uint32_t frame_hz;      // frames per second actually executed (0 while no PWM is needed)
     uint32_t i2c_errors;
-    uint32_t max_slot_us;   // longest single sink-word transaction
+    uint32_t max_slot_us;   // longest plane update (sink register writes) in the task
+    uint32_t late;          // planes that were late (next alarm already past) or coalesced
     bool ready;
 } board_io_health_t;
 
