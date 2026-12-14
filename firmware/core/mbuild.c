@@ -108,6 +108,21 @@ bool mbuild_write_frame(const uint8_t *frame, size_t length) {
     return uart_write_bytes(MBUILD_UART, frame, length) == (int)length;
 }
 
+size_t mbuild_probe(const uint8_t *frame, size_t length, uint8_t *out, size_t capacity, int64_t deadline_us) {
+    if (uart_flush_input(MBUILD_UART) != ESP_OK
+            || uart_write_bytes(MBUILD_UART, frame, length) != (int)length) {
+        return 0;
+    }
+    size_t used = 0;
+    while (used < capacity && esp_timer_get_time() < deadline_us) {
+        int count = uart_read_bytes(MBUILD_UART, out + used, capacity - used, 1);
+        if (count > 0) {
+            used += (size_t)count;
+        }
+    }
+    return used;
+}
+
 mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_reply_t *reply) {
     const query_t *query = &queries[sensor];
     if (uart_flush_input(MBUILD_UART) != ESP_OK

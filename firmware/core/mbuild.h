@@ -41,4 +41,6 @@ esp_err_t mbuild_init(void);
 bool mbuild_write_motor(const uint8_t *frame, size_t length);
 // Write one complete module-light frame (acquisition task only; no reply is read).
 bool mbuild_write_frame(const uint8_t *frame, size_t length);
+// Bring-up: send a frame and capture raw reply bytes until the deadline.
+size_t mbuild_probe(const uint8_t *frame, size_t length, uint8_t *out, size_t capacity, int64_t deadline_us);
 mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_reply_t *reply);

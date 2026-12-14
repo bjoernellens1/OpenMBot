@@ -58,6 +58,15 @@ static core_sample_t samples[MBUILD_SENSOR_COUNT];
 
 // Module lights: one pending frame per module, latest wins, guarded by snapshot_lock.
 enum { LIGHT_SONAR, LIGHT_COLOR, LIGHT_SLOTS };
+// Bring-up probe: one raw request, its captured reply bytes (see mbuild_probe).
+static struct {
+    uint8_t frame[MBUILD_FRAME_MAX];
+    size_t length;
+    uint32_t window_ms;
+    uint8_t reply[128];
+    size_t reply_length;
+    volatile int state;  // 0 idle, 1 pending, 2 done
+} probe;
 static struct {
     uint8_t frame[MBUILD_FRAME_MAX];
     uint8_t length;
@@ -135,6 +144,11 @@ static void acquire(void *arg) {
             if (light_length) {
                 mbuild_write_frame(light, light_length);
             }
+        }
+        if (probe.state == 1) {
+            probe.reply_length = mbuild_probe(probe.frame, probe.length, probe.reply, sizeof(probe.reply),
+                esp_timer_get_time() + (int64_t)probe.window_ms * 1000);
+            probe.state = 2;
         }
         mbuild_sensor_t sensor = MBUILD_BATTERY;
         for (unsigned candidate = 1; candidate < MBUILD_SENSOR_COUNT; ++candidate) {
@@ -355,6 +369,33 @@ static mp_obj_t core_mbuild_raw(mp_obj_t frame_obj) {
     return queue_light(LIGHT_SONAR, bytes, info.len);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(core_mbuild_raw_obj, core_mbuild_raw);
+
+// mbuild_probe(frame, window_ms=60) -> bytes: send one raw frame from the acquisition task and
+// return every byte received within the window (bring-up aid; blocks the caller up to 1 s).
+static mp_obj_t core_mbuild_probe(size_t n_args, const mp_obj_t *args) {
+    mp_buffer_info_t info;
+    mp_get_buffer_raise(args[0], &info, MP_BUFFER_READ);
+    mp_int_t window = n_args > 1 ? mp_obj_get_int(args[1]) : 60;
+    if (info.len < 4 || info.len > MBUILD_FRAME_MAX || window < 5 || window > 500 || probe.state == 1) {
+        mp_raise_ValueError(MP_ERROR_TEXT("frame <= max length, window 5..500 ms"));
+    }
+    memcpy(probe.frame, info.buf, info.len);
+    probe.length = info.len;
+    probe.window_ms = (uint32_t)window;
+    probe.state = 1;
+    for (int waited = 0; probe.state != 2 && waited < 1000; waited += 10) {
+        MP_THREAD_GIL_EXIT();
+        vTaskDelay(pdMS_TO_TICKS(10));
+        MP_THREAD_GIL_ENTER();
+    }
+    if (probe.state != 2) {
+        probe.state = 0;
+        return mp_const_none;
+    }
+    probe.state = 0;
+    return mp_obj_new_bytes(probe.reply, probe.reply_length);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_mbuild_probe_obj, 1, 2, core_mbuild_probe);
 
 // color_light(mode, block=1, model=0x6320, rgb=False): mode 0..127 for the colour sensor's
 // set_light_color (or set_rgb_color when rgb is true). model is 0x6320 (quad) or 0x6311 (dual).
@@ -601,6 +642,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar_eyes), MP_ROM_PTR(&core_sonar_eyes_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_raw), MP_ROM_PTR(&core_mbuild_raw_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mbuild_probe), MP_ROM_PTR(&core_mbuild_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light), MP_ROM_PTR(&core_color_light_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
