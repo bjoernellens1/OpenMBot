@@ -4,9 +4,7 @@ The USB-only QEMU candidate starts native acquisition on CPU 0 before starting M
 
 `native_core.battery()` returns `(permille, receipt_us, sequence, validity)`. The source is the starter shield's battery command. Calibration is identity on the shield's reported percentage, converted to dimensionless parts per thousand. The timestamp is the CyberPi's monotonic receipt time because the shield supplies no acquisition clock. The sequence advances only on a valid reply. Before the first valid reply the reading is unavailable. A failed poll, or a cached value older than one second, leaves the previous receipt and sequence intact and reports stale with no value. A valid zero stays distinct. Link keeps its existing integer percentage and millisecond tick representation.
 
-`native_core.health()` reads low-rate cumulative metrics. The profile includes ESP timer-backed per-core idle time, CPU time and free stack minima for the VM, acquisition, Link and enabled native control, recorder and odometry tasks. It also reports heap minima, observed receive buffer high-water, exhausted receive budgets, Link drops, attempts, misses, transaction time and release lateness. UART2 read wait covers elapsed time inside the UART driver's byte reads. Link dispatch measures decode through the reply write attempt. It excludes time before dispatch and transit to the host. Sensor ages in milliseconds and packed validity follow Link order (battery, left wheel, right wheel, sonar). An age of `None` means the sensor has supplied no usable reply.
-
-Task CPU and idle counters are 32-bit microsecond accumulators updated when the tasks switch out. Difference successive readings modulo 2³² and keep each interval below the wrap period. This witness keeps the guest awake with tickless idle disabled. Derive awake utilization only over intervals known to be awake. Mixed intervals need separately measured sleep residency, since clock and idle counters can account for sleep differently. Hardware FIFO drop counts and whole-board power also require separate measurements.
+`native_core.health()` reads low-rate cumulative metrics. The profile includes ESP timer-backed task CPU and idle counters, observed receive buffer high-water, exhausted receive budgets, attempts, misses, transaction time, release lateness and stack/heap minima. Task CPU and idle counters are 32-bit microsecond accumulators. Difference successive readings modulo 2³² and keep each interval below the wrap period. This profile disables tickless idle and the witness keeps the guest awake. Sleep residency and whole-board utilization require separate measurements. The UART driver uses a bounded ring. Hardware FIFO drop counts require a separate measurement.
 
 ## Build and run
 
@@ -15,14 +13,14 @@ Use the [public QEMU recipe](../../docs/PUBLIC-QEMU-IMAGE.md) with these changes
 1. Check out MicroPython tag `v1.29.0` at commit `0fd6c573ea815774668bbb16b8e197c8822368b2` and apply [the Core patch](micropython-v1.29.0-qemu-core.patch) followed by [the UART0 ownership patch](micropython-v1.29.0-native-link.patch). Put the dedicated partition CSV in the same location and apply the 8 MiB and custom table settings to `boards/sdkconfig.spiram_esp32`. Append `CONFIG_ESP32_REV_MIN_0=y` and `CONFIG_FREERTOS_USE_TICKLESS_IDLE=n`. Keep the upstream SPIRAM cache workaround.
 2. Build with the ESP-IDF 5.5.6 or 5.5.4 container from the table below. Mount a writable cache at `/opt/esp/root_managed_components` if building as your user. After building `mpy-cross`, set `MICROPY_MPYCROSS` to its absolute path inside the container before building the ESP32 port. This keeps mpy-cross out of the ESP32 build directory if you pass `BUILD=`.
 3. Mount the OpenMBot checkout into the container. Pass an absolute `USER_C_MODULES` path to a CMake file that includes `firmware/core/micropython.cmake` and, for the QEMU scheduler-hold check, `firmware/feasibility/esp_timer_latch/micropython.cmake`. C1 uses the existing timer fixture for the scheduler-hold witness.
-4. For the profiling build add `CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y` and `CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y`. For the control, use a separate build directory and omit these two settings. Hold `CONFIG_FREERTOS_USE_TRACE_FACILITY=y` in both builds. For the estimator cycle comparison, build both with `CONFIG_PM_ENABLE=n` and keep the default CPU frequency fixed at 160 MHz. Assemble each 8 MiB image with its own bootloader and partition table and a prepared FAT volume.
+4. For the profiling build add `CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y` and `CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y`. For the control, use a separate build directory and omit these two settings. Assemble each 8 MiB image with its own bootloader and partition table and a prepared FAT volume.
 
 | ESP-IDF | Docker Hub manifest digest |
 | --- | --- |
 | 5.5.6 | `docker.io/espressif/idf@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84` |
 | 5.5.4 | `docker.io/espressif/idf@sha256:b9f2d6ea1c19e0c9f7959bdb74a9e3c775642f9d0f3b841937c5fa3363db892b` |
 
-Run with Espressif QEMU and `mcopy` from the checkout. The witness stages a deliberately failing startup file on the disposable FAT image before boot. This isolates the soft-reset and acquisition checks from concurrent flash erase/write behavior.
+Run with Espressif QEMU from the checkout.
 
 ```sh
 python -m scripts.qemu_mbuild_smoke --qemu /path/to/qemu-system-xtensa \
@@ -45,20 +43,7 @@ The QEMU configuration schedules a battery poll every 500 ms, each encoder every
 
 `native_core.encoders()` returns left and right snapshots from one cache copy. Its values are forward-positive wheel angles in radians. `native_core.sonar()` returns a snapshot in metres. Both extend the four battery fields with the integer used by legacy Link. The source and identity conversion follow the fixture's shield port and sonar address. The encoder wire snapshot keeps the signed integer degrees exactly. A valid no-echo increments the sonar sequence and reports unavailable. An expired or missed observation preserves the previous receipt but makes the value stale. Cold devices with no received sample report unavailable. The SDK keeps using its host receipt clock.
 
-The pinned QEMU device inventory has generic I²C devices. The IMU is exercised separately with a synthetic MPU6887 on ESP Emulator.
-
-### Opt-in native IMU trial
-
-Apply [the I²C ownership patch](micropython-v1.29.0-imu-i2c.patch) to the same MicroPython source and build with `OPENMBOT_SIM_IMU=1`. Use a separate build directory from the default profile because MicroPython caches module registrations. The pinned `core_imu` task owns I²C1 on GPIO18/19, expects address `0x69` and identity `0x2e`, and polls at 100 Hz independently of the VM and UART2 owner. It checks data-ready before publishing the acceleration and angular-velocity vectors. Transfers have a 10 ms budget. An I²C error expires the cached value and backs off before checking identity and configuring again. An idle data-ready bit leaves the prior sequence and receipt untouched, and the reading expires after 30 ms.
-
-`native_imu.read()` reports `acceleration_mps2` and `gyro_rad_s` with the sensor frame, nominal fixture calibration, receipt in monotonic microseconds, sequence and status. An unavailable or stale value has no vectors. A ready zero vector is valid. The calibration applies to the fixture. The board trial still needs to confirm coherent burst reads, data-ready behavior, bias and the transform into the robot frame.
-
-```sh
-python -m scripts.espemu_imu_probe --emulator /path/to/esp-emu \
-    --cosim-tools /path/to/esp-emulator/tools --flash /path/to/imu/flash.bin
-```
-
-The opt-in build advertises Link IMU support and reads the same cache as `native_imu.read()`. `NativeRobot.read_imu()` preserves the sensor frame, calibration, receipt and sequence. The witness checks wrong identity, signed and zero readings, data-ready expiry, I²C loss and recovery over native Link. In maintenance it checks parity with the MicroPython binding, I²C ownership and acquisition progress during compute, garbage collection and a held scheduler. Board calibration and admission to odometry remain separate gates. [Link IMU snapshot](../../docs/USB-LINK-SPIKE.md#opt-in-core-imu-snapshot)
+The pinned QEMU device inventory has generic I²C devices and no compatible CyberPi IMU model. IMU publication remains unavailable in this profile. Sampling the physical IMU and calibrating axes and bias require the dedicated board qualification.
 
 ## C3 native Link and maintenance
 
@@ -82,85 +67,3 @@ On ESP-IDF 5.5.6, the 630,432-byte application passed 10,000 tagged Link pings, 
 The `--native-core` and Python fixture `--link` witnesses send the same eight sonar payloads through UART2. The cases cover binary32 rounding on both sides of ties, valid range boundaries, a below-minimum echo and the no-echo sentinel. The fixture and native paths return the same millimetres and validity after each reply has entered its respective acquisition path.
 
 The mpremote witness verified the uploaded file and observed ten native Link responses during a 2.25-second Python compute and GC workload after hard reset. The retired session stayed quiet and Ctrl-C worked in maintenance. The final 5.5.6 binary passed bad-digest rejection, an interrupted write after three blocks, full readback, rollback, confirmed boot, and FAT persistence.
-
-## C4 managed motion in QEMU
-
-The opt-in motion profile builds one authority that accepts the existing emulated Link commands and the MicroPython `native_motion` binding. The binding uses metres per second, radians per second and seconds. A caller must arm explicitly and can hold one finite lease of at most 500 ms. A second command cannot extend an active lease. STOP, a new Link session, maintenance and VM reset clear the setpoint and release ownership. The processor starts disarmed. The default Core profile exposes read-only telemetry.
-
-The 10 ms control task monitors the latest encoder receipts. Loss of either fresh wheel sample disarms the authority. For simulated wheel targets of at least 40 mm/s, the stall check requires forward progress in the commanded direction within 220 ms. The axle track and thresholds apply to the simulator. The task exports an emulated setpoint, lease and generation in memory. UART2 continues to issue sensor reads. The host shield model accepts a generation once and expires it on its own clock. The witness verifies expiry with the guest paused and with the stop delivery cut, alongside signed movement, explicit stop, stale replay rejection and fresh-encoder stall.
-
-Apply [the VM reset hook](micropython-v1.29.0-motion-reset.patch) after the Link patch. For this profile set `OPENMBOT_SIM_MOTION=1` inside the build environment and pass `firmware/core/micropython.cmake` as `USER_C_MODULES`. Append `CONFIG_ESP_TASK_WDT_PANIC=y` and `CONFIG_ESP_TASK_WDT_TIMEOUT_S=2` to the QEMU configuration. Assemble the disposable image and run:
-
-```sh
-python -m scripts.qemu_managed_motion --qemu /path/to/qemu-system-xtensa \
-    --flash /path/to/flash.bin --elf /path/to/micropython.elf
-```
-
-ESP-IDF enables the interrupt watchdog on both cores with an 800 ms timeout. The control task subscribes to the task watchdog. The witness deliberately triggers both watchdogs in disarmed QEMU maintenance, checks each reset cause, and verifies a disarmed Link session after recovery. The 9 s RTC watchdog covers boot and releases ownership before the app starts. Physical shield expiry and measured elevated-wheel stopping remain required for a hardware motion profile. [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/system/wdts.html)
-
-For the separate RTC watchdog witness, build `OPENMBOT_SIM_RTC_WDT=1` with `OPENMBOT_SIM_MOTION=1` in its own build directory. Use a disposable ESP Emulator image.
-
-```sh
-python -m scripts.core_rtc_watchdog --emulator /path/to/esp-emu \
-    --flash /path/to/rtc-watchdog/flash.bin
-```
-
-The trial refuses the trigger in normal Link mode and arms a nominal 250 ms RTC watchdog only in disarmed maintenance. The tick interrupts and control task continue running. Recovery requires the ROM reason for an RTC watchdog digital system reset, retained RTC memory, disarm before Link startup and a new session that rejects the retired token. The guest verifies that boot released the watchdog. ESP Emulator v1.5.0 passed the trial on ESP-IDF 5.5.6 and 5.5.4. Espressif QEMU 9.2.2 left the RTC watchdog enable bit clear after the attempt. Application and sleep use on the physical board require supervised qualification. [ESP-IDF RTC watchdog setup](https://github.com/espressif/esp-idf/blob/v5.5.6/components/bootloader_support/src/bootloader_init.c#L83-L92) · [ESP32 reset reasons](https://github.com/espressif/esp-idf/blob/v5.5.6/components/soc/esp32/include/soc/reset_reasons.h#L40-L53)
-
-With profiling enabled, `native_motion.timing()` provides the absolute difference from the configured 10 ms control period in 250 µs bins with one overflow bin at 8 ms. The witness reports the bin bounds for p50, p95 and p99 and the exact observed maximum, before the deliberate watchdog trips. Maximum decision time includes reading the wheel snapshot and waiting for shared locks. The existing missed-period counter counts intervals longer than two periods. With power management disabled, the pinned odometry task reports successful kernel calls, maximum elapsed cycles across the update and the configured frequency in `native_odom.read()`. Elapsed cycles can include interrupts or time when a higher-priority task runs on that CPU.
-
-## C5 live odometry trial
-
-The QEMU placement builds run the frozen float32 estimator on a single native task. It reads the existing UART2 encoder cache. Both samples must be fresh, from new sequences, and within 25 ms of one another. Each pair uses the newer receipt timestamp. The trial uses the virtual robot's 30 mm wheel radius and 120 mm track. The virtual peer supplies no gyro samples.
-
-`native_odom.read()` returns one coherent snapshot in the local `odom` frame. `pose` is `(x_m, y_m, yaw_rad)`. `covariance` is a row-major 5 × 5 matrix ordered by x, y, yaw, forward speed and gyro bias. `time_us` and `wheel_sequences` identify the input pair. `wheel_age_us` uses the older receipt. `quality` is `unavailable`, `stale`, or `wheel_only`. The reader returns `None` before the first pair and omits the forward speed value until an accepted pair is fresh. When one encoder falls silent the last pose expires. After a gap longer than 160 ms, the task keeps the pose mean and grows uncertainty without integrating the previous speed or yaw rate across the gap.
-
-The managed-motion witness compares a straight segment and turn against the virtual robot's ground truth. It verifies coherent covariance, left-encoder loss while the right encoder progresses, recovery, and odometry progress during Python compute and garbage collection. Profiling builds report estimator CPU time and stack headroom. The default firmware keeps odometry disabled. The bench gate covers physical wheel calibration, IMU admission and end-to-end control deadlines.
-
-In three ESP-IDF 5.5.6 QEMU runs, one per placement, the final position error stayed below 0.25 mm and yaw error below 0.004 rad for the simulated straight-and-turn fixture. The task retained at least 1,900 bytes of its 3,072-byte stack in these runs. The estimator build added 3,472 bytes to each application image. The unchanged float32 kernel also passed the frozen host accuracy replay and the 63,968-frame stress run.
-
-## P2 task placement comparison
-
-Build the same Core image with profiling, `OPENMBOT_SIM_MOTION=1` and `OPENMBOT_SIM_RECORDING=1`. Use separate build directories for the default image and each comparison. Set `OPENMBOT_SIM_PLACEMENT` to `S1`, `S2` or `S3` before configuring each comparison. All three builds keep the upstream VM on CPU 1 and the UART2 acquisition and Link transport tasks on CPU 0.
-
-| Profile | Control and odometry CPU | Recorder CPU eligibility |
-| --- | --- | --- |
-| S1 | 0 | 0 |
-| S2 | 1 | 0 |
-| S3 | 1 | 0 or 1 |
-
-Run the C4 witness with `--placement S1`, `--placement S2` or `--placement S3` and the matching flash and ELF. It checks the scheduler's task affinities and the two installed UART interrupt routes from disarmed maintenance. `-1` indicates a task that can run on either core. The C1–C3 native smoke and C6 recording witness also accept these flash images. Physical control, application headroom and timing under concurrent estimation and board loads remain required for placement selection.
-
-All three ESP-IDF 5.5.6 builds used byte-identical SDK configurations and passed 10,000 tagged Link exchanges, 20 reconnects, and acquisition during Python compute and garbage collection in Espressif QEMU 9.2.2. Odometry published a new timestamp within each of the three scheduler holds in every placement. All builds passed the managed-motion witness with UART0 on CPU 1 and UART2 on CPU 0. S3 recovered 4,093 retained records and the full 32-record fault tail after wrap, with zero skipped capture slots. The default read-only image passed the updated Link witness with 128 tagged exchanges and 20 reconnects.
-
-ESP-IDF 5.5.4 also passed the S3 managed-motion and odometry witness, 128 tagged exchanges and 20 reconnects. The 638,960-byte ESP-IDF 5.5.6 S3 image passed QEMU inactive-slot installation, including bad-digest rejection, a three-block interruption, complete readback, rollback, confirmed reboot and shared FAT consistency.
-
-## C6 recording trial
-
-Set `OPENMBOT_SIM_RECORDING=1` in the Core build environment to reserve a 256 KiB PSRAM ring. A low-priority native task samples the shared acquisition cache at 50 Hz. The 4,096 × 64-byte layout retains about 81.92 seconds before overwriting earlier records. A separate 32-record tail retains new stale transitions, skipped scheduler slots and Link drops. The allocator failure build adds `OPENMBOT_SIM_RECORDING_ALLOC_FAIL=1` to request more PSRAM than the largest available block.
-
-Each little-endian v1 record contains the monotonic capture time and scheduler slot, four source sequence numbers, four last raw values and millisecond ages, two-bit validity per sensor, fault flags and the cumulative Link RX drop count. Sensor order is battery, left encoder, right encoder, and sonar. Units are parts per thousand, signed degrees, signed degrees, and millimetres. Validity is unavailable, fresh, stale, or no echo. A missing age is encoded as 65,535 and larger available ages saturate at 65,534. Interpret a raw value together with its validity. Storage and timestamps start again after a hard reset.
-
-The host can read pages of up to eight records in Link maintenance while the sampler keeps running. Each page reports the first actual cursor so the host can count a retired prefix. A cursor overtaken midway through export causes an error. Pages copy at most 512 bytes while holding the recorder lock. The witness saves the retained ring and fault tail to the host and replays the archive without a device.
-
-```sh
-python -m scripts.qemu_core_recording --qemu /path/to/qemu-system-xtensa \
-    --flash /path/to/flash.bin --output capture.ombr
-python -m scripts.core_recording capture.ombr
-```
-
-Add `--jsonl` to emit each retained sample and fault record with its source sequences, validity and age, followed by the replay summary.
-
-Build with `OPENMBOT_SIM_RECORDING_TEST_DELAY=1` and pass `--expect-gap` to verify missed-slot accounting after a deliberate recorder task delay. For the allocator failure build, use `--allocation-failure` instead of `--output`. The witness verifies that Link still answers and the native sonar sequence advances after allocation failure. Both checks use disposable flash and a synthetic mBuild peer. Board timing and concurrent logging under physical control remain separate qualification checks.
-
-The normal ESP-IDF 5.5.6 QEMU trial recorded 4,151 samples by the export fence and reported a slow reader's 14 retired records. The host replayed 4,092 contiguous retained records spanning 81.82 simulated seconds and all 32 retained fault records after the tail wrapped. The ordinary run skipped zero scheduler slots. A forced recorder delay produced six skipped slots, and guest and replay counters agreed. Under forced PSRAM allocation failure, Link still answered and sonar acquisition advanced with the recorder disabled. With the recorder enabled, the existing native Link witness passed 10,000 tagged pings, 20 reconnects, and acquisition during VM compute, garbage collection and a scheduler hold.
-
-### Disarmed FAT snapshots
-
-In disarmed Link maintenance, `native_recording.snapshot(limit)` returns a bounded OMBR v1 archive. `limit` is 1–128 recent samples. A snapshot also includes up to 32 retained faults and the gap count at the same capture fence. Each copy holds the recorder lock for at most 512 bytes. If either ring overwrites the requested range before the copy completes, the call raises an error. The largest archive is 10,288 bytes.
-
-The [maintenance helper](save_recording.py) saves the archive to a new file on the existing FAT volume, synchronizes it, and removes an incomplete file on a reported write failure. Copy the helper to the guest during maintenance and call `save_recording.save('/capture.ombr', 128)` from the MicroPython REPL. Replay the file on the host with `python -m scripts.core_recording capture.ombr`.
-
-Add `--snapshot-output snapshot.ombr` to the QEMU recording witness to test file creation, short-write cleanup, refusal to replace an existing file, cold-boot readback and FAT consistency. The managed-motion placement witness checks snapshot refusal during an active emulated lease. Physical flash timing and power interruption during a FAT update require bench verification.
-
-On ESP-IDF 5.5.6 and Espressif QEMU 9.2.2, S3 saved and replayed a 10,288-byte snapshot with 128 recent samples and the full 32-record fault tail. The snapshot matched after a cold boot, and the FAT check passed. The managed-motion witness refused a capture while armed. The forced allocation failure image refused snapshots while Link and acquisition continued. The forced-gap archive preserved all six missed slots in its cumulative count. The normal S3 build also passed 10,000 tagged Link exchanges and 20 reconnects.

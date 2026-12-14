@@ -61,6 +61,10 @@ flowchart TD
 
 The target native watchdog runs independently of Python, ROS and network execution. The managed runtime starts disarmed, requires explicit arming and admits commands with a finite lifetime. Reconnect starts a new disarmed session. All actuator commands pass through the managed runtime. Any future stock motion backend must use proven vendor-side enforcement with explicit guarantees. Physical stopping and timing require bench qualification.
 
+## Native robotics operating layer (proposed)
+
+[OpenMBot Core](CORE.md) defines the proposed production split: native device management, acquisition, normalized state, local estimation, managed actuation, communication, logging and lifecycle under ESP-IDF/FreeRTOS, with MicroPython as the application environment. The portable kernel remains independent of platform and transport. This is a target for #61, not a claim about the existing QEMU fixtures or an expansion of v0.1.
+
 ## Minimal contracts
 
 SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from host receipt. Invalid, stale and unknown samples distinct. One authoritative estimate per output. Local hazard map and global dead-reckoning occupancy grid are separate concepts; do not claim SLAM without map-based localization. Versioned recordings preserve source/calibration. Introduce fields only when consumed; evolve with conformance fixtures.
@@ -105,27 +109,13 @@ flowchart LR
 
 The [virtual mBuild peer](../openmbot/virtual_mbuild.py) answers battery, encoder and range queries on UART2. Encoders sample the same `Robot` used by the SDK simulator, with port 1 mapped to the left wheel and port 2 to the right. Reads leave the simulation clock and motion state unchanged. The SDK reads the samples through Link on the guest’s virtual UART0 connection. [Public QEMU image and smoke test](PUBLIC-QEMU-IMAGE.md)
 
-The optional Core recorder copies the native acquisition cache into a bounded PSRAM ring. The sampler runs below acquisition and Link. Link maintenance supports cursor-based host export and a bounded on-device snapshot on the shared FAT volume. Both use the same offline replay format. [Core recording trial](../firmware/core/README.md#c6-recording-trial)
-
-The optional Connected profile publishes the same source cache to one encrypted ESP-NOW peer. The trial can mirror state and event packets to an authenticated TLS endpoint. Peer timing and session handling are separate from the local motion authority. [Connected telemetry](CONNECTED-TELEMETRY.md)
-
-The standalone board-services witness builds the GPIO33 ULP program and checks the board pin map and Himem in QEMU. An opt-in ESP Emulator run exercises SPI DMA with a virtual expander, I²S microphone input and RTC timer wake. The Core and Connected profiles stay awake during normal operation while physical wake is qualified. [Board-services trial](../firmware/feasibility/board_services/README.md)
-
-The separate standby witness runs on disposable Core and Connected images. It checks RTC timer wake, retires the previous native Link session and verifies the motion authority is disarmed before a fresh `HELLO`. The Connected Wi-Fi trial verifies authenticated telemetry on both sides of a station shutdown, timer wake and reassociation. [Native Link wake trial](../firmware/feasibility/board_services/README.md#native-link-wake-trial)
-
 Motion in the dedicated QEMU fixture requires `NativeRobot.connect_emulated()` and explicit arming. An ESP-IDF timer clears a memory-only setpoint when its lease expires, including while MicroPython’s scheduler is held. The host projects that setpoint into the same simulator model. The witness verifies explicit stop, expiry after disconnect and disarmed reconnect. [Native SDK motion witness](NATIVE-FEASIBILITY.md#native-sdk-motion-in-qemu)
-
-The C4 QEMU motion profile puts Link and MicroPython requests through the same native authority. Its control task owns the finite emulated lease and checks fresh encoder progress. The virtual shield has its own expiry clock, which keeps running when the guest is paused. The normal Core profile serves read-only telemetry. [C4 witness and watchdogs](../firmware/core/README.md#c4-managed-motion-in-qemu)
-
-The P2 QEMU profiles vary control and odometry placement and recorder eligibility at build time. UART2 acquisition and Link transport stay on CPU 0, and the MicroPython VM stays on CPU 1. The C5 estimator is the sole writer of the experimental `odom` snapshot and uses timestamped pairs from the acquisition cache. The witness reads the effective task affinities and installed UART interrupt routes during disarmed maintenance. [Placement comparison](../firmware/core/README.md#p2-task-placement-comparison)
-
-The optional Core profiler reads counters through the MicroPython diagnostics. It measures UART2 read wait, Link dispatch and control jitter in the guest. The Link witness measures host round trips separately. Kernel cycle data are available for the fixed-frequency estimator build. Awake timing samples and sleep residency have separate measurement scopes. [Core health counters](../firmware/core/README.md)
 
 The stock F3 session owns one serial port and sends one request at a time. A caller supplies a reply prefix with a fresh correlation value and a body size limit for the operation. A write failure, read failure, missing reply or oversized reply header retires the session. Reconnect starts a new session and sends only explicit new requests. A request that times out may have already reached the device. Host timeout and reconnect rules leave device-side command expiry to physical qualification. The [stock read-only contract](STOCK-F3-CONTRACT.md) describes how the Live Mode adapter verifies readiness and reads sensors.
 
 `openmbot.virtual_serial.VirtualSerial` provides a headless serial endpoint for protocol fixtures. A test peer schedules raw reply chunks and disconnects relative to each request. Reads advance the virtual clock shared with `F3Session(clock=port.monotonic)`. Deadline and stale-reply checks run without wall-clock sleeps. The envelope tests use opaque payloads. The stock adapter fixtures exercise upstream-grounded Live Mode exchanges, and a Linux pseudoterminal exercises the SDK through pySerial.
 
-The Core candidate starts an ESP-IDF acquisition task on CPU 0 and reserves UART2 before starting MicroPython on CPU 1. The task publishes timestamped battery, encoder and sonar samples with independent validity and sequence. The MicroPython bindings and the lower-priority native Link task consume cached state without waiting on the bus. The opt-in IMU profile exposes one timestamped I²C cache through both interfaces. Link owns UART0 until a maintenance request transfers it to the upstream REPL. A hard reset starts a fresh Link session. The v0.1 firmware supplies the on-demand conformance reference. [Core build and acquisition witness](../firmware/core/README.md)
+The Core candidate starts an ESP-IDF acquisition task on CPU 0 and reserves UART2 before starting MicroPython on CPU 1. The task publishes timestamped battery, encoder and sonar samples with independent validity and sequence. The MicroPython bindings and the lower-priority native Link task consume cached state without waiting on the bus. Link owns UART0 until a maintenance request transfers it to the upstream REPL. A hard reset starts a fresh Link session. The v0.1 firmware supplies the on-demand conformance reference. [Core build and acquisition witness](../firmware/core/README.md)
 
 ## Emulated update and rollback
 
@@ -136,7 +126,7 @@ python -m scripts.qemu_ota_smoke --qemu /path/to/qemu-system-xtensa \
   --flash /path/to/emulated-flash.bin --candidate /path/to/second-app.bin
 ```
 
-The witness stages the candidate on the disposable FAT copy. Add `--candidate-on-fat` to check and reuse an existing `/update.bin`, for example after uploading the file over a virtual UART. It must match `--candidate` byte for byte before QEMU starts. For a slot running native Link, select `--native-link-base` for A or `--native-link-candidate` for B. Each selected slot answers a tagged `PING` in a fresh session before handing UART0 to maintenance.
+The witness stages the candidate on the disposable FAT copy. Add `--candidate-on-fat` to check and reuse an existing `/update.bin`, for example after uploading the file over a virtual UART. It must match `--candidate` byte for byte before QEMU starts.
 
 The test verifies a bad digest leaves the selector and inactive slot unchanged, restarts after a partial write between blocks, and checks guest and host readback of a complete candidate. It then verifies rollback before confirmation, persistent boot selection after confirmation, and both slots' user files on the shared FAT volume. The JSON report records each passed check. A full-size application can take several minutes to write in QEMU. Physical update and restoration trials need separate bench evidence.
 

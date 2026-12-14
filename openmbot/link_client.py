@@ -9,8 +9,6 @@ from . import link
 
 
 _ENCODER_STATE = struct.Struct("<IBii")
-_IMU_HEADER = struct.Struct("<BBQI")
-_IMU_STATUS = ("unavailable", "fresh", "stale")
 _RANGE_STATE = struct.Struct("<IBH")
 
 
@@ -124,31 +122,6 @@ class LinkClient:
         if valid not in (0, 1) or (valid and not 30 <= millimetres < 3000) or (not valid and millimetres):
             raise ValueError("invalid range state payload")
         return {"ticks_ms": ticks, "range_m": millimetres / 1000 if valid else None}
-
-    def imu_state(self):
-        """Read the opt-in IMU snapshot on its firmware monotonic clock."""
-        if not self.capabilities & link.IMU_STATE:
-            raise NotImplementedError("Native Link peer lacks IMU support")
-        payload = self.request(link.READ_STATE, bytes((link.IMU_STATE,)))
-        if len(payload) != _IMU_HEADER.size + 18:
-            raise ValueError("invalid IMU state length")
-        profile, validity, receipt_us, sequence = _IMU_HEADER.unpack_from(payload)
-        if profile != 1 or validity >= len(_IMU_STATUS):
-            raise ValueError("invalid IMU state profile or validity")
-        status = _IMU_STATUS[validity]
-        if (status == "unavailable") != (receipt_us == 0) or (not receipt_us and sequence):
-            raise ValueError("invalid IMU state timestamp or sequence")
-        packed = payload[_IMU_HEADER.size:]
-        acceleration = gyro = None
-        if status == "fresh":
-            values = tuple(int.from_bytes(packed[offset:offset + 3], "little", signed=True) / 100000
-                           for offset in range(0, len(packed), 3))
-            acceleration, gyro = values[:3], values[3:]
-        elif any(packed):
-            raise ValueError("invalid IMU vectors for an expired or unavailable sample")
-        return {"source": "mpu6887", "frame": "sensor", "calibration": "emulated_nominal",
-                "acceleration_mps2": acceleration, "gyro_rad_s": gyro, "receipt_us": receipt_us,
-                "sequence": sequence, "status": status}
 
     def ping(self, payload):
         if self.request(link.PING, payload) != payload:

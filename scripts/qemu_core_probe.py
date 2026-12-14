@@ -16,7 +16,6 @@ from scripts.probe_link_qemu import Probe, enter_maintenance, reconnect, run_tra
 from scripts.qemu_console import read_console, read_program, send_program
 
 
-STARTUP_FAILURE = "core-startup-failure"
 SONAR_COMPATIBILITY_CASES = (
     ("minimum", 3.0, 0.030),
     ("tie_below", 3.35, 0.034),
@@ -70,27 +69,6 @@ print([before[2], after[2], time.ticks_diff(time.ticks_add(0, after[1]), start),
         raise RuntimeError(f"native battery did not advance during {label}: {result}")
     return {"start_seq": before, "end_seq": after, "receipt_offset_us": offset_us,
             "duration_us": duration_us}
-
-
-def _check_profile(health, pings):
-    if "uart2_read_wait_us" not in health:
-        return
-    ages = health["sensor_age_ms"]
-    validity = health["sensor_validity"]
-    if not (len(ages) == 4 and 0 <= validity <= 255
-            and all((age is None and (validity >> (2 * index)) & 3 == 0)
-                    or (age is not None and 0 <= age < 65535)
-                    for index, age in enumerate(ages))
-            and 0 < health["uart2_read_wait_us"] <= health["transaction_us"]
-            and 0 < health["max_uart2_read_wait_us"] <= health["max_transaction_us"]
-            and health["link_dispatches"] >= pings
-            and 0 < health["max_link_dispatch_us"] <= health["link_dispatch_us"]):
-        raise RuntimeError(f"inconsistent native runtime profile: {health}")
-    for service in ("acquisition", "link", "vm", "control", "recorder", "odometry"):
-        cpu = health.get(f"{service}_cpu_us")
-        stack = health.get(f"min_{service}_stack_bytes")
-        if (service in ("acquisition", "link", "vm") or cpu is not None) and not (cpu and stack):
-            raise RuntimeError(f"missing runtime or stack profile for {service}: {health}")
 
 
 def run_core(console, bus, uart_path, report, pings, read_query, requests):
@@ -244,32 +222,19 @@ while time.ticks_diff(time.ticks_us(), start) < 800000:
 while time.ticks_diff(time.ticks_us(), start) < 800000:
  values = [bytearray(512) for _ in range(40)]
  gc.collect()""", 480)
-            hold, odometry_hold = _raw(console, """import json, native_timer_latch
-try:
- import native_odom
-except ImportError:
- native_odom = None
+            hold = _raw(console, """import json, native_timer_latch
 hits = []
-odom_hits = []
 for _ in range(3):
  before = native_core.battery()[2]
  start, end, _, _, _, _ = native_timer_latch.hold(350)
  value, receipt, after, _ = native_core.battery()
  if after > before and value == 480 and start <= receipt <= end:
   hits.append([before, after, receipt - start, end - start])
- if native_odom:
-  estimate = native_odom.read()
-  if estimate and start <= estimate['time_us'] <= end:
-   odom_hits.append(estimate['time_us'] - start)
-print(json.dumps([hits, odom_hits if native_odom else None]))
+print(json.dumps(hits))
 """, "scheduler hold")
             if not hold:
                 raise RuntimeError("no native acquisition completed while MicroPython's scheduler was locked")
             report["workloads"]["scheduler_hold"] = hold
-            if odometry_hold is not None:
-                if not odometry_hold:
-                    raise RuntimeError("no odometry estimate was published during the scheduler hold")
-                report["odometry_scheduler_hold_us"] = odometry_hold
             before = snapshot(console, lambda s: s[0] == 480, "fresh")
             active_wheels = await_sample(console, "native_core.encoders()",
                                           lambda pair: all(w[3] == "fresh" for w in pair),
@@ -339,12 +304,15 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
                 "no_echo": empty,
                 "echo_recovered": ranged,
             }
-            before_reset = _raw(console, "print(native_core.battery()[2])", "read sequence before soft reset")
+            before_reset = _raw(console, """with open('main.py', 'w') as f:
+ f.write("raise RuntimeError('core-startup-failure')\\n")
+print(native_core.battery()[2])
+""", "stage failed startup")
             console.sendall(b"\x02")
             read_console(console, b">>> ", "friendly REPL")
             console.sendall(b"\x04")
             boot = read_console(console, b">>> ", "soft reset")
-            if f"RuntimeError: {STARTUP_FAILURE}".encode() not in boot:
+            if b"RuntimeError: core-startup-failure" not in boot:
                 raise RuntimeError("soft reset failed to run the intentionally broken startup")
             _enter_raw(console)
             after_reset = snapshot(console, lambda s: s[2] > before_reset, "progress after soft reset")
@@ -354,7 +322,6 @@ print(json.dumps([hits, odom_hits if native_odom else None]))
             if any(report["health"][k] != v for k, v in
                    (("startup_error", 0), ("acquisition_core", 0), ("vm_core", 1))):
                 raise RuntimeError("Core initialization or CPU placement differs from S1")
-            _check_profile(report["health"], pings)
         finally:
             stop.set()
             peer.result(timeout=3)

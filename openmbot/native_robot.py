@@ -178,23 +178,6 @@ class NativeRobot:
         """Clear the emulated setpoint and disarm after any in-flight I/O."""
         self._motion_request(_motion_wire.STOP)
 
-    def read_imu(self):
-        """Read the optional IMU with its firmware timestamp and calibration metadata."""
-        with self._lock:
-            client = self._client
-            if client is None:
-                raise ConnectionError("Native Link session is closed")
-            try:
-                return client.imu_state()
-            except NotImplementedError:
-                raise
-            except BaseException:
-                try:
-                    self._close()
-                except OSError:
-                    pass
-                raise
-
     def read_sensors(self) -> SensorSample:
         """Read advertised topics in SI units and stamp final host receipt."""
         with self._lock:

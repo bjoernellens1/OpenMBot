@@ -15,19 +15,6 @@
 
 #include "core_state.h"
 #include "native_link.h"
-#if OPENMBOT_SIM_IMU
-#include <math.h>
-
-#include "imu.h"
-#endif
-#if OPENMBOT_SIM_MOTION
-#include "motion.h"
-#endif
-#if OPENMBOT_SIM_STANDBY
-#include "driver/uart.h"
-#include "esp_sleep.h"
-#include "hal/uart_ll.h"
-#endif
 
 enum {
     LINK_VERSION = 1,
@@ -36,28 +23,10 @@ enum {
     LINK_STATUS = 3,
     LINK_MAINTENANCE = 4,
     LINK_READ_STATE = 5,
-    #if OPENMBOT_SIM_MOTION
-    LINK_ARM = 6,
-    LINK_DRIVE = 7,
-    LINK_STOP = 8,
-    LINK_MOTION = 8,
-    #endif
     LINK_REPLY = 0x80,
-    #if OPENMBOT_SIM_STANDBY
-    LINK_STANDBY_WITNESS = 0x70,
-    WAKE_TIMER_ONLY = 0,
-    WAKE_UART_WITH_TIMER = 1,
-    WAKE_FALLBACK_US = 300000,
-    #endif
     LINK_BATTERY = 1,
     LINK_ENCODERS = 2,
     LINK_SONAR = 4,
-    #if OPENMBOT_SIM_IMU
-    LINK_IMU = 16,
-    LINK_IMU_NOMINAL_MPU6887 = 1,
-    IMU_HEADER_BYTES = 14,
-    IMU_PAYLOAD_BYTES = IMU_HEADER_BYTES + 18,
-    #endif
     SESSION_BYTES = 8,
     HEADER_BYTES = 14,
     CRC_BYTES = 4,
@@ -76,7 +45,6 @@ _Static_assert(RX_CAPACITY == UINT8_MAX + 1, "Link ring indices wrap at its size
 DRAM_ATTR volatile bool openmbot_link_maintenance;
 
 static const uint8_t no_session[SESSION_BYTES];
-static const uint8_t startup_delimiters[4];
 static DRAM_ATTR portMUX_TYPE rx_lock = portMUX_INITIALIZER_UNLOCKED;
 static DRAM_ATTR uint8_t ring[RX_CAPACITY];
 static DRAM_ATTR uint8_t rx_head;
@@ -212,38 +180,6 @@ static bool fresh(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t n
     return sample->result == MBUILD_SAMPLE && openmbot_core_sample_current(sensor, sample, now);
 }
 
-#if OPENMBOT_SIM_IMU
-_Static_assert((int)IMU_PAYLOAD_BYTES <= (int)MAX_PAYLOAD, "IMU snapshot must fit one Link frame");
-
-static void write_imu_vector(uint8_t *output, const float vector[3]) {
-    // The configured ±4 g and ±500°/s ranges fit signed 24-bit values at 10 µSI per unit.
-    for (size_t axis = 0; axis < 3; ++axis) {
-        uint32_t scaled = (uint32_t)lroundf(vector[axis] * 100000.0f);
-        for (size_t byte = 0; byte < 3; ++byte) {
-            *output++ = scaled >> (8 * byte);
-        }
-    }
-}
-
-static size_t read_imu_state(uint8_t *payload) {
-    imu_sample_t sample;
-    imu_status_t status = openmbot_imu_snapshot(&sample);
-    uint64_t receipt = sample.receipt_us;
-    payload[0] = LINK_IMU_NOMINAL_MPU6887;
-    payload[1] = status;
-    write_le32(payload + 2, receipt);
-    write_le32(payload + 6, receipt >> 32);
-    write_le32(payload + 10, sample.sequence);
-    if (status == IMU_FRESH) {
-        write_imu_vector(payload + IMU_HEADER_BYTES, sample.acceleration);
-        write_imu_vector(payload + IMU_HEADER_BYTES + 9, sample.gyro);
-    } else {
-        memset(payload + IMU_HEADER_BYTES, 0, IMU_PAYLOAD_BYTES - IMU_HEADER_BYTES);
-    }
-    return IMU_PAYLOAD_BYTES;
-}
-#endif
-
 static size_t read_state(uint8_t *payload, size_t length) {
     int64_t now = esp_timer_get_time();
     if (length == 0) {
@@ -258,11 +194,6 @@ static size_t read_state(uint8_t *payload, size_t length) {
     if (length != 1) {
         return 0;
     }
-    #if OPENMBOT_SIM_IMU
-    if (payload[0] == LINK_IMU) {
-        return read_imu_state(payload);
-    }
-    #endif
     if (payload[0] == LINK_ENCODERS) {
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
@@ -290,79 +221,7 @@ static size_t read_state(uint8_t *payload, size_t length) {
     return 0;
 }
 
-#if OPENMBOT_SIM_MOTION
-static int16_t signed_le16(const uint8_t *bytes) {
-    return (uint16_t)bytes[0] | (uint16_t)bytes[1] << 8;
-}
-
-static bool motion_request(uint8_t operation, const uint8_t *payload, size_t length) {
-    if (operation == LINK_DRIVE) {
-        return length == 6 && openmbot_motion_drive(MOTION_LINK, signed_le16(payload),
-            signed_le16(payload + 2), payload[4] | (uint16_t)payload[5] << 8);
-    }
-    if (length != 0) {
-        return false;
-    }
-    if (operation == LINK_ARM) {
-        return openmbot_motion_arm(MOTION_LINK);
-    }
-    openmbot_motion_disarm(MOTION_REQUESTED_STOP);
-    return true;
-}
-#endif
-
-#if OPENMBOT_SIM_STANDBY
-static void standby_witness(link_state_t *link, bool uart_wake) {
-    // The test ACK must leave the FIFO before the chip stops its clocks.
-    const int64_t drain_deadline = esp_timer_get_time() + 30000;
-    uart_dev_t *uart = UART_LL_GET_HW(UART_NUM_0);
-    while (!uart_ll_is_tx_idle(uart) && esp_timer_get_time() < drain_deadline) {
-        vTaskDelay(1);
-    }
-
-    esp_err_t result = uart_ll_is_tx_idle(uart)
-        ? esp_sleep_enable_timer_wakeup(WAKE_FALLBACK_US) : ESP_ERR_TIMEOUT;
-    if (result == ESP_OK && uart_wake) {
-        result = uart_set_wakeup_threshold(UART_NUM_0, 3);
-        if (result == ESP_OK) {
-            result = esp_sleep_enable_uart_wakeup(UART_NUM_0);
-        }
-    }
-
-    uint32_t elapsed = 0;
-    esp_sleep_wakeup_cause_t cause = ESP_SLEEP_WAKEUP_UNDEFINED;
-    if (result == ESP_OK) {
-        const int64_t start = esp_timer_get_time();
-        result = esp_light_sleep_start();
-        elapsed = esp_timer_get_time() - start;
-        if (result == ESP_OK) {
-            cause = esp_sleep_get_wakeup_cause();
-        }
-    }
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
-    if (uart_wake) {
-        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_UART);
-    }
-
-    const bool disarmed = openmbot_motion_is_disarmed();
-    portENTER_CRITICAL(&rx_lock);
-    rx_tail = rx_head;
-    *link = (link_state_t){ .drops_seen = health.rx_drops };
-    health.standby_call_us = elapsed;
-    health.standby_result = result;
-    health.standby_wake = cause;
-    health.standby_disarmed = disarmed;
-    portEXIT_CRITICAL(&rx_lock);
-
-    openmbot_motion_set_maintenance(false);
-    openmbot_link_uart_write(startup_delimiters, sizeof(startup_delimiters));
-}
-#endif
-
 static void dispatch(link_state_t *link) {
-    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-    int64_t dispatch_started = esp_timer_get_time();
-    #endif
     uint8_t frame[MAX_FRAME];
     size_t frame_length = decode_cobs(link->bytes, link->length, frame);
     if (frame_length < HEADER_BYTES + CRC_BYTES || frame[0] != LINK_VERSION) {
@@ -379,9 +238,6 @@ static void dispatch(link_state_t *link) {
     uint8_t *payload = frame + HEADER_BYTES;
     uint32_t sequence = read_le32(frame + 10);
     bool maintenance = false;
-    #if OPENMBOT_SIM_STANDBY
-    int wake_mode = -1;
-    #endif
 
     if (operation == LINK_HELLO) {
         if (payload_length || memcmp(session, no_session, SESSION_BYTES) != 0) {
@@ -397,13 +253,6 @@ static void dispatch(link_state_t *link) {
         payload[1] = MICROPY_VERSION_MINOR;
         payload[2] = MICROPY_VERSION_MICRO;
         payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR;
-        #if OPENMBOT_SIM_IMU
-        payload[3] |= LINK_IMU;
-        #endif
-        #if OPENMBOT_SIM_MOTION
-        openmbot_motion_disarm(MOTION_SESSION_CHANGED);
-        payload[3] |= LINK_MOTION;
-        #endif
         payload_length = 4;
     } else {
         if (memcmp(session, no_session, SESSION_BYTES) == 0
@@ -422,17 +271,6 @@ static void dispatch(link_state_t *link) {
             }
         } else if (operation == LINK_MAINTENANCE && payload_length == 0) {
             maintenance = true;
-        #if OPENMBOT_SIM_STANDBY
-        } else if (operation == LINK_STANDBY_WITNESS && payload_length == 1
-                && (payload[0] == WAKE_TIMER_ONLY || payload[0] == WAKE_UART_WITH_TIMER)) {
-            wake_mode = payload[0];
-            payload_length = 0;
-        #endif
-        #if OPENMBOT_SIM_MOTION
-        } else if (operation == LINK_ARM || operation == LINK_DRIVE || operation == LINK_STOP) {
-            payload[0] = motion_request(operation, payload, payload_length);
-            payload_length = 1;
-        #endif
         } else if (operation != LINK_PING) {
             return;
         }
@@ -442,36 +280,7 @@ static void dispatch(link_state_t *link) {
     frame[1] |= LINK_REPLY;
     end = HEADER_BYTES + payload_length;
     write_le32(frame + end, esp_rom_crc32_le(0, frame, end));
-    #if OPENMBOT_SIM_MOTION
-    bool block_motion = maintenance;
-    #if OPENMBOT_SIM_STANDBY
-    block_motion |= wake_mode >= 0;
-    #endif
-    if (block_motion) {
-        openmbot_motion_set_maintenance(true);
-    }
-    #endif
     bool sent = write_frame(frame, end + CRC_BYTES);
-    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-    uint32_t elapsed_us = esp_timer_get_time() - dispatch_started;
-    portENTER_CRITICAL(&rx_lock);
-    ++health.dispatches;
-    health.dispatch_us += elapsed_us;
-    if (elapsed_us > health.max_dispatch_us) {
-        health.max_dispatch_us = elapsed_us;
-    }
-    portEXIT_CRITICAL(&rx_lock);
-    #endif
-    #if OPENMBOT_SIM_MOTION
-    if (block_motion && !sent) {
-        openmbot_motion_set_maintenance(false);
-    }
-    #endif
-    #if OPENMBOT_SIM_STANDBY
-    if (sent && wake_mode >= 0) {
-        standby_witness(link, wake_mode == WAKE_UART_WITH_TIMER);
-    }
-    #endif
     if (sent && maintenance) {
         // The upstream ISR and REPL own subsequent bytes until a hard reset.
         // The ACK is already in the FIFO, ahead of any REPL output.
@@ -481,7 +290,8 @@ static void dispatch(link_state_t *link) {
 
 static void transport(void *arg) {
     link_state_t link = {0};
-    openmbot_link_uart_write(startup_delimiters, sizeof(startup_delimiters));
+    static const uint8_t startup[4];
+    openmbot_link_uart_write(startup, sizeof(startup));
     for (;;) {
         for (unsigned budget = 0; budget < RX_BUDGET; ++budget) {
             int byte = read_byte(&link);
@@ -511,9 +321,6 @@ void openmbot_link_start(void) {
     if (xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
             NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE) == NULL) {
         // A failed native startup leaves the existing maintenance console available.
-        #if OPENMBOT_SIM_MOTION
-        openmbot_motion_set_maintenance(true);
-        #endif
         openmbot_link_maintenance = true;
     }
 }
