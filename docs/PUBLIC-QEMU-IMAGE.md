@@ -116,6 +116,18 @@ python3 -m scripts.qemu_ota_smoke --qemu "$qemu" \
 
 The witness staged the 621,840-byte USB-only application on shared FAT and installed it from the guest. It rejected a bad digest, recovered after three written blocks, verified the completed write and rolled back the unconfirmed slot B boot. Confirming B kept it selected after a restart. Files written by both applications survived, and FAT consistency passed.
 
+### Update an image that already uses native Link
+
+Confirm slot A by booting a disposable copy of the native Core image and completing `HELLO` and `PING`. Use a second native application binary for slot B. The two flags select Link maintenance for the respective slot. At each boot of a Link slot, the witness establishes a session, verifies a tagged reply and enters maintenance for the flash and filesystem checks.
+
+```bash
+python3 -m scripts.qemu_ota_smoke --qemu "$qemu" \
+  --flash "$ota_work/flash.bin" --candidate "$core_app" \
+  --native-link-base --native-link-candidate
+```
+
+QEMU 9.2.2 passed this path from the ESP-IDF 5.5.4 Core in slot A to the ESP-IDF 5.5.6 Core in slot B, both with MicroPython 1.29.0. The guest rejected a bad digest, booted A after a three-block interruption, and matched the completed B write. The unconfirmed B boot rolled back to A. Confirmation kept B active on restart. Both user files survived and the FAT check passed.
+
 ### Deliver the candidate over the virtual UART
 
 To exercise serial delivery as well as rollback, start with the confirmed slot A image from the previous example. Copy it to a new QEMU workspace. Use the same candidate and the pinned upstream `mpremote`. The transfer can take several minutes in QEMU.

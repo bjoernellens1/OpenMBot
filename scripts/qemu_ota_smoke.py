@@ -98,6 +98,7 @@ def guest(qemu, directory, stage, program, *, timeout_s=15, native_link=False):
                 probe = Probe(uart)
                 probe.wait_for(link.STARTUP_DELIMITERS)
                 probe.hello()
+                probe.ping(stage.encode("ascii"))
                 enter_maintenance(probe, {})
             else:
                 read_console(uart, b">>> ", "normal boot")
@@ -114,13 +115,13 @@ def check_boot(qemu, directory, stage, slot, program="", *, native_link=False):
           native_link=native_link)
 
 
-def check_install(qemu, directory, stage, image, digest, limit, *, timeout_s=15):
+def check_install(qemu, directory, stage, image, digest, limit, *, timeout_s=15, native_link=False):
     settings = f"expected_bytes={len(image)}\nexpected_digest={digest!r}\nblock_limit={limit}\n"
-    guest(qemu, directory, stage, settings + _INSTALL, timeout_s=timeout_s)
+    guest(qemu, directory, stage, settings + _INSTALL, timeout_s=timeout_s, native_link=native_link)
 
 
 def run(qemu, directory, base, candidate_path, candidate, report, *,
-        candidate_on_fat=False, native_link_candidate=False):
+        candidate_on_fat=False, native_link_base=False, native_link_candidate=False):
     flash = directory / "flash.bin"
     flash.write_bytes(base)
     filesystem = f"{flash}@@{_SLOT_B.stop}"
@@ -136,17 +137,18 @@ def run(qemu, directory, base, candidate_path, candidate, report, *,
 assert "ota-a.txt" not in os.listdir("/") and "ota-b.txt" not in os.listdir("/")
 with open("/ota-a.txt","wb") as f:
     f.write(b"slot A user data")
-""")
+""", native_link=native_link_base)
     require(state_exists(base, 0, 2), "slot A must start confirmed")
 
-    check_install(qemu, directory, "reject", candidate, "0" * 64, 0)
+    check_install(qemu, directory, "reject", candidate, "0" * 64, 0, native_link=native_link_base)
     current = flash.read_bytes()
     require(current[_OTA_DATA] == base[_OTA_DATA] and current[_SLOT_B] == base[_SLOT_B],
             "rejected update modified OTA metadata or slot B")
     report["bad_digest_rejected_without_writes"] = True
 
     digest = hashlib.sha256(candidate).hexdigest()
-    check_install(qemu, directory, "interrupted", candidate, digest, _INTERRUPTED_BLOCKS)
+    check_install(qemu, directory, "interrupted", candidate, digest, _INTERRUPTED_BLOCKS,
+                  native_link=native_link_base)
     current = flash.read_bytes()
     prefix_size = _INTERRUPTED_BLOCKS * _BLOCK
     start = _SLOT_B.start
@@ -154,11 +156,12 @@ with open("/ota-a.txt","wb") as f:
             and current[start:start + prefix_size] == candidate[:prefix_size]
             and current[start + prefix_size:_SLOT_B.stop] == base[start + prefix_size:_SLOT_B.stop],
             "unexpected flash changes at the interrupted write boundary")
-    check_boot(qemu, directory, "restart-after-interruption", "ota_0", _A_DATA)
+    check_boot(qemu, directory, "restart-after-interruption", "ota_0", _A_DATA, native_link=native_link_base)
     report["interrupted_blocks"] = _INTERRUPTED_BLOCKS
 
     print("Writing and reading back the candidate can take several minutes.", file=sys.stderr)
-    check_install(qemu, directory, "activate", candidate, digest, 0x300000 // _BLOCK, timeout_s=900)
+    check_install(qemu, directory, "activate", candidate, digest, 0x300000 // _BLOCK,
+                  timeout_s=900, native_link=native_link_base)
     current = flash.read_bytes()
     end = start + len(candidate)
     require(current[start:end] == candidate and current[end:_SLOT_B.stop] == base[end:_SLOT_B.stop],
@@ -171,13 +174,14 @@ with open("/ota-a.txt","wb") as f:
     f.write(b"slot B user data")
 """, native_link=native_link_candidate)
     require(state_exists(flash.read_bytes(), 1, 1), "slot B was not pending verification")
-    check_boot(qemu, directory, "rolled-back", "ota_0", _A_DATA + _B_DATA)
+    check_boot(qemu, directory, "rolled-back", "ota_0", _A_DATA + _B_DATA, native_link=native_link_base)
     current = flash.read_bytes()
     require(state_exists(current, 1, 4) and state_exists(current, 0, 2),
             "bootloader did not roll back to confirmed slot A")
     report["rollback_before_confirmation"] = True
 
-    check_boot(qemu, directory, "select-again", "ota_0", _A_DATA + _B_DATA + 'P("ota_1").set_boot()\n')
+    check_boot(qemu, directory, "select-again", "ota_0", _A_DATA + _B_DATA + 'P("ota_1").set_boot()\n',
+               native_link=native_link_base)
     check_boot(qemu, directory, "confirmed-boot", "ota_1", _A_DATA + _B_DATA
                + "P.mark_app_valid_cancel_rollback()\n", native_link=native_link_candidate)
     check_boot(qemu, directory, "persisted-after-reboot", "ota_1", _A_DATA + _B_DATA,
@@ -202,6 +206,8 @@ def main():
     parser.add_argument("--candidate", required=True, type=Path, help="second local application .bin")
     parser.add_argument("--candidate-on-fat", action="store_true",
                         help="verify and reuse /update.bin already present on the image's FAT volume")
+    parser.add_argument("--native-link-base", action="store_true",
+                        help="enter base maintenance over native Link when booting slot A")
     parser.add_argument("--native-link-candidate", action="store_true",
                         help="enter candidate maintenance over native Link when booting slot B")
     args = parser.parse_args()
@@ -223,9 +229,11 @@ def main():
                 "emulated slot B must start erased")
         report["candidate_bytes"] = len(candidate)
         report["candidate_source"] = "existing_fat_file" if args.candidate_on_fat else "host_copy"
+        report["native_link"] = {"ota_0": args.native_link_base, "ota_1": args.native_link_candidate}
         with TemporaryDirectory(prefix="mbot-ota-") as scratch:
             run(str(Path(qemu).resolve()), Path(scratch), base, args.candidate.resolve(), candidate, report,
-                candidate_on_fat=args.candidate_on_fat, native_link_candidate=args.native_link_candidate)
+                candidate_on_fat=args.candidate_on_fat, native_link_base=args.native_link_base,
+                native_link_candidate=args.native_link_candidate)
         require(args.flash.read_bytes() == base, "source flash image changed")
         report["passed"] = True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
