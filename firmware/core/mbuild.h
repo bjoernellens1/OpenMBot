@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "sdkconfig.h"
 
 typedef enum {
     MBUILD_BATTERY,
@@ -27,6 +28,9 @@ typedef struct {
     float angle_rad;
     unsigned examined;
     size_t max_rx_buffered;
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    uint32_t uart_read_wait_us;
+    #endif
 } mbuild_reply_t;
 
 enum { MBUILD_RX_CAPACITY = 256 };

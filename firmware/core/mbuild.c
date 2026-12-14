@@ -114,8 +114,14 @@ mbuild_result_t mbuild_read(mbuild_sensor_t sensor, int64_t deadline_us, mbuild_
         #endif
 
         uint8_t byte;
+        #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        int64_t wait_started = esp_timer_get_time();
+        #endif
         int count = uart_read_bytes(MBUILD_UART, &byte, 1, 1);
         int64_t now = esp_timer_get_time();
+        #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        reply->uart_read_wait_us += now - wait_started;
+        #endif
         if (count < 0 || now >= deadline_us) {
             break;
         }

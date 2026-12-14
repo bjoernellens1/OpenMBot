@@ -42,6 +42,27 @@ print([before[2], after[2], time.ticks_diff(time.ticks_add(0, after[1]), start),
             "duration_us": duration_us}
 
 
+def _check_profile(health, pings):
+    if "uart2_read_wait_us" not in health:
+        return
+    ages = health["sensor_age_ms"]
+    validity = health["sensor_validity"]
+    if not (len(ages) == 4 and 0 <= validity <= 255
+            and all((age is None and (validity >> (2 * index)) & 3 == 0)
+                    or (age is not None and 0 <= age < 65535)
+                    for index, age in enumerate(ages))
+            and 0 < health["uart2_read_wait_us"] <= health["transaction_us"]
+            and 0 < health["max_uart2_read_wait_us"] <= health["max_transaction_us"]
+            and health["link_dispatches"] >= pings
+            and 0 < health["max_link_dispatch_us"] <= health["link_dispatch_us"]):
+        raise RuntimeError(f"inconsistent native runtime profile: {health}")
+    for service in ("acquisition", "link", "vm", "control", "recorder", "odometry"):
+        cpu = health.get(f"{service}_cpu_us")
+        stack = health.get(f"min_{service}_stack_bytes")
+        if (service in ("acquisition", "link", "vm") or cpu is not None) and not (cpu and stack):
+            raise RuntimeError(f"missing runtime or stack profile for {service}: {health}")
+
+
 def run_core(console, bus, uart_path, report, pings, read_query, requests):
     """Use the same UART2 frame and Link traffic helpers as the reference witness."""
     stop = Event()
@@ -281,6 +302,7 @@ print(native_core.battery()[2])
             if any(report["health"][k] != v for k, v in
                    (("startup_error", 0), ("acquisition_core", 0), ("vm_core", 1))):
                 raise RuntimeError("Core initialization or CPU placement differs from S1")
+            _check_profile(report["health"], pings)
         finally:
             stop.set()
             peer.result(timeout=3)

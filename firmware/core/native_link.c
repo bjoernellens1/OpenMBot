@@ -252,6 +252,9 @@ static bool motion_request(uint8_t operation, const uint8_t *payload, size_t len
 #endif
 
 static void dispatch(link_state_t *link) {
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    int64_t dispatch_started = esp_timer_get_time();
+    #endif
     uint8_t frame[MAX_FRAME];
     size_t frame_length = decode_cobs(link->bytes, link->length, frame);
     if (frame_length < HEADER_BYTES + CRC_BYTES || frame[0] != LINK_VERSION) {
@@ -325,6 +328,16 @@ static void dispatch(link_state_t *link) {
     }
     #endif
     bool sent = write_frame(frame, end + CRC_BYTES);
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    uint32_t elapsed_us = esp_timer_get_time() - dispatch_started;
+    portENTER_CRITICAL(&rx_lock);
+    ++health.dispatches;
+    health.dispatch_us += elapsed_us;
+    if (elapsed_us > health.max_dispatch_us) {
+        health.max_dispatch_us = elapsed_us;
+    }
+    portEXIT_CRITICAL(&rx_lock);
+    #endif
     #if OPENMBOT_SIM_MOTION
     if (maintenance && !sent) {
         openmbot_motion_set_maintenance(false);

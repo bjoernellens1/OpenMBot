@@ -198,6 +198,33 @@ def health(console):
     return json.loads(read_program(console, "motion health"))
 
 
+def control_timing(console):
+    send_program(console, "read_timing = getattr(native_motion, 'timing', None); "
+                          "print(json.dumps(read_timing() if read_timing else None))")
+    timing = json.loads(read_program(console, "motion timing"))
+    if timing is None:
+        return None
+
+    bins = timing.pop("jitter_bins")
+    width = timing.pop("jitter_bin_us")
+    maximum = timing["max_abs_jitter_us"]
+    total = sum(bins)
+    if not (total > 0 and width > 0 and timing["max_decision_us"] > 0
+            and max(index for index, count in enumerate(bins) if count)
+            == min(maximum // width, len(bins) - 1)):
+        raise RuntimeError(f"inconsistent control timing: {timing}, bins={bins}")
+    timing["samples"] = total
+    for percentile in (50, 95, 99):
+        rank = (total * percentile + 99) // 100
+        for index, count in enumerate(bins):
+            rank -= count
+            if rank <= 0:
+                upper = maximum if index == len(bins) - 1 else min(maximum, (index + 1) * width - 1)
+                timing[f"p{percentile}_abs_jitter_us"] = [index * width, upper]
+                break
+    return timing
+
+
 def check_placement(console, placement, report):
     send_program(console, "import native_core; print(json.dumps(native_core.placement()))")
     dump, _, tasks = read_program(console, "CPU placement and interrupt routes").rpartition("\n")
@@ -308,6 +335,9 @@ def host_cases(qemu, directory, addresses, report, *, placement=None):
             enter_maintenance(robot._client, report)
             observe.await_state(lambda x: x[0] == 0, "maintenance handover clears output")
             report["control_health"] = health(fresh)
+            timing = control_timing(fresh)
+            if timing is not None:
+                report["control_timing"] = timing
             if placement:
                 check_placement(fresh, placement, report)
             send_program(fresh, "import native_motion; assert not native_motion.arm(); "
@@ -433,6 +463,11 @@ print(json.dumps([native_odom.read()['time_us'] - before, before_cpu,
                 cpu_us = (after_cpu - before_cpu) % (1 << 32)
                 assert cpu_us > 0 and free_stack > 0, (cpu_us, free_stack)
                 report["odometry"].update(cpu_during_workload_us=cpu_us, min_stack_bytes=free_stack)
+            if "kernel_calls" in recovered:
+                assert recovered["kernel_calls"] > 0 and recovered["max_kernel_elapsed_cycles"] > 0
+                assert recovered["kernel_cpu_mhz"] > 0
+                report["odometry"].update((key, recovered[key]) for key in
+                                          ("kernel_calls", "max_kernel_elapsed_cycles", "kernel_cpu_mhz"))
 
 
 def main():

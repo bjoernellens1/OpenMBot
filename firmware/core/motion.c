@@ -51,6 +51,16 @@ static struct {
     uint32_t missed_periods;
 } authority;
 
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+enum { JITTER_BIN_US = 250, JITTER_OVERFLOW_BIN = 32 };
+typedef struct {
+    uint32_t bins[JITTER_OVERFLOW_BIN + 1];
+    uint32_t max_abs_jitter_us;
+    uint32_t max_decision_us;
+} motion_timing_t;
+static motion_timing_t timing;
+#endif
+
 /* Memory-only fixture output. The host observes aligned words through QEMU.
  * A nonzero generation publishes the setpoint and lease. Views invalidated
  * by a concurrent change are retried by the peer. */
@@ -175,6 +185,9 @@ static void control(void *arg) {
     TickType_t release = xTaskGetTickCount();
     int64_t last_us = esp_timer_get_time();
     for (;;) {
+        #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        int64_t started = esp_timer_get_time();
+        #endif
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
         int64_t now = esp_timer_get_time();
@@ -198,6 +211,21 @@ static void control(void *arg) {
             disarm_locked(reason);
         }
         bool watchdog_test = authority.watchdog_test;
+        #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        uint32_t decision_us = esp_timer_get_time() - started;
+        if (decision_us > timing.max_decision_us) {
+            timing.max_decision_us = decision_us;
+        }
+        if (authority.ticks > 1) {
+            const uint32_t period_us = CONTROL_PERIOD_MS * 1000;
+            uint32_t jitter = elapsed_us > period_us ? elapsed_us - period_us : period_us - elapsed_us;
+            unsigned bin = jitter / JITTER_BIN_US;
+            ++timing.bins[bin < JITTER_OVERFLOW_BIN ? bin : JITTER_OVERFLOW_BIN];
+            if (jitter > timing.max_abs_jitter_us) {
+                timing.max_abs_jitter_us = jitter;
+            }
+        }
+        #endif
         portEXIT_CRITICAL(&motion_lock);
 
         if (!watchdog_test && esp_task_wdt_reset() != ESP_OK) {
@@ -271,6 +299,31 @@ static mp_obj_t motion_health(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(motion_health_obj, motion_health);
 
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+static mp_obj_t motion_timing(void) {
+    portENTER_CRITICAL(&motion_lock);
+    const motion_timing_t snapshot = timing;
+    uint32_t missed_periods = authority.missed_periods;
+    portEXIT_CRITICAL(&motion_lock);
+
+    mp_obj_t bins[MP_ARRAY_SIZE(snapshot.bins)];
+    for (unsigned i = 0; i < MP_ARRAY_SIZE(bins); ++i) {
+        bins[i] = mp_obj_new_int_from_uint(snapshot.bins[i]);
+    }
+    mp_obj_t dict = mp_obj_new_dict(6);
+    #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
+    STORE(MP_QSTR_period_us, MP_OBJ_NEW_SMALL_INT(CONTROL_PERIOD_MS * 1000));
+    STORE(MP_QSTR_jitter_bin_us, MP_OBJ_NEW_SMALL_INT(JITTER_BIN_US));
+    STORE(MP_QSTR_jitter_bins, mp_obj_new_tuple(MP_ARRAY_SIZE(bins), bins));
+    STORE(MP_QSTR_max_abs_jitter_us, mp_obj_new_int_from_uint(snapshot.max_abs_jitter_us));
+    STORE(MP_QSTR_max_decision_us, mp_obj_new_int_from_uint(snapshot.max_decision_us));
+    STORE(MP_QSTR_missed_periods, mp_obj_new_int_from_uint(missed_periods));
+    #undef STORE
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(motion_timing_obj, motion_timing);
+#endif
+
 static mp_obj_t motion_watchdog_witness(mp_obj_t interrupt_obj) {
     bool interrupt = mp_obj_is_true(interrupt_obj);
     portENTER_CRITICAL(&motion_lock);
@@ -296,6 +349,9 @@ static const mp_rom_map_elem_t motion_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_drive), MP_ROM_PTR(&motion_drive_obj) },
     { MP_ROM_QSTR(MP_QSTR_stop), MP_ROM_PTR(&motion_stop_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&motion_health_obj) },
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    { MP_ROM_QSTR(MP_QSTR_timing), MP_ROM_PTR(&motion_timing_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_watchdog_witness), MP_ROM_PTR(&motion_watchdog_witness_obj) },
 };
 static MP_DEFINE_CONST_DICT(motion_dict, motion_globals);

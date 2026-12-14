@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
+#include "esp_cpu.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -29,6 +30,10 @@ typedef struct {
     uint64_t time_us;
     uint64_t oldest_receipt_us;
     uint32_t sequences[2];
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && !CONFIG_PM_ENABLE
+    uint32_t kernel_calls;
+    uint32_t max_kernel_elapsed_cycles;
+    #endif
 } odometry_snapshot_t;
 
 static portMUX_TYPE odometry_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -78,12 +83,22 @@ static void estimate(void *arg) {
                 ekf.state[EKF_SPEED] = 0.0f;
                 ekf.wheel_rate = 0.0f;
             }
+            #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && !CONFIG_PM_ENABLE
+            uint32_t started = esp_cpu_get_cycle_count();
+            #endif
             if (!planar_ekf_update(&ekf, &sample, &next.estimate)) {
                 // The last coherent estimate will expire for readers.
                 for (;;) {
                     vTaskSuspend(NULL);
                 }
             }
+            #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && !CONFIG_PM_ENABLE
+            uint32_t elapsed = esp_cpu_get_cycle_count() - started;
+            ++next.kernel_calls;
+            if (elapsed > next.max_kernel_elapsed_cycles) {
+                next.max_kernel_elapsed_cycles = elapsed;
+            }
+            #endif
             next.time_us = sample.time_us;
             next.oldest_receipt_us = oldest;
             next.sequences[0] = wheels[0].sequence;
@@ -142,6 +157,11 @@ static mp_obj_t read_odometry(void) {
     STORE(MP_QSTR_covariance, mp_obj_new_tuple(EKF_N * EKF_N, variance));
     STORE(MP_QSTR_quality, MP_OBJ_NEW_QSTR(fresh ? MP_QSTR_wheel_only :
                                         admitted ? MP_QSTR_stale : MP_QSTR_unavailable));
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && !CONFIG_PM_ENABLE
+    STORE(MP_QSTR_kernel_calls, mp_obj_new_int_from_uint(snapshot.kernel_calls));
+    STORE(MP_QSTR_max_kernel_elapsed_cycles, mp_obj_new_int_from_uint(snapshot.max_kernel_elapsed_cycles));
+    STORE(MP_QSTR_kernel_cpu_mhz, MP_OBJ_NEW_SMALL_INT(CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ));
+    #endif
     #undef STORE
     return dict;
 }

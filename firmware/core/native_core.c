@@ -58,7 +58,9 @@ static struct {
     uint32_t max_rx_buffered;
     uint32_t max_start_lateness_us;
     uint32_t max_transaction_us;
+    uint32_t max_uart_read_wait_us;
     uint64_t transaction_us;
+    uint64_t uart_read_wait_us;
 } profile;
 #endif
 
@@ -113,6 +115,10 @@ static void acquire(void *arg) {
             && result == MBUILD_MISSED;
         uint32_t transaction_us = end_us - start_us;
         profile.transaction_us += transaction_us;
+        profile.uart_read_wait_us += reply.uart_read_wait_us;
+        if (reply.uart_read_wait_us > profile.max_uart_read_wait_us) {
+            profile.max_uart_read_wait_us = reply.uart_read_wait_us;
+        }
         if (transaction_us > profile.max_transaction_us) {
             profile.max_transaction_us = transaction_us;
         }
@@ -325,6 +331,13 @@ static uint32_t task_runtime(TaskHandle_t task) {
     vTaskGetInfo(task, &status, pdFALSE, eRunning);
     return status.ulRunTimeCounter;
 }
+
+static void store_task_profile(mp_obj_t dict, TaskHandle_t task, qstr runtime, qstr stack) {
+    if (task != NULL) {
+        mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(runtime), mp_obj_new_int_from_uint(task_runtime(task)));
+        mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(stack), mp_obj_new_int_from_uint(uxTaskGetStackHighWaterMark(task)));
+    }
+}
 #endif
 
 static mp_obj_t core_health(void) {
@@ -348,6 +361,9 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_link_tx_drops, link.tx_drops);
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));
+    UINT(MP_QSTR_link_dispatches, link.dispatches);
+    UINT(MP_QSTR_max_link_dispatch_us, link.max_dispatch_us);
+    STORE(MP_QSTR_link_dispatch_us, mp_obj_new_int_from_ull(link.dispatch_us));
     UINT(MP_QSTR_attempts, health.attempts);
     UINT(MP_QSTR_misses, health.misses);
     UINT(MP_QSTR_deadline_misses, health.deadline_misses);
@@ -356,20 +372,33 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_max_start_lateness_us, health.max_start_lateness_us);
     UINT(MP_QSTR_max_transaction_us, health.max_transaction_us);
     STORE(MP_QSTR_transaction_us, mp_obj_new_int_from_ull(health.transaction_us));
+    UINT(MP_QSTR_max_uart2_read_wait_us, health.max_uart_read_wait_us);
+    STORE(MP_QSTR_uart2_read_wait_us, mp_obj_new_int_from_ull(health.uart_read_wait_us));
+    core_wire_snapshot_t sensors;
+    openmbot_core_wire_snapshot(&sensors);
+    mp_obj_t ages[MBUILD_SENSOR_COUNT];
+    for (unsigned i = 0; i < MBUILD_SENSOR_COUNT; ++i) {
+        ages[i] = sensors.ages_ms[i] == UINT16_MAX ? mp_const_none : MP_OBJ_NEW_SMALL_INT(sensors.ages_ms[i]);
+    }
+    STORE(MP_QSTR_sensor_age_ms, mp_obj_new_tuple(MBUILD_SENSOR_COUNT, ages));
+    UINT(MP_QSTR_sensor_validity, sensors.status);
     UINT(MP_QSTR_min_internal_heap_bytes, heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     UINT(MP_QSTR_min_psram_heap_bytes, heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     UINT(MP_QSTR_idle0_us, task_runtime(xTaskGetIdleTaskHandleForCore(0)));
     UINT(MP_QSTR_idle1_us, task_runtime(xTaskGetIdleTaskHandleForCore(1)));
     if (error == ESP_OK) {
-        UINT(MP_QSTR_acquisition_cpu_us, task_runtime(acquisition_handle));
-        UINT(MP_QSTR_min_acquisition_stack_bytes, uxTaskGetStackHighWaterMark(acquisition_handle));
+        store_task_profile(dict, acquisition_handle, MP_QSTR_acquisition_cpu_us, MP_QSTR_min_acquisition_stack_bytes);
     }
+    store_task_profile(dict, xTaskGetHandle("mp_task"), MP_QSTR_vm_cpu_us, MP_QSTR_min_vm_stack_bytes);
+    store_task_profile(dict, xTaskGetHandle("core_link"), MP_QSTR_link_cpu_us, MP_QSTR_min_link_stack_bytes);
+    #if OPENMBOT_SIM_MOTION
+    store_task_profile(dict, xTaskGetHandle("core_control"), MP_QSTR_control_cpu_us, MP_QSTR_min_control_stack_bytes);
+    #endif
+    #if OPENMBOT_SIM_RECORDING
+    store_task_profile(dict, xTaskGetHandle("core_record"), MP_QSTR_recorder_cpu_us, MP_QSTR_min_recorder_stack_bytes);
+    #endif
     #if OPENMBOT_SIM_PLACEMENT
-    TaskHandle_t odometry_handle = xTaskGetHandle("core_odom");
-    if (odometry_handle != NULL) {
-        UINT(MP_QSTR_odometry_cpu_us, task_runtime(odometry_handle));
-        UINT(MP_QSTR_min_odometry_stack_bytes, uxTaskGetStackHighWaterMark(odometry_handle));
-    }
+    store_task_profile(dict, xTaskGetHandle("core_odom"), MP_QSTR_odometry_cpu_us, MP_QSTR_min_odometry_stack_bytes);
     #endif
     #endif
     #undef UINT
