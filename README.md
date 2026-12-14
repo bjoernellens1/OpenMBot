@@ -31,7 +31,7 @@ The simulator runs on Python 3.10+ with no runtime dependencies. From a clone:
 
 ```sh
 python -m openmbot
-python -m unittest discover -s tests -v
+python -m pytest -q tests
 ```
 
 The example connects to the simulated robot, reads a modeled range, moves for a finite simulated interval and stops. `Room` in `openmbot.sim` sets the four wall coordinates in metres. Call `command_velocity()` and `advance()` to sample during a command, or `drive()` to execute the whole interval at once. Snapshots include encoder angles, wheel rates, yaw rate, ideal lateral acceleration and wall contact. These are idealized software measurements.

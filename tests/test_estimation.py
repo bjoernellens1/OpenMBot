@@ -8,6 +8,7 @@ import math
 import pathlib
 import re
 import shutil
+import sys
 import subprocess
 import time
 
@@ -77,6 +78,8 @@ def _compile():
     cc = shutil.which("cc") or shutil.which("gcc")
     if cc is None:
         pytest.skip("no host C compiler")
+    if sys.platform == "win32":
+        pytest.skip("builds a POSIX shared library (-fPIC .so)")
     text = SOURCE.read_text()
     header = (ROOT / "firmware/core/estimation.h").read_text()
     fn = lambda name: re.search(r"static \w+ %s\(.*?\n}\n" % name, text, re.S).group(0)
