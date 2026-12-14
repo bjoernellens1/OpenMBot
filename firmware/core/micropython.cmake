@@ -115,4 +115,6 @@ if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_GAMEPAD=1)
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_GAMEPAD=1)
     target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/gamepad.c)
+    # esp_coexist.h (Wi-Fi/Bluetooth airtime preference); the component is linked, only the include path is missing.
+    target_include_directories(usermod_openmbot_core INTERFACE $ENV{IDF_PATH}/components/esp_coex/include)
 endif()

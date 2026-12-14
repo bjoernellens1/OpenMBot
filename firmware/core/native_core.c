@@ -720,6 +720,12 @@ static mp_obj_t core_gamepad_pair(mp_obj_t on) {
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(core_gamepad_pair_obj, core_gamepad_pair);
+
+// gamepad_pairing() -> seconds left in the pairing window, 0 when closed (for the pairing card).
+static mp_obj_t core_gamepad_pairing(void) {
+    return mp_obj_new_int_from_uint(openmbot_gamepad_pairing_left_s());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_gamepad_pairing_obj, core_gamepad_pairing);
 #endif
 
 #if OPENMBOT_LINK_TCP
@@ -857,6 +863,13 @@ static mp_obj_t core_health(void) {
     STORE(MP_QSTR_gamepad_connected, mp_obj_new_bool(pad.connected));
     STORE(MP_QSTR_gamepad_rate_hz, mp_obj_new_float(pad.rate_hz));
     UINT(MP_QSTR_gamepad_drops, pad.drops);
+    {
+        static const char *const names[] = {"off", "page_scan", "pairing"};
+        const char *name = names[pad.scan_state <= GAMEPAD_SCAN_PAIRING ? pad.scan_state : 0];
+        STORE(MP_QSTR_gamepad_scan_state, mp_obj_new_str(name, strlen(name)));
+    }
+    UINT(MP_QSTR_gamepad_pairing_left_s, pad.pairing_left_s);
+    UINT(MP_QSTR_gamepad_radio_changes, pad.radio_changes);
     #endif
     #undef UINT
     #undef STORE
@@ -1000,6 +1013,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     #if OPENMBOT_GAMEPAD
     { MP_ROM_QSTR(MP_QSTR_gamepad), MP_ROM_PTR(&core_gamepad_obj) },
     { MP_ROM_QSTR(MP_QSTR_gamepad_pair), MP_ROM_PTR(&core_gamepad_pair_obj) },
+    { MP_ROM_QSTR(MP_QSTR_gamepad_pairing), MP_ROM_PTR(&core_gamepad_pairing_obj) },
     #endif
     #if OPENMBOT_LINK_TCP
     { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },

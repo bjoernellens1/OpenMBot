@@ -297,6 +297,46 @@ def test_report_callback_takes_no_blocking_primitives():
         assert name == "state_lock"
 
 
+def test_scanning_only_in_pairing_window_and_low_duty_page_scan():
+    source = _strip(SOURCE.read_text())
+    header = (CORE / "drivers/gamepad.h").read_text()
+    # The only call that starts inquiry/BLE scanning sits in the pairing branch of apply_radio().
+    assert source.count("uni_bt_start_scanning_and_autoconnect_unsafe()") == 1
+    radio = _function(source, "static void apply_radio(")
+    pairing_branch = radio[radio.index("else if (pairing)"):radio.index("else if (bonded > 0)")]
+    assert "uni_bt_start_scanning_and_autoconnect_unsafe()" in pairing_branch
+    assert "gap_connectable_control(1)" in pairing_branch
+    # Connected: scanning, connectable and discoverable all off, balanced coexistence.
+    connected = radio[radio.index("if (active != NULL)"):radio.index("else if (pairing)")]
+    for call in ("uni_bt_stop_scanning_unsafe()", "gap_connectable_control(0)", "ESP_COEX_PREFER_BALANCE"):
+        assert call in connected
+    # Bonded but absent: page scan only at ~1 % (1.28 s interval, 11.25 ms window), Wi-Fi preferred.
+    assert re.search(r"#define PAGE_SCAN_INTERVAL 0x0800\b", source) and re.search(r"#define PAGE_SCAN_WINDOW 0x0012\b", source)
+    assert 0x12 / 0x800 < 0.01
+    page = radio[radio.index("else if (bonded > 0)"):radio.rindex("else {")]
+    assert "gap_set_page_scan_activity(PAGE_SCAN_INTERVAL, PAGE_SCAN_WINDOW)" in page
+    assert "uni_bt_start_scanning" not in page and "ESP_COEX_PREFER_WIFI" in radio.split("if (active")[0]
+    # Nothing bonded: not even page scan.
+    assert "gap_connectable_control(0)" in radio[radio.rindex("else {"):]
+    # Nothing outside apply_radio() turns scanning on, and init leaves it to apply_radio().
+    assert "uni_bt_start_scanning" not in _function(source, "static void platform_on_init_complete(")
+    assert "ESP_COEX_PREFER_WIFI" in radio and "esp_coex_preference_set(prefer)" in radio
+    assert "GAMEPAD_SCAN_PAIRING" in header
+
+
+def test_pairing_window_auto_closes_after_60_s():
+    source = _strip(SOURCE.read_text())
+    assert re.search(r"#define PAIRING_WINDOW_MS 60000\b", source)
+    assert "esp_timer_get_time() + (int64_t)PAIRING_WINDOW_MS * 1000" in _function(source, "static void set_pairing(")
+    watchdog = _function(source, "static void watchdog_fire(")
+    assert "pairing && esp_timer_get_time() >= pairing_deadline_us" in watchdog and "close_pairing()" in watchdog
+    close = _function(source, "static void close_pairing(void) {")
+    assert "pairing = false" in close and "apply_radio()" in close
+    # A completed pairing, connect and disconnect all re-evaluate the radio.
+    assert "apply_radio()" in _function(source, "static uni_error_t platform_on_device_ready(")
+    assert "apply_radio()" in _function(source, "static void platform_on_device_disconnected(")
+
+
 def test_motion_owner_and_arbitration():
     motion_h = (CORE / "motion.h").read_text()
     assert "MOTION_GAMEPAD" in motion_h
@@ -312,7 +352,8 @@ def test_build_wiring_and_surface():
     assert 'OPENMBOT_GAMEPAD' in cmake and "drivers/gamepad.c" in cmake
     core = (CORE / "native_core.c").read_text()
     for name in ("MP_QSTR_gamepad)", "MP_QSTR_gamepad_pair)", "MP_QSTR_gamepad_connected", "MP_QSTR_gamepad_rate_hz",
-                 "MP_QSTR_gamepad_drops", "DRV_GAMEPAD"):
+                 "MP_QSTR_gamepad_drops", "MP_QSTR_gamepad_scan_state", "MP_QSTR_gamepad_pairing_left_s",
+                 "MP_QSTR_gamepad_pairing)", "DRV_GAMEPAD"):
         assert name in core, name
     patch = (CORE / "micropython-v1.29.0-gamepad.patch").read_text()
     assert "sdkconfig.openmbot-gamepad" in patch and "BTstack_project" in patch

@@ -13,6 +13,8 @@
 
 #include <btstack_port_esp32.h>
 #include <btstack_run_loop.h>
+#include <esp_coexist.h>
+#include <gap.h>
 #include <uni.h>
 
 #include "drivers.h"
@@ -24,6 +26,11 @@
 #define BT_TASK_PRIORITY 4
 #define BT_TASK_CORE 0
 #define WATCHDOG_MS 50
+// Radio duty (docs/GAMEPAD.md "Cost and coexistence"): scanning only inside a pairing window,
+// otherwise at most a ~1 % page scan so a bonded controller can reconnect with its PS button.
+#define PAIRING_WINDOW_MS 60000
+#define PAGE_SCAN_INTERVAL 0x0800  // 1.28 s in 0.625 ms slots
+#define PAGE_SCAN_WINDOW 0x0012    // 11.25 ms
 
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_gamepad_t latest;   // guarded by state_lock
@@ -31,6 +38,9 @@ static int64_t latest_us;           // guarded by state_lock
 static uint32_t drops;              // guarded by state_lock
 static bool started;
 static volatile bool pair_request;
+static uint8_t scan_state = GAMEPAD_SCAN_OFF;  // guarded by state_lock
+static int64_t pairing_deadline_us;            // guarded by state_lock
+static uint32_t radio_changes;                 // guarded by state_lock
 
 // BTstack thread only.
 static gp_machine_t machine;
@@ -142,7 +152,12 @@ static void on_controller_data(uni_hid_device_t *d, uni_controller_t *ctl) {
     }
 }
 
+static void close_pairing(void);
+
 static void watchdog_fire(btstack_timer_source_t *timer) {
+    if (pairing && esp_timer_get_time() >= pairing_deadline_us) {
+        close_pairing();
+    }
     if (gp_timeout(&machine, now_ms())) {
         openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
         publish_mode();
@@ -152,21 +167,72 @@ static void watchdog_fire(btstack_timer_source_t *timer) {
     btstack_run_loop_add_timer(timer);
 }
 
+// Single place that decides what the radio does (BTstack thread). Connected: no scanning at all and
+// a balanced coexistence preference. Pairing window: inquiry (and BLE scan if enabled) plus page scan.
+// Bonded but absent: page scan only, ~1 % duty, Wi-Fi preferred. Nothing bonded: not even page scan.
+static void apply_radio(void) {
+    uint8_t state;
+    esp_coex_prefer_t prefer = ESP_COEX_PREFER_WIFI;
+    const bd_addr_t *addresses;
+    int bonded = 0;
+    uni_bt_allowlist_get_all(&addresses, &bonded);
+    if (active != NULL) {
+        state = GAMEPAD_SCAN_OFF;
+        prefer = ESP_COEX_PREFER_BALANCE;
+        uni_bt_stop_scanning_unsafe();
+        gap_connectable_control(0);
+        gap_discoverable_control(0);
+    } else if (pairing) {
+        state = GAMEPAD_SCAN_PAIRING;
+        prefer = ESP_COEX_PREFER_BALANCE;
+        gap_set_page_scan_type(PAGE_SCAN_MODE_INTERLACED);
+        gap_connectable_control(1);
+        uni_bt_start_scanning_and_autoconnect_unsafe();
+    } else if (bonded > 0) {
+        state = GAMEPAD_SCAN_PAGE;
+        uni_bt_stop_scanning_unsafe();
+        gap_set_page_scan_type(PAGE_SCAN_MODE_STANDARD);
+        gap_set_page_scan_activity(PAGE_SCAN_INTERVAL, PAGE_SCAN_WINDOW);
+        gap_connectable_control(1);
+    } else {
+        state = GAMEPAD_SCAN_OFF;
+        uni_bt_stop_scanning_unsafe();
+        gap_connectable_control(0);
+    }
+    esp_coex_preference_set(prefer);
+    portENTER_CRITICAL(&state_lock);
+    if (scan_state != state) {
+        ++radio_changes;
+    }
+    scan_state = state;
+    if (!pairing) {
+        pairing_deadline_us = 0;
+    }
+    portEXIT_CRITICAL(&state_lock);
+}
+
+static void close_pairing(void) {
+    pairing = false;
+    pair_request = false;
+    // Closing the window without a new controller restores the stored one.
+    const bd_addr_t *addresses;
+    int total = 0;
+    uni_bt_allowlist_get_all(&addresses, &total);
+    uni_bt_allowlist_set_enabled(total > 0);
+    apply_radio();
+}
+
 static void set_pairing(void *context) {
     (void)context;
-    pairing = pair_request;
-    if (pairing) {
+    if (pair_request && active == NULL) {
+        pairing = true;
         uni_bt_allowlist_set_enabled(false);
-        uni_bt_start_scanning_and_autoconnect_unsafe();
+        portENTER_CRITICAL(&state_lock);
+        pairing_deadline_us = esp_timer_get_time() + (int64_t)PAIRING_WINDOW_MS * 1000;
+        portEXIT_CRITICAL(&state_lock);
+        apply_radio();
     } else {
-        uni_bt_stop_scanning_unsafe();
-        // Closing the window without a new controller restores the stored one.
-        const bd_addr_t *addresses;
-        int total = 0;
-        uni_bt_allowlist_get_all(&addresses, &total);
-        if (total > 0) {
-            uni_bt_allowlist_set_enabled(true);
-        }
+        close_pairing();
     }
 }
 
@@ -177,13 +243,11 @@ static void platform_init(int argc, const char **argv) {
 
 static void platform_on_init_complete(void) {
     uni_bt_allow_incoming_connections(true);  // a stored controller reconnects with its PS button
-    uni_bt_stop_scanning_unsafe();
     const bd_addr_t *addresses;
     int total = 0;
     uni_bt_allowlist_get_all(&addresses, &total);
-    if (total > 0) {
-        uni_bt_allowlist_set_enabled(true);
-    }
+    uni_bt_allowlist_set_enabled(total > 0);
+    apply_radio();
     btstack_run_loop_set_timer_handler(&watchdog, watchdog_fire);
     btstack_run_loop_set_timer(&watchdog, WATCHDOG_MS);
     btstack_run_loop_add_timer(&watchdog);
@@ -210,7 +274,6 @@ static uni_error_t platform_on_device_ready(uni_hid_device_t *d) {
         uni_bt_allowlist_remove_all();
         uni_bt_allowlist_add_addr(d->conn.btaddr);
         uni_bt_allowlist_set_enabled(true);
-        uni_bt_stop_scanning_unsafe();
         pairing = false;
         pair_request = false;
     } else if (!uni_bt_allowlist_is_enabled() || !uni_bt_allowlist_is_allowed_addr(d->conn.btaddr)) {
@@ -222,6 +285,7 @@ static uni_error_t platform_on_device_ready(uni_hid_device_t *d) {
     gp_connect(&machine, now_ms());
     publish_mode();
     update_lightbar();
+    apply_radio();  // connected: scanning off, balanced coexistence
     return UNI_ERROR_SUCCESS;
 }
 
@@ -234,6 +298,7 @@ static void platform_on_device_disconnected(uni_hid_device_t *d) {
     active = NULL;
     drivers_set_present(DRV_GAMEPAD, false, 0, 0);
     publish_mode();
+    apply_radio();  // back to page scan (or off when nothing is bonded)
 }
 
 static void platform_on_oob_event(uni_platform_oob_event_t event, void *data) {
@@ -303,12 +368,20 @@ bool openmbot_gamepad_read(openmbot_gamepad_t *out) {
     return at != 0 && out->connected;
 }
 
+uint32_t openmbot_gamepad_pairing_left_s(void) {
+    return openmbot_gamepad_health().pairing_left_s;
+}
+
 openmbot_gamepad_health_t openmbot_gamepad_health(void) {
     driver_health_t row = drivers_get(DRV_GAMEPAD);
     openmbot_gamepad_health_t health;
     portENTER_CRITICAL(&state_lock);
     health.connected = latest.connected;
     health.drops = drops;
+    health.scan_state = scan_state;
+    health.radio_changes = radio_changes;
+    int64_t left_us = pairing_deadline_us - esp_timer_get_time();
+    health.pairing_left_s = scan_state == GAMEPAD_SCAN_PAIRING && left_us > 0 ? (uint32_t)((left_us + 999999) / 1000000) : 0;
     portEXIT_CRITICAL(&state_lock);
     bool recent = row.last_us != 0 && esp_timer_get_time() - row.last_us < 2000000;
     health.rate_hz = recent ? row.rate_mhz * 0.001f : 0.0f;

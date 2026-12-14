@@ -81,9 +81,11 @@ needs both sticks centred so the robot never launches on arming.
   `mode` (`armed` or `disarmed`), `buttons` (Bluepad32 bit mask: A=1, B=2 (circle), X=4, Y=8,
   L1=16, R1=32), `misc` (bit 0 = PS), `dpad`, sticks `lx ly rx ry` (-512..511, up is negative),
   `l2 r2` (0..1023) and `age_ms` since the latest report.
-- `native_core.gamepad_pair(on)` opens or closes the pairing window.
+- `native_core.gamepad_pair(on)` opens or closes the pairing window (auto-closes after 60 s);
+  `native_core.gamepad_pairing()` returns the seconds left, 0 when closed.
 - `native_core.health()` adds `gamepad_connected`, `gamepad_rate_hz` (reports per second) and
-  `gamepad_drops` (silent gaps above 250 ms while connected). `native_core.drivers()` has a
+  `gamepad_drops` (silent gaps above 250 ms while connected), `gamepad_scan_state` (`pairing`,
+  `page_scan` or `off`), `gamepad_pairing_left_s` and `gamepad_radio_changes` (state transitions). `native_core.drivers()` has a
   `gamepad` row with the same rate.
 
 ## Build
@@ -121,6 +123,27 @@ Measured on the ESP-IDF 5.5.6 build (not yet on the robot):
   the motion lease expires independently. Check `native_core.health()` on the robot before relying
   on this: `gamepad_rate_hz` (a DS4 sends tens to a few hundred reports per second) and `gamepad_drops`
   against Wi-Fi traffic.
+
+### Radio policy
+
+Bluetooth airtime is demand-driven so that Wi-Fi, Link TCP and MAVLink stay fast with Bluetooth
+enabled. `apply_radio()` in `drivers/gamepad.c` is the only place that sets it (BTstack's own
+gap calls, no Bluepad32 patch; BLE stays off by default):
+
+| State (`gamepad_scan_state`) | When | Bluetooth | Coexistence |
+|---|---|---|---|
+| `pairing` | `gamepad_pair(True)`, closes after 60 s or when a controller completes pairing | inquiry (and BLE scan if enabled) plus page scan | balance |
+| `page_scan` | a controller is bonded but not connected | page scan only, interval 1.28 s, window 11.25 ms (~1 %, standard not interlaced), no inquiry, not discoverable | prefer Wi-Fi |
+| `off` | a controller is connected, or nothing is bonded | no scanning, not connectable | balance when connected, prefer Wi-Fi otherwise |
+
+The preference is set with `esp_coex_preference_set()` (deprecated in IDF 5.5 in favour of status
+bits that only exist for BLE mesh and A2DP, so it is the only knob for this case).
+Wi-Fi power save: `main_wifi.py` sets `PM_NONE`; the sdkconfig fragment keeps
+`CONFIG_BTDM_CTRL_MODEM_SLEEP=n`. ESP-IDF may still force modem sleep inside the closed Wi-Fi
+library while Bluetooth is enabled; that cannot be verified from source, so compare ping with the
+controller absent, connected and in the pairing window on the robot. Link TCP keeps
+`TCP_NODELAY` (`native_link_tcp.c`) and MAVLink is UDP. Wi-Fi/lwIP stay on CPU 1, the controller
+and BTstack on CPU 0.
 
 ## Limitations
 
