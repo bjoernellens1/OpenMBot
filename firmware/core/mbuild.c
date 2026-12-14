@@ -118,12 +118,12 @@ static bool ask_frame(const uint8_t *frame, size_t length, uint8_t *out, size_t 
     return false;
 }
 
-// Measured query_version frame; it carries no checksum byte on the wire.
+// query_version: F0 block 12 checksum F7 (measured: f0 00 12 12 f7, f0 03 12 15 f7).
 static size_t frame_query_version(uint8_t *out, uint8_t block) {
     out[0] = 0xf0;
     out[1] = block;
     out[2] = 0x12;
-    out[3] = 0x12;
+    out[3] = (uint8_t)((block + 0x12) & 0x7f);  // checksum: f0 03 12 15 f7 at block 3 (measured)
     out[4] = 0xf7;
     return 5;
 }
