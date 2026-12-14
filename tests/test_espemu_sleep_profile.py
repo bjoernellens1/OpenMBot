@@ -1,6 +1,8 @@
 import unittest
+from unittest.mock import Mock, call
 
-from scripts.espemu_link_standby import _utilization_window
+from openmbot import _motion_wire as motion, link
+from scripts.espemu_link_standby import _utilization_window, _wake_session
 
 
 class SleepProfileTests(unittest.TestCase):
@@ -37,3 +39,31 @@ class SleepProfileTests(unittest.TestCase):
         end = {**start, "uptime_us": 100}
         with self.assertRaisesRegex(RuntimeError, "invalid sleep profiling interval"):
             _utilization_window(start, end)
+
+
+class StandbySessionTests(unittest.TestCase):
+    def test_wake_checks_retired_ping_and_arm_before_and_after_hello(self):
+        client = Mock(session=b"previous", sequence=7, capabilities=motion.CAPABILITY)
+        client.hello.return_value = "1.29.0"
+        client._receive_frame.side_effect = [TimeoutError(), TimeoutError()]
+
+        _wake_session(client, "1.29.0")
+
+        expected = [call(link.encode(link.PING, b"previous", 8, b"retired")),
+                    call(link.encode(motion.ARM, b"previous", 9))]
+        self.assertEqual(client.wire.sendall.call_args_list, expected * 2)
+        self.assertEqual(client._receive_frame.call_count, 2)
+        client.ping.assert_called_once_with(b"fresh wake session")
+
+    def test_wake_fails_on_a_reply_to_the_retired_session(self):
+        stale = motion.ARM | link.REPLY, b"previous", 9, motion.ACK
+        for stage, replies in (("before", [stale]), ("after", [TimeoutError(), stale])):
+            with self.subTest(stage=stage):
+                client = Mock(session=b"previous", sequence=7, capabilities=motion.CAPABILITY)
+                client.hello.return_value = "1.29.0"
+                client._receive_frame.side_effect = replies
+
+                with self.assertRaisesRegex(RuntimeError, f"retired session received a reply {stage} HELLO"):
+                    _wake_session(client, "1.29.0")
+
+                client.ping.assert_not_called()

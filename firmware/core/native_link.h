@@ -19,6 +19,7 @@ typedef struct {
     int32_t standby_result;
     uint8_t standby_wake;
     bool standby_disarmed;
+    bool startup_disarmed;
     #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     uint32_t dispatches;

@@ -409,6 +409,7 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_standby_call_us, link.standby_call_us);
     STORE(MP_QSTR_standby_result, mp_obj_new_int(link.standby_result));
     STORE(MP_QSTR_standby_disarmed, mp_obj_new_bool(link.standby_disarmed));
+    STORE(MP_QSTR_startup_disarmed, mp_obj_new_bool(link.startup_disarmed));
     STORE(MP_QSTR_standby_wake, MP_OBJ_NEW_QSTR(link.standby_wake == ESP_SLEEP_WAKEUP_TIMER ? MP_QSTR_timer :
           link.standby_wake == ESP_SLEEP_WAKEUP_UART ? MP_QSTR_uart : MP_QSTR_unavailable));
     #endif

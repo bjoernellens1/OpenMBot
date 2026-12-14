@@ -508,6 +508,13 @@ static void transport(void *arg) {
 }
 
 void openmbot_link_start(void) {
+    #if OPENMBOT_SIM_STANDBY
+    // Sample before the transport task can dispatch a disarming HELLO.
+    const bool disarmed = openmbot_motion_is_disarmed();
+    portENTER_CRITICAL(&rx_lock);
+    health.startup_disarmed = disarmed;
+    portEXIT_CRITICAL(&rx_lock);
+    #endif
     if (xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
             NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE) == NULL) {
         // A failed native startup leaves the existing maintenance console available.

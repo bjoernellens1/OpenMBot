@@ -25,6 +25,7 @@ from scripts.qemu_core_probe import _enter_raw, _raw
 
 _STANDBY = 0x70
 _PREAMBLE = bytes([0x55]) * 16 + b"\0\0"
+_RETIRED_REPLY_TIMEOUT_S = 0.08
 _CONNECTED_PHASES = ((20, 1), (20, 2))
 _CONNECTED_STARTUP = """
 import machine, native_core, network, time
@@ -83,14 +84,28 @@ def _require(test, message):
         raise RuntimeError(message)
 
 
+def _reject_retired_requests(client, retired, stage):
+    for frame in retired:
+        client.wire.sendall(frame)
+    try:
+        client._receive_frame(monotonic() + _RETIRED_REPLY_TIMEOUT_S)
+    except TimeoutError:
+        return
+    raise RuntimeError(f"retired session received a reply {stage} HELLO")
+
+
 def _wake_session(client, version):
-    old_session, sequence = client.session, client.sequence
+    old_session, sequence, capabilities = client.session, client.sequence, client.capabilities
     client.wait_for(link.STARTUP_DELIMITERS)
-    retired = link.encode(link.PING, old_session, sequence + 1, b"retired")
-    client.wire.sendall(retired)
-    _require(client.hello() == version, "device version changed during standby")
-    client.wire.sendall(retired)
+    announced = monotonic()
+    retired = (link.encode(link.PING, old_session, sequence + 1, b"retired"),
+               link.encode(motion.ARM, old_session, sequence + 2))
+    _reject_retired_requests(client, retired, "before")
+    _require(client.hello() == version and client.capabilities == capabilities,
+             "device version or capabilities changed during standby")
+    _reject_retired_requests(client, retired, "after")
     client.ping(b"fresh wake session")
+    return announced
 
 
 def _utilization_window(start, end):
@@ -171,7 +186,7 @@ def _trial(console, uart, report, connected=None):
         # Let the guest drain the acknowledgement and enter light sleep.
         sleep(0.040)
         console.sendall(_PREAMBLE)
-    _wake_session(client, version)
+    announced = _wake_session(client, version)
     wake_rtt_ms = (monotonic() - wake_started) * 1000
     after = client.status()["ticks_ms"]
 
@@ -200,7 +215,8 @@ print(json.dumps([[status[key] for key in ('standby_result', 'standby_wake', 'st
              f"clock did not account for light sleep: {before}, {after}, {elapsed}")
     _require(stack is None or stack > 0, "Link task had no stack headroom")
     report.update(wake_cause=cause, sleep_call_us=elapsed, ticks_progressed_ms=after-before, host_recovery_ms=wake_rtt_ms,
-                  disarmed_before_hello=disarmed, retired_session_rejected=True, correlated_pings=128)
+                  host_wake_marker_ms=(announced - wake_started) * 1000, disarmed_before_hello=disarmed,
+                  retired_session_rejected=True, retired_arm_rejected=True, correlated_pings=128)
     if stack is not None:
         report["min_link_stack_bytes"] = stack
 
@@ -223,13 +239,15 @@ machine.deepsleep(80)
         _wake_session(client, version)
         enter_maintenance(client, {})
         _enter_raw(console)
-        deep = _raw(console, """import json, machine, native_motion
+        deep = _raw(console, """import json, machine, native_core, native_motion
 print(json.dumps([machine.reset_cause() == machine.DEEPSLEEP_RESET,
                   machine.wake_reason() == machine.TIMER_WAKE,
-                  machine.RTC().memory() == b'openmbot-wake', native_motion.health()[5] == 0]))
+                  machine.RTC().memory() == b'openmbot-wake', native_core.health()['startup_disarmed'],
+                  native_motion.health()[5] == 0]))
 """, "deep-sleep wake diagnostics")
-        _require(deep == [True] * 4, f"deep-sleep timer, RTC memory or motion check failed: {deep}")
+        _require(deep == [True] * 5, f"deep-sleep timer, RTC memory or startup disarm check failed: {deep}")
         report["deep_timer"] = {"booted": True, "rtc_memory_retained": True, "retired_session_rejected": True,
+                                "retired_arm_rejected": True, "disarmed_before_hello": True,
                                 "disarmed_in_maintenance": True}
         if "sleep_profile" in report:
             counters = _raw(console, """import native_core
