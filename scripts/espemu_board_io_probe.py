@@ -17,7 +17,7 @@ import wave
 from scripts.qemu_board_probe import _assemble
 
 
-_MARKERS = ("BOARD_LCD_DMA", "BOARD_I2S_DMA", "BOARD_DONE", "BOARD_IO_START",
+_MARKERS = ("BOARD_LCD_DMA", "BOARD_I2S_DMA", "BOARD_I2S_FEATURES", "BOARD_DONE", "BOARD_IO_START",
             "BOARD_LIGHT_TIMER", "BOARD_DEEP_TIMER", "BOARD_DEEP_START")
 
 
@@ -57,7 +57,8 @@ def _peripherals(api, valid_expander):
 
 def _write_wav(path):
     frame = struct.Struct("<hh")
-    period = b"".join(frame.pack(400 + 223 * i, -1700 - 111 * i) for i in range(16))
+    # One full-scale impulse and sixteen quarter-scale samples have equal energy.
+    period = b"".join(frame.pack(-32768 if i == 0 else 0, 8192 if i < 8 else -8192) for i in range(16))
     with wave.open(str(path), "wb") as audio:
         audio.setparams((2, 2, 160000, 0, "NONE", "not compressed"))
         audio.writeframes(period * 400)
@@ -125,6 +126,11 @@ def _run(emulator, api, directory, image, *, mode):
     mic = report["BOARD_I2S_DMA"]
     if (mic["rc"], mic["rate"], mic["frames"], mic["mismatches"]) != (0, 160000, 256, 0):
         raise RuntimeError(f"I2S capture did not match the synthetic stereo input: {mic}")
+    features = report.get("BOARD_I2S_FEATURES")
+    energy = 16 * 32768**2
+    if features != {"left_peak": 32768, "right_peak": 8192, "left_sum_squares": energy,
+                    "right_sum_squares": energy, "left_full_scale": 16, "right_full_scale": 0}:
+        raise RuntimeError(f"unexpected I2S features for equal-energy impulse and sustained input: {features}")
     if valid_expander:
         pixels = bytes((i * 29 + 7) & 255 for i in range(33 * 33 * 2))
         expected = [(False, b"\x2a"), (True, b"\x00\x0c\x00\x2c"),

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
+#include <inttypes.h>
 #include <stdio.h>
 
 #include "driver/i2s_std.h"
@@ -79,6 +80,41 @@ static esp_err_t lcd_transfer(void) {
     return result;
 }
 
+typedef struct {
+    uint64_t sum_squares;
+    unsigned peak;
+    unsigned full_scale;
+} mic_features_t;
+
+static unsigned inspect_microphone(const int16_t pcm[][2], unsigned frames, mic_features_t slots[2]) {
+    // The source is periodic. Use its left-slot impulse to find the start of the period.
+    unsigned phase = 0;
+    for (unsigned i = 0; i < frames && i < MIC_PATTERN_FRAMES; ++i) {
+        if (pcm[i][0] == INT16_MIN) {
+            phase = (MIC_PATTERN_FRAMES - i) % MIC_PATTERN_FRAMES;
+            break;
+        }
+    }
+
+    unsigned errors = 0;
+    for (unsigned i = 0; i < frames; ++i) {
+        const unsigned position = (i + phase) % MIC_PATTERN_FRAMES;
+        const int16_t left = position == 0 ? INT16_MIN : 0;
+        const int16_t right = position < MIC_PATTERN_FRAMES / 2 ? 8192 : -8192;
+        errors += pcm[i][0] != left || pcm[i][1] != right;
+        for (unsigned slot = 0; slot < 2; ++slot) {
+            const int32_t sample = pcm[i][slot];
+            const unsigned magnitude = sample < 0 ? -sample : sample;
+            slots[slot].sum_squares += (uint64_t)(sample * sample);
+            if (magnitude > slots[slot].peak) {
+                slots[slot].peak = magnitude;
+            }
+            slots[slot].full_scale += sample == INT16_MIN || sample == INT16_MAX;
+        }
+    }
+    return errors;
+}
+
 static bool microphone_transfer(const i2s_std_gpio_config_t *mic) {
     i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
     channel.dma_frame_num = 128;
@@ -109,14 +145,13 @@ static bool microphone_transfer(const i2s_std_gpio_config_t *mic) {
     }
 
     const unsigned frames = read / sizeof(pcm[0]);
-    const int phase = (pcm[0][0] - 400) / 223;
-    unsigned errors = 0;
-    for (unsigned i = 0; i < frames; ++i) {
-        const int position = (i + phase) % MIC_PATTERN_FRAMES;
-        errors += pcm[i][0] != 400 + 223 * position || pcm[i][1] != -1700 - 111 * position;
-    }
-    printf("BOARD_I2S_DMA rc=%d frames=%u rate=%u first_left=%d first_right=%d mismatches=%u\n",
-           result, frames, MIC_RATE, pcm[0][0], pcm[0][1], errors);
+    mic_features_t slots[2] = {0};
+    const unsigned errors = inspect_microphone(pcm, frames, slots);
+    printf("BOARD_I2S_DMA rc=%d frames=%u rate=%u mismatches=%u\n", result, frames, MIC_RATE, errors);
+    printf("BOARD_I2S_FEATURES left_peak=%u right_peak=%u left_sum_squares=%" PRIu64
+           " right_sum_squares=%" PRIu64 " left_full_scale=%u right_full_scale=%u\n",
+           slots[0].peak, slots[1].peak, slots[0].sum_squares, slots[1].sum_squares,
+           slots[0].full_scale, slots[1].full_scale);
     return result == ESP_OK && frames == MIC_TEST_FRAMES && errors == 0;
 }
 

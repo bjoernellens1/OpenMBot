@@ -80,6 +80,10 @@ The held-out trajectory gate requires at least 15% lower slip-loop position RMSE
 
 All three candidates failed the held-out gate. The explicit ambiguity checks rejected equidistant walls and duplicate marker codes. A separate unsurveyed echo with plausible range and quality was accepted as the surveyed wall. Range and quality alone could not distinguish that echo. Physical calibration and independent evidence for feature identity remain open.
 
+## F6 acoustic diagnostic trial
+
+The opt-in board-services witness measures peak magnitude, sum of squared samples and full-scale sample count from I²S DMA input. Synthetic impulse and sustained waveforms with equal RMS amplitude produce different peaks on both toolchains. The standalone witness exports aggregate diagnostics and keeps PCM in RAM. Any acoustic observation used for pose would require repeatable, independent validation. [Board-services witness](../firmware/feasibility/board_services/README.md#native-peripherals-and-rtc-timer-in-esp-emulator)
+
 ## O1 fixed-size float32 kernel
 
 On a Linux host with a C compiler and NumPy, compare the C kernel with the frozen reference:

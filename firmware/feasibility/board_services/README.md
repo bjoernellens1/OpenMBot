@@ -41,7 +41,16 @@ python -m scripts.espemu_board_io_probe --emulator /path/to/esp-emu \
 
 Both ESP-IDF 5.5.6 and 5.5.4 ran the actual SPI2 DMA writer with the virtual AW9523B on I²C1, SCL GPIO18 and SDA GPIO19. The test received the exact 33 × 33 RGB565 window and all pixel bytes in 2,048-, 128-, and 2-byte transfers. The output register changed only its D/C bit. An incorrect expander ID stopped the LCD transfer before any SPI bytes were sent. [Makeblock I²C pin definitions](https://github.com/Makeblock-official/CyberPi-Library-for-Arduino/blob/8572c2721f5c34dc7e97d9a59f6f971cd27f0394/lib/cyberpi/src/i2c/i2c.h#L6-L7)
 
-On both toolchains the native I²S1 driver captured 256 frames of a synthetic 160 kHz, 16-bit stereo waveform with matching samples in both slots. The test used the microphone pin map and an emulated PCM source. The physical mono codec path and speaker DAC remain bench checks. A separate run woke from light sleep and deep sleep using a 50 ms RTC timer. Deep sleep rebooted the guest, preserved the RTC marker and left the loaded ULP program disarmed. [ESP Emulator peripheral support](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/FEATURES.md#chips)
+On both toolchains the native I²S1 driver captured 256 frames of synthetic 160 kHz, 16-bit stereo PCM using the microphone pin map. One slot carries a full-scale impulse every 16 samples. The other carries a sustained quarter-scale square wave. The witness verifies the exact samples, then emits only peak magnitude, a 64-bit sum of squared PCM counts, and the number of full-scale samples per slot.
+
+| Synthetic input | Peak magnitude | Sum of squares | Full-scale samples |
+| --- | ---: | ---: | ---: |
+| Impulse | 32,768 | 17,179,869,184 | 16 |
+| Sustained | 8,192 | 17,179,869,184 | 0 |
+
+Both inputs have the same RMS amplitude of 8,192 PCM counts. Their peaks distinguish the two fixtures. The PCM buffer stays in guest RAM, and this standalone probe supplies only diagnostic aggregates. The physical mono codec path, labelled impact and motor diagnostic performance, and speaker DAC remain bench checks.
+
+A separate run woke from light sleep and deep sleep using a 50 ms RTC timer. Deep sleep rebooted the guest, preserved the RTC marker and left the loaded ULP program disarmed. [ESP Emulator peripheral support](https://github.com/espressif/esp-emulator/blob/v1.5.0/docs/guides/FEATURES.md#chips)
 
 ## Native Link wake trial
 
