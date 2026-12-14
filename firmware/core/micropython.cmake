@@ -16,7 +16,7 @@ target_compile_definitions(usermod_openmbot_core INTERFACE
     MICROPY_ESP_IDF_ENTRY=openmbot_micropython_main
     OPENMBOT_CORE_UART2=1
 )
-target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/drivers)
+target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/drivers $ENV{IDF_PATH}/components/esp_pm/include)
 target_link_libraries(usermod INTERFACE usermod_openmbot_core)
 
 if("$ENV{OPENMBOT_SIM_ODOMETRY}" STREQUAL "1")
@@ -65,6 +65,15 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_IMU=1)
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_IMU=1)
         target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/imu.c)
+    endif()
+    # Power manager (docs/POWER.md): 100 ms policy loop applying ACTIVE/IDLE/STANDBY/DEEP.
+    # On by default for the hardware profile; OPENMBOT_POWER=0 disables it.
+    if(NOT "$ENV{OPENMBOT_POWER}" STREQUAL "0")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_POWER=1)
+        list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_POWER=1)
+        target_sources(usermod_openmbot_core INTERFACE
+            ${CMAKE_CURRENT_LIST_DIR}/power.c
+            ${CMAKE_CURRENT_LIST_DIR}/power_policy.c)
     endif()
 endif()
 

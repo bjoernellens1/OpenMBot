@@ -1,0 +1,284 @@
+/* SPDX-License-Identifier: MIT */
+// Power manager (docs/POWER.md): samples power inputs every 100 ms, calls power_policy_step()
+// and applies the decision. No allocation, no float and no logging on the hot path; the battery
+// percent conversion uses integer math only, and shared state uses short critical sections.
+
+#include <string.h>
+
+#include "esp_sleep.h"
+#ifdef CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/idf_additions.h"
+
+#include "core_state.h"
+#include "power.h"
+#include "power_policy.h"
+#include "native_link.h"
+#if OPENMBOT_LINK_TCP
+#include "native_ota.h"
+#endif
+#if OPENMBOT_MAVLINK
+#include "native_mavlink.h"
+#endif
+#if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
+#include "motion.h"
+#endif
+#if OPENMBOT_GAMEPAD
+#include "gamepad.h"
+#endif
+#if OPENMBOT_IMU
+#include "imu.h"
+#endif
+
+#define POWER_TASK_CORE 0
+#define POWER_TASK_PRIORITY 2  // below the acquisition task (5): a sleep decision never preempts control
+#define POWER_TASK_STACK_BYTES 3072
+#define POWER_SAMPLE_PERIOD_MS 100
+#define POWER_USB_ACTIVE_MS 3000        // a USB Link frame within this window holds the robot awake
+#define POWER_MOTION_ACTIVE_US 2000000  // an IMU wake-on-motion event within 2 s counts as activity
+#define POWER_STOP_SETTLE_MS 200        // give the acquisition loop time to send stop frames
+#define POWER_PM_MAX_MHZ 240
+#define POWER_PM_MIN_MHZ 80
+#define POWER_BATTERY_EMPTY_MV 3300
+#define POWER_BATTERY_FULL_MV 4200
+
+// RTC state that survives deep sleep (docs/POWER.md 8): the check-in host stays 0 (unknown)
+// until a host source publishes its address.
+#define POWER_RTC_MAGIC 0x4F504D46u  // "OPMF"
+RTC_DATA_ATTR static uint32_t rtc_magic;
+RTC_DATA_ATTR static uint32_t rtc_deep_sleep_count;
+RTC_DATA_ATTR static uint32_t rtc_last_wake_cause;
+RTC_DATA_ATTR static uint32_t rtc_checkin_host;
+
+static portMUX_TYPE power_lock = portMUX_INITIALIZER_UNLOCKED;
+static power_config_t power_config;
+static StaticTask_t power_task_block;
+static StackType_t power_task_stack[POWER_TASK_STACK_BYTES / sizeof(StackType_t)];
+
+static volatile power_level_t applied_level = POWER_ACTIVE;
+static volatile uint32_t last_change_ms;
+static volatile uint32_t wake_cause;
+static volatile uint32_t keep_awake_deadline_ms;  // absolute ms, 0 = not set (wrap-safe compare)
+static volatile bool checkin_pending;
+static volatile bool pm_enabled;
+
+static uint32_t power_now_ms(void) {
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static void power_config_snapshot(power_config_t *out) {
+    portENTER_CRITICAL(&power_lock);
+    *out = power_config;
+    portEXIT_CRITICAL(&power_lock);
+}
+
+void openmbot_power_config_get(power_config_t *out) {
+    power_config_snapshot(out);
+}
+
+bool openmbot_power_config_set(power_config_key_t key, uint32_t value) {
+    if ((unsigned)key >= (unsigned)POWER_CFG_COUNT) {
+        return false;
+    }
+    portENTER_CRITICAL(&power_lock);
+    switch (key) {
+        case POWER_CFG_IDLE_AFTER_MS: power_config.idle_after_ms = value; break;
+        case POWER_CFG_STANDBY_AFTER_MS: power_config.standby_after_ms = value; break;
+        case POWER_CFG_DEEP_AFTER_MS: power_config.deep_after_ms = value; break;
+        case POWER_CFG_DEEP_NO_WIFI_AFTER_MS: power_config.deep_no_wifi_after_ms = value; break;
+        case POWER_CFG_CHECKIN_INTERVAL_S: power_config.checkin_interval_s = value; break;
+        case POWER_CFG_LOW_BATTERY_CHECKIN_S: power_config.low_battery_checkin_s = value; break;
+        case POWER_CFG_LOW_BATTERY_PERCENT:
+            power_config.low_battery_percent = value > 100 ? 100 : (uint8_t)value;
+            break;
+        default: break;
+    }
+    portEXIT_CRITICAL(&power_lock);
+    return true;
+}
+
+// Mirrors the hard-hold set of power_policy.c so the DEEP path can re-check it right before
+// sleeping without exposing the policy static.
+static bool power_hard_hold(const power_inputs_t *inputs) {
+    return inputs->armed || inputs->driving || inputs->teleop_client || inputs->gamepad_mode ||
+           inputs->maintenance || inputs->ota_in_progress || inputs->usb_link_active ||
+           inputs->host_keep_awake;
+}
+
+static bool power_keep_awake_active(uint32_t now) {
+    uint32_t deadline = keep_awake_deadline_ms;
+    return deadline != 0 && (int32_t)(now - deadline) < 0;
+}
+
+void openmbot_power_keep_awake(uint32_t seconds) {
+    keep_awake_deadline_ms = power_now_ms() + seconds * 1000;  // unsigned overflow is wrap-safe
+}
+
+// Fresh battery sample in mV -> percent over the 3.3-4.2 V range, integer math; 255 = unknown.
+static uint8_t power_battery_percent(int64_t now_us) {
+    core_sample_t sample;
+    openmbot_core_snapshot(MBUILD_BATTERY, 1, &sample);
+    if (sample.result != MBUILD_SAMPLE
+            || !openmbot_core_sample_current(MBUILD_BATTERY, &sample, now_us)) {
+        return 255;
+    }
+    int32_t mv = sample.wire_value;
+    if (mv <= POWER_BATTERY_EMPTY_MV) {
+        return 0;
+    }
+    if (mv >= POWER_BATTERY_FULL_MV) {
+        return 100;
+    }
+    return (uint8_t)((mv - POWER_BATTERY_EMPTY_MV) * 100 / (POWER_BATTERY_FULL_MV - POWER_BATTERY_EMPTY_MV));
+}
+
+static void power_gather(power_inputs_t *inputs) {
+    uint32_t now = power_now_ms();
+    int64_t now_us = esp_timer_get_time();
+    memset(inputs, 0, sizeof(*inputs));
+    inputs->now_ms = now;
+    inputs->host_keep_awake = power_keep_awake_active(now);
+    inputs->battery_percent = power_battery_percent(now_us);
+    inputs->wifi_connected = esp_wifi_sta_get_ap_info(NULL) == ESP_OK;
+    uint32_t usb_age = openmbot_link_usb_frame_age_ms();
+    inputs->usb_link_active = usb_age != UINT32_MAX && usb_age < POWER_USB_ACTIVE_MS;
+    inputs->maintenance = openmbot_link_maintenance;
+    #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
+    openmbot_motion_status_t motion = openmbot_motion_status();
+    inputs->armed = motion.owner != 0;
+    inputs->driving = motion.driving;
+    inputs->maintenance = inputs->maintenance || motion.maintenance;
+    #endif
+    #if OPENMBOT_LINK_TCP
+    inputs->teleop_client = openmbot_link_tcp_session_open();
+    inputs->ota_in_progress = openmbot_ota_fd() >= 0;
+    #endif
+    #if OPENMBOT_MAVLINK
+    inputs->mavlink_peer = openmbot_mavlink_health().peer;
+    #endif
+    #if OPENMBOT_GAMEPAD
+    inputs->gamepad_mode = openmbot_gamepad_mode_get();
+    #endif
+    #if OPENMBOT_IMU
+    openmbot_imu_t imu = openmbot_imu_read();
+    inputs->motion_detected = imu.wom_last_us != 0
+        && now_us - imu.wom_last_us < POWER_MOTION_ACTIVE_US;
+    #endif
+}
+
+// ACTIVE/IDLE/STANDBY: dynamic frequency scaling with light sleep from IDLE on. Without
+// CONFIG_PM_ENABLE this is a no-op (nothing logged on the hot path).
+static void power_apply_pm(power_level_t level) {
+    #ifdef CONFIG_PM_ENABLE
+    esp_pm_config_t pm = {
+        .max_freq_mhz = POWER_PM_MAX_MHZ,
+        .min_freq_mhz = POWER_PM_MIN_MHZ,
+        .light_sleep_enable = level >= POWER_IDLE,
+    };
+    pm_enabled = esp_pm_configure(&pm) == ESP_OK;
+    #else
+    (void)level;
+    #endif
+}
+
+// DEEP: safety first (docs/POWER.md 7). Disarm, let the acquisition loop emit its stop frames,
+// then re-check every hard hold right before sleeping; a hold that reappeared refuses DEEP.
+static void power_enter_deep(uint32_t deep_sleep_s) {
+    #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
+    // motion.h has no POWER stop reason yet; the generic requested stop is used instead.
+    openmbot_motion_disarm(MOTION_REQUESTED_STOP);
+    #endif
+    vTaskDelay(pdMS_TO_TICKS(POWER_STOP_SETTLE_MS));
+    power_inputs_t inputs;
+    power_gather(&inputs);
+    bool pending_verify = false;
+    #if OPENMBOT_LINK_TCP
+    // A pending-verify OTA slot must be confirmed first (docs/POWER.md 7.4).
+    char label[OPENMBOT_OTA_LABEL_MAX + 1];
+    openmbot_ota_state(label, &pending_verify);
+    #endif
+    if (power_hard_hold(&inputs) || pending_verify) {
+        return;
+    }
+    rtc_magic = POWER_RTC_MAGIC;
+    rtc_last_wake_cause = wake_cause;
+    ++rtc_deep_sleep_count;
+    esp_sleep_enable_timer_wakeup((uint64_t)deep_sleep_s * 1000000ULL);
+    esp_deep_sleep_start();  // does not return
+}
+
+static void power_task(void *arg) {
+    (void)arg;
+    power_state_t state;
+    power_config_t config;
+    uint32_t now = power_now_ms();
+    power_state_init(&state, now);
+    // Boot: expose the wake cause; a timer wake asks for a check-in (consumed by the separate
+    // check-in task) and starts the manager in an IDLE-equivalent policy state.
+    wake_cause = (uint32_t)esp_sleep_get_wakeup_cause();
+    if (rtc_magic != POWER_RTC_MAGIC) {
+        rtc_magic = POWER_RTC_MAGIC;
+        rtc_deep_sleep_count = 0;
+    }
+    if (wake_cause == ESP_SLEEP_WAKEUP_TIMER) {
+        checkin_pending = true;
+        state.level = POWER_IDLE;
+    }
+    applied_level = state.level;
+    power_apply_pm(state.level);
+    for (;;) {
+        power_inputs_t inputs;
+        power_gather(&inputs);
+        power_config_snapshot(&config);
+        power_decision_t decision = power_policy_step(&state, &config, &inputs);
+        if (decision.changed) {
+            last_change_ms = inputs.now_ms;
+            applied_level = decision.level;
+            if (decision.level == POWER_DEEP) {
+                power_enter_deep(decision.deep_sleep_s);
+            } else {
+                power_apply_pm(decision.level);
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(POWER_SAMPLE_PERIOD_MS));
+    }
+}
+
+void openmbot_power_start(void) {
+    power_config_default(&power_config);
+    xTaskCreateStaticPinnedToCore(power_task, "core_power", POWER_TASK_STACK_BYTES,
+        NULL, POWER_TASK_PRIORITY, power_task_stack, &power_task_block, POWER_TASK_CORE);
+}
+
+power_level_t openmbot_power_level(void) {
+    return applied_level;
+}
+
+uint32_t openmbot_power_last_change_ms(void) {
+    return last_change_ms;
+}
+
+uint32_t openmbot_power_wake_cause(void) {
+    return wake_cause;
+}
+
+uint32_t openmbot_power_deep_sleep_count(void) {
+    return rtc_deep_sleep_count;
+}
+
+bool openmbot_power_checkin_pending(void) {
+    return checkin_pending;
+}
+
+void openmbot_power_checkin_done(void) {
+    checkin_pending = false;
+}
+
+bool openmbot_power_pm_enabled(void) {
+    return pm_enabled;
+}
