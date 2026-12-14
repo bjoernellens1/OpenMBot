@@ -51,16 +51,19 @@ index 697f4ef..feabdd4 100644
 
      // initialise peripherals
      machine_pins_init();
-@@ -168,6 +180,14 @@ soft_reset:
+@@ -168,6 +180,17 @@ soft_reset:
          }
      }
 
 +    #if defined(OPENMBOT_NATIVE_LINK)
 +    gc_info_fast(&heap);
 +    openmbot_link_set_gc_free(heap.free);
++    // Release the GIL while idle so Python threads (status display) keep running.
++    MP_THREAD_GIL_EXIT();
 +    while (!openmbot_link_maintenance) {
 +        vTaskDelay(pdMS_TO_TICKS(20));
 +    }
++    MP_THREAD_GIL_ENTER();
 +    #endif
 +
      for (;;) {
