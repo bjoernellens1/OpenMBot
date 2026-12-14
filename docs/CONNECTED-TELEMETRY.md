@@ -61,3 +61,18 @@ From disarmed Link maintenance, the native driver installed one encrypted ESP-NO
 For Connected S3, p95 intervals between guest state timestamps were 101.37, 50.32, and 21.21 ms at the three rates. The control task kept ticking with its watchdog healthy in disarmed maintenance during the Wi-Fi run. The prior 5.5.4 Connected build also passed the Wi-Fi and TLS witness at all three rates.
 
 The same 1,297,040-byte Connected S3 image ran in QEMU 9.2.2 with the virtual UART2 peer. It passed 10,000 tagged Link exchanges, 20 reconnects, and the managed-motion and odometry witness. Native message authentication and a valid virtual sonar reading passed in the radio-off check. The recorder saved a 10,288-byte FAT snapshot that matched after cold boot. The inactive-slot update passed bad-digest rejection, a three-block interruption, complete readback, rollback, confirmed reboot and shared FAT consistency. Two-device ESP-NOW delivery and interference with concurrent Wi-Fi still require measurements on a supervised bench.
+
+## Concurrent Link and TLS load
+
+Build the profiled Connected image for each of the [S1–S3 placements](../firmware/core/README.md#p2-task-placement-comparison), with simulated motion and recording enabled. The load witness stages its startup program on a disposable FAT copy using `mcopy` and creates local certificates using OpenSSL.
+
+```sh
+python -m scripts.espemu_connected_load --emulator /path/to/esp-emu \
+    --flash /path/to/connected/S3/flash.bin --placement S3
+```
+
+In normal Link mode, the VM runs the same compute and garbage collection workload at each telemetry rate with the station associated. Each rate has a 1.5-second guest window with the TLS mirror off and another with it on. The host checks tagged PING replies and renews Link sessions during the workload. It uses guest STATUS timestamps before and after each ping to count only exchanges fully inside a window. The report includes host round-trip timing, control-jitter bounds, misses, CPU and heap headroom, and recorder progress. The receiver checks the TLS frame counts and timestamps against the guest's published window.
+
+On ESP Emulator v1.5.0, nine matched ESP-IDF 5.5.6 runs completed 2,487 tagged Link echoes and delivered 1,080 TLS state frames. Each enabled window delivered 15, 30 or 75 frames at its configured rate with zero mirror drops and zero telemetry skips. The recording task reported zero skipped slots and the control task reported zero intervals longer than two periods across the timed windows. At 50 Hz the median per-run Link p95 RTT was 13.55/13.52/13.51 ms for S1/S2/S3 with the mirror off and 14.55/14.47/14.64 ms with it on.
+
+The control task stays disarmed throughout the comparison. This ESP Emulator workload leaves UART2 without a responding peer. The QEMU witness covers the responding shield. Physical placement selection requires on-board workload and stopping measurements.

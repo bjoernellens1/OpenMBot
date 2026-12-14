@@ -146,8 +146,8 @@ def _certificates(working):
     return context, ca, untrusted_ca
 
 
-def _receive(listener, context):
-    for reason in ("wrong name", "untrusted CA"):
+def _receive(listener, context, *, check_rejection=True):
+    for reason in ("wrong name", "untrusted CA") if check_rejection else ():
         client, _ = listener.accept()
         with client:
             client.settimeout(8)
@@ -169,6 +169,7 @@ def _receive(listener, context):
                 protocol = tls.version()
                 with tls.makefile("rb") as stream:
                     last_sequence = last_time = received = 0
+                    first_time = None
                     intervals = []
                     while length := stream.read(2):
                         if len(length) != 2 or int.from_bytes(length, "little") != header.size + state.size:
@@ -184,6 +185,8 @@ def _receive(listener, context):
                             raise ValueError("TLS telemetry did not preserve the native unavailable snapshot")
                         if received:
                             intervals.append(timestamp - last_time)
+                        else:
+                            first_time = timestamp
                         last_sequence, last_time = sequence, timestamp
                         received += 1
                         if received > 2 * rate:
@@ -192,6 +195,7 @@ def _receive(listener, context):
                         raise RuntimeError(f"only {received} TLS telemetry states received at {rate} Hz")
         intervals.sort()
         runs.append({"offered_hz": rate, "received_states": received, "tls_version": protocol,
+                     "first_state_us": first_time, "last_state_us": last_time,
                      "guest_interval_p95_us": intervals[(95 * len(intervals) - 1) // 100]})
     return runs
 
