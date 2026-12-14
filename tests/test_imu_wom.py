@@ -3,6 +3,7 @@ import ctypes
 import pathlib
 import re
 import shutil
+import sys
 import subprocess
 
 import pytest
@@ -31,6 +32,8 @@ def _function(text, signature):
 def lib(tmp_path_factory):
     if not shutil.which("cc"):
         pytest.skip("needs a host C compiler")
+    if sys.platform == "win32":
+        pytest.skip("builds a POSIX shared library (-fPIC .so)")
     tmp = tmp_path_factory.mktemp("wom")
     (tmp / "shim.c").write_text(
         '#include "imu_wom.h"\n'

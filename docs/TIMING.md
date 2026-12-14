@@ -99,3 +99,19 @@ selectors and returns `SensorSample(..., clock_domain="device_synced")`:
 - Module-internal processing delays (shield, ultrasonic) are not calibrated; the midpoint rule assumes the sample is
   taken halfway through the round trip.
 - TCP/Wi-Fi CLOCK exchanges carry stack latency of the Link task on the robot; the min-RTT filter removes most of it.
+
+## Latency
+
+Two polls were replaced by event wakeups (firmware/core):
+
+- The estimator (`core_est`) waits on a task notification given by the acquisition task after each encoder
+  completion is published, with a 15 ms timeout as the fallback (it used to poll every 10 ms). Pairing and the
+  usable checks are unchanged.
+- The Link transport (`core_link`) is notified from the UART0 RX ISR and waits with a 20 ms timeout fallback
+  (it used to `vTaskDelay(1)`). It still yields one tick when the per-pass RX budget is exhausted.
+
+`native_core.health()` reports (always on, 32-bit, since boot): `tick_rate_hz`, `est_pair_age_us_max` and
+`est_pair_age_us_mean` (publish time minus the older encoder receipt of the pair), `est_imu_age_us_max` (estimator
+read time minus the IMU sample time), `est_wakeups`, `link_wakeups` (notified wakes). With
+`CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS`, `task_cpu_us` maps `core_est`, `core_acquire`, `core_imu`, `board_io`,
+`mavlink`, `link_tcp`, `core_link`, `core_control`, `core_record`, `mp_task`, `IDLE0`, `IDLE1` to run time in us.

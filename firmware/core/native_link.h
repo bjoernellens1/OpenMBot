@@ -12,6 +12,7 @@ typedef struct {
     uint32_t rx_high_water;
     uint32_t rx_drops;
     uint32_t tx_drops;
+    uint32_t wakeups;
 } openmbot_link_health_t;
 
 #define OPENMBOT_LINK_MAX_ENCODED 51

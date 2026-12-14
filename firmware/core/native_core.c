@@ -32,6 +32,10 @@
 #if OPENMBOT_BOARD_IO
 #include "board_io.h"
 #endif
+#if OPENMBOT_AUDIO
+#include "audio.h"
+#include "audio_stream.h"
+#endif
 #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 #include "motion.h"
 #endif
@@ -301,6 +305,14 @@ static void acquire(void *arg) {
             #endif
             portEXIT_CRITICAL(&snapshot_lock);
         }
+        #if OPENMBOT_ESTIMATION
+        for (size_t i = 0; i < finished; ++i) {
+            if (done[i].sensor == MBUILD_LEFT_ENCODER || done[i].sensor == MBUILD_RIGHT_ENCODER) {
+                openmbot_estimation_notify();  // event-driven estimator; its timeout is the fallback
+                break;
+            }
+        }
+        #endif
     }
 }
 
@@ -863,11 +875,13 @@ static MP_DEFINE_CONST_FUN_OBJ_0(core_gamepad_pairing_obj, core_gamepad_pairing)
 #endif
 
 #if OPENMBOT_LINK_TCP
-// link_tcp_start(port, key[, ota_port]): ota_port 0 or absent leaves Wi-Fi OTA off.
+// link_tcp_start(port, key[, ota_port[, audio_port]]): 0 or absent leaves Wi-Fi OTA / the speech stream off.
 static mp_obj_t core_link_tcp_start(size_t n_args, const mp_obj_t *args) {
     mp_int_t port = mp_obj_get_int(args[0]);
     mp_int_t ota_port = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
-    if (port < 1 || port > UINT16_MAX || ota_port < 0 || ota_port > UINT16_MAX || ota_port == port) {
+    mp_int_t audio_port = n_args > 3 ? mp_obj_get_int(args[3]) : 0;
+    if (port < 1 || port > UINT16_MAX || ota_port < 0 || ota_port > UINT16_MAX || ota_port == port
+            || audio_port < 0 || audio_port > UINT16_MAX || (audio_port != 0 && (audio_port == port || audio_port == ota_port))) {
         mp_raise_ValueError(MP_ERROR_TEXT("invalid port"));
     }
     mp_buffer_info_t key;
@@ -875,10 +889,13 @@ static mp_obj_t core_link_tcp_start(size_t n_args, const mp_obj_t *args) {
     if (key.len != 32) {
         mp_raise_ValueError(MP_ERROR_TEXT("Link key must be 32 bytes"));
     }
+#if OPENMBOT_AUDIO
+    openmbot_audio_stream_set_port((uint16_t)audio_port);
+#endif
     openmbot_link_tcp_start(port, ota_port, key.buf);
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_link_tcp_start_obj, 2, 3, core_link_tcp_start);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_link_tcp_start_obj, 2, 4, core_link_tcp_start);
 
 static mp_obj_t core_ota_state(void) {
     char label[OPENMBOT_OTA_LABEL_MAX + 1];
@@ -1017,6 +1034,35 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_link_rx_high_water, link.rx_high_water);
     UINT(MP_QSTR_link_rx_drops, link.rx_drops);
     UINT(MP_QSTR_link_tx_drops, link.tx_drops);
+    UINT(MP_QSTR_link_wakeups, link.wakeups);
+    UINT(MP_QSTR_tick_rate_hz, configTICK_RATE_HZ);
+    #if OPENMBOT_ESTIMATION
+    {
+        openmbot_estimation_stats_t est = openmbot_estimation_stats();
+        UINT(MP_QSTR_est_pair_age_us_max, est.pair_age_max_us);
+        UINT(MP_QSTR_est_pair_age_us_mean, est.pair_age_mean_us);
+        UINT(MP_QSTR_est_imu_age_us_max, est.imu_age_max_us);
+        UINT(MP_QSTR_est_wakeups, est.wakeups);
+    }
+    #endif
+    #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    {
+        static const char *const names[] = {"core_est", "core_acquire", "core_imu", "board_io", "mavlink",
+            "link_tcp", "core_link", "core_control", "core_record", "mp_task", "IDLE0", "IDLE1"};
+        TaskStatus_t states[24];
+        const UBaseType_t count = uxTaskGetSystemState(states, MP_ARRAY_SIZE(states), NULL);
+        mp_obj_t cpu = mp_obj_new_dict(MP_ARRAY_SIZE(names));
+        for (UBaseType_t i = 0; i < count; ++i) {
+            for (size_t n = 0; n < MP_ARRAY_SIZE(names); ++n) {
+                if (strcmp(states[i].pcTaskName, names[n]) == 0) {
+                    mp_obj_dict_store(cpu, mp_obj_new_str(names[n], strlen(names[n])),
+                        mp_obj_new_int_from_uint(states[i].ulRunTimeCounter));
+                }
+            }
+        }
+        STORE(MP_QSTR_task_cpu_us, cpu);
+    }
+    #endif
     #if OPENMBOT_LINK_TCP
     openmbot_link_tcp_health_t tcp = openmbot_link_tcp_health();
     UINT(MP_QSTR_link_tcp_connections, tcp.connections);
@@ -1343,6 +1389,18 @@ static const mp_rom_map_elem_t core_globals[] = {
     #if OPENMBOT_LINK_TCP
     { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },
     { MP_ROM_QSTR(MP_QSTR_ota_state), MP_ROM_PTR(&core_ota_state_obj) },
+    #endif
+    #if OPENMBOT_AUDIO
+    { MP_ROM_QSTR(MP_QSTR_audio_pins), MP_ROM_PTR(&openmbot_audio_pins_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audio_tone), MP_ROM_PTR(&openmbot_audio_tone_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audio_play), MP_ROM_PTR(&openmbot_audio_play_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audio_stop), MP_ROM_PTR(&openmbot_audio_stop_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audio_volume), MP_ROM_PTR(&openmbot_audio_volume_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audio_status), MP_ROM_PTR(&openmbot_audio_status_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audio_probe_tone), MP_ROM_PTR(&openmbot_audio_probe_tone_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mic_level), MP_ROM_PTR(&openmbot_mic_level_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mic_read), MP_ROM_PTR(&openmbot_mic_read_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mic_probe), MP_ROM_PTR(&openmbot_mic_probe_obj) },
     #endif
     #if OPENMBOT_MAVLINK
     { MP_ROM_QSTR(MP_QSTR_mavlink_start), MP_ROM_PTR(&core_mavlink_start_obj) },

@@ -53,6 +53,14 @@ typedef struct {
 } openmbot_pose_fixed_t;
 
 void openmbot_estimation_start(void);
+// Wake the estimator after an encoder completion; safe before the task exists, no allocation.
+void openmbot_estimation_notify(void);
+// Latency counters since boot (32-bit): wakeups, now - oldest encoder receipt at publish
+// (max, mean), now - IMU sample time at the pair read (max).
+typedef struct {
+    uint32_t wakeups, pair_age_max_us, pair_age_mean_us, imu_age_max_us;
+} openmbot_estimation_stats_t;
+openmbot_estimation_stats_t openmbot_estimation_stats(void);
 openmbot_pose_fixed_t openmbot_estimation_pose_fixed(void);
 openmbot_fusion_t openmbot_fusion_read(void);
 // Short critical section copying a few words; no allocation, safe from any task.

@@ -19,6 +19,7 @@ See the [v0.1 release candidate guide](docs/RELEASE.md) for clean installation, 
 | OpenMBot Link on USB-only Core | Read-only battery, encoder and range telemetry in QEMU |
 | Wi-Fi Link and teleop (standard hardware build) | Run the robot over Wi-Fi with `scripts/teleop.py`. Provision with `scripts/provision_wifi.py`. [Link over TCP](docs/LINK-TCP.md). USB-only is the fallback build. |
 | Wi-Fi OTA update | `scripts/ota_wifi.py IMAGE` streams a new image into the inactive slot over authenticated TCP 7448 and confirms it after reboot. [Wi-Fi OTA](docs/OTA-WIFI.md) |
+| Audio and speech | Speaker, microphone, beeps, emoji sounds and host-side TTS (`robot.say`, `scripts/say.py`); output pin and microphone mode need the hardware probe. [Audio](docs/AUDIO.md) |
 | DualShock 4 teleoperation (opt-in build) | Pair a PS4 controller directly with the robot over Bluetooth and drive without a computer. [Gamepad](docs/GAMEPAD.md) |
 | MAVLink 2 telemetry (stage M1) | Native heartbeat, battery, wheel distance and sonar over Wi-Fi UDP 14550, read-only. [MAVLink M1](docs/MAVLINK.md) |
 | Native QEMU motion fixture | Bounded virtual wheel commands, stop, expiry during a scheduler hold or serial detach, and disarmed reconnect |
@@ -31,7 +32,7 @@ The simulator runs on Python 3.10+ with no runtime dependencies. From a clone:
 
 ```sh
 python -m openmbot
-python -m unittest discover -s tests -v
+python -m pytest -q tests
 ```
 
 The example connects to the simulated robot, reads a modeled range, moves for a finite simulated interval and stops. `Room` in `openmbot.sim` sets the four wall coordinates in metres. Call `command_velocity()` and `advance()` to sample during a command, or `drive()` to execute the whole interval at once. Snapshots include encoder angles, wheel rates, yaw rate, ideal lateral acceleration and wall contact. These are idealized software measurements.

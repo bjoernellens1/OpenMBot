@@ -17,7 +17,10 @@ it stops the robot within RELEASE_S. The host renews a 300 ms lease at 20 Hz; if
 stops on its own within about 0.3 s.
 """
 import argparse
-import curses
+try:
+    import curses
+except ImportError:  # Windows: no curses; the web app imports this module for Teleop only
+    curses = None
 import math
 import os
 import re
@@ -53,8 +56,8 @@ TWIST = {  # teleop_twist_keyboard layout, plus arrows and WASD
     ord(","): (-1, 0), ord("m"): (-1, -1), ord("."): (-1, 1),
 }
 DIRECTIONS = {**TWIST,
-    curses.KEY_UP: (1, 0), curses.KEY_DOWN: (-1, 0),
-    curses.KEY_LEFT: (0, 1), curses.KEY_RIGHT: (0, -1),
+    **({curses.KEY_UP: (1, 0), curses.KEY_DOWN: (-1, 0),
+        curses.KEY_LEFT: (0, 1), curses.KEY_RIGHT: (0, -1)} if curses else {}),
 }
 
 

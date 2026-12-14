@@ -8,6 +8,7 @@ import math
 import pathlib
 import re
 import shutil
+import sys
 import subprocess
 import time
 
@@ -77,13 +78,15 @@ def _compile():
     cc = shutil.which("cc") or shutil.which("gcc")
     if cc is None:
         pytest.skip("no host C compiler")
+    if sys.platform == "win32":
+        pytest.skip("builds a POSIX shared library (-fPIC .so)")
     text = SOURCE.read_text()
     header = (ROOT / "firmware/core/estimation.h").read_text()
     fn = lambda name: re.search(r"static \w+ %s\(.*?\n}\n" % name, text, re.S).group(0)
     funcs = "\n".join(fn(n) for n in ("wheel_increments", "integrate", "clampf", "advance", "fuse_step"))
     consts = "\n".join(re.findall(r"#define (?:WHEEL_RADIUS_M|HALF_TRACK_M|DEG_TO_RAD|GYRO_BIAS_PRIOR_RPS|BIAS_CLAMP_RPS|REST_\w+|BIAS_TAU_S|FUSE_GYRO_WEIGHT|SLIP_\w+) .*", text))
     consts += "\n" + "\n".join(re.findall(r"#define GYRO_Z_SIGN .*", header))
-    limits = re.search(r"enum \{\s*POLL_MS.*?MAX_RATE_GAP_US = \d+,", text, re.S).group(0) + "};"
+    limits = re.search(r"enum \{\s*WAIT_MS.*?MAX_RATE_GAP_US = \d+,", text, re.S).group(0) + "};"
     fusion_t = re.search(r"typedef struct \{\s*bool gyro_valid;.*?\} openmbot_fusion_t;", header, re.S).group(0)
     source = f"""
 #include <math.h>

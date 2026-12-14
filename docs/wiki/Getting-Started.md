@@ -6,7 +6,7 @@ Start with the [repository quick start](https://github.com/bjoernellens1/OpenMBo
 git clone https://github.com/bjoernellens1/OpenMBot.git
 cd OpenMBot
 python -m openmbot
-python -m unittest discover -s tests -v
+python -m pytest -q tests
 ```
 
 Check the README before attempting a physical connection. The initial example uses idealized simulated motion; hardware support requires documented qualification.
