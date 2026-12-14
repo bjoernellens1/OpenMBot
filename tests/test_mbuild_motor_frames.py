@@ -37,7 +37,7 @@ def test_motor_frames_match_reference(tmp_path):
     binary = tmp_path / "driver"
     subprocess.run(
         ["cc", "-std=c11", "-Wall", "-Werror", f"-I{CORE / 'drivers'}", str(source),
-         str(CORE / "drivers" / "mbuild_frames.c"), "-o", str(binary)],
+         str(CORE / "drivers" / "mbuild_frames.c"), "-lm", "-o", str(binary)],
         check=True,
     )
     output = subprocess.run([str(binary)], check=True, capture_output=True, text=True).stdout

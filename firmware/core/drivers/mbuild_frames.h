@@ -25,3 +25,47 @@ size_t mbuild_frame_sonar_eyes(uint8_t *out, uint8_t block, const uint8_t levels
 // Colour-sensor light: model is MBUILD_TYPE_DUAL_RGB or MBUILD_TYPE_QUAD_COLOR, mode 0..127.
 // rgb=false sends set_light_color, rgb=true sends set_rgb_color.
 size_t mbuild_frame_color_light(uint8_t *out, uint8_t block, uint16_t model, uint8_t mode, bool rgb);
+
+/* Report mode (module pushes readings instead of answering requests). Command ids and the
+ * ('BYTE','long') argument encoding are from the owner's private registry
+ * (makeblock/mbuild/registry.py:76-84 for 0x630F, :341-359 for 0x6320): a raw 7-bit mode byte
+ * and a period in milliseconds 7-bit expanded to five bytes. The mode byte VALUE is not in the
+ * registry; MBUILD_REPORT_PERIODIC is an assumption until a pushed frame is seen on hardware. */
+enum {
+    MBUILD_CMD_ULTRASONIC_REPORT = 127,
+    MBUILD_CMD_QUAD_ALL_DATA_REPORT = 123,
+    MBUILD_CMD_QUAD_COLOR_REPORT = 124,
+    MBUILD_CMD_QUAD_OFFSET_REPORT = 125,
+    MBUILD_CMD_QUAD_STATE_REPORT = 126,
+    MBUILD_CMD_QUAD_INTENSITY_REPORT = 127,
+    MBUILD_CMD_QUAD_GET_COLOR = 6,
+    MBUILD_REPORT_OFF = 0,
+    MBUILD_REPORT_PERIODIC = 1,
+};
+size_t mbuild_frame_report_mode(uint8_t *out, uint8_t block, uint16_t type, uint8_t command,
+                                uint8_t mode, uint32_t period_ms);
+// Request without parameters (e.g. quad colour get_color), same envelope as the others.
+size_t mbuild_frame_query(uint8_t *out, uint8_t block, uint16_t type, uint8_t command);
+// Raw command with one raw 7-bit BYTE parameter (color_light_raw exploration).
+size_t mbuild_frame_byte_command(uint8_t *out, uint8_t block, uint16_t type, uint8_t command, uint8_t value);
+
+typedef enum {
+    MBUILD_MISSED,
+    MBUILD_NO_ECHO,
+    MBUILD_SAMPLE,
+} mbuild_result_t;
+
+// Ultrasonic get_centimeter reply payload (five 7-bit groups of a binary32, centimetres);
+// shared by the polled reply and the pushed frame. Millimetres on MBUILD_SAMPLE.
+mbuild_result_t mbuild_decode_sonar(const uint8_t *groups, int32_t *millimeters);
+
+// Incremental parser for a stream of frames (F0 body F7). Feed every received byte; when it
+// returns true, body[0..length) is a complete checksum-valid frame body
+// (block, type, subtype, command, data..., checksum) until the next call. No allocation.
+typedef struct {
+    uint8_t body[MBUILD_FRAME_MAX];
+    uint8_t length;
+    bool in_frame;
+    uint32_t bad;  // frames dropped for checksum, overflow or a stray byte
+} mbuild_stream_t;
+bool mbuild_stream_feed(mbuild_stream_t *stream, uint8_t byte);

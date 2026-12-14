@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
+#include <math.h>
 #include <string.h>
 
 #include "mbuild_frames.h"
@@ -82,4 +83,69 @@ size_t mbuild_frame_color_light(uint8_t *out, uint8_t block, uint16_t model, uin
     uint8_t *end = begin_for(out, block, model, rgb ? 0x11 : 0x10);
     *end++ = mode & 0x7f;
     return finish(out, end);
+}
+
+size_t mbuild_frame_report_mode(uint8_t *out, uint8_t block, uint16_t type, uint8_t command,
+                                uint8_t mode, uint32_t period_ms) {
+    uint8_t *end = begin_for(out, block, type, command);
+    *end++ = mode & 0x7f;  // 'BYTE'
+    end = put_groups(end, period_ms, 5);  // 'long'
+    return finish(out, end);
+}
+
+size_t mbuild_frame_query(uint8_t *out, uint8_t block, uint16_t type, uint8_t command) {
+    return finish(out, begin_for(out, block, type, command));
+}
+
+size_t mbuild_frame_byte_command(uint8_t *out, uint8_t block, uint16_t type, uint8_t command, uint8_t value) {
+    uint8_t *end = begin_for(out, block, type, command);
+    *end++ = value & 0x7f;
+    return finish(out, end);
+}
+
+mbuild_result_t mbuild_decode_sonar(const uint8_t *groups, int32_t *millimeters) {
+    if (groups[4] > 0x0f) {
+        return MBUILD_MISSED;
+    }
+    uint32_t bits = 0;
+    for (unsigned group = 0; group < 5; ++group) {
+        bits |= (uint32_t)groups[group] << (group * 7);
+    }
+    float centimeters;
+    memcpy(&centimeters, &bits, sizeof(centimeters));
+    if (centimeters == 300.0f) {
+        return MBUILD_NO_ECHO;
+    }
+    if (!(centimeters >= 3.0f && centimeters < 300.0f)) {
+        return MBUILD_MISSED;
+    }
+    // Match ESP32 MicroPython: multiply in binary32, then round ties to even.
+    int32_t mm = (int32_t)nearbyintf(centimeters * 10.0f);
+    *millimeters = mm < 3000 ? mm : 2999;
+    return MBUILD_SAMPLE;
+}
+
+bool mbuild_stream_feed(mbuild_stream_t *stream, uint8_t byte) {
+    if (byte == 0xf0) {
+        stream->in_frame = true;
+        stream->length = 0;
+    } else if (stream->in_frame && byte == 0xf7) {
+        stream->in_frame = false;
+        if (stream->length >= 5) {
+            unsigned checksum = 0;
+            for (unsigned i = 0; i + 1 < stream->length; ++i) {
+                checksum += stream->body[i];
+            }
+            if (stream->body[stream->length - 1] == (checksum & 0x7f)) {
+                return true;
+            }
+        }
+        ++stream->bad;
+    } else if (stream->in_frame && byte < 0x80 && stream->length < sizeof(stream->body)) {
+        stream->body[stream->length++] = byte;
+    } else if (stream->in_frame) {
+        stream->in_frame = false;
+        ++stream->bad;
+    }
+    return false;
 }
