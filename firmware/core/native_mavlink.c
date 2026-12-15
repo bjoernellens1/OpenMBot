@@ -21,6 +21,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
 #include "third_party/mavlink/common/mavlink.h"
+#include "attitude_logic.h"
 #pragma GCC diagnostic pop
 
 #include "mavlink/mavlink_msg_openmbot_hw.h"
@@ -266,26 +267,47 @@ static void send_wheels(int64_t now_us) {
 static void send_odometry(int64_t now_us) {
     openmbot_estimation_t state;
     openmbot_fusion_t fusion;
-    openmbot_estimation_fusion_read(&state, &fusion);
+    openmbot_attitude_t att;
+    openmbot_estimation_pose_read(&state, &fusion, &att);
     if (!state.valid || now_us - state.oldest_receipt_us > 80000) {
         return;
     }
     // Fused (gyro yaw) once the gyro has latched: the estimator then advances yaw from the wheels
     // whenever the gyro is not fresh, so the continuous fused frame never drops out.
+    // Position is the 6D estimate (att.x/y/z, level = identical to the planar fused x/y); before
+    // the gyro latches the wheel-only planar pose is sent with roll = pitch = 0.
     const bool use_fused = fusion.gyro_valid;
-    const float x = use_fused ? fusion.fx_m : state.x_m;
-    const float y = use_fused ? fusion.fy_m : state.y_m;
+    const bool tilt = use_fused && att.valid;
+    const float x = use_fused ? att.x_m : state.x_m;
+    const float y = use_fused ? att.y_m : state.y_m;
+    const float z_up = use_fused ? att.z_m : 0.0f;
     const float yaw = use_fused ? fusion.fyaw_rad : state.yaw_rad;
     const float w = use_fused ? fusion.fw_rps : state.w_rps;
-    const float half = -0.5f * yaw;
-    const float q[4] = {cosf(half), 0.0f, 0.0f, sinf(half)};
-    float pose_covariance[21] = {NAN};
-    float velocity_covariance[21] = {NAN};
+    float q[4];
+    attitude_quaternion(tilt ? att.roll_rad : 0.0f, tilt ? att.pitch_rad : 0.0f, -yaw, q);
+    // Honest diagonal (x y z roll pitch yaw): wheel odometry drifts ~3 % of the path (1 sigma), z
+    // ~5 % of the path on slopes; roll/pitch ~1.5 deg while the accelerometer is weighted, 4 deg
+    // while the gyro carries it; yaw has no absolute reference (grows with the path, 2 deg/m).
+    const float path = att.path_m;
+    const float pos_var = 1.0e-6f + 0.0009f * path * path;
+    const float tilt_sigma = att.weight > 0.2f ? 0.026f : 0.07f;
+    float pose_covariance[21];
+    for (unsigned i = 0; i < 21; ++i) {
+        pose_covariance[i] = NAN;
+    }
+    pose_covariance[0] = pose_covariance[6] = pos_var;               // x, y
+    pose_covariance[11] = use_fused ? 1.0e-6f + 0.0025f * path * path : NAN;  // z
+    pose_covariance[15] = pose_covariance[18] = tilt ? tilt_sigma * tilt_sigma : NAN;  // roll, pitch
+    pose_covariance[20] = 1.0e-4f + 0.0012f * path * path;           // yaw (0.035 rad per m)
+    float velocity_covariance[21];
+    for (unsigned i = 0; i < 21; ++i) {
+        velocity_covariance[i] = NAN;
+    }
     mavlink_msg_odometry_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
         (uint64_t)state.time_us, MAV_FRAME_LOCAL_FRD, MAV_FRAME_BODY_FRD,
-        x, -y, 0.0f, q,
+        x, -y, -z_up, q,
         state.rate_valid ? state.v_mps : NAN, 0.0f, 0.0f,
-        NAN, NAN, state.rate_valid ? -w : NAN,
+        tilt ? att.roll_rate_rps : NAN, tilt ? -att.pitch_rate_rps : NAN, state.rate_valid ? -w : NAN,
         pose_covariance, velocity_covariance, 0, MAV_ESTIMATOR_TYPE_NAIVE, 0);
     send_message();
 }
@@ -315,8 +337,11 @@ static void send_imu(int64_t now_us) {
         (int16_t)(gx * 1000.0f), (int16_t)(-gy * 1000.0f), (int16_t)(-gz_ccw * 1000.0f),
         0, 0, 0, 0);
     batch_message();
-    const float roll = atan2f(ay, az);
-    const float pitch = atan2f(-ax, sqrtf(ay * ay + az * az));  // nose-up positive (FRD): forward accel reads -sin(pitch)
+    // Roll/pitch come from the fused estimate (attitude_logic.c, gyro-aided, acceleration-compensated,
+    // gated): the same state as ODOMETRY. Without it (IMU just started) the raw tilt is sent.
+    const openmbot_attitude_t att = openmbot_attitude_read();
+    const float roll = att.valid ? att.roll_rad : atan2f(ay, az);
+    const float pitch = att.valid ? att.pitch_rad : atan2f(-ax, sqrtf(ay * ay + az * az));  // nose-up positive (FRD)
     const float yaw = fusion.gyro_valid && gyro_ok ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
     mavlink_msg_attitude_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
         roll, pitch, yaw, gx, -gy, -gz_ccw);

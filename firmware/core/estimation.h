@@ -53,6 +53,24 @@ typedef struct {
     int32_t field[10];
 } openmbot_pose_fixed_t;
 
+// Gyro-aided roll/pitch of the fused estimate (attitude_logic.h): published with the same estimator
+// task, FRD angle convention of MAVLink ATTITUDE. valid = the filter runs on a healthy gyro; the raw
+// accelerometer-only tilt of the same window and the accelerometer weight (0 = gyro only) are
+// diagnostics.
+typedef struct {
+    bool valid;
+    float roll_rad, pitch_rad, raw_roll_rad, raw_pitch_rad, weight;
+    int64_t time_us;  // esp_timer time of the IMU window end
+    float up_x;               // world-vertical component of the body x-axis (attitude_logic.h)
+    float roll_rate_rps, pitch_rate_rps;  // bias-corrected body rates in the published angle convention
+    // Position block below is written by the pair step, everything above by the IMU pass.
+    // 6D fused position (attitude_logic.h attitude_pose_t): x y horizontal (planar-compatible), z up.
+    float x_m, y_m, z_m, path_m;  // keep contiguous and last: copied as one block
+} openmbot_attitude_t;
+openmbot_attitude_t openmbot_attitude_read(void);
+// Wheel, fusion and 6D snapshot under one lock (the 20 Hz ODOMETRY stream).
+void openmbot_estimation_pose_read(openmbot_estimation_t *state, openmbot_fusion_t *fusion, openmbot_attitude_t *att);
+
 void openmbot_estimation_start(void);
 // Wake the estimator after an encoder completion; safe before the task exists, no allocation.
 void openmbot_estimation_notify(void);

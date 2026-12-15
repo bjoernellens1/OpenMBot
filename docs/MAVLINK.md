@@ -20,7 +20,7 @@ Stage M1 of the [MAVLink 2 plan](../ROADMAP.md): a native heartbeat and read-onl
 | WHEEL_DISTANCE | 20 Hz | two wheels, distance = encoder angle (rad) x 0.0325 m, `time_usec` = receipt time of the newer sample; sent only while both samples are current |
 | ODOMETRY | 20 Hz | fused odometry (wheel-only while the gyro is not fresh), see below; sent only while the last encoder pair is at most 80 ms old |
 | SCALED_IMU | 50 Hz | onboard IMU, FRD axes; accel mG, gyro mrad/s (z bias-corrected); sent only while the IMU is delivering |
-| ATTITUDE | 50 Hz | roll/pitch from the accelerometer (pitch nose-up positive, `atan2(-ax, hypot(ay, az))`), yaw = fused yaw (clockwise positive); same gating |
+| ATTITUDE | 50 Hz | roll/pitch of the fused estimate (gyro-aided, acceleration-compensated, gated; same state as ODOMETRY; `atan2(-gx, hypot(gy, gz))` convention as before), yaw = fused yaw (clockwise positive); same gating. Raw accelerometer tilt while the filter has not started |
 | DISTANCE_SENSOR | 10 Hz | forward ultrasound, centimetres clamped to 3 to 300; sent only while the sonar sample is current |
 
 | OPENMBOT_STATE (42000) | on change, at most 10 Hz, keep-alive 1 Hz | gyro-only yaw, quad colour sensor raw bytes, last colour-light mode, motion stop reason, driving/armed/maintenance flags (private dialect, below) |
@@ -52,7 +52,7 @@ Built with `OPENMBOT_ESTIMATION` (on by default with `OPENMBOT_MOTION`; `OPENMBO
 - Bias: prior -0.177 dps (this unit's stock offset) until measured. Re-estimated only at true rest: wheels unchanged AND |accel| within 1 g +/- 0.06 with max-min under 0.04 g AND gyro within 3 dps of the bias on all axes, for more than 1 s (first time: mean over the window; afterwards an EMA with 2 s time constant, clamped to 5 dps). This sets `stationary`.
 - Gyro-only: yaw integrated from gyro z (`GYRO_Z_SIGN` = +1, counter-clockwise positive, assumed standard right-handed MPU axes, not verified by a rotation test), x/y from the wheel linear distance with gyro yaw.
 - Fused: yaw rate = 0.98 gyro + 0.02 wheel; 1.0 gyro while `slip` is set. Slip: wheel and gyro yaw rate differ by more than 0.3 rad/s + 25 % of the gyro rate for 3 consecutive pairs (cleared when it agrees again).
-- SCALED_IMU/ATTITUDE assume chip axes are robot x forward, y left, z up (accel Z = +1 g flat) and negate y and z for FRD. Roll/pitch are accelerometer-only (no dynamic correction).
+- SCALED_IMU/ATTITUDE assume chip axes are robot x forward, y left, z up (accel Z = +1 g flat) and negate y and z for FRD. Roll/pitch come from the fused 6D estimate (`attitude_logic.c`, docs/DRIVERS.md "Attitude and 6D pose"); ODOMETRY carries the same roll/pitch in its quaternion plus z (FRD, down) and a pose covariance diagonal.
 - `native_core.odometry_history()` records are 64 bytes: `<Q5fI4f4f` = time_us, wheel x y yaw v w, flags, gyro-only x y yaw w, fused x y yaw w. Flags: bit0 rate valid, bit1 gyro fresh, bit2 bias valid, bit3 slip, bit4 stationary.
 
 ## Messages received
