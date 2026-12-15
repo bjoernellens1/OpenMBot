@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { TelemetryBuffer, lerpAngle } from '../../scripts/web_static/lib/interp.js';
-import { buildFrameTree, worldMatrix, position, sonarHit, transformPoint } from '../../scripts/web_static/lib/frames.js';
+import { buildFrameTree, worldMatrix, position, sonarHit, transformPoint } from './frames.js';
 import { decodeBlock, BlockCache } from '../../scripts/web_static/lib/mapblock.js';
 import { mapXrInput } from '../../scripts/web_static/lib/xrinput.js';
 

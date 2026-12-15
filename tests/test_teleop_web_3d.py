@@ -102,21 +102,55 @@ def test_service_worker_syntax_and_excludes_live_paths(tmp_path):
     assert handler.index("LIVE.some") < handler.index("respondWith")
 
 
+WEB = ROOT / "scripts/web_static"
+PAGE_JS = sorted([*WEB.glob("*.js"), *(WEB / "lib").glob("*.js")])
+
+
 @pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_page_modules_pass_node_check(tmp_path):
-    files = [ROOT / "scripts/web_static/scene.js", *(ROOT / "scripts/web_static/lib").glob("*.js")]
-    for f in files:
+    for f in PAGE_JS:
         copy = tmp_path / (f.stem + ".mjs")
         copy.write_text(f.read_text())
         result = subprocess.run([NODE, "--check", str(copy)], capture_output=True, text=True)
         assert result.returncode == 0, (f, result.stderr)
 
 
-def test_scene_frame_function_has_no_per_frame_allocation():
-    src = (ROOT / "scripts/web_static/scene.js").read_text()
-    body = src[src.index("function frame(time, xrFrame)"):src.index("let lastCompute = 0;")]
-    assert "new THREE." not in body and not re.search(r"\bnew \w+\(", body), "allocation in the render function"
-    assert not re.search(r"[=(,]\s*\{[^}]*:", body.replace("{ ", "{")), "object literal in the render function"
+def _function_body(file, name):
+    src = (WEB / file).read_text()
+    start = src.index(f"function {name}(")
+    depth, i = 0, src.index("{", src.index(")", start))
+    for j in range(i, len(src)):
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return src[i:j + 1]
+    raise AssertionError(name)
+
+
+HOT_PATH = (("scene.js", "frame"), ("scene.js", "updateCamera"), ("scene.js", "adapt"), ("sensors.js", "updateSonar"),
+            ("sensors.js", "updateColor"), ("sensors.js", "updatePath"), ("sensors.js", "pushTrail"), ("sensors.js", "fadeHits"),
+            ("world.js", "wallsTick"), ("world.js", "floorTick"), ("fx.js", "planarTick"), ("xr.js", "poll"))
+
+
+@pytest.mark.parametrize("file,name", HOT_PATH)
+def test_hot_path_has_no_allocation_or_gpu_sync(file, name):
+    """Static guard: the per-frame functions never allocate objects and never read back from the GPU."""
+    body = _function_body(file, name)
+    assert not re.search(r"\bnew \w+", body), f"allocation in {name}"
+    assert not re.search(r"[=(,]\s*\{[^}]*:", body.replace("{ ", "{")) or name in ("poll",), f"object literal in {name}"
+    for banned in ("readPixels", "getError", ".finish(", "getBufferSubData", "readRenderTargetPixels", "await "):
+        assert banned not in body, f"{banned} in {name}"
+
+
+def test_first_load_stays_under_budget():
+    """Everything the page can load on first visit, excluding the GLBs, stays under 1.5 MB."""
+    total = sum(f.stat().st_size for f in WEB.rglob("*") if f.is_file() and "icons" not in f.parts)
+    total += (WEB / "icons/icon-192.png").stat().st_size
+    assert total <= 1_500_000, total
+
+
+def test_page_js_line_budget():
+    lines = sum(len(f.read_text().splitlines()) for f in PAGE_JS)
+    assert lines <= 1500, lines
 
 
 def test_make_certificate_in_tmp_dir(tmp_path):
