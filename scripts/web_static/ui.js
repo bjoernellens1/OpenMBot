@@ -156,6 +156,9 @@ function sourceText(){
   if(gp&&gp.active)return'gamepad: '+gp.id;
   if(keys.size)return'keys';
   return'none'}
+function streamText(st){if(!st)return'--';
+  const age=st.age_s==null?'--':st.age_s.toFixed(2)+' s',c=st.counts?Object.entries(st.counts).map(([k,v])=>k+':'+v).join(' '):'';
+  return `robot ${st.robot||'--'} from ${st.local||'--'}; stream age ${age}; ${st.datagrams_per_s==null?'--':st.datagrams_per_s} pkt/s; reasserts ${st.reasserts==null?'--':st.reasserts}; clock offset ${st.clock_offset_ms==null?'--':st.clock_offset_ms+' ms'}<br>${c}`}
 function renderPower(power){
   const v=powerPill(power),pw=$('pw');pw.hidden=!v.show;if(!v.show)return;
   $('pwbolt').hidden=!v.bolt;const u=$('pwusb');u.textContent=v.usbText;u.dataset.u=v.usb;u.title=v.usbTitle;
@@ -173,7 +176,7 @@ function renderConn(d){
   const reach=performance.now()-lastGood>500?'<b style="color:#ef4444">NO SERVER</b>':'ok';
   const P=TELE.perf||{},M=TELE.mapStats||{};
   const rows=[...Object.entries(d).map(([k,v])=>[k,v==null?'--':typeof v==='object'?JSON.stringify(v):v]),
-    ['fps / frame ms / cpu ms',(P.fps||'--')+' / '+(P.ms||'--')+' / '+(P.cpu||'--')],['draw calls / tris',(P.calls||'--')+' / '+(P.tris||'--')],['map blocks / cells / Hz',(M.blocks||0)+' / '+(M.cells||0)+' / '+(M.hz||0)],['pose source',TELE.tel?TELE.tel.pose_source:'--'],['control source',sourceText()],['cmd rate Hz',sendHz.toFixed(1)],
+    ['fps / frame ms / cpu ms',(P.fps||'--')+' / '+(P.ms||'--')+' / '+(P.cpu||'--')],['draw calls / tris',(P.calls||'--')+' / '+(P.tris||'--')],['map blocks / cells / Hz',(M.blocks||0)+' / '+(M.cells||0)+' / '+(M.hz||0)],['pose source',TELE.tel?TELE.tel.pose_source:'--'],['pose quality',TELE.tel&&TELE.tel.pose_quality||'--'],['on stand',TELE.tel&&TELE.tel.on_stand?'YES':'no'],['stream source',streamText(TELE.tel&&TELE.tel.stream)],['control source',sourceText()],['cmd rate Hz',sendHz.toFixed(1)],
     ['last /cmd RTT ms',lastRtt==null?'--':lastRtt.toFixed(1)],['server',reach]];
   dbgt.innerHTML=rows.map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('')}
 

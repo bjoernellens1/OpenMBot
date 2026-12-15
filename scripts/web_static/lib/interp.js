@@ -13,12 +13,22 @@ export class TelemetryBuffer {
     this.v = FIELDS.map(() => new Float64Array(capacity));
     this.n = 0; this.head = 0;       // ring: newest at (head-1)
     this.offset = null;              // local ms - device ms (tracks the minimum: least-delayed sample)
+    this.rejects = 0;
   }
-  reset() { this.n = 0; this.head = 0; this.offset = null; }
+  reset() { this.n = 0; this.head = 0; this.offset = null; this.rejects = 0; }
   push(tMs, localMs, s) {
+    if (!Number.isFinite(tMs) || !Number.isFinite(localMs)) return false;
+    for (let k = 0; k < FIELDS.length; k++) if (!Number.isFinite(s[FIELDS[k]])) return false;   // never buffer NaN
+    const newest = this.n ? this.t[(this.head - 1 + this.cap) % this.cap] : -Infinity;
+    if (tMs === newest) return false;                                                     // repeat of the same sample
+    if (tMs < newest) {                                                                   // out of order
+      // A robot reboot (device clock restarts) or one bad stamp must not freeze the pose for good.
+      if (++this.rejects < 5) return false;
+      this.reset();
+    }
+    this.rejects = 0;
     const off = localMs - tMs;
     this.offset = this.offset === null || off < this.offset ? off : this.offset + 0.02 * (off - this.offset);
-    if (this.n && tMs <= this.t[(this.head - 1 + this.cap) % this.cap]) return false;   // out of order
     const i = this.head;
     this.t[i] = tMs;
     for (let k = 0; k < FIELDS.length; k++) this.v[k][i] = s[FIELDS[k]];

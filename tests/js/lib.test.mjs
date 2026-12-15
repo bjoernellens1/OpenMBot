@@ -7,6 +7,7 @@ import { decodeBlock, BlockCache } from '../../scripts/web_static/lib/mapblock.j
 import { RangeFilter } from '../../scripts/web_static/lib/rangefilter.js';
 import { mapXrInput } from '../../scripts/web_static/lib/xrinput.js';
 import { powerPill } from '../../scripts/web_static/lib/power.js';
+import { isNum, finite, assignFinite, sanitize, setValue, setXYZ, staleSeconds } from '../../scripts/web_static/lib/finite.js';
 
 const fx = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
@@ -91,4 +92,28 @@ console.log('js ok');
   assert.equal(powerPill({ usb: 'unknown', chassis_conflict: true }).warn, 'POWER?');
   assert.equal(powerPill({ usb: 'unknown' }).usbText, 'USB?');
   assert.equal(powerPill({ usb: 'none', battery_percent: null }).percent, null);
+}
+
+// --- NaN guards: nothing non-finite may reach a transform or a uniform; the buffer never stores or emits NaN
+{
+  assert.equal(isNum(NaN), false); assert.equal(isNum(Infinity), false); assert.equal(isNum(null), false); assert.equal(isNum(0), true);
+  assert.equal(finite(undefined, 7), 7);
+  const dst = { x: 1, y: 2 };
+  assert.equal(assignFinite(dst, { x: NaN, y: 5 }, ['x', 'y']), false); assert.deepEqual(dst, { x: 1, y: 2 });   // all or nothing
+  assert.equal(assignFinite(dst, { x: 3, y: 5 }, ['x', 'y']), true); assert.deepEqual(dst, { x: 3, y: 5 });
+  const good = { a: 1, b: 2 }, o = { a: NaN, b: 5 };
+  assert.equal(sanitize(o, good, ['a', 'b']), false); assert.deepEqual(o, { a: 1, b: 5 }); assert.equal(good.b, 5);
+  const u = { value: 0.5 }; setValue(u, NaN); setValue(u, Infinity); assert.equal(u.value, 0.5); setValue(u, 2); assert.equal(u.value, 2);
+  const v = { set(x, y, z) { this.p = [x, y, z]; } };
+  assert.equal(setXYZ(v, 1, NaN, 3), false); assert.equal(v.p, undefined); assert.equal(setXYZ(v, 1, 2, 3), true);
+  assert.equal(staleSeconds(5000, 4500), null); assert.equal(staleSeconds(5000, 2000), 3); assert.equal(staleSeconds(5000, null), Infinity);
+  const b = new TelemetryBuffer(), out = {};
+  const S = (x, o = {}) => Object.assign({ x, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 }, o);
+  assert.equal(b.push(100, 1000, S(NaN)), false); assert.equal(b.push(null, 1000, S(1)), false); assert.equal(b.n, 0);
+  for (let i = 0; i < 10; i++) b.push(1000 + i * 50, 2000 + i * 50, S(i));
+  for (let i = 0; i < 40; i++) { b.sample(2000 + i * 13, out); for (const k of Object.keys(out)) assert.ok(Number.isFinite(out[k]), `sample ${k}`); }
+  // a stationary robot repeats its stamp: not a rejection streak. A device clock restart (reboot) re-seeds the buffer after 5 old stamps.
+  for (let i = 0; i < 20; i++) assert.equal(b.push(1450, 2450, S(9)), false); assert.equal(b.n, 10);
+  for (let i = 0; i < 6; i++) b.push(100 + i * 50, 3000 + i * 50, S(100 + i));
+  b.sample(3300, out); assert.ok(out.x >= 100, `rebased after reboot: ${out.x}`);
 }

@@ -67,6 +67,8 @@ class MavlinkRobot:
     SYNC_INTERVAL_S = 1.0
     STALE_WHEELS_S = 0.5
     STALE_RANGE_S = 1.0
+    STREAM_QUIET_S = 1.0    # no stream message for this long: re-assert ourselves as the robot's peer
+    REASSERT_PERIOD_S = 0.25
 
     def __init__(self, sock, signing_key: bytes, *, clock: Callable[[], float] = monotonic,
                  timeout_s: float = 2.0):
@@ -91,6 +93,10 @@ class MavlinkRobot:
         self._pending_sync = {}
         self._sync_count = 0
         self._last_beat = 0.0
+        self._born = clock()
+        self._last_stream_rx = None  # newest telemetry stream message (not heartbeat/ack/text)
+        self._reasserts = 0          # heartbeats sent because the stream went quiet (peer stolen)
+        self.debug = None            # optional callable(kind, **fields): command/ack/refusal trace (DebugLog.log)
         # Telemetry and session state, guarded by self._state.
         self._last_rx = None
         self._heartbeat = None      # (receipt_s, armed, owner)
@@ -200,7 +206,13 @@ class MavlinkRobot:
     def _send_heartbeat(self):
         self._send(self._mav.heartbeat_encode(mavlink.MAV_TYPE_GCS, mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0))
 
+    def _trace(self, kind, **fields):
+        trace = self.debug
+        if trace is not None:
+            trace(kind, **fields)
+
     def _send_setpoint(self, vx, yaw_rate):
+        self._trace("tx_setpoint", vx=vx, yaw_rate=yaw_rate)
         self._send(self._mav.set_position_target_local_ned_encode(
             0, ROBOT_SYSTEM, ROBOT_COMPONENT, mavlink.MAV_FRAME_BODY_FRD, TYPE_MASK,
             0, 0, 0, vx, 0, 0, 0, 0, 0, 0, yaw_rate))
@@ -256,6 +268,8 @@ class MavlinkRobot:
         kind = message.get_type()
         with self._state:
             self._last_rx = now
+            if kind not in ("HEARTBEAT", "COMMAND_ACK", "STATUSTEXT", "TIMESYNC", "NAMED_VALUE_INT"):
+                self._last_stream_rx = now
             if kind == "HEARTBEAT":
                 armed = bool(message.base_mode & mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
                 owner = message.custom_mode
@@ -271,8 +285,11 @@ class MavlinkRobot:
                 self._range = (now, message.time_boot_ms * 1000, message.current_distance / 100.0)
             elif kind == "COMMAND_ACK":
                 self._acks[message.command] = (now, message)
+                self._trace("ack", command=message.command, result=message.result, reason=self._reason(message),
+                            signed=bool(message.get_signed()))
             elif kind == "STATUSTEXT":
                 text = message.text
+                self._trace("statustext", text=text)
                 if text.startswith("M3 stop:"):
                     self._armed = False
                     self._target = None
@@ -281,6 +298,7 @@ class MavlinkRobot:
                 elif text.startswith("M3 refuse:"):
                     self._refusals += 1
                     self._last_refusal = text[10:].strip()
+                    self._trace("refusal", reason=self._last_refusal, count=self._refusals)
             elif kind == "NAMED_VALUE_INT":
                 self._values[message.name] = message.value
             elif kind == "TIMESYNC" and message.tc1 != 0:
@@ -314,12 +332,37 @@ class MavlinkRobot:
                 elif armed or now - self._last_beat >= 1.0:
                     self._send_heartbeat()
                     self._last_beat = now
+                if self._stream_quiet(now) and now - self._last_beat >= self.REASSERT_PERIOD_S:
+                    # The robot unicasts its streams to the LAST peer that sent it a packet: another tool
+                    # (monitor, robot_wake.py) may have taken them. Any packet of ours takes them back.
+                    self._send_heartbeat()
+                    self._last_beat = now
+                    self._reasserts += 1
+                    self._trace("reassert", reasserts=self._reasserts)
                 if now >= next_sync:
                     self._send_timesync()
                     next_sync = now + self.SYNC_INTERVAL_S
             except OSError:
                 if self._closing.is_set():
                     return
+
+    def _stream_quiet(self, now):
+        with self._state:
+            last = self._last_stream_rx
+        return now - (self._born if last is None else last) > self.STREAM_QUIET_S
+
+    def source_info(self) -> dict:
+        """Debug panel: which robot endpoint we talk to, from which local port, and how fresh the streams are."""
+        now = self._clock()
+        try:
+            local = "%s:%d" % self._sock.getsockname()[:2]
+            robot = "%s:%d" % self._sock.getpeername()[:2]
+        except OSError:
+            local = robot = None
+        with self._state:
+            last = self._last_stream_rx
+        return {"robot": robot, "local": local, "stream_age_s": None if last is None else round(now - last, 2),
+                "reasserts": self._reasserts}
 
     # ------------------------------------------------------------------ helpers
 
@@ -373,6 +416,7 @@ class MavlinkRobot:
 
     def arm(self) -> None:
         """Arm managed motion for this session (signed; refused while another controller holds motion)."""
+        self._trace("tx_arm")
         ack = self._command(mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 1.0)
         if ack.result != mavlink.MAV_RESULT_ACCEPTED:
             raise RuntimeError(f"robot refused arm: {self._reason(ack)}")
@@ -421,6 +465,7 @@ class MavlinkRobot:
             self._target = None
             self._armed = False
             self._belief = (self._clock(), False, 0)
+        self._trace("tx_stop")
         self._send_setpoint(0.0, 0.0)  # an immediate stop even if the ack is lost
         ack = self._command(mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0.0, trust_unsigned=True)
         if ack.result != mavlink.MAV_RESULT_ACCEPTED:
@@ -483,8 +528,8 @@ class MavlinkRobot:
         # Fit the clock before taking the snapshot so the sample is as fresh as the stamp conversion.
         if not self.clock_sync.ready:
             self.sync_clock(self.SYNC_ROUNDS)
-        elif self._last_sync_s is None or self._clock() - self._last_sync_s >= self.SYNC_INTERVAL_S * 5:
-            self.sync_clock(1)
+        # No periodic blocking resync here: the sender thread already sends a TIMESYNC every second, and a
+        # lost reply made this call (the teleop loop) wait up to a second, longer than the 300 ms lease.
         deadline = self._clock() + self._timeout_s
         with self._state:
             while self._wheels is None and self._range is None and self._clock() < deadline:

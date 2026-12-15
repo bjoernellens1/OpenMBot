@@ -55,6 +55,9 @@ body[data-mode=sim] #badge{display:inline-block}
 #segtop{display:inline-flex}
 #hud3d{position:fixed;z-index:3;left:calc(var(--sal) + var(--gap));top:calc(var(--sat) + var(--gap) + var(--hh) + 6px);padding:5px 12px;border-radius:12px;font-size:10px;line-height:1.25;letter-spacing:.4px;text-transform:uppercase;color:var(--mut);display:grid;grid-auto-flow:column;gap:0 14px;pointer-events:none}
 #hud3d span{display:flex;flex-direction:column;min-width:3.6em}
+.sbadge{position:fixed;z-index:4;left:50%;transform:translateX(-50%);top:calc(var(--sat) + var(--gap) + var(--hh) + 34px);padding:4px 12px;border-radius:999px;font-weight:800;font-size:13px;letter-spacing:.8px;pointer-events:none}
+#nodata{background:var(--bad);color:#fff}#standbadge{background:var(--warn);color:#2a1800;top:calc(var(--sat) + var(--gap) + var(--hh) + 64px)}
+.sbadge[hidden]{display:none}
 #hud3d b{color:var(--fg);font-weight:600;font-size:12px;letter-spacing:0;text-transform:none}
 #swatches{flex-direction:row!important;align-items:center;gap:3px;min-width:0!important}.sw{display:inline-block;width:11px;height:11px;border-radius:3px;border:1px solid #fff4}
 #stage{position:fixed;z-index:3;left:calc(var(--sal) + var(--gap));right:calc(var(--sar) + var(--gap));bottom:calc(var(--sab) + var(--gap));display:flex;flex-direction:column;align-items:center;gap:var(--gap);pointer-events:none}
@@ -144,6 +147,7 @@ input[type=range]{width:100%;height:30px;accent-color:var(--cmd);touch-action:pa
 <button class="hb" id="camb" aria-label="Camera view">Chase</button>
 <button class="hb" id="drawerbtn" aria-expanded="false" aria-controls="panel" aria-label="Settings">&#9881;</button>
 </header>
+<div id="nodata" class="sbadge" hidden>NO DATA</div><div id="standbadge" class="sbadge" hidden>ON STAND</div>
 <div id="hud3d" class="glass" aria-label="Sensors"><span>roll<b id="hr">--</b></span><span>pitch<b id="hp">--</b></span><span>yaw<b id="hy">--</b></span><span>imu<b id="hi">--</b></span><span>range<b id="hd">--</b></span><span id="swatches"><i class="sw"></i><i class="sw"></i><i class="sw"></i><i class="sw"></i></span></div>
 <section id="stage" aria-label="Drive controls">
  <div id="joybase" role="application" aria-label="Drive joystick: drag up to go forward, left or right to turn" data-s="idle">

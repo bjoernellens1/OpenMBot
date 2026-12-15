@@ -33,6 +33,10 @@ class FakeRobot:
         self.wheel_angle = 0.0
         self.heartbeat_period = 0.1
         self.sonar_cm = 80
+        self.streaming = True        # False: only the heartbeat, like a robot whose peer was taken by someone else
+        self.setpoint_times = []     # host receipt times of SET_POSITION_TARGET_LOCAL_NED
+        self.heartbeat_rx = 0        # heartbeats from the host
+        self.answer_timesync = True  # False: a lost TIMESYNC reply (Wi-Fi), which used to stall the control loop
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
 
@@ -73,7 +77,11 @@ class FakeRobot:
                     self.peer = address
                     self.lib.t_feed(data, len(data), self.device_us())
                     for message in self.parser.parse_buffer(data) or []:
-                        if message.get_type() == "TIMESYNC" and message.tc1 == 0:
+                        if message.get_type() == "SET_POSITION_TARGET_LOCAL_NED":
+                            self.setpoint_times.append(now)
+                        elif message.get_type() == "HEARTBEAT":
+                            self.heartbeat_rx += 1
+                        if message.get_type() == "TIMESYNC" and message.tc1 == 0 and self.answer_timesync:
                             reply = self.encoder.timesync_encode(self.device_us() * 1000, message.ts1)
                             self.sock.sendto(reply.pack(self.encoder), self.peer)
                 self.lib.t_poll(self.device_us())
@@ -87,7 +95,7 @@ class FakeRobot:
                         base = mav2.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | (mav2.MAV_MODE_FLAG_SAFETY_ARMED if armed else 0)
                         self.send(self.encoder.heartbeat_encode(mav2.MAV_TYPE_GROUND_ROVER, mav2.MAV_AUTOPILOT_GENERIC,
                                                                 base, values[0], 4 if armed else 3))
-                    if now >= next_stream:
+                    if now >= next_stream and self.streaming:
                         next_stream = now + 0.05
                         stamp = self.device_us() - 1000
                         distance = [self.wheel_angle * 0.0325, -self.wheel_angle * 0.0325] + [0.0] * 14

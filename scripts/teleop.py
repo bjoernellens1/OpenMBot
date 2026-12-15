@@ -89,6 +89,7 @@ class Teleop:
         self.linear = self.angular = 0.0
         self.armed = False
         self.refusals = 0
+        self.rearms = 0  # immediate re-arms after "not armed" (lease expiry), not counted as refusals
         self.status = "STOPPED"
         self.sample = None
         self.error = ""
@@ -147,6 +148,16 @@ class Teleop:
                 return 0.0, 0.0
             return self.direction[0] * self.speed, self.direction[1] * self.turn
 
+    def _refused(self, command, error):
+        # The robot dropped the lease (stall, chassis, another controller). While a key is still held,
+        # re-arm on the next tick after a short pause; releasing every key stops for good.
+        self.armed = False
+        self.refusals += 1
+        self.diagnostics.note_refusal()
+        log("REFUSED", f"{command[0]:+.3f}", f"{command[1]:+.3f}", error)
+        self.status = f"REFUSED by robot x{self.refusals} - re-arming while held"
+        time.sleep(0.2)
+
     def loop(self):
         while self.running:
             start = time.monotonic()
@@ -168,16 +179,22 @@ class Teleop:
                     try:
                         self.robot.command_velocity(command[0], command[1], LEASE_S)
                         self.status = "DRIVING"
-                    except RuntimeError:
-                        # The robot dropped the lease (link gap, stall, expiry). While a key is
-                        # still held, re-arm on the next tick after a short pause; releasing
-                        # every key stops for good. The firmware keeps its stall/expiry checks.
+                    except RuntimeError as refusal:
                         self.armed = False
-                        self.refusals += 1
-                        self.diagnostics.note_refusal()
-                        log("REFUSED", f"{command[0]:+.3f}", f"{command[1]:+.3f}")
-                        self.status = f"REFUSED by robot x{self.refusals} - re-arming while held"
-                        time.sleep(0.2)
+                        if "not armed" in str(refusal):
+                            # The lease ran out (a gap in the loop or the link) and the robot disarmed itself:
+                            # arm again and resend in this very tick. The motion authority still decides.
+                            self.rearms += 1
+                            log("REARM", f"{command[0]:+.3f}", f"{command[1]:+.3f}")
+                            try:
+                                self.robot.arm()
+                                self.armed = True
+                                self.robot.command_velocity(command[0], command[1], LEASE_S)
+                                self.status = "DRIVING"
+                            except RuntimeError as again:
+                                self._refused(command, again)
+                        else:
+                            self._refused(command, refusal)
                 read_started = time.monotonic()
                 self.sample = self.robot.read_sensors()
                 self.diagnostics.note_request(read_started, time.monotonic(), self.sample)

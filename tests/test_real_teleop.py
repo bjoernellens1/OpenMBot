@@ -1,0 +1,343 @@
+"""Real-robot teleop fixes: pose selection and fallback, IMU yaw wrapping, stand detection, continuous
+joystick control over MAVLink, peer re-assertion, robust clock sync and the debug log."""
+import json
+import math
+import random
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
+pytest.importorskip("pymavlink")
+import teleop  # noqa: E402
+import teleop_web  # noqa: E402
+from openmbot import mavlink_telemetry as mt  # noqa: E402
+from openmbot import telemetry as T  # noqa: E402
+from openmbot.debug_log import DebugLog  # noqa: E402
+from openmbot.sensors import SensorSample  # noqa: E402
+from test_mavlink_robot import PSK, peer, wait_for, lib  # noqa: F401,E402
+
+R, TRACK = 0.0325, 0.1
+
+
+# ---- pose selection ------------------------------------------------------------------------------
+def _drive(selector, steps, device):
+    """Wheels drive 0.1 m per step along x at 20 Hz; device(i) gives the device pose or None."""
+    odom = T.WheelOdometry(R, TRACK)
+    out = None
+    for i in range(steps):
+        wheel = odom.update(i * 0.1 / R, i * 0.1 / R, i * 0.05)
+        out = selector.update(i * 0.05, device(i), wheel, wheel)
+    return out
+
+
+def test_selector_uses_the_device_estimate_when_it_follows_the_wheels():
+    pose, source, quality = _drive(T.PoseSelector(), 40, lambda i: (i * 0.1, 0.0, 0.0))
+    assert source == "device-estimate" and quality == "ok" and pose[0] == pytest.approx(3.9)
+
+
+def test_selector_falls_back_when_the_device_estimate_is_stuck_at_zero():
+    pose, source, quality = _drive(T.PoseSelector(), 60, lambda i: (0.0, 0.0, 0.0))
+    assert (source, quality) == ("host-odometry+imu", "device-stuck")
+    assert pose[0] == pytest.approx(5.9, abs=0.3)                # the robot visibly moves (a few samples late)
+
+
+def test_selector_falls_back_when_the_device_estimate_is_missing_and_never_jumps():
+    selector, odom, xs = T.PoseSelector(), T.WheelOdometry(R, TRACK), []
+    for i in range(80):
+        wheel = odom.update(i * 0.1 / R, i * 0.1 / R, i * 0.05)
+        device = (i * 0.1, 0.0, 0.0) if i < 40 else None
+        pose, source, quality = selector.update(i * 0.05, device, wheel, None)
+        xs.append(pose[0])
+    assert (source, quality) == ("wheel-odometry", "device-missing")
+    steps = [b - a for a, b in zip(xs, xs[1:])]
+    assert max(steps) < 0.11 and min(steps) >= 0.0 and xs[-1] > 7.0      # no jump at the switch, keeps moving
+
+
+def test_selector_hold_freezes_the_pose_and_realigns_afterwards():
+    selector, odom = T.PoseSelector(), T.WheelOdometry(R, TRACK)
+    out = []
+    for i in range(60):
+        wheel = odom.update(i * 0.1 / R, i * 0.1 / R, i * 0.05)
+        out.append(selector.update(i * 0.05, (i * 0.1, 0.0, 0.0), wheel, wheel, hold=20 <= i < 40)[0][0])
+    assert out[20:40] == [out[19]] * 20
+    assert out[40] == pytest.approx(out[19]) and out[41] - out[40] == pytest.approx(0.1, abs=1e-6)
+
+
+def test_imu_yaw_unwraps_and_wheel_odometry_follows_the_gyro():
+    unwrap, wrapped = T.YawUnwrapper(), None
+    for k in range(0, 400, 10):                       # firmware yaw grows without bound
+        value = unwrap.update(math.radians(k * 2))
+    assert math.degrees(value) == pytest.approx(780, abs=1e-6)
+    assert math.degrees(T.wrap_pi(value)) == pytest.approx(60, abs=1e-6)
+    odom = T.WheelOdometry(R, TRACK)                  # wheels say straight, gyro says turning 0.5 rad/s
+    for i in range(41):
+        odom.update(i * 0.01, i * 0.01, i * 0.05, imu_yaw=0.5 * i * 0.05)
+    assert odom.yaw == pytest.approx(0.95 * 1.0, abs=0.02)
+
+
+# ---- stand detection -----------------------------------------------------------------------------
+def test_lift_evidence_rules():
+    assert T.lift_evidence(2.0, 0.0) is True            # wheels differ, body does not rotate
+    assert T.lift_evidence(2.0, 1.9) is False           # consistent turn on the ground
+    assert T.lift_evidence(0.1, 0.0) is None            # no rotation to compare
+    assert T.lift_evidence(0.0, 0.0, wheel_a=1.0, accel_x=0.05) is True    # wheels accelerate, body does not
+    assert T.lift_evidence(0.0, 0.0, wheel_a=1.0, accel_x=0.9) is False
+    assert T.lift_evidence(2.0, None) is None           # no gyro: unknown, never "lifted"
+
+
+def test_lift_detector_debounces_and_clears_when_driving_on_the_floor():
+    d = T.LiftDetector()
+    states = []
+    for i in range(40):                                  # 20 Hz, wheels spin in opposite directions, gyro quiet
+        states.append(d.update(i * 0.05, -4.0, 4.0, 0.0, 0.0, R, TRACK))
+    assert not states[5] and states[-1]
+    for i in range(40, 80):                              # robot on the floor, gyro agrees with wheels
+        w = 2 * 4.0 * R / TRACK
+        d.update(i * 0.05, -4.0, 4.0, w, 0.0, R, TRACK)
+    assert d.lifted is False
+
+
+# ---- hub: stuck device pose, on stand, wrapped IMU yaw ---------------------------------------------
+class _Real:
+    """Real-backend stub: device pose frozen at the origin while the wheels turn."""
+
+    def __init__(self, tel):
+        self.tel, self.i = tel, 0
+
+    def arm(self): pass
+    def stop(self): pass
+    def command_velocity(self, *a): pass
+    def close(self): pass
+    def telemetry(self): return dict(self.tel)
+
+    def read_sensors(self):
+        self.i += 1
+        a = self.i * 0.1 / R
+        return SensorSample(a, a, 0.5, 100.0 + self.i * 0.05, "device_synced",
+                            device_time_us=5_000_000 + self.i * 50_000, range_device_time_us=5_000_000 + self.i * 50_000)
+
+
+def _hub(tel):
+    sim = teleop_web.SimBackend()
+    mode = teleop_web.ModeRobot(sim, _Real(tel), "real")
+    diag = teleop_web.ModeDiagnostics(mode, teleop_web.SimDiagnostics(sim), teleop_web.LinkDiagnostics(None))
+    tp = teleop_web.AnalogTeleop(mode, diag)
+    return mode, tp, teleop_web.TelemetryHub(tp)
+
+
+def _run(hub, tp, mode, steps):
+    out = []
+    for _ in range(steps):
+        tp.sample = mode.read_sensors()
+        hub.step()
+        out.append(json.loads(hub.payload))
+    return out
+
+
+def test_hub_falls_back_to_host_odometry_with_imu_when_the_device_pose_is_stuck():
+    tel = {"pose": {"x": 0.0, "y": 0.0, "yaw": 0.0}, "pose_source": "device-estimate", "pose_t_us": 1,
+           "imu_yaw": 0.0, "yaw_gyro": 0.0, "tilt": (0.0, 0.0)}
+    mode, tp, hub = _hub(tel)
+    payloads = _run(hub, tp, mode, 60)
+    last = payloads[-1]
+    assert last["pose_source"] == "host-odometry+imu" and last["pose_quality"] == "device-stuck"
+    assert last["pose"]["x"] > 4.0 and last["on_stand"] is False
+
+
+def test_hub_wraps_the_displayed_imu_yaw_and_keeps_it_continuous_internally():
+    tel = {"pose": None, "imu_yaw": 0.0, "yaw_gyro": 0.0, "tilt": (0.0, 0.0)}
+    mode, tp, hub = _hub(tel)
+    seen = []
+    for k in range(30):
+        mode.real.tel["imu_yaw"] = -k * 0.4                  # unwrapped, growing past +-pi like the firmware
+        seen.append(_run(hub, tp, mode, 1)[0]["yaw_imu"])
+    assert all(-math.pi <= v <= math.pi for v in seen)
+    assert hub.imu_yaw.value == pytest.approx(-29 * 0.4, abs=1e-6)
+
+
+def test_hub_flags_on_stand_freezes_pose_and_pauses_the_map():
+    tel = {"pose": {"x": 0.0, "y": 0.0, "yaw": 0.0}, "pose_source": "device-estimate", "pose_t_us": 1,
+           "imu_yaw": 0.0, "yaw_gyro": 0.0, "gyro_z": 0.0, "accel_x_g": 0.0, "tilt": (0.0, 0.0)}
+
+    class Spin(_Real):                                      # wheels spin in opposite directions
+        def read_sensors(self):
+            self.i += 1
+            a = self.i * 0.2
+            return SensorSample(-a, a, 0.5, 100.0 + self.i * 0.05, "device_synced", device_time_us=5_000_000 + self.i * 50_000)
+
+    sim = teleop_web.SimBackend()
+    mode = teleop_web.ModeRobot(sim, Spin(tel), "real")
+    tp = teleop_web.AnalogTeleop(mode, teleop_web.ModeDiagnostics(mode, teleop_web.SimDiagnostics(sim), teleop_web.LinkDiagnostics(None)))
+    hub = teleop_web.TelemetryHub(tp)
+    payloads = _run(hub, tp, mode, 50)
+    stand = [p for p in payloads if p["on_stand"]]
+    assert stand, "never flagged"
+    frozen = [p["pose"] for p in stand]
+    assert all(f == frozen[0] for f in frozen)
+    blocks = hub.map.stats()["cells"]
+    _run(hub, tp, mode, 20)
+    assert hub.map.stats()["cells"] == blocks, "map integrated while on the stand"
+
+
+# ---- continuous joystick over MAVLink ---------------------------------------------------------------
+def _post(base, f, t=0.0):
+    body = json.dumps({"forward": f, "turn": t, "speed": 0.2, "turnrate": 0.5}).encode()
+    return json.loads(urllib.request.urlopen(urllib.request.Request(base + "/cmd", body)).read())
+
+
+def _stack(peer):
+    real = teleop_web.make_real_robot("127.0.0.1", "mavlink", key=PSK, port=peer.port)
+    sim = teleop_web.SimBackend()
+    robot = teleop_web.ModeRobot(sim, real, "real")
+    diag = teleop_web.ModeDiagnostics(robot, teleop_web.SimDiagnostics(sim), teleop_web.LinkDiagnostics(real, host="127.0.0.1"))
+    tp, worker, server = teleop_web.serve(robot, "127.0.0.1:0", diagnostics=diag)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return robot, (tp, worker, server), f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def test_jittered_joystick_gives_continuous_setpoints_without_refusals(peer):
+    robot, parts, base = _stack(peer)
+    tp = parts[0]
+    rng = random.Random(7)
+    try:
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end and not peer.motion()["driving"]:
+            _post(base, 1.0)
+            time.sleep(0.05)
+        assert peer.motion()["driving"]
+        peer.setpoint_times.clear()
+        peer.answer_timesync = False                          # lost TIMESYNC replies must not stall the loop
+        start = time.monotonic()
+        while time.monotonic() - start < 6.5:                # 10 Hz, +-35 ms jitter (a periodic resync used to block at ~5 s)
+            _post(base, 0.8, 0.2)
+            time.sleep(max(0.0, 0.1 + rng.uniform(-0.035, 0.035)))
+        times = list(peer.setpoint_times)
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        assert tp.refusals == 0 and tp.status == "DRIVING", (tp.refusals, tp.status)
+        assert max(gaps) < 0.1, f"gap {max(gaps) * 1000:.0f} ms"
+        assert len(times) > 6.0 * 15
+    finally:
+        teleop_web.shutdown(robot, *parts)
+        robot.close()
+
+
+def test_a_gap_in_the_browser_stream_resumes_at_once_without_a_refusal(peer):
+    robot, parts, base = _stack(peer)
+    tp = parts[0]
+    try:
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end and not peer.motion()["driving"]:
+            _post(base, 1.0)
+            time.sleep(0.05)
+        assert peer.motion()["driving"]
+        time.sleep(0.8)                                       # tab throttled: deadman stops, robot disarmed
+        assert wait_for(lambda: not peer.motion()["driving"], 1.0)
+        peer.setpoint_times.clear()
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 1.0 and not peer.setpoint_times:
+            _post(base, 1.0)
+            time.sleep(0.05)
+        assert peer.setpoint_times and peer.setpoint_times[0] - t0 < 0.35
+        assert wait_for(lambda: peer.motion()["driving"], 1.0) and tp.refusals == 0
+    finally:
+        teleop_web.shutdown(robot, *parts)
+        robot.close()
+
+
+class _LeaseLoss:
+    """Robot that reports 'not armed' once, as after a lease expiry in a loop stall."""
+
+    def __init__(self):
+        self.calls, self.fail = [], True
+
+    def arm(self): self.calls.append("arm")
+    def stop(self): self.calls.append("stop")
+    def read_sensors(self): return None
+
+    def command_velocity(self, v, w, d):
+        self.calls.append("cmd")
+        if self.fail:
+            self.fail = False
+            raise RuntimeError("robot is not armed (expired)")
+
+
+def test_not_armed_rearms_in_the_same_tick_without_a_refusal_or_pause():
+    robot = _LeaseLoss()
+    tp = teleop.Teleop(robot, teleop_web.LinkDiagnostics(None))
+    tp.key((1, 0), True)
+    tp.armed = True
+    t0 = time.monotonic()
+    tp.running = True
+    thread = threading.Thread(target=tp.loop, daemon=True)
+    thread.start()
+    assert wait_for(lambda: robot.calls.count("cmd") >= 2, 1.0)
+    tp.running = False
+    thread.join(1.0)
+    assert robot.calls[:3] == ["cmd", "arm", "cmd"] and tp.refusals == 0 and tp.rearms == 1
+    assert time.monotonic() - t0 < 0.5
+
+
+# ---- peer re-assertion, clock sync, debug log -----------------------------------------------------------
+def test_stream_going_quiet_makes_the_host_reassert_itself(peer):
+    from openmbot.mavlink_robot import MavlinkRobot
+    with MavlinkRobot.connect("127.0.0.1", key=PSK, port=peer.port, timeout_s=2.0) as robot:
+        assert wait_for(lambda: robot.source_info()["stream_age_s"] is not None)
+        before = peer.heartbeat_rx
+        peer.streaming = False                                # someone else took the stream
+        assert wait_for(lambda: robot.source_info()["reasserts"] >= 2, 3.0)
+        assert peer.heartbeat_rx - before >= 3
+        peer.streaming = True
+        assert wait_for(lambda: robot.source_info()["stream_age_s"] < 0.3, 2.0)
+
+
+def test_timesync_offset_is_a_slew_limited_median(monkeypatch):
+    rx = mt.MavlinkTelemetry("127.0.0.1")
+    now_ns = 10_000_000_000
+
+    def reply(rtt_ms, offset_ms):
+        class M:
+            tc1 = now_ns + int(offset_ms * 1e6) - int(rtt_ms * 5e5)
+            ts1 = now_ns - int(rtt_ms * 1e6)
+        monkeypatch.setattr(mt.time, "time_ns", lambda: now_ns)
+        return M
+
+    t = 0.0
+    for rtt, off in [(4, 100.0), (4, 100.2), (30, 160.0), (4, 99.8), (5, 100.1), (6, 99.9)]:
+        t += 1.0
+        rx._timesync(reply(rtt, off), t)
+    assert rx.clock_offset_ns / 1e6 == pytest.approx(100.0, abs=0.5)      # the 160 ms outlier did not move it
+    base = rx.clock_offset_ns
+    rx._timesync(reply(4, 400.0), t + 1.0)                                 # a step: followed at 2 ms per second only
+    assert 0 < rx.clock_offset_ns - base <= 2_100_000
+
+
+def test_debug_log_writes_messages_commands_and_never_blocks(tmp_path, peer):
+    from openmbot.mavlink_robot import MavlinkRobot
+    path = tmp_path / "dbg.jsonl"
+    log = DebugLog(str(path))
+    rx = mt.MavlinkTelemetry("127.0.0.1")
+    rx.debug = log.log
+    with MavlinkRobot.connect("127.0.0.1", key=PSK, port=peer.port, timeout_s=2.0) as robot:
+        robot.debug, robot.on_datagram = log.log, rx.feed
+        robot.arm()
+        robot.command_velocity(0.1, 0.0, 0.3)
+        assert wait_for(lambda: rx.counts.get("DISTANCE_SENSOR", 0) > 0 and rx.counts.get("HEARTBEAT", 0) > 0)
+        robot.stop()
+    t0 = time.monotonic()
+    for _ in range(50000):                                    # a flood must drop, not block
+        log.log("flood", n=1)
+    assert time.monotonic() - t0 < 2.0
+    log.close()
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    kinds = {line["kind"] for line in lines}
+    assert {"tx_arm", "tx_setpoint", "tx_stop", "ack", "rx"} <= kinds
+    rx_types = {line["msg"] for line in lines if line["kind"] == "rx"}
+    assert {"WHEEL_DISTANCE", "DISTANCE_SENSOR", "HEARTBEAT"} <= rx_types
+    assert next(line for line in lines if line["kind"] == "rx" and line["msg"] == "DISTANCE_SENSOR")["time_boot_ms"] >= 0
+    assert all("t" in line and "wall" in line for line in lines)

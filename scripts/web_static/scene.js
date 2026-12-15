@@ -4,6 +4,7 @@ import { THREE, renderer, scene, camera, rig, key, toThree, Q, tier, $, ACC, ref
 // beams and their hit glow are not mirrored into the floor (the mirrored cone showed as a huge loop)
 const noReflect = (o) => o && o.traverse((c) => c.layers.disable(L.refl));
 import { TELE } from './lib/tele.js';
+import { isNum, assignFinite, sanitize, finite } from './lib/finite.js';
 import { TelemetryBuffer } from './lib/interp.js';
 import { startStream } from './telemetry.js';
 import { N, buildTree, buildRobot, loadMeshes, applyLed, refreshLed, applyEyes, setScreen } from './robot.js';
@@ -13,8 +14,11 @@ import * as fx from './fx.js';
 import { xr, xrFrame, initXR } from './xr.js';
 
 const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
-const cur = { range: null, colors: null, colorsFresh: false, yawImu: null, mode: 'sim', led: null, ledDirty: false, screenV: 0 };
+const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsFresh: false, yawImu: null, mode: 'sim', led: null, ledDirty: false, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
+const DISP_KEYS = ['x', 'y', 'yaw', 'roll', 'pitch', 'left', 'right'], goodDisp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
+let goodAt = null;            // performance.now() of the last sample with a usable pose and device time (null: none yet)
+const lastGood = { roll: 0, pitch: 0, left: 0, right: 0 };
 
 // ---------------------------------------------------------------- telemetry
 function onTelemetry(p) {
@@ -23,15 +27,22 @@ function onTelemetry(p) {
   if (p.screen && p.screen !== cur.screenV) { cur.screenV = p.screen; setScreen(p.screen); }
   if (p.eyes) applyEyes(p.eyes);
   if (p.mode === undefined) return;                       // lights/screen-only update
-  if (p.mode !== cur.mode) { cur.mode = p.mode; TELE.mode = p.mode; document.body.dataset.mode = p.mode; fx.setBackdrop(p.mode); buf.reset(); resetSensors(); W.resetMap(); }
+  if (p.mode !== cur.mode) { cur.mode = p.mode; TELE.mode = p.mode; document.body.dataset.mode = p.mode; fx.setBackdrop(p.mode); buf.reset(); resetSensors(); W.resetMap(); goodAt = null; lastS = null; }
   TELE.tel = p; W.setArena(p.arena, p.mode === 'sim');
-  cur.colors = p.colors; cur.yawImu = p.yaw_imu;
-  if (p.pose) {
-    const tMs = (p.t_dev_us != null ? p.t_dev_us : p.t_host_us) / 1000, w = p.wheel || {};
-    const s = { x: p.pose.x, y: p.pose.y, yaw: p.pose.yaw, roll: p.roll || 0, pitch: p.pitch || 0, left: w.left_rad || 0, right: w.right_rad || 0 };
+  cur.colors = p.colors; cur.yawImu = isNum(p.yaw_imu) ? p.yaw_imu : null;
+  cur.onStand = !!p.on_stand; cur.quality = p.pose_quality || null; cur.stream = p.stream || null;
+  const tDev = isNum(p.t_dev_us) ? p.t_dev_us : (p.mode === 'sim' && isNum(p.t_host_us) ? p.t_host_us : null);   // never mix host and device clocks
+  const pose = p.pose;
+  if (pose && isNum(pose.x) && isNum(pose.y) && isNum(pose.yaw) && tDev !== null) {
+    const w = p.wheel || {};
+    // null / NaN roll, pitch and wheel angles hold their last good value instead of becoming 0 or NaN
+    if (isNum(p.roll)) lastGood.roll = p.roll; if (isNum(p.pitch)) lastGood.pitch = p.pitch;
+    if (isNum(w.left_rad)) lastGood.left = w.left_rad; if (isNum(w.right_rad)) lastGood.right = w.right_rad;
+    const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, yaw: pose.yaw, roll: lastGood.roll, pitch: lastGood.pitch, left: lastGood.left, right: lastGood.right };
+    goodAt = now;
     if (buf.push(tMs, now, s)) {       // a stationary robot repeats itself: pulse, paint and stamp only on change
       const moved = !lastS || Math.abs(s.x - lastS.x) + Math.abs(s.y - lastS.y) + Math.abs(s.yaw - lastS.yaw) > 1e-4 || p.range_m !== cur.range;
-      lastS = s; cur.range = p.range_m; if (moved) { fresh = cur.colorsFresh = true; if (p.range_m != null) sensors.addHit(tMs, s, p.range_m); }
+      lastS = s; cur.range = isNum(p.range_m) ? p.range_m : null; if (moved) { fresh = cur.colorsFresh = true; if (cur.range != null) sensors.addHit(tMs, s, cur.range); }
     }
   }
   if (p.map) W.onMap(p.map);
@@ -116,8 +127,10 @@ const sw = [...document.querySelectorAll('#hud3d .sw')], deg = (r) => (r * 180 /
 let hudT = 0, last = performance.now(), lastFree = 0, lastDraw = 0;
 function updateHudDom(now) {
   if (now - hudT < 100) return; hudT = now;
+  const nd = $('nodata'); if (nd) { const st = cur.mode === 'sim' || !TELE.sceneReady ? null : (goodAt === null ? Infinity : (now - goodAt > 1000 ? (now - goodAt) / 1000 : null)); nd.hidden = st === null; if (st !== null) nd.textContent = st === Infinity ? 'NO DATA' : `NO DATA (stale ${st.toFixed(1)}s)`; }
+  const sb = $('standbadge'); if (sb) sb.hidden = !cur.onStand;
   $('hr').textContent = deg(disp.roll); $('hp').textContent = deg(disp.pitch); $('hy').textContent = deg(disp.yaw);
-  $('hi').textContent = cur.yawImu == null ? '--' : deg(cur.yawImu); $('hd').textContent = cur.range == null ? 'no echo' : cur.range.toFixed(2) + ' m';
+  $('hi').textContent = cur.yawImu == null ? '--' : deg(wrapA(cur.yawImu)); $('hd').textContent = cur.range == null ? 'no echo' : cur.range.toFixed(2) + ' m';
   sw.forEach((s, k) => { const c = cur.colors && cur.colors[k]; s.style.background = c ? `rgb(${c.r},${c.g},${c.b})` : 'transparent'; });
   if (mapStats) { TELE.mapStats = mapStats; const st = $('mapstat'); if (st) st.textContent = `blocks ${mapStats.blocks}  cells ${mapStats.cells}  ${mapStats.hz} Hz`; }
 }
@@ -127,10 +140,12 @@ function frame(time, xrFrameObj) {
   if (document.hidden && !xr.active) return;
   if (now - lastFree > 250) { computeFree(); lastFree = now; }
   const px = disp.x, py = disp.y, pyaw = disp.yaw;
-  if (!buf.sample(now, disp) || now - streamAt > 1500) {      // no stream: dead-reckon the measured / commanded speed
-    const s = TELE.s; let v = 0, w = 0; if (s) { v = TELE.measLin != null ? TELE.measLin : s.linear; w = TELE.measAng != null ? TELE.measAng : s.angular; }
-    disp.x += v * Math.cos(disp.yaw) * dt; disp.y += v * Math.sin(disp.yaw) * dt; disp.yaw = wrapA(disp.yaw + w * dt); disp.left += v / 0.0325 * dt; disp.right += v / 0.0325 * dt;
+  if (!buf.sample(now, disp) || (cur.mode === 'sim' && now - streamAt > 1500)) {      // simulator without stream: dead-reckon the commanded speed
+    if (cur.mode !== 'sim') { Object.assign(disp, goodDisp); }                      // robot: hold the last good pose, never invent motion
+    else { const s = TELE.s; let v = 0, w = 0; if (s) { v = TELE.measLin != null ? TELE.measLin : s.linear; w = TELE.measAng != null ? TELE.measAng : s.angular; }
+    disp.x += v * Math.cos(disp.yaw) * dt; disp.y += v * Math.sin(disp.yaw) * dt; disp.yaw = wrapA(disp.yaw + w * dt); disp.left += v / 0.0325 * dt; disp.right += v / 0.0325 * dt; }
   }
+  sanitize(disp, goodDisp, DISP_KEYS);                         // a NaN here would blank the bloom pass
   const moved = Math.abs(disp.x - px) + Math.abs(disp.y - py) + Math.abs(disp.yaw - pyaw) > 1e-5;
   const walls = W.wallsTick(dt, disp.x, disp.y);
   if (moved || fresh || walls || cam.dragging || TELE.cmd.forward || TELE.cmd.turn || xr.active) activeAt = now;

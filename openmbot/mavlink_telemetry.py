@@ -75,8 +75,11 @@ class MavlinkTelemetry:
         self._latest = {}  # message name -> (host receive time, message)
         self.counts = {}
         self.bytes_received = 0
-        self.clock_offset_ns = None  # device minus host clock, from TIMESYNC (min-RTT sample)
-        self._best_rtt_ns = None
+        self.clock_offset_ns = None  # device minus host clock (wall time_ns): median of the low-RTT TIMESYNC samples, slew-limited
+        self._sync = []              # recent (rtt_ns, offset_ns), newest last
+        self._sync_at = None         # host monotonic s of the last accepted sample
+        self.debug = None            # optional callable(kind, **fields), e.g. DebugLog.log: every parsed message
+        self.rx_window = []          # (receipt time) of the last second of datagrams, for the stream rate
         self._sock = None
         self._thread = None
         self._running = False
@@ -130,7 +133,7 @@ class MavlinkTelemetry:
     def _send_hello(self):
         heartbeat = self._common.heartbeat_encode(_common.MAV_TYPE_GCS, _common.MAV_AUTOPILOT_INVALID, 0, 0,
                                                   _common.MAV_STATE_ACTIVE)
-        sync = self._common.timesync_encode(0, time.monotonic_ns())
+        sync = self._common.timesync_encode(0, time.time_ns())
         for message in (heartbeat, sync):
             self._sock.sendto(message.pack(self._common), (self.host, self.port))
 
@@ -141,6 +144,9 @@ class MavlinkTelemetry:
             return
         now = self._clock() if now is None else now
         self.bytes_received += len(datagram)
+        self.rx_window.append(now)
+        while self.rx_window and now - self.rx_window[0] > 1.0:
+            self.rx_window.pop(0)
         parser = self._private if _message_id(datagram) in PRIVATE_IDS else self._common
         try:
             messages = parser.parse_buffer(datagram) or []
@@ -151,19 +157,38 @@ class MavlinkTelemetry:
             if name == "BAD_DATA":
                 continue
             if name == "TIMESYNC":
-                self._timesync(message)
+                self._timesync(message, now)
+            if self.debug is not None:
+                self.debug("rx", msg=message)
             with self._lock:
                 self._latest[name] = (now, message)
                 self.counts[name] = self.counts.get(name, 0) + 1
 
-    def _timesync(self, message):
+    SYNC_KEEP = 16        # samples remembered
+    SLEW_NS_PER_S = 2_000_000  # the offset moves at most 2 ms per second (clocks drift ~ppm; jitter must not show)
+
+    def _timesync(self, message, now=None):
+        """TIMESYNC reply (tc1 != 0): ts1 is the wall-clock ns this host sent. The robot answers one request a
+        second at best, so a single min-RTT sample is a noisy estimate: take the median offset of the lower-RTT
+        half of the recent samples and slew toward it."""
         if message.tc1 == 0:
             return
-        now_ns = time.monotonic_ns()
+        now_ns = time.time_ns()
         rtt = now_ns - message.ts1
-        if 0 < rtt and (self._best_rtt_ns is None or rtt <= self._best_rtt_ns):
-            self._best_rtt_ns = rtt
-            self.clock_offset_ns = message.tc1 - (message.ts1 + now_ns) // 2
+        if rtt <= 0 or rtt > 2_000_000_000:
+            return
+        self._sync.append((rtt, message.tc1 - (message.ts1 + now_ns) // 2))
+        del self._sync[:-self.SYNC_KEEP]
+        best = sorted(self._sync)[:max(1, (len(self._sync) + 1) // 2)]
+        offsets = sorted(o for _, o in best)
+        target = offsets[len(offsets) // 2]
+        t = time.monotonic() if now is None else now
+        if self.clock_offset_ns is None:
+            self.clock_offset_ns = target
+        else:
+            limit = int(self.SLEW_NS_PER_S * max(0.0, min(5.0, t - (self._sync_at or t))))
+            self.clock_offset_ns += max(-limit, min(limit, target - self.clock_offset_ns))
+        self._sync_at = t
 
     def device_to_host_s(self, device_ms):
         """Host monotonic seconds of a robot time_boot_ms (None until TIMESYNC answered)."""
@@ -179,13 +204,34 @@ class MavlinkTelemetry:
             return None
         return entry[1]
 
+    # Streams the robot unicasts to its last peer; the heartbeat alone does not prove we still receive them.
+    STREAM_NAMES = ("ATTITUDE", "ODOMETRY", "WHEEL_DISTANCE", "DISTANCE_SENSOR", "SCALED_IMU")
+
+    def stream_age(self, now=None):
+        """Seconds since the newest message of any telemetry stream (not the heartbeat); None before the first."""
+        now = self._clock() if now is None else now
+        with self._lock:
+            times = [self._latest[n][0] for n in self.STREAM_NAMES if n in self._latest]
+        return None if not times else now - max(times)
+
+    def stream_info(self, now=None):
+        """Which streams arrive and how fast (debug panel): per-message counts, last-second datagram rate, age."""
+        now = self._clock() if now is None else now
+        with self._lock:
+            counts = dict(self.counts)
+        return {"datagrams_per_s": len([t for t in self.rx_window if now - t <= 1.0]), "counts": counts,
+                "age_s": self.stream_age(now), "clock_offset_ms": None if self.clock_offset_ns is None
+                else round(self.clock_offset_ns / 1e6, 3)}
+
     def snapshot(self, now=None):
         """Telemetry fields in the hub's format; None for everything not currently streamed."""
         now = self._clock() if now is None else now
-        tel = {"tilt": None, "imu_yaw": None, "yaw_gyro": None, "pose": None, "pose_source": None,
+        tel = {"tilt": None, "imu_yaw": None, "gyro_z": None, "accel_x_g": None, "pose_t_us": None, "stream": None,
+               "stream_age_s": self.stream_age(now), "yaw_gyro": None, "pose": None, "pose_source": None,
                "battery_v": None, "colors": None, "colors_raw": None, "stop_reason": None, "stop_code": None,
                "led": None, "eyes": None, "screen_counter": None, "sound": None, "post": None, "power": None,
                "range_m": None, "range_device_ms": None, "mavlink": bool(self._latest)}
+        tel["stream"] = self.stream_info(now)
         attitude = self._get("ATTITUDE", now)
         if attitude is not None and all(math.isfinite(v) for v in (attitude.roll, attitude.pitch, attitude.yaw)):
             tel["tilt"] = (attitude.roll, attitude.pitch)
@@ -197,6 +243,10 @@ class MavlinkTelemetry:
             yaw = math.atan2(math.sin(yaw), math.cos(yaw))
             tel["pose"] = {"x": round(odometry.x, 4), "y": round(-odometry.y, 4), "yaw": round(yaw, 4)}
             tel["pose_source"] = "device-estimate"
+            tel["pose_t_us"] = int(odometry.time_usec)
+        imu = self._get("SCALED_IMU", now)
+        if imu is not None:
+            tel["accel_x_g"] = imu.xacc / 1000.0   # FRD x forward, same sign as the robot's forward
         battery = self._get("BATTERY_STATUS", now)
         if battery is not None and battery.voltages[0] != _NO_VOLTAGE:
             tel["battery_v"] = battery.voltages[0] / 1000.0
@@ -213,6 +263,8 @@ class MavlinkTelemetry:
         if state is not None:
             if state.flags & 8:
                 tel["yaw_gyro"] = -state.yaw_gyro
+                if attitude is not None and math.isfinite(attitude.yawspeed):
+                    tel["gyro_z"] = -attitude.yawspeed   # counter-clockwise rad/s; zero rates from an invalid gyro are not used
             if state.flags & 4:
                 raw = [int(v) for v in state.colour]
                 tel["colors_raw"] = raw
