@@ -14,6 +14,48 @@ typedef struct {
     uint32_t tx_drops;
 } openmbot_link_health_t;
 
+#define OPENMBOT_LINK_MAX_ENCODED 51
+
+// Replies are COBS-encoded with their trailing 0x00 delimiter.
+typedef bool (*openmbot_link_sink_t)(void *context, const uint8_t *encoded, size_t length);
+
+typedef struct {
+    uint8_t bytes[OPENMBOT_LINK_MAX_ENCODED];
+    size_t length;
+    bool discard;
+    uint32_t drops_seen;
+    uint8_t session[8];
+    uint32_t sequence;
+    openmbot_link_sink_t sink;
+    void *sink_context;
+    uint8_t motion_owner;  // motion_owner_t
+    bool remote;           // refuses MAINTENANCE
+    bool armed;            // an ARM from this session succeeded and no STOP/HELLO followed
+} openmbot_link_session_t;
+
+#if OPENMBOT_LINK_TCP
+typedef struct {
+    uint32_t connections;
+    uint32_t auth_failures;
+    uint32_t link_lost;
+} openmbot_link_tcp_health_t;
+
+void openmbot_link_session_init_tcp(openmbot_link_session_t *session,
+                                    openmbot_link_sink_t sink, void *context);
+// Dispatches one COBS frame without its delimiter; returns false if it was malformed.
+bool openmbot_link_session_frame(openmbot_link_session_t *session,
+                                 const uint8_t *encoded, size_t length);
+// `ota_port` 0 disables the authenticated OTA listener (docs/OTA-WIFI.md).
+bool openmbot_link_begin_ota(void);
+void openmbot_link_end_ota(void);
+void openmbot_link_tcp_start(uint16_t port, uint16_t ota_port, const uint8_t key[32]);
+openmbot_link_tcp_health_t openmbot_link_tcp_health(void);
+// Unlocked single-byte reads by the TCP task's owner; display use only.
+uint32_t openmbot_link_tcp_stack_free(void);
+bool openmbot_link_tcp_session_open(void);
+bool openmbot_link_tcp_session_armed(void);
+#endif
+
 void openmbot_link_start(void);
 void openmbot_link_set_gc_free(size_t bytes);
 void openmbot_link_receive_isr(const uint8_t *bytes, size_t length);

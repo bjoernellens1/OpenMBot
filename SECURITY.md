@@ -6,4 +6,6 @@ Report vulnerabilities privately through GitHub private vulnerability reporting 
 
 Physical motion requires supervised, controlled testing and qualified command expiry/watchdogs. Begin with wheels safely lifted or mechanically constrained; ensure a real stop/power-off path. Never expose unauthenticated remote motion to the public internet. Reconnection must not resume stale motion. Firmware installation requires local backup and verified recovery; unsupported boards must fail closed.
 
+Wi-Fi OTA ([docs/OTA-WIFI.md](docs/OTA-WIFI.md)) and Link over TCP are LAN-only: authenticated and ordered with the pre-shared key, but not encrypted. Never expose ports 7447/7448 to the internet; keep the key file mode 0600. OTA is refused while motion is armed and keeps bootloader rollback until the host confirms the new slot.
+
 There are no supported physical firmware releases yet.
