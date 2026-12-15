@@ -1,0 +1,239 @@
+"""Tests for the offline ground-constrained 3D ESKF reference (openmbot.ground_eskf).
+
+All motion checks compare the filter against *known synthetic truth* generated
+in-test; nothing here is or claims to be hardware evidence.
+"""
+import numpy as np
+import pytest
+
+from openmbot.ground_eskf import (GroundESKF, error_from_pair, q_exp, q_mul,
+                                  q_normalize, rot_from_q, skew)
+
+DT = 0.05
+
+
+def _zrot(angle):
+    return np.array([np.cos(angle / 2), 0.0, 0.0, np.sin(angle / 2)])
+
+
+def make_filter(**kw):
+    return GroundESKF(sigma_gyro=0.005, sigma_bg_rw=0.005, sigma_wheel=0.01,
+                      sigma_wheel0=0.002, sigma_lift=0.5, sigma_grav=0.02,
+                      gate=9.0, **kw)
+
+
+# --------------------------------------------------------------------------
+# 1) Ramp reference: constant straight wheel motion tracks synthetic truth.
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("grade_deg", [0.0, 12.0, -12.0])
+def test_ramp_reference_tracks_truth(grade_deg):
+    grade = np.deg2rad(grade_deg)
+    ramp_q = q_exp(np.array([0.0, -grade, 0.0]))
+    f = make_filter(q0=ramp_q)
+    v, t_end = 0.6, 10.0
+    n = int(t_end / DT)
+    rng = np.random.default_rng(1)
+    for _ in range(n):
+        ds = v * DT * (1.0 + 0.005 * rng.standard_normal())
+        f.predict(DT, np.zeros(3), ds, contact=True)
+    p_true = v * t_end * np.array([np.cos(grade), 0.0, np.sin(grade)])
+    assert np.linalg.norm(f.p - p_true) < 0.05          # metres, synthetic truth
+    assert abs(f.q @ ramp_q) > 1 - 1e-9
+    assert np.all(np.linalg.eigvalsh(f.P) > -1e-12)
+
+
+# --------------------------------------------------------------------------
+# 2) 360-degree pickup: orientation continuity with held position.
+# --------------------------------------------------------------------------
+def test_full_rotation_pickup_q_continuity():
+    f = make_filter()
+    q0 = f.q.copy()
+    p0 = f.p.copy()
+    rate = 2 * np.pi / 2.0 * np.array([0.0, 1.0, 0.0])   # pass vertical and inverted
+    q_prev = f.q.copy()
+    for _ in range(int(2.0 / DT)):
+        f.predict(DT, rate, 0.07, contact=False)         # spinning wheels in the air
+        assert np.linalg.norm(f.p - p0) < 1e-9            # zero displacement
+        assert float(f.q @ q_prev) > 0.99                 # step-wise continuity,
+        q_prev = f.q.copy()                               # no sign flip / wrap
+    # after exactly 360 deg the attitude error angle is tiny (exact for fixed-axis rate)
+    err = rot_from_q(f.q).T @ rot_from_q(q0)
+    ang = np.arccos(np.clip((np.trace(err) - 1) / 2, -1, 1))
+    assert ang < 1e-6
+    assert np.linalg.norm(f.q) == pytest.approx(1.0, abs=1e-12)
+    assert np.linalg.norm(f.p - p0) < 1e-12
+
+
+# --------------------------------------------------------------------------
+# 3) Invalid-sensing rejection: innovation gate + lift/slip handling.
+# --------------------------------------------------------------------------
+def test_gravity_gate_rejects_inconsistent_measurement():
+    f = make_filter(q0=_zrot(0.4))
+    P_before = f.P.copy()
+    good = rot_from_q(f.q).T @ np.array([0.0, 0.0, -1.0])
+    assert f.observe_gravity(good) is True                 # consistent: accepted
+    assert not np.array_equal(f.P, P_before)
+    outlier = np.array([np.sin(0.5), 0.0, -np.cos(0.5)])   # ~29 deg off, unit
+    applied = f.observe_gravity(outlier)
+    assert applied is False                                 # gated out
+    assert f.last_gravity_gated is True
+    P_before = f.P.copy()
+    assert f.observe_gravity(-good) is False
+    assert f.observe_gravity(np.zeros(3)) is False
+    assert np.array_equal(f.P, P_before)
+
+
+def test_gravity_corrects_small_tilt_without_solving_for_yaw():
+    f = make_filter(q0=q_exp(np.array([0.0, 0.10, 0.0])))
+    assert f.observe_gravity([0.0, 0.0, -1.0])
+    assert abs(f.q[2]) < 0.005
+    np.testing.assert_allclose(f.q[[1, 3]], 0.0, atol=1e-12)
+    assert np.all(np.linalg.eigvalsh(f.P) > 0.0)
+
+
+def test_lift_holds_position_and_inflates_covariance():
+    f = make_filter()
+    f.predict(DT, np.zeros(3), 0.1, contact=True)
+    p_before, P_before = f.p.copy(), f.P[0:3, 0:3].copy()
+    f.predict(DT, np.zeros(3), 0.1, contact=False)          # lifted / slip
+    assert np.array_equal(f.p, p_before)                    # zero displacement
+    dP = f.P[0:3, 0:3] - P_before
+    assert np.allclose(dP, f.sigma_lift ** 2 * DT * np.eye(3), atol=1e-12)
+
+
+@pytest.mark.parametrize("contact", [True, False])
+def test_position_process_noise_scales_with_time_and_distance(contact):
+    f = make_filter()
+    coarse = f._process_noise(0.1, 0.04, contact)
+    fine = f._process_noise(0.01, 0.004, contact)
+    np.testing.assert_allclose(coarse, 10 * fine)
+
+
+def test_lift_jacobian_has_zero_translation_orientation_block():
+    f = make_filter()
+    F = f._jacobian(DT, np.array([0.3, 0.0, 0.0]), 0.0, contact=False,
+                    q_post=f.q)
+    assert np.allclose(F[0:3, 3:6], 0.0)
+
+
+# --------------------------------------------------------------------------
+# 4) Zero-motion gyro-bias convergence.
+# --------------------------------------------------------------------------
+def test_rest_gyro_bias_convergence():
+    b_true = np.array([0.02, -0.015, 0.01])
+    f = make_filter(bg0=np.zeros(3))
+    rng = np.random.default_rng(2)
+    err0 = float(np.linalg.norm(f.bg - b_true))             # initial bias error
+    for _ in range(int(30.0 / DT)):
+        gyro = b_true + 0.01 * rng.standard_normal(3)
+        f.predict(DT, gyro, 0.0, contact=True)
+        observation = b_true + 0.003 * rng.standard_normal(3)
+        f.update_gyro_bias(observation)
+    err = float(np.linalg.norm(f.bg - b_true))
+    assert err < 0.35 * err0                                # clear convergence
+    assert err < 0.01                                       # rad/s
+
+
+# --------------------------------------------------------------------------
+# 5) Analytic 9x9 Jacobian vs central numerical Jacobian (bias coupling).
+# --------------------------------------------------------------------------
+def test_analytic_jacobian_matches_numeric():
+    dt = 0.05
+    p0 = np.array([0.3, -0.2, 0.05])
+    q0 = q_normalize(q_mul(_zrot(0.7), q_exp(np.array([0.1, 0.0, 0.0]))))
+    bg0 = np.array([0.01, -0.02, 0.03])
+    gyro = np.array([0.2, 0.5, -0.3])
+    ds = 0.07
+
+    def propagate(e):
+        p, q, bg = p0, q0, bg0
+        if np.any(e):
+            p, q, bg = (p0 + e[0:3],
+                        q_normalize(q_mul(q0, q_exp(e[3:6]))),
+                        bg0 + e[6:9])
+        f = GroundESKF(p0=p, q0=q, bg0=bg)
+        f.predict(dt, gyro, ds, contact=True)
+        return f.p, f.q, f.bg
+
+    eps = 1e-6
+    F_num = np.zeros((9, 9))
+    for i in range(9):
+        e = np.zeros(9)
+        e[i] = eps
+        pp, qp, bp = propagate(+e)
+        pm, qm, bm = propagate(-e)
+        F_num[:, i] = error_from_pair(pp, qp, bp, pm, qm, bm) / (2 * eps)
+
+    f = GroundESKF(p0=p0, q0=q0, bg0=bg0)
+    rate = gyro - bg0
+    q_post = q_normalize(q_mul(q0, q_exp(rate * dt)))    # propagated attitude
+    F = f._jacobian(dt, rate, ds, contact=True, q_post=q_post)
+    assert np.allclose(F, F_num, atol=1e-5)
+    # focused checks: exact discrete orientation transport and the
+    # orientation-bias coupling (small-rotation limit of -dt J_l^T is -dt I)
+    Ftt = rot_from_q(q_exp(rate * dt)).T
+    assert np.allclose(F[3:6, 3:6], Ftt, atol=1e-12)
+    assert np.allclose(F[3:6, 6:9], -dt * np.eye(3), atol=1e-3)
+    xt = np.array([1.0, 0.0, 0.0])
+    assert np.allclose(F[0:3, 3:6],
+                       -ds * rot_from_q(q_post) @ skew(xt) @ Ftt, atol=1e-9)
+    # lifted case: no translation/orientation or translation/bias coupling
+    Fl = f._jacobian(dt, rate, 0.0, contact=False, q_post=q_post)
+    assert np.allclose(Fl[0:3, 3:9], 0.0)
+
+
+# --------------------------------------------------------------------------
+# 6) Finite / symmetric / PSD covariance under noise + updates.
+# --------------------------------------------------------------------------
+def test_covariance_stays_finite_symmetric_psd():
+    f = make_filter()
+    rng = np.random.default_rng(3)
+    for k in range(1500):
+        gyro = 0.3 * rng.standard_normal(3)
+        f.predict(DT, gyro, 0.05 * rng.standard_normal(),
+                  contact=(k % 17) != 0)
+        if k % 50 == 0:
+            f.observe_gravity(rot_from_q(f.q).T @ np.array([0.0, 0.0, -1.0])
+                              + 0.01 * rng.standard_normal(3))
+        if k % 311 == 0:
+            f.update_gyro_bias(gyro)
+        if k % 401 == 0:
+            f.update_position(f.p + 0.02 * rng.standard_normal(3),
+                              0.01 * np.eye(3))
+        assert np.all(np.isfinite(f.P))
+        assert np.allclose(f.P, f.P.T, atol=1e-12)
+        assert np.all(np.linalg.eigvalsh(f.P) > -1e-9)
+
+
+# --------------------------------------------------------------------------
+# 7) Full synthetic-truth ground run: straight, pivot, rest, straight, pivot.
+#    Compares filter pose to the known synthetic ground truth (not hardware).
+# --------------------------------------------------------------------------
+def test_synthetic_ground_run_vs_truth():
+    b_true = np.array([0.004, -0.002, 0.003])
+    f = make_filter(bg0=np.zeros(3))
+    rng = np.random.default_rng(7)
+
+    # truth generator: phases of (velocity m/s, yaw rate rad/s, at-rest)
+    phases = [(0.5, 0.0, False, 10.0), (0.0, 0.4, False, 5.0),
+              (0.0, 0.0, True, 6.0), (0.4, 0.0, False, 8.0),
+              (0.0, -0.4, False, 5.0)]
+    q_t, p_t = np.array([1.0, 0.0, 0.0, 0.0]), np.zeros(3)
+    dt = DT
+    for v, wz, rest, dur in phases:
+        n = int(round(dur / dt))
+        for _ in range(n):
+            w_true = np.array([0.0, 0.0, wz])
+            gyro = w_true + b_true + 0.005 * rng.standard_normal(3)
+            ds = 0.0 if rest else v * dt * (1 + 0.01 * rng.standard_normal())
+            f.predict(dt, gyro, ds, contact=True)   # wheels stay on ground
+            if rest and f.note_motion(gyro, 0.0):
+                f.update_gyro_bias(gyro)
+            # advance synthetic truth
+            q_t = q_normalize(q_mul(q_t, q_exp(w_true * dt)))
+            p_t = p_t + v * dt * rot_from_q(q_t)[:, 0]
+    assert np.linalg.norm(f.p - p_t) < 0.3                  # metres, synthetic truth
+    dq = q_mul(q_normalize(f.q), np.array([q_t[0], -q_t[1], -q_t[2], -q_t[3]]))
+    yaw_err = 2 * np.arctan2(abs(dq[3]), abs(dq[0]))
+    assert yaw_err < 0.15                                   # rad, bounded drift
+    assert np.all(np.isfinite(f.P))
