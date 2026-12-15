@@ -35,7 +35,8 @@ REASONS = ("ok", "unsigned", "bad parameters", "busy (another controller holds m
            "robot has no signing key", "refused by motion authority", "armed", "unsupported",
            "chassis is switched off", "battery critical")
 STOP_REASONS = ("idle", "requested", "expired", "encoder stale", "wheel stalled", "session changed", "vm reset",
-                "maintenance", "watchdog", "link lost", "chassis off", "battery critical")
+                "maintenance", "watchdog", "link lost", "chassis off", "battery critical",
+                "stuck", "lifted", "edge")  # 12, 13: feat/stuck-detect; 14: edge guard (docs/EDGE.md)
 OWNER_NAMES = {0: "none", 1: "link usb", 2: "python", 3: "link tcp", 4: "gamepad", 5: "mavlink"}
 
 

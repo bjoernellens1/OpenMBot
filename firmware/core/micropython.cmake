@@ -59,6 +59,14 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
             ${CMAKE_CURRENT_LIST_DIR}/recording.c)
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_HISTORY=1)
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_HISTORY=1)
+        # Edge / cliff guard (docs/EDGE.md): colour sensor, 6D pose and free fall stop the motion authority.
+        if(NOT "$ENV{OPENMBOT_EDGE}" STREQUAL "0")
+            target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_EDGE=1)
+            list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_EDGE=1)
+            target_sources(usermod_openmbot_core INTERFACE
+                ${CMAKE_CURRENT_LIST_DIR}/edge.c
+                ${CMAKE_CURRENT_LIST_DIR}/edge_logic.c)
+        endif()
     endif()
     # CyberPi I2C bus owner and LED PWM task (docs/LED.md); on by default for hardware.
     if(NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")

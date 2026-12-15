@@ -27,6 +27,8 @@ typedef enum {
     MOTION_LINK_LOST,
     MOTION_CHASSIS_OFF,       // the chassis power switch is off (power-state model): refuses arming, stops a drive
     MOTION_BATTERY_CRITICAL,  // battery critical and no external supply: refuses arming
+    // 12 MOTION_STUCK and 13 MOTION_LIFTED belong to feat/stuck-detect; the code is fixed so the branches merge.
+    MOTION_EDGE = 14,         // edge guard (edge.c, docs/EDGE.md): a drop ahead, a nose dip or free fall
 } motion_stop_t;
 
 typedef struct {

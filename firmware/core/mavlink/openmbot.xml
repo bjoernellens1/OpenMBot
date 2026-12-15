@@ -11,7 +11,7 @@
       <field type="uint8_t[4]" name="colour">Quad colour sensor get_color BYTE values, raw (meaning not yet mapped by the firmware).</field>
       <field type="uint8_t" name="quad_light">Last colour-sensor light mode written (0..127), 255 = none yet.</field>
       <field type="uint8_t" name="stop_reason">motion_stop_t of the latest disarm: 0 idle, 1 requested, 2 expired, 3 encoder stale, 4 wheel stalled, 5 session changed, 6 VM reset, 7 maintenance, 8 watchdog failure, 9 link lost.</field>
-      <field type="uint8_t" name="flags">bit0 driving, bit1 armed, bit2 colour valid (fresh), bit3 gyro yaw valid, bit4 maintenance.</field>
+      <field type="uint8_t" name="flags">bit0 driving, bit1 armed, bit2 colour valid (fresh), bit3 gyro yaw valid, bit4 maintenance, bit5 stuck and bit6 lifted (feat/stuck-detect), bit7 edge guard: forward refused after a drop was detected.</field>
     </message>
     <message id="42001" name="OPENMBOT_PRESENTATION">
       <description>What the robot is presenting: LED frame, eye segments, screen redraw counter and sound events. Sent on change (at most 10 Hz) and at 1 Hz otherwise.</description>
