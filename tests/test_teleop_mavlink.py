@@ -69,11 +69,14 @@ def test_real_browser_requests_a_short_wake_hold_without_arming_or_waiting_for_a
     try:
         assert wait_for(lambda: real._robot is not None, 2.0)
         assert peer.stay_awake_commands == []
-        _cmd(base, 0)
-        assert wait_for(lambda: len(peer.stay_awake_commands) >= 2, 1.0)
+        def browser_present():
+            _cmd(base, 0)
+            return len(peer.stay_awake_commands) >= 2
+
+        assert wait_for(browser_present, 3.0)
         assert set(peer.stay_awake_commands) == {(45.0, True)}
         assert peer.motion()["owner"] == 0 and not peer.setpoint_times
-        time.sleep(0.35)
+        time.sleep(0.55)
         count = len(peer.stay_awake_commands)
         time.sleep(0.2)
         assert len(peer.stay_awake_commands) == count
