@@ -309,6 +309,15 @@ were 148 mV (chassis off) and 507 mV (on), but the 16-bit means of both states w
 swung from 0 to 3085 mV. `scripts/peripheral_probe.py snapshot` records the 16-sample means of GPIO32 and GPIO33 in each
 physical state; pick the pin and threshold from that, then `chassis_sense(33, 1500, 1, 1)`.
 
+Hardware result (2026-12-15): GPIO33 is **not** a reliable chassis sense. With USB attached it read about 1650 mV
+with the chassis off and about 3070 mV with it on, but with the chassis on and USB unplugged it read only about
+1700 mV. The firmware therefore ships with `use = false` (the shield classifier ignores the pin; it is still
+published as `chassis_mv` for diagnostics). The power-state model decides chassis on/off from module presence:
+the mBuild chain (ultrasonic, quad colour) is powered only by the chassis rail, so modules answering means the
+chassis is on, and modules gone while the shield still answers (USB back-feed) means it is off. The shield getters
+117/118 also misread with the chassis on and USB unplugged (both 0), so they only vote when no module evidence
+exists.
+
 Recovery: on `silent` or `answering_but_unpowered` the first attempt is immediate, then enumeration is retried after 1, 2,
 5 and 10 s and every 10 s after that (never 60 s). Each attempt flushes UART2, sets 921600 baud, forgets the enumeration
 and enumerates again. When the shield returns, speed 0 is sent to both motor ports (never the release command) and the
