@@ -147,11 +147,33 @@ function updateTile(b) {
   }
   t.tex.needsUpdate = true;
 }
+// Only complete device wall cycles reach this layer; transform updates reuse its geometry.
+const slamWalls = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffc167 }));
+slamWalls.name = 'onboard-slam-walls'; odom.add(slamWalls); slamWalls.visible = false;
+let slamCycle = '';
+export function onSlamWalls(msg) {
+  const cycle = msg?.cycle.join('/') || '';
+  if (cycle !== slamCycle) {
+    slamCycle = cycle;
+    slamWalls.geometry.dispose();
+    slamWalls.geometry = new THREE.BufferGeometry();
+    if (msg) {
+      const vertices = msg.rows.flatMap(([x0, y0, x1, y1]) => [x0, y0, 0.17, x1, y1, 0.17]);
+      slamWalls.geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    }
+  }
+  if (msg) {
+    slamWalls.position.set(msg.transform[0], msg.transform[1], 0);
+    slamWalls.rotation.z = msg.transform[2];
+  }
+  slamWalls.visible = !!msg && mapStyle !== 'off';
+}
 export function clearMapView() {
   for (const t of tiles.values()) { tileGroup.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.dispose(); t.tex.dispose(); }
   tiles.clear(); if (vox) makeVox(cap);
 }
 export function applyMapStyle() {
+  slamWalls.visible = !!slamCycle && mapStyle !== 'off';
   tileGroup.visible = mapStyle !== 'off'; if (vox) vox.visible = mapStyle === 'voxels';
   for (const e of document.querySelectorAll('[data-mapstyle]')) e.textContent = { voxels: 'Map: Voxels', tsdf: 'Map: TSDF', off: 'Map: Off' }[mapStyle];
   for (const e of document.querySelectorAll('[data-ghost]')) e.textContent = 'Arena: ' + (ghost ? 'Ghost' : 'Hidden');
@@ -163,7 +185,7 @@ export function onMap(msg) {
   if (mapStyle === 'off') return;
   for (const b of changed) { updateTile(b); if (mapStyle === 'voxels') updateBlock(b); }
 }
-export function resetMap() { cache.clear(); epoch = -1; clearMapView(); }
+export function resetMap() { cache.clear(); epoch = -1; clearMapView(); onSlamWalls(null); }
 makeVox(8192);
 for (const e of document.querySelectorAll('[data-mapstyle]')) e.addEventListener('click', () => { mapStyle = { voxels: 'tsdf', tsdf: 'off', off: 'voxels' }[mapStyle]; localStorage.setItem('mapStyle', mapStyle); clearMapView(); applyMapStyle(); });
 for (const e of document.querySelectorAll('[data-ghost]')) e.addEventListener('click', () => { ghost = !ghost; localStorage.setItem('ghost', ghost ? 'on' : 'off'); arena.visible = ghost && arenaKey !== ''; applyMapStyle(); });

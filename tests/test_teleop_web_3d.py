@@ -10,6 +10,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 import teleop_web  # noqa: E402
 from openmbot import sparse_map, telemetry  # noqa: E402
 from openmbot.frames import frames_from_urdf  # noqa: E402
+from openmbot.slam_view import SlamView  # noqa: E402
 from openmbot.model.mbot2_spec import FRAME  # noqa: E402
 from openmbot.sim_arena import ArenaRobot, Box  # noqa: E402
 
@@ -178,7 +180,7 @@ def test_first_load_stays_under_budget():
 
 def test_page_js_line_budget():
     lines = sum(len(f.read_text().splitlines()) for f in PAGE_JS)
-    assert lines <= 1620, lines
+    assert lines <= 1700, lines   # includes the opt-in onboard SLAM panel and overlay
 
 
 def test_make_certificate_in_tmp_dir(tmp_path):
@@ -344,6 +346,134 @@ class _FakeSampleBackend(_Stub):
     def read_sensors(self):
         from openmbot.sensors import SensorSample
         return SensorSample(1.0, 1.0, 300.0, 12.0, "host_receipt", device_time_us=5_000_000, range_device_time_us=5_000_000)
+
+
+def _slam_state(**fields):
+    return {"map_generation": 1, "time_us": 10_020_000, "pose_time_us": 10_020_000, "frame_id": 1,
+            "x": 1.0, "y": 0.0, "yaw": 0.0, "pose_valid": True, "walls": 1, "enabled": True,
+            "sweep_active": False, "sweep_wanted": False, "sweep_auto_ended": False,
+            "sweeps": 1, "ring_drops": 0, "bracket_rejects": 0, **fields}
+
+
+def test_slam_view_requires_device_time_bracket_and_clears_old_generation():
+    view = SlamView()
+    wall = SimpleNamespace(x0=1.0, y0=0.0, x1=2.0, y1=0.0)
+    complete = SimpleNamespace(map_generation=1, cycle=1, time_us=10_000_000, rows=(wall,))
+    state = _slam_state()
+    view.add_pose(10_000_000, 1.9, 3.0, math.pi / 2)
+    view.update(state, complete, 1.0)
+    assert view.overlay is None  # nearest sample alone cannot establish the transform
+    view.add_pose(10_040_000, 2.1, 3.0, math.pi / 2)
+    view.add_pose(10_500_000, 2.5, 3.0, math.pi / 2)  # late telemetry can still use the earlier bracket
+    view.update(state, complete, 1.5)
+    assert view.overlay["transform"] == pytest.approx((2, 2, math.pi / 2))
+    assert view.overlay["rows"] == [(1, 0, 2, 0)]
+    displayed = view.overlay
+    complete.cycle += 1
+    view.update(state, complete, 1.5)
+    assert view.overlay is displayed  # repeated wall transmission does not rebuild the overlay
+    view.update(_slam_state(y=0.5), complete, 1.5)  # correction at an already matched pose stamp
+    assert view.overlay["transform"] == pytest.approx((2.5, 2, math.pi / 2))
+    view.update(state, complete, 4.01)
+    assert view.overlay is None
+    view.update(_slam_state(map_generation=2, time_us=11_000_000), complete, 4.02)
+    assert view.overlay is None
+    view.add_pose(900_000, 0, 0, 0)  # device reboot, with the old wall cycle still cached
+    view.update(state, complete, 4.03)
+    assert view.overlay is None
+
+
+def test_slam_http_control_checks_token_lease_and_generation():
+    class Peer(_Stub):
+        def slam_peer(self):
+            return self
+
+        def slam_snapshot(self):
+            return _slam_state(), None
+
+        def slam_control(self, action, generation):
+            self.calls.append((action, generation))
+            return {"accepted": True, "duplicate": False, "result": 0, "reason": 0}
+
+    peer = Peer()
+    fake = teleop_web.ModeRobot(teleop_web.SimBackend(), peer, "real")
+    robot, teleop, worker, server, base = _serve(fake, token="test-token")
+    active = "1" * 32
+    body = {"action": 4, "map_generation": 1, "robot_generation": 0, "token": "test-token", "client_id": active}
+    try:
+        for fields, expected in (({"token": ""}, 403), ({}, 409), ({"action": True}, 400)):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                _post(base, "/api/slam", body | fields)
+            assert error.value.code == expected
+        assert _post(base, "/cmd", {"client_id": active, "token": "test-token"})["control_active"]
+        for fields in ({"client_id": "2" * 32}, {"robot_generation": 1}, {"map_generation": 2}):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                _post(base, "/api/slam", body | fields)
+            assert error.value.code == 409
+        assert _post(base, "/api/slam", body)["accepted"]
+        assert (4, 1) in peer.calls
+        assert teleop.linear == teleop.angular == 0
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_slam_browser_replays_walls_for_late_join_and_clears_on_reset():
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = shutil.which("google-chrome")
+    if chrome is None:
+        pytest.skip("google-chrome is needed for the WebGL regression")
+
+    complete = SimpleNamespace(map_generation=1, cycle=1, time_us=5_000_000,
+                               rows=(SimpleNamespace(x0=1, y0=0, x1=2, y1=0),))
+
+    class Peer(_FakeSampleBackend):
+        walls = complete
+
+        def slam_peer(self):
+            return self
+
+        def slam_snapshot(self):
+            generation = self.walls.map_generation
+            return _slam_state(map_generation=generation, time_us=time.monotonic_ns() // 1000,
+                               pose_time_us=5_000_000, walls=len(self.walls.rows)), self.walls
+
+        def telemetry(self):
+            return {"pose_source": "device-estimate", "pose_t_us": 5_000_000,
+                    "pose": {"x": 1, "y": 0, "yaw": 0, "z": 0, "pitch": 0, "roll": 0, "q": (1, 0, 0, 0)}}
+
+        def slam_control(self, action, generation):
+            assert action == 3 and generation == self.walls.map_generation
+            self.walls = SimpleNamespace(map_generation=generation + 1, cycle=1, time_us=5_100_000, rows=())
+            return {"accepted": True, "duplicate": False, "result": 0, "reason": 0}
+
+    fake = teleop_web.ModeRobot(teleop_web.SimBackend(), Peer(), "real")
+    robot, teleop, worker, server, base = _serve(fake)
+    try:
+        deadline = time.monotonic() + 2
+        while server.hub.device_slam.overlay is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert server.hub.device_slam.overlay is not None  # dashboard opens after this wall cycle
+        with playwright.sync_playwright() as runtime:
+            browser = runtime.chromium.launch(executable_path=chrome, args=[
+                "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+            ])
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.goto(base)
+            page.wait_for_function("""() => {
+                const w = window.__scene?.scene.getObjectByName('onboard-slam-walls');
+                return w?.visible && w.geometry.attributes.position.count === 2;
+            }""")
+            if page.locator("#drawerbtn").is_visible():
+                page.locator("#drawerbtn").click()
+            page.locator("#slam-reset").click(timeout=5000)
+            page.locator("#slam-request").get_by_text("Applied by robot").wait_for(timeout=5000)
+            page.wait_for_function("""() =>
+                !window.__scene.scene.getObjectByName('onboard-slam-walls').visible
+            """)
+            assert teleop.linear == teleop.angular == 0
+            browser.close()
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
 
 
 def test_real_echo_uses_bracketed_device_time_and_ignores_saturated_sonar():

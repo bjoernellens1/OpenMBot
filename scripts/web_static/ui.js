@@ -158,6 +158,7 @@ function render(s,d){
   $('err').textContent=s.error||'';
   chart(performance.now(),s.linear,measLin);
   TELE.s=s;TELE.d=d;TELE.measLin=measLin;TELE.measAng=measAng;wakeUpdate(key);
+  renderSlam(s);
   renderConn(d)}
 let busy=false;
 setInterval(async()=>{pollGamepad();
@@ -235,6 +236,51 @@ $('robot-wake').addEventListener('click',async()=>{
   wakeError='';$('robot-wake').disabled=true;
   try{const r=await postJson('/robot/wake',{});if(!r.ok)wakeError=(await r.json()).error}
   catch{wakeError='Dashboard connection lost.'}
+});
+const slamEnable=$('slam-enable'),slamSweep=$('slam-sweep'),slamReset=$('slam-reset');
+let slamPending=null;
+function renderSlam(s){
+  const slam=TELE.tel?.device_slam, sameRobot=s.robot_generation===TELE.tel?.robot_generation;
+  const available=s.mode==='real'&&sameRobot&&!!slam;
+  $('device-slam').hidden=!available;
+  if(!available){slamPending=null;$('slam-request').textContent='';return}
+  if(slamPending?.applied&&(slamPending.applied(slam)||performance.now()>slamPending.until)){
+    $('slam-request').textContent=slamPending.applied(slam)?'Applied by robot':'Robot has not reported the change.';
+    slamPending=null;
+  }
+  slamEnable.textContent=slam.enabled?'Disable':'Enable';
+  slamSweep.textContent=slam.sweep_active?'End sweep':'Begin sweep';
+  slamEnable.disabled=!controlActive||!!slamPending;
+  slamSweep.disabled=slamReset.disabled=slamEnable.disabled||!slam.enabled;
+  const hint=slam.sweep_active?' · turn through 360°':slam.sweep_auto_ended?' · sweep reached sample limit':slam.sweep_wanted?' · sweep suggested':'';
+  $('slam-status').textContent=`${slam.walls} walls · ${slam.sweeps} sweeps${hint}`;
+}
+async function requestSlam(action,applied){
+  const slam=TELE.tel?.device_slam;
+  if(!slam||!controlActive||slamPending)return;
+  const pending=slamPending={};
+  $('slam-request').textContent='Sending to robot…';
+  renderSlam(TELE.s);
+  try{
+    const r=await postJson('/api/slam',{action,map_generation:slam.map_generation,robot_generation:TELE.tel.robot_generation});
+    const ack=await r.json();
+    if(slamPending!==pending)return;
+    if(!ack.accepted){$('slam-request').textContent=ack.error||`Robot declined the request (${ack.reason}).`;slamPending=null;return}
+    Object.assign(pending,{applied,until:performance.now()+3000});
+    $('slam-request').textContent='Accepted by robot. Waiting for state…';
+  }catch{if(slamPending===pending){$('slam-request').textContent='Dashboard connection lost.';slamPending=null}}
+}
+slamEnable.addEventListener('click',()=>{
+  const enabled=!!TELE.tel?.device_slam?.enabled;
+  requestSlam(enabled?2:1,state=>state.enabled!==enabled);
+});
+slamSweep.addEventListener('click',()=>{
+  const active=!!TELE.tel?.device_slam?.sweep_active;
+  requestSlam(active?5:4,state=>state.sweep_active!==active||(!active&&state.sweep_auto_ended));
+});
+slamReset.addEventListener('click',()=>{
+  const generation=TELE.tel?.device_slam?.map_generation;
+  requestSlam(3,state=>state.map_generation!==generation);
 });
 // ---- robot address form
 const addrIn=$('addr'),addrBtn=$('addrbtn'),addrStat=$('addrstat');

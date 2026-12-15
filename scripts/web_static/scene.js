@@ -233,7 +233,7 @@ addEventListener('visibilitychange', () => { last = performance.now(); });
   resize(); fx.setBackdrop(cur.mode);
   loadMeshes().then((ok) => { TELE.glb = ok; reflect(N.base_footprint); noReflect(N.sonar_link); });
   if (tier === 'desktop' && fx.hdr) fx.loadPost(W_, H_, Q.dpr).then(applyQuality).catch(() => {});
-  startStream(onTelemetry, (snap) => W.onMap(snap)); initXR();
+  startStream(onTelemetry, W.onMap, (msg) => { W.onSlamWalls(msg); activeAt = performance.now(); }); initXR();
   renderer.setAnimationLoop(frame); TELE.sceneReady = true;
   window.__scene = { xr, session: () => renderer.xr.getSession(), fx, W, THREE, scene, camera, N, rig, disp, cur, view: () => view, setView, free, cam, Q, setLevel: (n) => { Q.level = n; applyQuality(); } };
 })();

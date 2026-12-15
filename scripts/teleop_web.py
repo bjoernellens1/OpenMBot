@@ -305,6 +305,9 @@ class ModeRobot:
     def set_park_sound(self, enabled):
         return self.mode == "real" and self.real.set_park_sound(enabled)
 
+    def slam_peer(self):
+        return getattr(self.real, "slam_peer", lambda: None)() if self.mode == "real" else None
+
     def reset_sim(self):
         with self._lock:
             self.sim.reset()
@@ -459,6 +462,10 @@ class ReconnectingRobot:
         robot.note_browser_activity(wake_now=self._wake_sent != sent)
         self._wake_sent = sent
 
+    def slam_peer(self):
+        peer = self._robot
+        return peer if hasattr(peer, "slam_snapshot") else None
+
     def set_park_sound(self, enabled):
         # This runs on the separate audio HTTP request. Reuse the current radio session.
         set_sound = getattr(self._robot, "set_park_sound", None)
@@ -558,6 +565,7 @@ class TelemetryHub:
 
     def __init__(self, teleop, sonar_offset=None, rate_hz=60.0, calibration=None, quad_palette=None,
                  slam_preview=False, debug=None):
+        from openmbot.slam_view import SlamView
         from openmbot.sparse_map import PoseTrack, SparseMap
         from openmbot.telemetry import HandlingPreview, LiftDetector, PoseSelector, TiltFilter, WheelOdometry, YawUnwrapper
         self.teleop, self.rate_s = teleop, 1.0 / rate_hz
@@ -576,6 +584,10 @@ class TelemetryHub:
         self.map = SparseMap()
         self.debug = debug         # optional DebugLog: telemetry snapshots at 5 Hz
         self.slam = None
+        self.device_slam = SlamView()
+        self._slam_peer = None
+        self._slam_overlay = None
+        self._slam_event = None
         if slam_preview:
             from openmbot.slam_live import LiveSlam, real_filter
             self.slam = LiveSlam(lambda: real_filter(cal, self.sonar_offset), debug)
@@ -615,6 +627,8 @@ class TelemetryHub:
         self.handling_preview.reset()
         self._last_sample = None
         self._last_pose_us = None
+        self._slam_peer = None
+        self.device_slam = type(self.device_slam)()
         if self.slam is not None:
             self.slam.reset()
 
@@ -755,6 +769,15 @@ class TelemetryHub:
                 px, py, pyaw = self.track.at(t_echo / 1e6)
                 self._map_sample(t_echo / 1e6, px, py, pyaw, rng)
         now = time.monotonic()
+        peer = getattr(robot, "slam_peer", lambda: None)() if mode == "real" else None
+        if peer is not self._slam_peer:
+            self._slam_peer = peer
+            self.device_slam = type(self.device_slam)()
+        slam_state = None
+        if peer is not None:
+            if source == "device-estimate" and x is not None:
+                self.device_slam.add_pose(pose_t_us, x, y, yaw)
+            slam_state = self.device_slam.update(*peer.slam_snapshot(), now)
         diff = None
         if self.map.dirty and now - self._map_t >= self.MAP_PERIOD_S:
             self._map_t = now
@@ -811,6 +834,7 @@ class TelemetryHub:
             "arena": tel.get("arena"), "mode": mode, "link": d.get("state"), "robot_generation": generation,
             "slam": self.slam.snapshot((x, y, yaw) if x is not None else None, pose_t_us)
             if mode == "real" and self.slam is not None else None,
+            "device_slam": slam_state,
             "led": list(self.mirror.led) if self.mirror is not None else None, "eyes": tel.get("eyes"), "screen": screen,
             "map": diff, "map_stats": {**self._map_stats, "hz": round(len(self._rates) / 2.0, 1)},
         }
@@ -882,6 +906,10 @@ class TelemetryHub:
     def _publish(self, payload):
         data = json.dumps(payload, separators=(",", ":")).encode()
         with self.cv:
+            overlay = self.device_slam.overlay
+            if overlay is not self._slam_overlay:
+                self._slam_overlay = overlay
+                self._slam_event = b"event: slam-walls\ndata: " + json.dumps(overlay, separators=(",", ":")).encode() + b"\n\n"
             self.seq += 1
             self.payload = data
             self.cv.notify_all()
@@ -910,7 +938,7 @@ class TelemetryHub:
         with self.cv:
             if self.seq == seq:
                 self.cv.wait(timeout)
-            return self.seq, self.payload
+            return self.seq, self.payload, self._slam_event
 
 
 def _wrap(angle):
@@ -936,6 +964,7 @@ def state_of(teleop):
 
 
 def make_handler(teleop, token=None, hub=None, frames=None):
+    slam_request = threading.Lock()
     page = (PAGE.replace("MAXS", str(T.MAX_SPEED)).replace("MAXT", str(T.MAX_TURN))
             .replace("WHEELR", str(_CAL.wheel_radius_m)).replace("WHEELT", str(_CAL.wheel_track_m)).encode())
     version = assets_version()
@@ -979,15 +1008,18 @@ def make_handler(teleop, token=None, hub=None, frames=None):
             self.send_header("X-Accel-Buffering", "no")
             self.send_header("Connection", "close")
             self.end_headers()
-            seq = 0
+            seq, sent_walls = 0, None
             try:
                 while teleop.running:
-                    new, payload = hub.wait(seq, 1.0)
+                    new, payload, walls = hub.wait(seq, 1.0)
                     if new == seq:
                         self.wfile.write(b": ka\n\n")
                     else:
                         seq = new
                         self.wfile.write(b"data: " + payload + b"\n\n")
+                        if walls is not sent_walls:
+                            self.wfile.write(walls)
+                            sent_walls = walls
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionError, OSError):
                 pass
@@ -1039,7 +1071,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path not in ("/cmd", "/stop", "/mode", "/sim/reset", "/map/clear", "/park", "/robot/address", "/robot/wake"):
+            if path not in ("/cmd", "/stop", "/mode", "/sim/reset", "/map/clear", "/park", "/robot/address", "/robot/wake", "/api/slam"):
                 return self.reply(404, b"not found", "text/plain")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -1058,6 +1090,8 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                             teleop.hold_until = max(teleop.hold_until, time.monotonic() + DEADMAN_S)
                         teleop.halt()
                     return self.reply(200, json.dumps(state_of(teleop)).encode(), "application/json")
+                if path == "/api/slam":
+                    return self._slam_control(body, client)
                 if path != "/cmd":
                     with teleop.lock:
                         passive = time.monotonic() < teleop.controller_until and teleop.controller != client
@@ -1110,6 +1144,37 @@ def make_handler(teleop, token=None, hub=None, frames=None):
             state = state_of(teleop)
             state["control_active"] = active
             self.reply(200, json.dumps(state).encode(), "application/json")
+
+        def _slam_control(self, body, client):
+            def respond(status, **fields):
+                return self.reply(status, json.dumps(fields).encode(), "application/json")
+
+            action, generation = body.get("action"), body.get("map_generation")
+            if type(action) is not int or action not in range(1, 6) or type(generation) is not int or not 0 <= generation <= 65535:
+                return respond(400, error="Invalid SLAM request.")
+            if not slam_request.acquire(blocking=False):
+                return respond(409, error="A SLAM request is already in progress.")
+            try:
+                robot = teleop.robot
+                with teleop.lock:
+                    active = client is not None and client == teleop.controller and time.monotonic() < teleop.controller_until
+                if not active:
+                    return respond(409, error="This dashboard needs control to change SLAM.")
+                if body.get("robot_generation") != getattr(robot, "generation", 0):
+                    return respond(409, error="The robot connection changed.")
+                peer = getattr(robot, "slam_peer", lambda: None)() if getattr(robot, "mode", None) == "real" else None
+                state = peer.slam_snapshot()[0] if peer is not None else None
+                if state is None:
+                    return respond(409, error="Onboard SLAM is unavailable on this connection.")
+                if generation != state["map_generation"]:
+                    return respond(409, error="The SLAM map generation changed.")
+                # Wait for the ACK on this HTTP request. The control tick and STOP keep running.
+                ack = peer.slam_control(action, generation)
+            except (ConnectionError, OSError, RuntimeError) as error:
+                return respond(503, error=str(error))
+            finally:
+                slam_request.release()
+            return respond(202 if ack["accepted"] else 409, **ack)
 
         def _control(self, path, body):
             robot = teleop.robot
