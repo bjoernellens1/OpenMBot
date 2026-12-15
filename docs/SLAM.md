@@ -387,6 +387,89 @@ Live scheduling and real sonar remain separate qualification steps. After
 the result was saved, the robot rebooted into its original confirmed OTA
 slot and dashboard telemetry resumed with the chassis off.
 
+### Host cost attribution
+
+`firmware/core/slam/slam_attr.h` adds exclusive phase and operation counts on Linux x86-64. It is compiled in
+only with `-DSLAM_ATTR` (every macro is empty otherwise: `slam_core.o`, `slam_pipeline.o` and the harness object are byte-identical to the
+tree before the change, sha256 `e55d5031...`, `9d8f2c3f...`, `3de2603d...`, and `tests/test_slam_attr.py` checks that no instrumentation
+token survives preprocessing). `scripts/slam_attr.py report` replays the frozen fixture (`tests/slam_attr_host.c`, 300 replays, pinned core)
+and records, per sweep window and per kind of `slam_step`: exclusive rdtsc time of nested sections (lfence-ordered, mark overhead
+subtracted), operation counters, and the number of libm calls (`sinf cosf atan2f asinf floorf ceilf rintf sqrtf hypotf`, which are software
+routines on the ESP32). Host time does not transfer (the host runs a whole idle step in about 0.1-0.3 us, the device in 72 us, and the
+marks cost as much as the smaller sections); the counts do. `scripts/slam_attr.py parity SRC_DIR` compares x and the whole P matrix of
+a modified `slam_core.c` / `slam_pipeline.c` bit for bit on the fixture and on the `laps` and `lroom` replays.
+
+**The `PH_IDLE` steps are record processing, not polling.** Of 813 idle steps 810 consume exactly one record (the drain stops after the
+step, because the second poll inside the step finds the ring empty and `idle_step` returns 0): 3 steps poll an empty ring, 6 are sweep
+markers, 279 are no-echo samples, 442 are sweep samples, 22 stop at the forward gates and 61 run a forward update. The sub-paths of a
+record step, with the exclusive host time per step and the libm calls:
+
+| Sub-path | per record | host ns (excl.) | libm calls |
+| --- | --- | ---: | --- |
+| ring pop, hit + the failing second poll | 1 + 1 | < 10 | - |
+| quaternion to yaw / pitch / roll | 1 | 18 | 2 `atan2f`, 1 `asinf` |
+| odometry to forward/yaw increment (`odo_predict`) | 1 | 20 | `sinf`, `cosf`, `floorf` |
+| `slam_predict` (row/column update of 5 + N rows) | 1 | 34 | `sinf`, `cosf`, `floorf` |
+| cross-block mirror inside it | 1 | 1-2 | - |
+| planner | 1 | 0-11 | `hypotf`, `sqrtf` when no sweep is running |
+| attitude gates and sweep store (`consume_sonar` self) | 1 | 6 | `cosf`, `sinf` (floor-echo test) |
+| forward gating and scan (`forward`) | 83 of 810 | 16-24 | 2-3 `sinf`, 2 `cosf`, `floorf`, `rintf` |
+| forward measurement update | 61 of 810 | 70 | `floorf`; 88 MAC, 36 P elements |
+
+A sweep-sample step issues 9 sin/cos/atan2/asin calls and 2 `floorf`; the no-echo step 7 and 2; a forward update 14 and 4. The matrix
+work is tiny at the bench size (N = 8): `slam_predict` touches 8 + 5 rows/columns and the mirror 5 x n = 15 elements (none before the first
+landmark), the forward update 88 multiply-adds. On the device the idle median of 11.5 k cycles is about 9 trig calls at roughly 0.9 k
+cycles plus ring and PSRAM traffic, so the idle cost is libm-bound (this unit cost is inferred from the fit phase below, not measured).
+
+**Sweep 0 against sweeps 1 and 2.** Counts per sweep window of the fixture:
+
+| Count | sweep 0 | sweep 1 | sweep 2 |
+| --- | ---: | ---: | ---: |
+| samples stored / start candidates (`start_add`) | 174 / 53 | 138 / 3 | 130 / 2 |
+| bearing visits of the start search (`starts_visit`) | 12,528 | 552 | 520 |
+| fits begun (`slam_fit_begin`) / failed | 121 / 13 | 9 / 0 | 6 / 0 |
+| Gauss-Newton iterations / sample visits in them | 450 / 57,353 | 13 / 1,346 | 10 / 1,040 |
+| sample visits of the final inlier masks | 10,144 | 794 | 520 |
+| refits / candidates tested / accepted / selected walls | 74 / 40 / 25 / 3 | 6 / 3 / 3 / 2 | 4 / 2 / 2 / 2 |
+| landmark initialisations / association tests | 3 / 0 | 0 / 2 | 0 / 2 |
+| insertion-sort moves (`contiguous`, medians) | 48,105 | 8,205 | 4,867 |
+| libm trig-class calls, extraction only | 41,144 | 3,013 | 2,438 |
+| libm floor-class calls, extraction only | 87,088 | 3,923 | 3,053 |
+
+Sweep 0 has no Manhattan frame, so the start search is a ring of 72 bearings (a median per bearing, 53 usable) and each start runs its
+own fit (3.7 iterations per fit begun, refits included) from a poor start; many starts converge to the same wall and only 25 candidates
+survive into 3 selected walls. Sweeps 1 and 2 know the frame: a four-side Hough vote gives 2-3 starts that begin at the wall and converge
+in about one iteration (1.4 per fit). The extraction work therefore differs by 13x in fits, 14x in trig-class calls, 22x in floor-class
+calls and 28x in sample visits. The measured 6.7x is smaller only because every sweep window also contains its ~240 records (about 2 k
+trig-class calls, roughly 4 M cycles at the idle mean of 17 k cycles per step). Without that fixed part the device figures are about 45 M
+against 3 M cycles, 14x, which matches the trig-class ratio (13.7x) and the number of fits (13.4x). The fit phase is 478 steps x 94.6 k =
+45 M cycles of the 66 M total and one fit step issues 93 sin/cos and 166 `floorf` calls, consistent with 0.9 k cycles per trig call and
+60 per `floorf`. Cold caches are not needed to explain the difference.
+
+Two device numbers are not explained by counts alone. The `starts` p95/max of 559 k cycles is one 12-bearing step (2,088 bearing visits
+with a `floorf` each, plus the medians; about 270 cycles per visit), so it is work. The idle p95 of 44 k and maximum of 176 k cycles are
+not: the heaviest idle step has 14 trig calls (about 13 k cycles), so those outliers point to cache or PSRAM effects that the host cannot
+show.
+
+**Candidates checked, none applied.** (1) Mirroring only rows 0-2 of the cross block in `slam_predict`: the mirror has one caller,
+`slam_predict`, which `odo_predict` and `tests/test_slam_core_c.py` call (that test with a symmetric P). Predict changes rows 0-2 of the
+cross block only, but the pose block is not symmetric after a predict (`laps` and `lroom` end with an asymmetric P), so rows 3-4 would
+rely on the writers keeping the cross block symmetric (`slam_update`, landmark initialisation, `remove_line` and the mirror itself write
+both triangles; this was argued, not asserted at run time). It saves 6 of 15 element copies per record for 1-2 ns host time (0.1 %) and is not worth the
+coupling. (2) No quaternion pitch/roll for no-echo and jolt records (34 % of the fixture) and no `sinf(-low)` when `range * -low` is
+already below the floor-echo threshold (`sinf(x) <= x`): both are exact reorderings (bit-identical x and full P after the fixture, `laps`
+and `lroom`) and remove about 1.3 of 9 libm calls per record, but the host replay of the idle path shows no gain (98.5-99.9 ns per record
+before, 100-102 ns after; libm is fast on the host) and the device cannot be measured in this pass, so they are not applied. The largest lever by the
+counts is not in the record path but in the fit phase (sample visits x `cosf`/`floorf`), where any change is new maths or a changed
+candidate set and needs its own parity trade-off.
+
+The final covariance was exactly symmetric on the frozen fixture. On the
+`laps` and `lroom` traces, the largest element differences between the
+triangles were 8.7 × 10⁻¹¹ and 5.8 × 10⁻¹¹ respectively, with relative
+matrix asymmetry below 10⁻⁷. The symmetric part was positive definite at
+the end of all three runs. These are endpoint observations at float32
+rounding scale.
+
 ### Integration on the robot (for the integration session)
 1. Run the C pipeline (`slam_pipeline.c`, ported and qualified above) in the estimator task fed by the existing fused odometry (100 Hz) and the sonar (32 Hz); call `slam_step()` from a low-priority task. Time-stamp each sonar sample with the odometry pose and 6D attitude of the same instant (needs the sonar pose history, as `PoseTrack` does).
 2. Schedule sweeps with `SweepPlanner` semantics: a 7 s 55 deg/s turn in place per metre or when `spread()` exceeds 6 cm / 3 deg; the turn must be the only motion (the sweep buffer assumes in-place rotation within a few mm).

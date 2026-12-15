@@ -10,6 +10,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef SLAM_ATTR
+int slam_attr_state(float *x, float *P);                                    // slam_pipeline.c, SLAM_ATTR builds only
+#endif
 
 static long drain(void) {                                                    // returns the number of slam_step() calls that did work
     long i = 0;
@@ -72,5 +75,19 @@ int main(void) {
     int nw = slam_get_walls(w, SLAM_MAX_LINES, 1);
     for (int i = 0; i < n; i++) printf("LINE %d %.9g %d %.9g %.9g\n", i, (double)c[i], k[i], (double)ext[2 * i], (double)ext[2 * i + 1]);
     printf("SIZES %zu %zu %zu %zu\nWALLS %d\nSTEPS %ld\n", sizeof(slam_stats_t), sizeof(slam_wall_t), sizeof(slam_turn_t), sizeof(slam_fit_t), nw, max_steps);
+#ifdef SLAM_ATTR
+    {   // full-state parity runs: FNV-1a of the bits of x and of the whole P block, and the raw floats into $SLAM_STATE_DUMP when set
+        static float sx[SLAM_MAX_N], sp[SLAM_MAX_N * SLAM_MAX_N];
+        int N = slam_attr_state(sx, sp);
+        unsigned long hx = 2166136261ul, hp = 2166136261ul;
+        const unsigned char *bx = (const unsigned char *)sx, *bp = (const unsigned char *)sp;
+        for (size_t i = 0; i < sizeof(float) * (size_t)N; i++) hx = (hx ^ bx[i]) * 16777619ul & 0xFFFFFFFFul;
+        for (size_t i = 0; i < sizeof(float) * (size_t)N * (size_t)N; i++) hp = (hp ^ bp[i]) * 16777619ul & 0xFFFFFFFFul;
+        printf("STATE %d %08lx %08lx\n", N, hx, hp);
+        const char *dump = getenv("SLAM_STATE_DUMP");
+        FILE *f = dump ? fopen(dump, "wb") : NULL;
+        if (f) { fwrite(&N, sizeof N, 1, f); fwrite(sx, sizeof(float), (size_t)N, f); fwrite(sp, sizeof(float), (size_t)N * (size_t)N, f); fclose(f); }
+    }
+#endif
     return 0;
 }
