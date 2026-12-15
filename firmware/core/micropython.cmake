@@ -10,6 +10,7 @@ target_sources(usermod_openmbot_core INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/drivers/quad_color.c
     ${CMAKE_CURRENT_LIST_DIR}/drivers/shield_motor.c
     ${CMAKE_CURRENT_LIST_DIR}/native_link.c
+    ${CMAKE_CURRENT_LIST_DIR}/presentation.c
 )
 target_compile_definitions(usermod_openmbot_core INTERFACE
     OPENMBOT_NATIVE_LINK=1

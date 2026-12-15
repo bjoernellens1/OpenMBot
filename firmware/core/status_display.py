@@ -635,6 +635,18 @@ def _display_open():
         return True
 
 
+def _present_screen(mode):
+    """Tell native_core a redraw happened (counter + 16-bit content tag in the MAVLink presentation)."""
+    try:
+        import native_core
+        tag = 0
+        for ch in str(mode):
+            tag = (tag * 31 + ord(ch)) & 0xFFFF
+        native_core.present_screen(tag)
+    except Exception:
+        pass
+
+
 def _run():
     global _running, _leds, _boot_ms
     import time
@@ -668,6 +680,7 @@ def _run():
                 if st != shown:
                     render(canvas, st)
                     lcd.flush(canvas.buffer)
+                    _present_screen(mode_of(st)[0])
                     shown = st
             if leds is not None:  # LEDs at 10 Hz
                 import native_core

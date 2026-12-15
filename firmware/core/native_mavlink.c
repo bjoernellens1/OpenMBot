@@ -21,9 +21,17 @@
 #include "third_party/mavlink/common/mavlink.h"
 #pragma GCC diagnostic pop
 
+#include "mavlink/mavlink_msg_openmbot_presentation.h"  // private dialect, mavlink/openmbot.xml
+#include "mavlink/mavlink_msg_openmbot_state.h"
+
 #include "core_state.h"
 #include "debug_gates.h"
 #include "motion.h"
+#include "presentation.h"
+#include "quad_color.h"
+#if OPENMBOT_BOARD_IO
+#include "board_io.h"
+#endif
 #if OPENMBOT_ESTIMATION
 #include "estimation.h"
 #if OPENMBOT_IMU
@@ -208,7 +216,7 @@ static void send_imu(int64_t now_us) {
         0, 0, 0, 0);
     send_message();
     const float roll = atan2f(ay, az);
-    const float pitch = atan2f(ax, sqrtf(ay * ay + az * az));
+    const float pitch = atan2f(-ax, sqrtf(ay * ay + az * az));  // nose-up positive (FRD): forward accel reads -sin(pitch)
     const float yaw = fusion.gyro_valid ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
     mavlink_msg_attitude_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
         roll, pitch, yaw, imu.gx * rad, -imu.gy * rad, -gz_ccw);
@@ -259,6 +267,80 @@ static void receive(void) {
             }
         }
     }
+}
+
+// OPENMBOT_STATE and OPENMBOT_PRESENTATION (mavlink/openmbot.xml): values with no standard message.
+// Both copy from published snapshots (fusion, quad colour driver, motion status, presentation
+// struct); no I/O and no allocation. Sent only when the content changed, at most every
+// CHANGE_MIN_US, and as a keep-alive once per second so a late joiner and a lossy link recover.
+enum { CHANGE_MIN_US = 100000, KEEPALIVE_US = 1000000, COLOUR_FRESH_US = 1000000 };
+
+static void send_state(int64_t now_us, int64_t *last_sent_us, uint8_t *last_key) {
+    uint8_t colour[4] = {0};
+    int64_t colour_us = 0;
+    uint32_t colour_sequence = 0;
+    bool colour_any = quad_color_read(&g_quad_color, colour, &colour_us, &colour_sequence);
+    const bool colour_valid = colour_any && now_us - colour_us < COLOUR_FRESH_US;
+    if (!colour_valid) {
+        memset(colour, 0, sizeof(colour));
+    }
+    const openmbot_presentation_t present = openmbot_presentation_read();
+    openmbot_motion_status_t motion = openmbot_motion_status();
+    float yaw_gyro = 0.0f;
+    bool gyro_valid = false;
+    #if OPENMBOT_ESTIMATION
+    const openmbot_fusion_t fusion = openmbot_fusion_read();
+    gyro_valid = fusion.gyro_valid;
+    yaw_gyro = gyro_valid ? -fusion.gyaw_rad : 0.0f;  // FRD: clockwise positive
+    #endif
+    const uint8_t flags = (motion.driving ? 1 : 0) | (motion.owner != 0 ? 2 : 0) | (colour_valid ? 4 : 0)
+        | (gyro_valid ? 8 : 0) | (motion.maintenance ? 16 : 0);
+    // Change key: gyro yaw at 0.1 degree, colour, light, stop reason, flags. Packed for a memcmp.
+    uint8_t key[12];
+    const int16_t yaw_tenth = (int16_t)(yaw_gyro * (1800.0f / 3.14159265f));
+    memcpy(key, &yaw_tenth, 2);
+    memcpy(key + 2, colour, 4);
+    key[6] = present.quad_valid ? present.quad_mode : 255;
+    key[7] = (uint8_t)motion.stop;
+    key[8] = flags;
+    const int64_t since = now_us - *last_sent_us;
+    if ((memcmp(key, last_key, 9) == 0 || since < CHANGE_MIN_US) && since < KEEPALIVE_US) {
+        return;
+    }
+    memcpy(last_key, key, 9);
+    *last_sent_us = now_us;
+    mavlink_msg_openmbot_state_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+        (uint32_t)(now_us / 1000), yaw_gyro, colour, key[6], key[7], flags);
+    send_message();
+}
+
+static void send_presentation(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key) {
+    const openmbot_presentation_t present = openmbot_presentation_read();
+    uint8_t brightness = 100;
+    #if OPENMBOT_BOARD_IO
+    brightness = board_io_brightness();
+    #endif
+    // Change key: a cheap sum over everything the message carries.
+    uint32_t key = present.screen_counter * 2654435761u ^ present.sound_counter * 40503u ^ brightness;
+    for (unsigned i = 0; i < sizeof(present.led_rgb); ++i) {
+        key = key * 31u + present.led_rgb[i];
+    }
+    for (unsigned i = 0; i < sizeof(present.eyes); ++i) {
+        key = key * 31u + present.eyes[i];
+    }
+    key = key * 31u + (present.quad_valid ? present.quad_mode : 255);
+    const int64_t since = now_us - *last_sent_us;
+    if ((key == *last_key || since < CHANGE_MIN_US) && since < KEEPALIVE_US) {
+        return;
+    }
+    *last_key = key;
+    *last_sent_us = now_us;
+    mavlink_msg_openmbot_presentation_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+        (uint32_t)(present.last_us / 1000), present.screen_counter, present.sound_counter,
+        present.screen_tag, present.sound_a, present.sound_b, present.led_rgb, present.eyes,
+        present.quad_valid ? present.quad_mode : 255, brightness, present.sound_kind,
+        (present.led_valid ? 1 : 0) | (present.eyes_valid ? 2 : 0));
+    send_message();
 }
 
 static int open_socket(void) {
@@ -318,6 +400,9 @@ static void serve(void *arg) {
     #if OPENMBOT_IMU
     schedule_t imu_stream = {IMU_FULL_US, 5000};
     #endif
+    int64_t state_sent_us = 0, present_sent_us = 0;
+    uint8_t state_key[12] = {0};
+    uint32_t present_key = 0;
     for (;;) {
         if (sock < 0) {
             // Wi-Fi may not be up yet: retry until the stack accepts the bind.
@@ -382,6 +467,8 @@ static void serve(void *arg) {
         if (due(&sonar, now_us)) {
             send_sonar(now_us);
         }
+        send_state(now_us, &state_sent_us, state_key);
+        send_presentation(now_us, &present_sent_us, &present_key);
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
     }
 }
