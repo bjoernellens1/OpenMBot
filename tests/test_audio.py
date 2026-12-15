@@ -52,6 +52,14 @@ def crossings(samples):
     return sum(1 for a, b in zip(samples, samples[1:]) if a < 0 <= b)
 
 
+@pytest.mark.parametrize(("range_mm", "near", "period_ms"), [
+    (-1, True, 0), (0, False, 0), (30, False, 150), (240, False, 500),
+    (400, False, 850), (401, False, 0), (401, True, 850), (441, True, 0), (300000, True, 0),
+])
+def test_park_cadence(lib, range_mm, near, period_ms):
+    assert lib.audio_park_period_ms(range_mm, near) == period_ms
+
+
 @pytest.mark.parametrize("wave", [0, 1, 2])
 @pytest.mark.parametrize("hz", [440, 1000, 2500])
 def test_frequency_by_zero_crossings(lib, wave, hz):

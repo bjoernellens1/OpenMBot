@@ -12,7 +12,7 @@ from collections import deque
 
 NO_ECHO_M = 300.0  # ultrasonic "no echo" sentinel (MAVLink DISTANCE_SENSOR max, metres)
 TELEMETRY_KEYS = (
-    "t_dev_us", "t_host_us", "pose", "pose_source", "roll", "pitch", "yaw_imu", "yaw_imu_odom", "yaw_odom",
+    "t_dev_us", "pose_t_us", "t_host_us", "pose", "pose_source", "roll", "pitch", "yaw_imu", "yaw_imu_odom", "yaw_odom",
     "wheel", "range_m", "range_t_us", "colors", "colors_raw", "color_source", "battery_v", "battery_percent", "rtt_ms",
     "led", "screen", "arena", "mode", "link", "yaw_gyro", "stop_reason", "sound", "eyes",
     "pose_quality", "on_stand", "stream",

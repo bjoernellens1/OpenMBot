@@ -4,7 +4,8 @@
 #include <math.h>
 
 bool openmbot_hw_command_known(uint16_t command) {
-    return command == OPENMBOT_CMD_PERIPHERAL || command == OPENMBOT_CMD_SELFTEST || command == OPENMBOT_CMD_AUDIO_TEST;
+    return command == OPENMBOT_CMD_PERIPHERAL || command == OPENMBOT_CMD_SELFTEST ||
+        command == OPENMBOT_CMD_AUDIO_TEST || command == OPENMBOT_CMD_PARK_SOUND;
 }
 
 static bool whole(float value, float low, float high) {
@@ -48,6 +49,12 @@ hwcmd_result_t openmbot_hw_command(uint16_t command, float p1, float p2, float p
     }
     if (p5 != 0.0f) {
         return HWCMD_BAD_PARAMS;
+    }
+    if (command == OPENMBOT_CMD_PARK_SOUND) {
+        if (!whole(p1, 0, 2000) || p2 != 0.0f || p3 != 0.0f || p4 != 0.0f) {
+            return HWCMD_BAD_PARAMS;
+        }
+        return openmbot_hw_park_sound((uint32_t)p1) ? HWCMD_OK : HWCMD_REFUSED;
     }
     if (command == OPENMBOT_CMD_SELFTEST) {
         if (!whole(p1, 0, 1) || p2 != 0.0f || p3 != 0.0f || p4 != 0.0f) {

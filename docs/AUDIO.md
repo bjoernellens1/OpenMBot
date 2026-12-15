@@ -81,6 +81,22 @@ else the audio driver error, 0 ok) and the active pin is `om_spkpin` (NAMED_VALU
 boot (before any `audio_pins` call), so emoji sounds and `beep` work after a reboot with no startup script.
 `--save PIN` stores a pin without playing. `MavlinkRobot.audio_test(pin, hz, ms, keep=False)` is the host method.
 
+### Onboard parking alert
+
+The dashboard's **Park sound** switch also enables the CyberPi speaker on a robot that supports
+the signed `MAV_CMD_USER_5` (31014). Parameter 1 gives the enable duration in milliseconds (1–2000),
+or zero to silence it. The alert expires if the dashboard stops renewing it. The C audio task
+reads the onboard sonar cache and synthesizes each tone locally. The interval varies from
+850 ms at 40 cm to 150 ms at 8 cm. Sound stops above 44 cm or when the sonar data is stale.
+Parking sounds yield to other playback and follow the current speaker volume.
+
+The starting pitch is 1 kHz, which the CyberPi microphone picked up more strongly than 1.64 kHz
+in the speaker test above. For a USB maintenance bench test, record a quiet baseline and then
+record while playing the same envelope directly with
+`native_core.audio_tone(1000, 85, 0, 0, 28, 8, 24, 70, 28)`. Use `native_core.mic_read()`
+to check peak level, clipping, and decay, then listen at normal driving distance.
+See the [onboard behavior plan](BEHAVIOR.md) for additional expressions.
+
 ## Python API (`/audio.py`)
 
 | Call | Meaning |

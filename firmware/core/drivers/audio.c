@@ -31,6 +31,7 @@
 
 #include "audio.h"
 #include "board_io.h"
+#include "core_state.h"
 #include "presentation.h"
 #include "motion.h"
 #include "audio_synth.h"
@@ -85,6 +86,10 @@ static volatile bool power_blocked_tx, power_blocked_rx;  // peripheral power AP
 static volatile bool tx_up, rx_up, mic_ready;
 static volatile int last_err;
 static volatile uint32_t mic_overruns;
+static portMUX_TYPE park_mux = portMUX_INITIALIZER_UNLOCKED;
+static int64_t park_until_us;
+static atomic_bool park_starting;
+static volatile int test_state;  // 0 never run, 1 running, 2 finished
 
 // Task-owned state.
 static i2s_chan_handle_t tx_chan, rx_chan;
@@ -327,6 +332,45 @@ static void hw_apply(bool want_tx, bool want_rx, int64_t now) {
 
 /* ---- task ---- */
 
+static bool park_enabled(int64_t now) {
+    portENTER_CRITICAL(&park_mux);
+    int64_t until = park_until_us;
+    portEXIT_CRITICAL(&park_mux);
+    return now < until;
+}
+
+static void park_tick(int64_t now, bool enabled, bool *near, int64_t *last_beep) {
+    uint32_t period_ms = 0;
+    if (enabled && !power_blocked_tx && __atomic_load_n(&test_state, __ATOMIC_ACQUIRE) != 1 &&
+            !openmbot_motion_status().maintenance) {
+        core_sample_t sonar;
+        openmbot_core_snapshot(MBUILD_SONAR, 1, &sonar);
+        if (sonar.result == MBUILD_SAMPLE && sonar.receipt_us <= now && now - sonar.receipt_us <= 250000 &&
+                openmbot_core_sample_current(MBUILD_SONAR, &sonar, now)) {
+            period_ms = audio_park_period_ms(sonar.wire_value, *near);
+        }
+    }
+    *near = period_ms != 0;
+    if (!*near) {
+        *last_beep = 0;
+        return;
+    }
+    if ((*last_beep && now - *last_beep < 1000 * (int64_t)period_ms) || audio_engine_busy(&engine) ||
+            xSemaphoreTake(producer_lock, 0) != pdTRUE) {
+        return;
+    }
+    const audio_note_t note = {
+        .hz0 = 1000, .ms = 85, .wave = AUDIO_WAVE_SINE, .amp = 28,
+        .attack_ms = 8, .decay_ms = 24, .sustain = 70, .release_ms = 28,
+    };
+    bool queued = !audio_engine_busy(&engine) && audio_notes_push(&engine.notes, &note);
+    xSemaphoreGive(producer_lock);
+    if (queued) {
+        *last_beep = now;
+        openmbot_presentation_sound(1, note.hz0, note.ms);
+    }
+}
+
 static void audio_task(void *arg) {
     (void)arg;
     int16_t mono[AUDIO_BLOCK];
@@ -334,11 +378,15 @@ static void audio_task(void *arg) {
     int16_t capture[AUDIO_BLOCK * 2];
     uint8_t dac_out[AUDIO_BLOCK];
     bool dac_tail = false;
+    bool park_near = false;
+    int64_t last_park_beep = 0;
     for (;;) {
         int64_t now = esp_timer_get_time();
         if (atomic_load(&engine.clear_req)) {
             audio_engine_clear(&engine);
         }
+        bool parking = park_enabled(now);
+        park_tick(now, parking, &park_near, &last_park_beep);
         bool busy = audio_engine_busy(&engine);
         if (busy) {
             spk_hold_us = now + AUDIO_IDLE_US;
@@ -367,6 +415,9 @@ static void audio_task(void *arg) {
             if (tx_chan != NULL || tx_dac != NULL) {
                 int64_t left_us = spk_hold_us - now;
                 wait = left_us <= 0 ? 0 : pdMS_TO_TICKS(left_us / 1000 + 1);
+            }
+            if (parking && wait > pdMS_TO_TICKS(20)) {
+                wait = pdMS_TO_TICKS(20);
             }
             ulTaskNotifyTake(pdTRUE, wait);
             continue;
@@ -530,6 +581,36 @@ static void wake(void) {
     if (task != NULL) {
         xTaskNotifyGive(task);
     }
+}
+
+static void park_start_task(void *arg) {
+    (void)arg;
+    if (ensure()) {
+        wake();
+    }
+    atomic_store(&park_starting, false);
+    vTaskDelete(NULL);
+}
+
+bool openmbot_audio_park_lease(uint32_t hold_ms) {
+    int state = __atomic_load_n(&init_state, __ATOMIC_ACQUIRE);
+    if (hold_ms > 2000 || (hold_ms && state == 3)) {
+        return false;
+    }
+    int64_t until = hold_ms ? esp_timer_get_time() + 1000 * (int64_t)hold_ms : 0;
+    portENTER_CRITICAL(&park_mux);
+    park_until_us = until;
+    portEXIT_CRITICAL(&park_mux);
+    if (state == 2) {
+        wake();
+    } else if (hold_ms && !atomic_exchange(&park_starting, true)) {
+        if (xTaskCreatePinnedToCore(park_start_task, "park_start", 4096, NULL, AUDIO_PRIORITY,
+                NULL, AUDIO_CORE) != pdPASS) {
+            atomic_store(&park_starting, false);
+            return false;
+        }
+    }
+    return true;
 }
 
 static void touch_mic(void) {
@@ -1021,7 +1102,6 @@ MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(openmbot_mic_probe_obj, 1, 3, mic_probe_fn);
 
 /* ---- remote speaker-pin test (MAV_CMD_USER_4) ---- */
 
-static volatile int test_state;  // 0 never run, 1 running, 2 finished
 static volatile int test_err;    // I2S error of the last finished test (0 = ok)
 static struct {
     int pin, hz, ms;
@@ -1047,7 +1127,7 @@ static void test_task(void *arg) {
         }
         test_err = last_err;
     }
-    test_state = 2;
+    __atomic_store_n(&test_state, 2, __ATOMIC_RELEASE);
     vTaskDelete(NULL);
 }
 
@@ -1065,7 +1145,7 @@ int openmbot_audio_test_request(int pin, int hz, int ms, bool keep) {
     if (!ensure()) {
         return 2;
     }
-    int expected = test_state;
+    int expected = __atomic_load_n(&test_state, __ATOMIC_ACQUIRE);
     if (expected == 1 || !__atomic_compare_exchange_n(&test_state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         return 1;
     }
@@ -1074,7 +1154,7 @@ int openmbot_audio_test_request(int pin, int hz, int ms, bool keep) {
     test_args.ms = ms;
     test_args.keep = keep;
     if (xTaskCreate(test_task, "audio_test", 4096, NULL, 2, NULL) != pdPASS) {
-        test_state = 2;
+        __atomic_store_n(&test_state, 2, __ATOMIC_RELEASE);
         return 2;
     }
     return 0;
@@ -1090,5 +1170,5 @@ int openmbot_audio_last_error(void) {
 }
 
 int openmbot_audio_test_result(void) {
-    return test_state == 1 ? -1 : test_err;
+    return __atomic_load_n(&test_state, __ATOMIC_ACQUIRE) == 1 ? -1 : test_err;
 }

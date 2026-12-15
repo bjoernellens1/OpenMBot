@@ -43,6 +43,30 @@ def _post(base, path, obj):
     return json.loads(urllib.request.urlopen(urllib.request.Request(base + path, json.dumps(obj).encode())).read())
 
 
+def test_park_sound_is_an_authenticated_separate_control():
+    fake = teleop_web.FakeRobot()
+    requests = []
+    def set_sound(enabled):
+        requests.append(enabled)
+        return True
+
+    fake.set_park_sound = set_sound
+    robot, teleop, worker, server, base = _serve(fake, token="test-token")
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            _post(base, "/park", {"enabled": True})
+        assert error.value.code == 403
+        with pytest.raises(urllib.error.HTTPError) as error:
+            _post(base, "/park", {"enabled": 1, "token": "test-token"})
+        assert error.value.code == 400
+        for enabled in (True, False):
+            assert _post(base, "/park", {"enabled": enabled, "token": "test-token"}) == {"onboard": True}
+        assert requests == [True, False]
+        assert teleop.linear == teleop.angular == 0
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
 # ---- static assets, PWA ------------------------------------------------------------------------
 def test_static_assets_content_types_and_meshes_index():
     robot, teleop, worker, server, base = _serve()

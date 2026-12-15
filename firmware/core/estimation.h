@@ -64,6 +64,8 @@ typedef struct {
 openmbot_estimation_stats_t openmbot_estimation_stats(void);
 openmbot_pose_fixed_t openmbot_estimation_pose_fixed(void);
 openmbot_fusion_t openmbot_fusion_read(void);
+// Wheel and fusion snapshots copied together under one lock: the two can never mix generations.
+void openmbot_estimation_fusion_read(openmbot_estimation_t *state, openmbot_fusion_t *fusion);
 // Short critical section copying a few words; no allocation, safe from any task.
 openmbot_estimation_t openmbot_estimation_read(void);
 

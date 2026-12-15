@@ -27,6 +27,8 @@ int openmbot_audio_test_request(int pin, int hz, int ms, bool keep);
 int openmbot_audio_dout(void);          // active speaker data pin (-1 unset); applies the saved pin first
 int openmbot_audio_last_error(void);    // I2S error of the last hardware bring-up
 int openmbot_audio_test_result(void);   // -1 while a test runs, else the I2S error of the last test (0 ok)
+// Extend the opt-in parking alert for up to 2 s. Zero disables it. Starts audio asynchronously.
+bool openmbot_audio_park_lease(uint32_t hold_ms);
 
 // Peripheral power (docs/POWER.md): `blocked` releases the I2S channels and keeps them down (tones and
 // capture then run without hardware); the release alone lets the next request bring them back.

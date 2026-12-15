@@ -88,6 +88,7 @@ class MavlinkRobot:
         signing.allow_unsigned_callback = lambda mav, msgid: True  # telemetry is unsigned
         self._mav_lock = threading.Lock()   # pack/parse both advance the signing state
         self._state = threading.Condition()
+        self._park_lock = threading.Lock()
         self._closing = threading.Event()
         self._wake = threading.Event()
         self._closed = False
@@ -246,28 +247,28 @@ class MavlinkRobot:
             with self._mav_lock:
                 messages = self._mav.parse_buffer(data) or []
             now = self._clock()
-            self._read_private(data, now)
+            for message in messages:
+                if message.get_srcSystem() == ROBOT_SYSTEM:
+                    if message.get_type() == "UNKNOWN_42220":
+                        self._read_power(message.get_msgbuf(), now)
+                    else:
+                        self._on_message(message, now)
+            # Dispatch command acknowledgements before optional observer work on the same socket.
             tap = self.on_datagram
             if tap is not None:
                 tap(data, now)
-            for message in messages:
-                if message.get_srcSystem() == ROBOT_SYSTEM:
-                    self._on_message(message, now)
 
-    def _read_private(self, data, now):
+    def _read_power(self, frame, now):
         """OPENMBOT_POWER (id 42220) is outside the common dialect: decode it with the private one."""
-        if len(data) < 10 or data[0] != 0xFD or (data[7] | data[8] << 8 | data[9] << 16) != 42220:
-            return
         try:
             if self._power_mav is None:
                 from . import mavlink_openmbot
                 self._power_mav = mavlink_openmbot.MAVLink(None)
                 self._power_mav.robust_parsing = True
-            for message in self._power_mav.parse_buffer(data) or []:
-                if message.get_type() == "OPENMBOT_POWER" and message.get_srcSystem() == ROBOT_SYSTEM:
-                    decoded = power_state.decode(message)
-                    with self._state:
-                        self._power = (now, decoded)
+            message = self._power_mav.decode(frame)
+            decoded = power_state.decode(message)
+            with self._state:
+                self._power = (now, decoded)
         except Exception:  # a corrupt packet never breaks the read loop
             pass
 
@@ -433,6 +434,17 @@ class MavlinkRobot:
         """Renew a short, power-only hold while the web controller is present."""
         with self._state:
             self._viewer_until = self._clock() + self.VIEWER_ACTIVE_S
+
+    def set_park_sound(self, enabled: bool) -> bool:
+        """Renew or clear the firmware's opt-in parking alert without touching motion."""
+        command = 31014  # MAV_CMD_USER_5, firmware/core/hw_command.h
+        if not self._park_lock.acquire(blocking=False):
+            return False
+        try:
+            ack = self._command(command, 1800 if enabled else 0)
+            return ack.result == mavlink.MAV_RESULT_ACCEPTED
+        finally:
+            self._park_lock.release()
 
     def arm(self) -> None:
         """Arm managed motion for this session (signed; refused while another controller holds motion)."""

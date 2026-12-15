@@ -23,7 +23,8 @@ except ImportError:  # pymavlink is optional on the host
 
 PORT = 14550
 STALE_S = 1.5
-POWER_STALE_S = 5.0  # one-Hz power reports can miss several cycles on a busy radio
+BATTERY_STALE_S = 5.0  # one-Hz battery reports can miss several cycles on a busy radio
+POWER_STALE_S = 3.0
 GCS_SYSTEM, GCS_COMPONENT = 255, 190
 PRIVATE_IDS = {42000: "OPENMBOT_STATE", 42001: "OPENMBOT_PRESENTATION", 42150: "OPENMBOT_HW", 42200: "OPENMBOT_POST", 42220: "OPENMBOT_POWER"}
 POST_STALE_S = 15.0  # the firmware repeats the record every 5 s
@@ -42,13 +43,6 @@ _NO_VOLTAGE = 0xFFFF
 
 def available():
     return _common is not None
-
-
-def _message_id(datagram):
-    """MAVLink 2 message id of the first packet, or None."""
-    if len(datagram) >= 10 and datagram[0] == 0xFD:
-        return datagram[7] | datagram[8] << 8 | datagram[9] << 16
-    return None
 
 
 def _name(names, index):
@@ -81,6 +75,7 @@ class MavlinkTelemetry:
         self._sync_at = None         # host monotonic s of the last accepted sample
         self.debug = None            # optional callable(kind, **fields), e.g. DebugLog.log: every parsed message
         self.rx_window = []          # (receipt time) of the last second of datagrams, for the stream rate
+        self.pose_ready = threading.Event()
         self._sock = None
         self._thread = None
         self._running = False
@@ -149,13 +144,18 @@ class MavlinkTelemetry:
         self.rx_window.append(now)
         while self.rx_window and now - self.rx_window[0] > 1.0:
             self.rx_window.pop(0)
-        parser = self._private if _message_id(datagram) in PRIVATE_IDS else self._common
         try:
-            messages = parser.parse_buffer(datagram) or []
+            messages = self._common.parse_buffer(datagram) or []
         except Exception:  # corrupt or unknown packet: ignore, never crash the telemetry loop
             return
         for message in messages:
             name = message.get_type()
+            if name.startswith("UNKNOWN_") and name[8:].isdigit() and int(name[8:]) in PRIVATE_IDS:
+                try:
+                    message = self._private.decode(message.get_msgbuf())
+                except Exception:  # private CRC is checked by the matching dialect
+                    continue
+                name = message.get_type()
             if name == "BAD_DATA":
                 continue
             if name == "TIMESYNC":
@@ -165,6 +165,8 @@ class MavlinkTelemetry:
             with self._lock:
                 self._latest[name] = (now, message)
                 self.counts[name] = self.counts.get(name, 0) + 1
+            if name == "ODOMETRY":
+                self.pose_ready.set()
 
     SYNC_KEEP = 16        # samples remembered
     SLEW_NS_PER_S = 2_000_000  # the offset moves at most 2 ms per second (clocks drift ~ppm; jitter must not show)
@@ -228,8 +230,8 @@ class MavlinkTelemetry:
     def battery_snapshot(self, now=None, *, power=None):
         """Read fresh battery fields from the standard reports, then the private power report."""
         now = self._clock() if now is None else now
-        battery = self._get("BATTERY_STATUS", now, POWER_STALE_S)
-        status = self._get("SYS_STATUS", now, POWER_STALE_S)
+        battery = self._get("BATTERY_STATUS", now, BATTERY_STALE_S)
+        status = self._get("SYS_STATUS", now, BATTERY_STALE_S)
         percent = next((msg.battery_remaining for msg in (battery, status)
                         if msg is not None and 0 <= msg.battery_remaining <= 100), None)
         if battery is not None and 0 < battery.voltages[0] < _NO_VOLTAGE:

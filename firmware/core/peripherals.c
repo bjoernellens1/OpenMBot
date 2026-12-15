@@ -442,3 +442,11 @@ int openmbot_hw_audio_test(int pin, int hz, int ms, bool keep) {
     return 2;
     #endif
 }
+
+bool openmbot_hw_park_sound(uint32_t hold_ms) {
+    #if OPENMBOT_AUDIO
+    return openmbot_audio_park_lease(hold_ms);
+    #else
+    return hold_ms == 0;
+    #endif
+}

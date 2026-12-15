@@ -125,6 +125,40 @@ static void send_message(void) {
     }
 }
 
+// Datagram batching for the scheduled sensor streams only: packets packed in one scheduler tick
+// append here and go out as a single <= BATCH_MAX_LEN byte unicast UDP datagram. ODOMETRY,
+// heartbeat, ACK, TIMESYNC and the command watchdog keep using send_message()/send_prepared()
+// directly, so they stay immediate. Single writer (the task); no waits, no allocation.
+#define BATCH_MAX_LEN 1200
+// MAVLINK_MAX_PACKET_LEN bytes of headroom past the cap: a non-fitting message is serialized
+// during the probe first and can never write past the array.
+static uint8_t batch_buffer[BATCH_MAX_LEN + MAVLINK_MAX_PACKET_LEN];
+static uint16_t batch_len;
+static uint16_t batch_count;
+
+static void flush_batch(void) {
+    if (batch_len == 0) {
+        return;
+    }
+    // Nonblocking: a full queue drops the batch, the next tick replaces it. Health counts stay
+    // per message, as with single-message sends.
+    if (sendto(sock, batch_buffer, batch_len, 0, (struct sockaddr *)&peer, sizeof(peer)) == (ssize_t)batch_len) {
+        tx_count += batch_count;
+    }
+    batch_len = 0;
+    batch_count = 0;
+}
+
+static void batch_message(void) {
+    uint16_t length = mavlink_msg_to_send_buffer(batch_buffer + batch_len, &out_message);
+    if (batch_len + length > BATCH_MAX_LEN) {
+        flush_batch();  // overflow flush: the batch that fits goes now, this message starts a new one
+        length = mavlink_msg_to_send_buffer(batch_buffer, &out_message);
+    }
+    batch_len += length;
+    ++batch_count;
+}
+
 static int battery_percent(int32_t mv) {
     if (mv <= BATTERY_EMPTY_MV) {
         return 0;
@@ -187,7 +221,7 @@ static void send_battery(int64_t now_us, bool sys_status, bool battery_status) {
         mavlink_msg_sys_status_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
             present, present, health, 0, fresh ? (uint16_t)mv : UINT16_MAX, -1,
             fresh ? battery_percent(mv) : -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        send_message();
+        batch_message();
     }
     if (battery_status) {
         uint16_t voltages[10];
@@ -201,7 +235,7 @@ static void send_battery(int64_t now_us, bool sys_status, bool battery_status) {
             0, MAV_BATTERY_FUNCTION_ALL, MAV_BATTERY_TYPE_LION, INT16_MAX, voltages, -1, -1, -1,
             fresh ? battery_percent(mv) : -1, 0, charge_state, NULL,
             MAV_BATTERY_MODE_UNKNOWN, 0);
-        send_message();
+        batch_message();
     }
 }
 
@@ -221,21 +255,24 @@ static void send_wheels(int64_t now_us) {
     int64_t stamp = wheels[0].stamp_us > wheels[1].stamp_us ? wheels[0].stamp_us : wheels[1].stamp_us;
     mavlink_msg_wheel_distance_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
         (uint64_t)stamp, 2, distance);
-    send_message();
+    batch_message();
 }
 
 #if OPENMBOT_ESTIMATION
-// Odometry (fused when the gyro is fresh, else wheel-only) in MAV_FRAME_LOCAL_FRD (x forward, y right, z down). The estimator's
-// y and counter-clockwise yaw are negated; velocity is in MAV_FRAME_BODY_FRD. Unknown
-// covariance is NaN in the first element.
+// Odometry (fused once the gyro has latched, else wheel-only) in MAV_FRAME_LOCAL_FRD (x forward, y
+// right, z down). The estimator's y and counter-clockwise yaw are negated; velocity is in
+// MAV_FRAME_BODY_FRD. Unknown covariance is NaN in the first element. Sent immediately (never
+// batched), with one locked snapshot so the wheel and fusion structs cannot mix generations.
 static void send_odometry(int64_t now_us) {
-    openmbot_estimation_t state = openmbot_estimation_read();
+    openmbot_estimation_t state;
+    openmbot_fusion_t fusion;
+    openmbot_estimation_fusion_read(&state, &fusion);
     if (!state.valid || now_us - state.oldest_receipt_us > 80000) {
         return;
     }
-    // Fused (gyro yaw) once the gyro has contributed to the last pair, else wheel-only.
-    const openmbot_fusion_t fusion = openmbot_fusion_read();
-    const bool use_fused = fusion.gyro_valid && fusion.gyro_fresh;
+    // Fused (gyro yaw) once the gyro has latched: the estimator then advances yaw from the wheels
+    // whenever the gyro is not fresh, so the continuous fused frame never drops out.
+    const bool use_fused = fusion.gyro_valid;
     const float x = use_fused ? fusion.fx_m : state.x_m;
     const float y = use_fused ? fusion.fy_m : state.y_m;
     const float yaw = use_fused ? fusion.fyaw_rad : state.yaw_rad;
@@ -277,13 +314,13 @@ static void send_imu(int64_t now_us) {
         (int16_t)(ax * 1000.0f), (int16_t)(-ay * 1000.0f), (int16_t)(-az * 1000.0f),
         (int16_t)(gx * 1000.0f), (int16_t)(-gy * 1000.0f), (int16_t)(-gz_ccw * 1000.0f),
         0, 0, 0, 0);
-    send_message();
+    batch_message();
     const float roll = atan2f(ay, az);
     const float pitch = atan2f(-ax, sqrtf(ay * ay + az * az));  // nose-up positive (FRD): forward accel reads -sin(pitch)
     const float yaw = fusion.gyro_valid && gyro_ok ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
     mavlink_msg_attitude_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
         roll, pitch, yaw, gx, -gy, -gz_ccw);
-    send_message();
+    batch_message();
 }
 #endif
 #endif
@@ -303,7 +340,7 @@ static void send_sonar(int64_t now_us) {
     mavlink_msg_distance_sensor_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
         (uint32_t)(sonar.stamp_us / 1000), SONAR_MIN_CM, SONAR_MAX_CM, (uint16_t)cm,
         MAV_DISTANCE_SENSOR_ULTRASOUND, 0, MAV_SENSOR_ROTATION_NONE, 0, 0, 0, NULL, 0);
-    send_message();
+    batch_message();
 }
 
 static int32_t battery_mv_now(int64_t now_us) {
@@ -462,7 +499,7 @@ static void send_state(int64_t now_us, int64_t *last_sent_us, uint8_t *last_key)
     *last_sent_us = now_us;
     mavlink_msg_openmbot_state_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
         (uint32_t)(now_us / 1000), yaw_gyro, colour, key[6], key[7], flags);
-    send_message();
+    batch_message();
 }
 
 #if OPENMBOT_HW
@@ -554,7 +591,7 @@ static void send_hw(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key, i
         *last_text_us = now_us;
         mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, MAV_SEVERITY_CRITICAL,
             SHIELD_POWER_CYCLE_TEXT, 0, 0);
-        send_message();
+        batch_message();
     }
     if ((key == *last_key || since < 200000) && since < KEEPALIVE_US) {
         return;
@@ -571,7 +608,7 @@ static void send_hw(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key, i
         have_record ? hw_reset_mask(&record, HW_RES_OK) : 0, have_record ? hw_reset_mask(&record, HW_RES_FAILED) : 0,
         shield.since_ms, (int16_t)shield.chassis_mv, periph.cpu_mhz, (uint8_t)shield.state, flags, shield.attempts,
         have_record ? record.level : 0, have_record ? record.seq : 0, power_level, actual, mode);
-    send_message();
+    batch_message();
 }
 
 // OPENMBOT_POST (docs/SELFTEST.md): the power-on self-test record, on change and every 5 s, plus its one-line summary
@@ -588,7 +625,7 @@ static void send_post(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key,
     if (openmbot_selftest_text(text, &severity)) {
         if (have_peer ? true : (*text_tries < 12 && now_us - *last_text_us >= 5000000)) {
             mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, severity, text, 0, 0);
-            send_message();
+            batch_message();
             *last_text_us = now_us;
             ++*text_tries;
             if (have_peer || *text_tries >= 12) {
@@ -607,7 +644,7 @@ static void send_post(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key,
     mavlink_msg_openmbot_post_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, record.time_ms, record.outcome,
         record.trigger, (record.motors ? 1 : 0) | (record.running ? 2 : 0), record.seq, record.counts.ok,
         record.counts.warn, record.counts.fail, record.counts.skipped, record.result, record.reason);
-    send_message();
+    batch_message();
 }
 
 // OPENMBOT_POWER (mavlink/openmbot.xml, docs/POWER.md "Power state"): copies the power-state snapshot. On change at
@@ -617,7 +654,7 @@ static void send_power(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key
     int severity;
     while ((severity = openmbot_power_take_message(text, sizeof(text))) >= 0) {
         mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint8_t)severity, text, 0, 0);
-        send_message();
+        batch_message();
     }
     const openmbot_power_state_t p = openmbot_power_state();
     if (!p.valid) {
@@ -658,7 +695,7 @@ static void send_power(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key
         link_age_s > 65535u ? 65535u : (uint16_t)link_age_s, (uint8_t)r->op, (uint8_t)r->supply,
         (uint8_t)r->chassis, (uint8_t)r->usb, (uint8_t)r->level,
         r->battery_percent < 0 ? 255 : (uint8_t)r->battery_percent, r->confidence, flags, mask, raw);
-    send_message();
+    batch_message();
 }
 #endif
 
@@ -688,7 +725,7 @@ static void send_presentation(int64_t now_us, int64_t *last_sent_us, uint32_t *l
         present.screen_tag, present.sound_a, present.sound_b, present.led_rgb, present.eyes,
         present.quad_valid ? present.quad_mode : 255, brightness, present.sound_kind,
         (present.led_valid ? 1 : 0) | (present.eyes_valid ? 2 : 0));
-    send_message();
+    batch_message();
 }
 
 static int open_socket(void) {
@@ -857,18 +894,20 @@ static void serve(void *arg) {
             vTaskDelay(pdMS_TO_TICKS(TICK_MS));
             continue;
         }
-        if (due(&status, now_us)) {
-            send_battery(now_us, true, true);
-            openmbot_mavlink_cmd_telemetry(now_us);
-        }
-        if (due(&wheels, now_us)) {
-            send_wheels(now_us);
-        }
+        // Encode the dedicated pose and command diagnostics before filling the sensor datagram,
+        // so packet sequence numbers follow the order in which the frames actually leave.
         #if OPENMBOT_ESTIMATION
         if (due(&odometry, now_us)) {
             send_odometry(now_us);
         }
         #endif
+        if (due(&status, now_us)) {
+            openmbot_mavlink_cmd_telemetry(now_us);
+            send_battery(now_us, true, true);
+        }
+        if (due(&wheels, now_us)) {
+            send_wheels(now_us);
+        }
         #if OPENMBOT_IMU
         if (due(&imu_stream, now_us)) {
             send_imu(now_us);
@@ -884,6 +923,7 @@ static void serve(void *arg) {
         send_post(now_us, &post_sent_us, &post_key, &post_text_us, &post_tries);
         send_power(now_us, &power_sent_us, &power_key);
         #endif
+        flush_batch();  // this tick's scheduled sensor packets leave as one datagram
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
     }
 }

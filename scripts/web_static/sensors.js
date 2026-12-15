@@ -54,8 +54,11 @@ function drawLabel(txt) {
 }
 function updateSonar(range, now, fresh, dt) {
   const echo = range != null, s = sonar, f = s.filt;
-  if (echo && fresh) { f.push(Math.max(0.03, Math.min(range, 3))); s.pulse = 1; if (!s.was) f.value = s.r; }   // grow from where the no-echo cone ended
-  if (echo) s.r = f.step(dt); else { f.has = false; s.r += (NOECHO_LEN - s.r) * (1 - Math.exp(-dt / TAU_S)); }
+  if (echo && (fresh || !f.has)) { f.push(Math.max(0.03, Math.min(range, 3))); s.pulse = 1; }
+  if (echo) s.r = f.step(dt); else {
+    if (s.was) f.reset();
+    s.r += (NOECHO_LEN - s.r) * (1 - Math.exp(-dt / TAU_S));
+  }
   s.was = echo; s.pulse = Math.max(0, s.pulse - dt / 0.15);
   const r = s.r, col = echo ? ramp(r) : sonarCol.set('#6fb8d6');
   s.cone.scale.set(r, r, r); beamMat.uniforms.uColor.value.copy(col); beamMat.uniforms.uFade.value = echo ? 0 : 1; beamMat.uniforms.uK.value = echo ? 1 : 0.6;

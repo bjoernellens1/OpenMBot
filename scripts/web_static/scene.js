@@ -3,19 +3,20 @@
 import { THREE, renderer, scene, camera, rig, key, toThree, Q, tier, $, ACC, reflect, L } from './core.js';
 // beams and their hit glow are not mirrored into the floor (the mirrored cone showed as a huge loop)
 const noReflect = (o) => o && o.traverse((c) => c.layers.disable(L.refl));
-import { TELE } from './lib/tele.js';
+import { TELE, postJson } from './lib/tele.js';
 import { isNum, assignFinite, sanitize, finite } from './lib/finite.js';
 import { TelemetryBuffer } from './lib/interp.js';
 import { parkingAlert } from './lib/proximity.js';
 import { startStream } from './telemetry.js';
-import { N, buildTree, buildRobot, loadMeshes, applyLed, refreshLed, applyEyes, setScreen } from './robot.js';
+import { N, buildTree, buildRobot, loadMeshes, applyLed, refreshLed, applyEyes, setScreen, takeScreenUpdate } from './robot.js';
 import { buildSensors, sensors, resetSensors, hooks, yawMark } from './sensors.js';
 import * as W from './world.js';
 import * as fx from './fx.js';
 import { xr, xrFrame, initXR } from './xr.js';
 
 const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
-const parkButton = $('park-sound'), park = parkButton ? parkingAlert(parkButton) : null;
+const parkButton = $('park-sound');
+const park = parkButton ? parkingAlert(parkButton, enabled => postJson('/park', { enabled })) : null;
 const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', led: null, ledDirty: false, eyes: null, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
 const DISP_KEYS = ['x', 'y', 'yaw', 'roll', 'pitch', 'left', 'right'], goodDisp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
@@ -50,13 +51,13 @@ function onTelemetry(p) {
   cur.colors = colors; cur.colorsRaw = codes;
   cur.yawImu = isNum(p.yaw_imu_odom) ? p.yaw_imu_odom : (isNum(p.yaw_imu) ? p.yaw_imu : null);
   cur.onStand = !!p.on_stand; cur.quality = p.pose_quality || null; cur.stream = p.stream || null;
-  const tDev = isNum(p.t_dev_us) ? p.t_dev_us : (p.mode === 'sim' && isNum(p.t_host_us) ? p.t_host_us : null);   // never mix host and device clocks
+  const tDev = p.pose_t_us ?? p.t_dev_us ?? (p.mode === 'sim' ? p.t_host_us : null);
   const pose = p.pose;
   const range = isNum(p.range_m) ? p.range_m : null, rangeChanged = range !== cur.range;
-  park?.observe(range, p.range_t_us ?? p.t_dev_us ?? p.t_host_us, now);
+  park?.observe(range, p.range_t_us ?? p.t_dev_us ?? p.t_host_us, now, p.mode);
   cur.range = range;
   if (rangeChanged) fresh = true;
-  if (pose && isNum(pose.x) && isNum(pose.y) && isNum(pose.yaw) && tDev !== null) {
+  if (pose && isNum(pose.x) && isNum(pose.y) && isNum(pose.yaw) && isNum(tDev)) {
     const w = p.wheel || {};
     // null / NaN roll, pitch and wheel angles hold their last good value instead of becoming 0 or NaN
     if (isNum(p.roll)) lastGood.roll = p.roll; if (isNum(p.pitch)) lastGood.pitch = p.pitch;
@@ -181,7 +182,8 @@ function frame(time, xrFrameObj) {
   const moved = Math.abs(disp.x - px) + Math.abs(disp.y - py) + Math.abs(disp.yaw - pyaw) > 1e-5;
   const walls = W.wallsTick(dt, disp.x, disp.y);
   if (moved || fresh || walls || cam.dragging || TELE.cmd.forward || TELE.cmd.turn || xr.active) activeAt = now;
-  const idle = now - activeAt > 1500 && !cur.ledDirty;       // render on demand: nothing moves, only a slow refresh
+  const lcdUpdated = takeScreenUpdate();
+  const idle = now - activeAt > 1500 && !cur.ledDirty && !lcdUpdated;  // never defer changed LCD/LED data
   if (idle && now - lastDraw < 1000) return;
   N.base_footprint.position.set(disp.x, disp.y, 0); N.base_footprint.rotation.set(0, 0, disp.yaw); N.base_link.rotation.set(disp.roll, disp.pitch, 0, 'ZYX');
   N.left_wheel.rotation.y = disp.left; N.right_wheel.rotation.y = disp.right;
