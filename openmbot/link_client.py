@@ -3,11 +3,12 @@
 from math import isfinite, radians
 import secrets
 import struct
-from time import monotonic
+from time import monotonic, sleep
 
 from . import link
 
 
+WAKE_PREAMBLE = bytes(4)  # empty Link frames: wake a light-sleeping robot, ignored by its decoder
 _ENCODER_STATE = struct.Struct("<IBii")
 _RANGE_STATE = struct.Struct("<IBH")
 
@@ -42,8 +43,8 @@ class LinkClient:
         self._remaining(deadline)
         return data
 
-    def wait_for(self, marker):
-        deadline = monotonic() + self._timeout_s
+    def wait_for(self, marker, timeout_s=None):
+        deadline = monotonic() + (self._timeout_s if timeout_s is None else timeout_s)
         output = bytearray(self.pending)
         self.pending.clear()
         while marker not in output:
@@ -85,6 +86,40 @@ class LinkClient:
         self.session, self.sequence = token, 0
         self.capabilities = version[3] if len(version) == 4 else 0
         return ".".join(map(str, version[:3]))
+
+    def open_usb_session(self, *, wait_for_startup=False, attempts=4, backoff_s=0.25, startup_timeout_s=None):
+        """Negotiate HELLO on a USB serial wire whose robot may be light-sleeping.
+
+        Automatic light sleep stops the robot's UART clock; the first bytes of a host wake the chip and
+        can be lost (docs/POWER.md "USB and light sleep"). So a wake preamble of zero delimiters (empty
+        frames, ignored by the Link) goes first (unless the robot just booted), startup delimiters are awaited only as a hint (the
+        port may have been opened without a reset), and HELLO is retried with backoff.
+        """
+        if attempts < 1:
+            raise ValueError("attempts must be at least 1")
+        if startup_timeout_s is None:
+            startup_timeout_s = min(self._timeout_s, 5.0)
+        booted = False  # the startup delimiters were seen: the robot just booted and is awake
+        if wait_for_startup:
+            try:
+                self.wait_for(link.STARTUP_DELIMITERS, startup_timeout_s)
+                booted = True
+            except TimeoutError:
+                pass  # missed (garbled, or the robot was already running): HELLO below decides
+        total = self._timeout_s
+        self._timeout_s = max(total / attempts, min(total, 1.0))
+        try:
+            for attempt in range(attempts):
+                try:
+                    if attempt or not booted:
+                        self.wire.sendall(WAKE_PREAMBLE)
+                    return self.hello(resync=True)
+                except TimeoutError:
+                    if attempt == attempts - 1:
+                        raise
+                    sleep(backoff_s * (1 << attempt))
+        finally:
+            self._timeout_s = total
 
     def request(self, operation, payload=b""):
         self.sequence += 1

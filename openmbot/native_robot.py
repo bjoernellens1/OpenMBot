@@ -59,14 +59,20 @@ class NativeRobot:
     @classmethod
     def connect(
         cls, wire, *, timeout_s: float = 10.0, wait_for_startup: bool = False,
-        clock: Callable[[], float] = monotonic,
+        clock: Callable[[], float] = monotonic, usb_wake: bool = False,
     ) -> "NativeRobot":
-        """Take ownership of an open socket-like stream and negotiate a new session."""
+        """Take ownership of an open socket-like stream and negotiate a new session.
+
+        usb_wake: the peer is a USB serial port of a possibly light-sleeping robot (wake preamble, HELLO retries).
+        """
         try:
             client = LinkClient(wire, timeout_s=timeout_s)
-            if wait_for_startup:
-                client.wait_for(link.STARTUP_DELIMITERS)
-            client.hello(resync=True)
+            if usb_wake:
+                client.open_usb_session(wait_for_startup=wait_for_startup)
+            else:
+                if wait_for_startup:
+                    client.wait_for(link.STARTUP_DELIMITERS)
+                client.hello(resync=True)
             return cls(client, clock=clock)
         except BaseException:
             try:
@@ -91,6 +97,7 @@ class NativeRobot:
         port = open_port(device, timeout_s)
         robot = cls.connect(
             _SerialLinkWire(port, timeout_s), timeout_s=timeout_s, wait_for_startup=wait_for_startup,
+            usb_wake=True,
         )
         if allow_motion:
             # Physical wheels move: opt in explicitly and only when the peer advertises motion.

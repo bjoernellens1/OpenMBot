@@ -45,8 +45,7 @@ def main(argv=None):
     port = open_port(args.device, 10.0)
     wire = _SerialLinkWire(port, 10.0)
     client = LinkClient(wire, timeout_s=10.0)
-    client.wait_for(link.STARTUP_DELIMITERS)
-    client.hello(resync=True)
+    client.open_usb_session(wait_for_startup=True)  # wake preamble + HELLO retries (light sleep)
     if client.request(link.MAINTENANCE):
         raise SystemExit("unexpected maintenance payload")
     client.wait_for(b">>> ")

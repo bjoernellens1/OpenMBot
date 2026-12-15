@@ -59,6 +59,8 @@ void openmbot_link_start(void);
 void openmbot_link_set_gc_free(size_t bytes);
 // Called from the UART0 ISR in maintenance; the idle auto-exit counts from the last RX byte.
 void openmbot_link_note_rx(size_t length);
+// Milliseconds since the last UART0 RX byte; UINT32_MAX if none yet.
+uint32_t openmbot_link_rx_age_ms(void);
 // Seconds until maintenance auto-exits (restart); 0 when not counting.
 uint32_t openmbot_link_maintenance_remaining_s(void);
 void openmbot_link_receive_isr(const uint8_t *bytes, size_t length);

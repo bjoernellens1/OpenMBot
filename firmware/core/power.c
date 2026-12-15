@@ -321,6 +321,20 @@ static void power_resume_from_standby(void) {
 }
 #endif
 
+// Pushed mBuild frames (ultrasonic / quad colour report mode with a period below 100 ms) arrive on UART2
+// at any time: a frame landing while the chip light-sleeps is lost. mbuild.c keeps its no-light-sleep lock
+// while push_active is set; nothing else set it (the TODO there), so the power task derives it from the
+// driver state. Slower pushes (STANDBY: 200 ms) are tolerated: the drivers fall back to polling.
+void mbuild_set_push_active(bool active);
+
+static void power_update_push_hold(void) {
+    const bool sonar = g_ultrasonic.block != 0 && g_ultrasonic.mode != MBUILD_REPORT_OFF
+        && g_ultrasonic.period_ms < 100;
+    const bool color = g_quad_color.block != 0 && g_quad_color.mode != MBUILD_REPORT_OFF
+        && g_quad_color.period_ms < 100;
+    mbuild_set_push_active(sonar || color);
+}
+
 static void power_task(void *arg) {
     (void)arg;
     power_state_t state;
@@ -347,6 +361,7 @@ static void power_task(void *arg) {
     for (;;) {
         power_inputs_t inputs;
         power_gather(&inputs);
+        power_update_push_hold();
         power_config_snapshot(&config);
         power_decision_t decision = power_policy_step(&state, &config, &inputs);
         if (decision.changed) {
