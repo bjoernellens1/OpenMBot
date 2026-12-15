@@ -28,51 +28,51 @@
   </link>
   <joint name="caster_joint" type="fixed"><parent link="base_link"/><child link="caster_link"/><origin xyz="0.063 0 -0.0239"/></joint>
   <link name="sonar_link"/>
-  <joint name="sonar_joint" type="fixed"><parent link="base_link"/><child link="sonar_link"/><origin xyz="0.1065 0 0.024"/></joint>
+  <joint name="sonar_joint" type="fixed"><parent link="base_link"/><child link="sonar_link"/><origin xyz="0.1065 0 0.0286"/></joint>
   <link name="imu_link"/>
   <joint name="imu_joint" type="fixed"><parent link="base_link"/><child link="imu_link"/><origin xyz="0 0 0.02"/></joint>
   <link name="sonar_left"/>
-  <joint name="sonar_left_joint" type="fixed"><parent link="base_link"/><child link="sonar_left"/><origin xyz="0.1065 0.017 0.024"/></joint>
+  <joint name="sonar_left_joint" type="fixed"><parent link="base_link"/><child link="sonar_left"/><origin xyz="0.1065 0.016 0.0286"/></joint>
   <link name="sonar_right"/>
-  <joint name="sonar_right_joint" type="fixed"><parent link="base_link"/><child link="sonar_right"/><origin xyz="0.1065 -0.017 0.024"/></joint>
+  <joint name="sonar_right_joint" type="fixed"><parent link="base_link"/><child link="sonar_right"/><origin xyz="0.1065 -0.016 0.0286"/></joint>
   <link name="sonar_eye_0"/>
-  <joint name="sonar_eye_0_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_0"/><origin xyz="0.0935 -0.02583883476 0.03283883476"/></joint>
+  <joint name="sonar_eye_0_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_0"/><origin xyz="0.1058 -0.02285893578 0.03545893578"/></joint>
   <link name="sonar_eye_1"/>
-  <joint name="sonar_eye_1_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_1"/><origin xyz="0.0935 -0.008161165235 0.03283883476"/></joint>
+  <joint name="sonar_eye_1_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_1"/><origin xyz="0.1058 -0.009141064222 0.03545893578"/></joint>
   <link name="sonar_eye_2"/>
-  <joint name="sonar_eye_2_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_2"/><origin xyz="0.0935 -0.008161165235 0.01516116524"/></joint>
+  <joint name="sonar_eye_2_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_2"/><origin xyz="0.1058 -0.009141064222 0.02174106422"/></joint>
   <link name="sonar_eye_3"/>
-  <joint name="sonar_eye_3_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_3"/><origin xyz="0.0935 -0.02583883476 0.01516116524"/></joint>
+  <joint name="sonar_eye_3_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_3"/><origin xyz="0.1058 -0.02285893578 0.02174106422"/></joint>
   <link name="sonar_eye_4"/>
-  <joint name="sonar_eye_4_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_4"/><origin xyz="0.0935 0.008161165235 0.03283883476"/></joint>
+  <joint name="sonar_eye_4_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_4"/><origin xyz="0.1058 0.009141064222 0.03545893578"/></joint>
   <link name="sonar_eye_5"/>
-  <joint name="sonar_eye_5_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_5"/><origin xyz="0.0935 0.02583883476 0.03283883476"/></joint>
+  <joint name="sonar_eye_5_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_5"/><origin xyz="0.1058 0.02285893578 0.03545893578"/></joint>
   <link name="sonar_eye_6"/>
-  <joint name="sonar_eye_6_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_6"/><origin xyz="0.0935 0.02583883476 0.01516116524"/></joint>
+  <joint name="sonar_eye_6_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_6"/><origin xyz="0.1058 0.02285893578 0.02174106422"/></joint>
   <link name="sonar_eye_7"/>
-  <joint name="sonar_eye_7_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_7"/><origin xyz="0.0935 0.008161165235 0.01516116524"/></joint>
+  <joint name="sonar_eye_7_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_7"/><origin xyz="0.1058 0.009141064222 0.02174106422"/></joint>
   <link name="cyberpi_screen"/>
-  <joint name="cyberpi_screen_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_screen"/><origin xyz="0.01 0 0.0615" rpy="0 0 -1.570796327"/></joint>
+  <joint name="cyberpi_screen_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_screen"/><origin xyz="-0.011 -0.016 0.0606" rpy="0 0 -1.570796327"/></joint>
   <link name="cyberpi_led_0"/>
-  <joint name="cyberpi_led_0_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_0"/><origin xyz="-0.0425 -0.0136 0.06"/></joint>
+  <joint name="cyberpi_led_0_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_0"/><origin xyz="-0.0245 0.003 0.0591"/></joint>
   <link name="cyberpi_led_1"/>
-  <joint name="cyberpi_led_1_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_1"/><origin xyz="-0.0425 -0.0068 0.06"/></joint>
+  <joint name="cyberpi_led_1_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_1"/><origin xyz="-0.0245 0.009 0.0591"/></joint>
   <link name="cyberpi_led_2"/>
-  <joint name="cyberpi_led_2_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_2"/><origin xyz="-0.0425 0 0.06"/></joint>
+  <joint name="cyberpi_led_2_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_2"/><origin xyz="-0.0245 0.015 0.0591"/></joint>
   <link name="cyberpi_led_3"/>
-  <joint name="cyberpi_led_3_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_3"/><origin xyz="-0.0425 0.0068 0.06"/></joint>
+  <joint name="cyberpi_led_3_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_3"/><origin xyz="-0.0245 0.021 0.0591"/></joint>
   <link name="cyberpi_led_4"/>
-  <joint name="cyberpi_led_4_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_4"/><origin xyz="-0.0425 0.0136 0.06"/></joint>
+  <joint name="cyberpi_led_4_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_4"/><origin xyz="-0.0245 0.027 0.0591"/></joint>
   <link name="cyberpi_speaker"/>
-  <joint name="cyberpi_speaker_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_speaker"/><origin xyz="0.01 -0.0225 0.06"/></joint>
+  <joint name="cyberpi_speaker_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_speaker"/><origin xyz="-0.005 0.01 0.0591"/></joint>
   <link name="quad_color_link"/>
-  <joint name="quad_color_joint" type="fixed"><parent link="base_link"/><child link="quad_color_link"/><origin xyz="0.082 0 -0.0191" rpy="3.141592654 0 0"/></joint>
+  <joint name="quad_color_joint" type="fixed"><parent link="base_link"/><child link="quad_color_link"/><origin xyz="0.082 0 -0.0209" rpy="3.141592654 0 0"/></joint>
   <link name="quad_spot_0"/>
-  <joint name="quad_spot_0_joint" type="fixed"><parent link="base_link"/><child link="quad_spot_0"/><origin xyz="0.082 -0.0225 -0.0191" rpy="3.141592654 0 0"/></joint>
+  <joint name="quad_spot_0_joint" type="fixed"><parent link="base_link"/><child link="quad_spot_0"/><origin xyz="0.082 -0.0225 -0.0209" rpy="3.141592654 0 0"/></joint>
   <link name="quad_spot_1"/>
-  <joint name="quad_spot_1_joint" type="fixed"><parent link="base_link"/><child link="quad_spot_1"/><origin xyz="0.082 -0.0075 -0.0191" rpy="3.141592654 0 0"/></joint>
+  <joint name="quad_spot_1_joint" type="fixed"><parent link="base_link"/><child link="quad_spot_1"/><origin xyz="0.082 -0.0075 -0.0209" rpy="3.141592654 0 0"/></joint>
   <link name="quad_spot_2"/>
-  <joint name="quad_spot_2_joint" type="fixed"><parent link="base_link"/><child link="quad_spot_2"/><origin xyz="0.082 0.0075 -0.0191" rpy="3.141592654 0 0"/></joint>
+  <joint name="quad_spot_2_joint" type="fixed"><parent link="base_link"/><child link="quad_spot_2"/><origin xyz="0.082 0.0075 -0.0209" rpy="3.141592654 0 0"/></joint>
   <link name="quad_spot_3"/>
-  <joint name="quad_spot_3_joint" type="fixed"><parent link="base_link"/><child link="quad_spot_3"/><origin xyz="0.082 0.0225 -0.0191" rpy="3.141592654 0 0"/></joint>
+  <joint name="quad_spot_3_joint" type="fixed"><parent link="base_link"/><child link="quad_spot_3"/><origin xyz="0.082 0.0225 -0.0209" rpy="3.141592654 0 0"/></joint>
 </robot>

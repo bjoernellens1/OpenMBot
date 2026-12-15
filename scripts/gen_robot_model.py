@@ -159,6 +159,173 @@ def place(mesh, translation=(0, 0, 0), rotation=None):
     return m
 
 
+def fillet_poly(points, arc=5):
+    """Polygon (u, v[, r]) with every corner that has a radius r replaced by a tangent arc."""
+    pts = [(float(q[0]), float(q[1]), float(q[2]) if len(q) > 2 else 0.0) for q in points]
+    out = []
+    n = len(pts)
+    for i, (x, y, r) in enumerate(pts):
+        if r <= 0:
+            out.append((x, y))
+            continue
+        a, b = np.array(pts[i - 1][:2]), np.array(pts[(i + 1) % n][:2])
+        p = np.array([x, y])
+        d1, d2 = (a - p), (b - p)
+        l1, l2 = np.linalg.norm(d1), np.linalg.norm(d2)
+        d1, d2 = d1 / l1, d2 / l2
+        ang = math.acos(max(-1.0, min(1.0, float(d1 @ d2))))
+        t = min(r / math.tan(ang / 2), 0.45 * min(l1, l2))
+        rr = t * math.tan(ang / 2)
+        bis = (d1 + d2)
+        bis /= np.linalg.norm(bis)
+        c = p + bis * (rr / math.sin(ang / 2))
+        s0, s1 = p + d1 * t - c, p + d2 * t - c
+        a0, a1 = math.atan2(s0[1], s0[0]), math.atan2(s1[1], s1[0])
+        da = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        for k in range(arc + 1):
+            ak = a0 + da * k / arc
+            out.append((c[0] + rr * math.cos(ak), c[1] + rr * math.sin(ak)))
+    return np.array(out)
+
+
+def _signed_area(p):
+    x, y = p[:, 0], p[:, 1]
+    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+
+
+def ear_clip(poly):
+    """Triangulate a simple polygon (any winding); returns index triples, counter-clockwise."""
+    p = np.asarray(poly, float)
+    idx = list(range(len(p)))
+    if _signed_area(p) < 0:
+        idx.reverse()
+
+    def cross(o, a, b):
+        return (p[a][0] - p[o][0]) * (p[b][1] - p[o][1]) - (p[a][1] - p[o][1]) * (p[b][0] - p[o][0])
+
+    def inside(q, a, b, c):
+        return cross(a, b, q) >= -1e-15 and cross(b, c, q) >= -1e-15 and cross(c, a, q) >= -1e-15
+
+    tris = []
+    guard = 0
+    while len(idx) > 3 and guard < 10000:
+        guard += 1
+        for k in range(len(idx)):
+            a, b, c = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
+            if cross(a, b, c) <= 1e-15:
+                continue
+            if any(inside(q, a, b, c) for q in idx if q not in (a, b, c)):
+                continue
+            tris.append((a, b, c))
+            idx.pop(k)
+            break
+        else:
+            break
+    if len(idx) == 3:
+        tris.append(tuple(idx))
+    return tris
+
+
+PLANES = {"xz": (0, 2, 1), "yz": (1, 2, 0), "xy": (0, 1, 2)}  # (u, v, w) -> robot axis index
+
+
+def _fix_winding(verts, faces, normals):
+    """Flip triangles whose geometric normal opposes the stored vertex normal."""
+    v = verts[faces]
+    geo = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    flip = np.einsum("ij,ij->i", geo, normals[faces[:, 0]]) < 0
+    faces = faces.copy()
+    faces[flip] = faces[flip][:, ::-1]
+    return faces
+
+
+def extrude(points, plane, a0, a1, arc=5, smooth_deg=35.0):
+    """Extrude a (filleted) polygon given in the plane's (u, v) axes between a0..a1 on the third axis."""
+    poly = fillet_poly(points, arc)
+    ui, vi, wi = PLANES[plane]
+    tris = ear_clip(poly)
+    n = len(poly)
+    verts, norms, faces, off = [], [], [], 0
+
+    def to3(uv, w):
+        out = np.zeros((len(uv), 3))
+        out[:, ui], out[:, vi], out[:, wi] = uv[:, 0], uv[:, 1], w
+        return out
+
+    def nrm(u, v, w):
+        out = np.zeros(3)
+        out[ui], out[vi], out[wi] = u, v, w
+        return out
+    for w, sign in ((a1, 1.0), (a0, -1.0)):
+        verts.append(to3(poly, w))
+        norms.append(np.tile(nrm(0, 0, sign), (n, 1)))
+        faces.append(np.array(tris) + off)
+        off += n
+    ccw = _signed_area(poly) > 0
+    edge_n = []
+    for i in range(n):
+        d = poly[(i + 1) % n] - poly[i]
+        e = np.array([d[1], -d[0]]) if ccw else np.array([-d[1], d[0]])
+        edge_n.append(e / max(np.linalg.norm(e), 1e-12))
+    cos_lim = math.cos(math.radians(smooth_deg))
+
+    def vertex_n(i, k):  # normal at polygon vertex i for the edge k (k is i or i-1)
+        other = edge_n[i - 1] if k == i else edge_n[i]
+        mine = edge_n[k]
+        if float(mine @ other) >= cos_lim:
+            s = mine + other
+            return s / np.linalg.norm(s)
+        return mine
+    for i in range(n):
+        j = (i + 1) % n
+        q = np.array([poly[i], poly[j], poly[j], poly[i]])
+        ww = np.array([a0, a0, a1, a1])
+        e_n = [vertex_n(i, i), vertex_n(j, i)]
+        nn = np.array([nrm(*e_n[0], 0), nrm(*e_n[1], 0), nrm(*e_n[1], 0), nrm(*e_n[0], 0)])
+        verts.append(to3(q, ww))
+        norms.append(nn)
+        faces.append(np.array([(0, 1, 2), (0, 2, 3)]) + off)
+        off += 4
+    v, f, nr = np.vstack(verts), np.vstack(faces), np.vstack(norms)
+    return _mesh(v, _fix_winding(v, f, nr), nr)
+
+
+def disc(radius, segs=12, flip=False):
+    """Flat disc in the XZ plane facing +Y (-Y with flip)."""
+    th = np.arange(segs) * 2 * math.pi / segs
+    v = np.vstack([[0, 0, 0]] + [[radius * math.cos(t), 0, radius * math.sin(t)] for t in th])
+    f = np.array([(0, 1 + i, 1 + (i + 1) % segs) for i in range(segs)])
+    nr = np.tile([0, -1.0 if flip else 1.0, 0], (len(v), 1))
+    return _mesh(v, _fix_winding(v, f, nr), nr)
+
+
+def lathe(profile, segs=32, smooth_deg=35.0):
+    """Closed (r, t) profile revolved about +Y; chains split at corners sharper than smooth_deg."""
+    p = np.asarray(profile, float)
+    n = len(p)
+    chains, cur = [], [tuple(p[0])]
+    for i in range(1, n + 1):
+        a, b = p[i - 1], p[i % n]
+        if np.allclose(a, b):
+            continue
+        if abs(a[0]) < 1e-12 and abs(b[0]) < 1e-12:  # edge on the axis
+            if len(cur) > 1:
+                chains.append(cur)
+            cur = [tuple(b)]
+            continue
+        cur.append(tuple(b))
+        c = p[(i + 1) % n]
+        d1, d2 = b - a, c - b
+        if np.linalg.norm(d2) > 0:
+            cosang = float(d1 @ d2) / (np.linalg.norm(d1) * np.linalg.norm(d2))
+            if cosang < math.cos(math.radians(smooth_deg)):
+                chains.append(cur)
+                cur = [tuple(b)]
+    if len(cur) > 1:
+        chains.append(cur)
+    return revolve(chains, segs)
+
+
 def rot_z(deg):
     a = math.radians(deg)
     return np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
@@ -257,55 +424,19 @@ def revolve_dome(radius, segs):
 # ------------------------------------------------------------------- wheel
 
 def build_wheel():
-    parts = {"rubber": [], "hub": [], "steel": [], "plastic": []}
+    """Smooth dark tyre, grey face disc with a hexagonal grid of small round holes, steel centre cap."""
+    parts = {"rubber": [], "hub": [], "steel": [], "hole": []}
     R, h = WHEEL["radius"], WHEEL["width"] / 2
     r_in = WHEEL["bore_r"]
-    lugs = WHEEL["lugs"]
-    seg_per_lug = 4
-    segs = lugs * seg_per_lug
-    depth = WHEEL["tread_depth"]
-
-    def tread(theta, r, y):
-        if r < R - 1e-6 or abs(y) > h * 0.78:
-            return r
-        phase = (theta / (2 * math.pi) * lugs) % 1.0
-        groove = 1.0 if 0.42 < phase < 0.58 else 0.0  # narrow transverse groove
-        # centre rib stays solid, grooves run to the shoulders
-        rib = 1.0 - min(1.0, max(0.0, (0.0022 - abs(y)) / 0.0006))
-        return r - depth * groove * rib
-
-    # closed cross-section; points on the tread get dense in y so grooves have crisp ends
-    ys = [-0.0078, -0.0066, -0.0030, -0.0022, 0.0022, 0.0030, 0.0066, 0.0078]
-    tread_chain = [(R - 0.0016, -h + 0.0006), (R - 0.0006, -0.0088)] \
-        + [(R, y) for y in ys] + [(R - 0.0006, 0.0088), (R - 0.0016, h - 0.0006)]
-    chains = [
-        [(r_in, -h), (r_in + 0.0012, -h), (R - 0.0035, -h + 0.0004)],           # side wall -
-        tread_chain,
-        [(R - 0.0035, h - 0.0004), (r_in + 0.0012, h), (r_in, h)],              # side wall +
-        [(r_in, h), (r_in, -h)],                                               # bore
-    ]
-    parts["rubber"].append(revolve(chains, segs, tread))
-    # hub: rim ring, centre cap, five spokes, thin inner web
-    hub_chains = [
-        [(0.0158, -0.0072), (0.0214, -0.0072), (0.0214, -0.0050), (0.0158, -0.0050)],
-        [(0.0158, 0.0050), (0.0214, 0.0050), (0.0214, 0.0072), (0.0158, 0.0072)],
-        [(0.0158, -0.0050), (0.0158, 0.0050)],
-        [(0.0214, -0.0050), (0.0214, 0.0050)],
-        [(0.0, -0.0090), (0.0050, -0.0090), (0.0064, -0.0076), (0.0072, -0.0050)],
-        [(0.0072, 0.0050), (0.0064, 0.0076), (0.0050, 0.0090), (0.0, 0.0090)],
-        [(0.0072, -0.0050), (0.0072, 0.0050)],
-    ]
-    parts["hub"].append(revolve(hub_chains, 64))
-    for k in range(5):
-        spoke = rbox((0.0125, 0.0080, 0.0058), 0.0016, (0.0118, 0, 0), n=2)
-        parts["hub"].append(place(spoke, rotation=rot_y(k * 72 + 18)))
-    web = revolve([[(0.0072, -0.0004), (0.0160, -0.0004)],
-                   [(0.0160, 0.0004), (0.0072, 0.0004)]], 48)
-    parts["plastic"].append(web)
-    parts["steel"].append(revolve([[(0.0, 0.0094), (0.0028, 0.0094)],
-                                   [(0.0028, 0.0094), (0.0028, 0.0090)]], 24))
-    parts["steel"].append(revolve([[(0.0028, -0.0094), (0.0, -0.0094)],
-                                   [(0.0028, -0.0090), (0.0028, -0.0094)]], 24))
+    parts["rubber"].append(lathe([(r_in, -h), (R - 0.0045, -h), (R - 0.0012, -h + 0.0010), (R, -h + 0.0040),
+                                  (R, h - 0.0040), (R - 0.0012, h - 0.0010), (R - 0.0045, h),
+                                  (r_in, h)], 72))
+    hw = WHEEL["hub_half_width"]
+    parts["hub"].append(lathe([(0.0, -hw), (WHEEL["hub_r"], -hw), (WHEEL["hub_r"], hw), (0.0, hw)], 64))
+    for x, z in spec.wheel_hole_centres()[1:]:
+        for face in (1, -1):
+            parts["hole"].append(place(disc(WHEEL["hole_r"], 10, flip=face < 0), (x, face * (hw + 0.0002), z)))
+    parts["steel"].append(cylinder(0.0034, 2 * (h - 0.0004), 20, 0.0006))
     return build_scene(parts)
 
 
@@ -320,6 +451,8 @@ def build_part(kind, p):
     """Turn one spec part (see openmbot/model/mbot2_spec.py) into a mesh."""
     if kind == "rbox":
         return rbox(p["size"], p["radius"], p["center"], p["n"])
+    if kind == "extrude":
+        return extrude(p["poly"], p["plane"], p["a0"], p["a1"], p.get("arc", 5))
     if kind == "prism_rrect":
         poly = rounded_rect_poly(p["x0"], p["x1"], p["y0"], p["y1"], p["r"], arc=p["arc"])
         return prism(poly, p["z0"], p["z1"])
@@ -330,6 +463,10 @@ def build_part(kind, p):
         r = p["r"]
         return place(revolve([[(r - 0.0004, 0.0), (r, 0.0004), (r + 0.0004, 0.0)]], p["segs"]),
                      p["center"], rot)
+    if kind == "disc":
+        return place(disc(p["radius"], p["segs"], p.get("flip", False)), p["center"], rot)
+    if kind == "lathe":
+        return place(lathe(p["profile"], p["segs"]), p["center"], rot)
     if kind == "dome":
         return place(revolve_dome(p["radius"], p["segs"]), p["center"], rot)
     raise ValueError(f"unknown part kind {kind}")

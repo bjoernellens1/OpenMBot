@@ -237,6 +237,115 @@ def test_body_mesh_matches_collision_box_and_frames_lie_on_it():
             assert x0 - 0.002 <= x <= x1 + 0.002 and y0 <= y <= y1 and z0 - 0.002 <= z <= z1 + 0.002, frame.name
 
 
+def _material_bounds(name, material):
+    """Bounds of one material's geometry in the robot frame (the Y-up conversion is a node transform)."""
+    lo, hi = trimesh.load(MESH_DIR / name).geometry[material].bounds
+    return np.array(lo), np.array(hi)
+
+
+def _above_ground(z):
+    return (z + spec.WHEEL_RADIUS_M) * 1000
+
+
+def test_glb_total_size_is_reasonable():
+    assert sum((MESH_DIR / n).stat().st_size for n in ("mbot2_body.glb", "mbot2_wheel.glb")) < 1.5e6
+
+
+def test_chassis_is_a_u_bracket_with_rising_ears():
+    lo, hi = _material_bounds("mbot2_body.glb", "alu_blue")
+    assert lo[0] == pytest.approx(-0.066, abs=0.002) and hi[0] == pytest.approx(0.110, abs=0.002)
+    assert hi[1] == pytest.approx(0.046, abs=0.001) and lo[1] == pytest.approx(-0.046, abs=0.001)
+    assert _above_ground(lo[2]) == pytest.approx(18, abs=1) and _above_ground(hi[2]) == pytest.approx(60, abs=1)
+    # the side plates rise into a rear ear above the 50 mm plate top; the front ear stays below it
+    plates = [m for (m, kind, _p) in spec.body_parts() if kind == "extrude" and m == "alu_blue"]
+    assert len(plates) == 2  # two vertical side plates
+    holes = [p for (m, kind, p) in spec.body_parts() if m == "plate_hole"]
+    assert len(holes) > 100  # rows of holes plus the ear patterns, both faces
+
+
+def test_cyberpi_is_a_dark_bar_lying_crosswise_at_the_rear_top():
+    lo, hi = _material_bounds("mbot2_body.glb", "pi_body")
+    assert (hi[1] - lo[1]) > 2 * (hi[0] - lo[0])  # crosswise: much longer in y than in x
+    assert lo[0] == pytest.approx(-0.028, abs=0.001) and hi[0] == pytest.approx(0.006, abs=0.001)
+    assert lo[1] == pytest.approx(-0.044, abs=0.001) and hi[1] == pytest.approx(0.042, abs=0.001)
+    assert _above_ground(lo[2]) == pytest.approx(76, abs=1) and _above_ground(hi[2]) == pytest.approx(91, abs=1)
+    assert spec.MATERIALS["pi_body"]["color"][0] < 0.15  # dark
+    top = spec.BOARD_TOP_Z
+    for frame in spec.FRAMES:
+        if frame.kind in ("led", "screen", "speaker"):
+            x, y, z = frame.xyz
+            assert lo[0] < x < hi[0] and lo[1] < y < hi[1], frame.name
+            assert z >= top - 1e-9, frame.name  # on the top surface
+    leds = [spec.FRAME[f"cyberpi_led_{k}"].xyz for k in range(5)]
+    assert len({round(p[0], 6) for p in leds}) == 1  # a row along the rear long edge
+    assert all(b[1] > a[1] for a, b in zip(leds, leds[1:]))
+    sx, sy, _ = spec.FRAME["cyberpi_screen"].xyz
+    half = spec.SCREEN_SIZE_M / 2
+    assert all(abs(sy - p[1]) > half - 0.002 for p in leds)  # LEDs sit beside the screen, not under it
+    joy_y = spec.JOY_XY[1]
+    assert joy_y > max(p[1] for p in leds) and sy < min(p[1] for p in leds)  # screen end and joystick end
+
+
+def test_shell_is_a_smoked_clear_box_over_the_shield():
+    lo, hi = _material_bounds("mbot2_body.glb", "shell_smoke")
+    assert spec.MATERIALS["shell_smoke"]["alpha"] < 0.6
+    assert lo[0] == pytest.approx(-0.029, abs=0.001) and hi[0] == pytest.approx(0.079, abs=0.001)
+    assert hi[1] == pytest.approx(0.042, abs=0.001) and lo[1] == pytest.approx(-0.042, abs=0.001)
+    assert _above_ground(lo[2]) == pytest.approx(50, abs=1) and _above_ground(hi[2]) == pytest.approx(88, abs=1)
+    # sloped front: the front-most vertices sit lower than the roof
+    verts = trimesh.load(MESH_DIR / "mbot2_body.glb").geometry["shell_smoke"].vertices
+    front = verts[verts[:, 0] > 0.070]
+    assert _above_ground(front[:, 2].max()) < 80
+    # no big opaque battery block: the dark plastic parts stay small
+    for material, kind, p in spec.body_parts():
+        if material == "plastic" and kind == "rbox":
+            assert np.prod(p["size"]) < 3e-5, p
+
+
+def test_ultrasonic_module_is_dark_with_two_tubes_and_blue_led_rings():
+    lo, hi = _material_bounds("mbot2_body.glb", "sonar_body")
+    assert max(spec.MATERIALS["sonar_body"]["color"]) < 0.1  # dark housing, not silver
+    ring_lo, ring_hi = _material_bounds("mbot2_body.glb", "eye_ring")
+    assert ring_hi[0] == pytest.approx(spec.SONAR_TUBE_FRONT_X, abs=0.0005)
+    assert _above_ground(ring_lo[2]) == pytest.approx(60.5 - 11.2, abs=0.6)
+    assert _above_ground(ring_hi[2]) == pytest.approx(60.5 + 11.2, abs=0.6)
+    assert ring_hi[1] == pytest.approx(spec.SONAR_EYE_Y + 0.0112, abs=0.0005)
+    assert spec.MATERIALS["eye_ring"]["emissive"][2] > 0.5  # blue and emissive
+    # housing 37..74 mm above ground at the front
+    parts = [p for m, k, p in spec.body_parts() if m == "sonar_body" and k == "extrude"]
+    zs = [v for p in parts for (_y, v, _r) in p["poly"]]
+    assert _above_ground(min(zs)) == pytest.approx(37, abs=0.5) and _above_ground(max(zs)) == pytest.approx(74.2, abs=0.5)
+    # the eye segment frames sit on the ring, one quarter each
+    for frame in spec.FRAMES:
+        if frame.kind == "eye":
+            side = 1 if frame.meta["eye"] == "left" else -1
+            dy, dz = frame.xyz[1] - side * spec.SONAR_EYE_Y, frame.xyz[2] - spec.SONAR_EYE_Z
+            assert math.hypot(dy, dz) == pytest.approx(spec.EYE_RING_R, abs=1e-9), frame.name
+            assert frame.xyz[0] == pytest.approx(spec.SONAR_FACE_X)
+
+
+def test_wheels_are_dark_grey_tyres_with_a_face_full_of_small_holes():
+    assert max(spec.MATERIALS["rubber"]["color"]) < 0.15
+    centres = spec.wheel_hole_centres()
+    assert len(centres) >= 50 and len(set(centres)) == len(centres)
+    assert max(math.hypot(x, z) for x, z in centres) + spec.WHEEL["hole_r"] < spec.WHEEL["hub_r"]
+    holes = trimesh.load(MESH_DIR / "mbot2_wheel.glb").geometry["hole"]
+    assert len(holes.faces) >= 2 * 50 * 8  # both faces
+    assert "spoke" not in {k for k in trimesh.load(MESH_DIR / "mbot2_wheel.glb").geometry}
+
+
+def test_caster_bracket_and_quad_board_sit_under_the_front():
+    lo, hi = _material_bounds("mbot2_body.glb", "white")
+    assert any(abs(frame.xyz[0] - spec.CASTER_X_M) < 1e-9 for frame in spec.FRAMES if frame.kind == "caster")
+    board = [p for m, k, p in spec.body_parts() if m == "pcb" and k == "rbox" and p["center"][0] == spec.QUAD_X]
+    assert board and board[0]["size"][1] == pytest.approx(0.080)
+    assert _above_ground(board[0]["center"][2]) == pytest.approx(16.5, abs=0.5)
+    for k in range(4):
+        spot = spec.FRAME[f"quad_spot_{k}"].xyz
+        assert spot[2] < board[0]["center"][2] - board[0]["size"][2] / 2  # sensors look at the floor from below the board
+        assert _above_ground(spot[2]) == pytest.approx(11, abs=0.5)
+
+
 # ----------------------------------------------------------------- dashboard
 
 def test_robot_model_scene_embeds_glb_on_the_three_frames():

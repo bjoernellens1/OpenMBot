@@ -36,7 +36,7 @@ function buildLights() {
   for (let k = 0; k < 5; k++) {
     const f = N['cyberpi_led_' + k]; if (!f) continue;
     const m = new THREE.MeshBasicMaterial({ color: 0x050607 });
-    mesh(f, new THREE.SphereGeometry(0.0034, 12, 8), m).castShadow = false;
+    mesh(f, new THREE.SphereGeometry(0.0027, 12, 8), m).castShadow = false;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: HALO, color: 0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     sp.position.z = 0.004; sp.scale.setScalar(0.04); sp.visible = false; f.add(sp); leds.push({ m, sp });
   }
