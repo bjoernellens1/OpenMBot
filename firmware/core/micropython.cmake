@@ -11,6 +11,8 @@ target_sources(usermod_openmbot_core INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/drivers/shield_motor.c
     ${CMAKE_CURRENT_LIST_DIR}/native_link.c
     ${CMAKE_CURRENT_LIST_DIR}/presentation.c
+    ${CMAKE_CURRENT_LIST_DIR}/events.c
+    ${CMAKE_CURRENT_LIST_DIR}/event_ring.c
 )
 target_compile_definitions(usermod_openmbot_core INTERFACE
     OPENMBOT_NATIVE_LINK=1

@@ -18,6 +18,8 @@ typedef struct {
 } peripherals_snapshot_t;
 
 void openmbot_peripherals_start(void);
+// Wakes the peripheral task now (it also runs the chassis-rail sample, chassis_sense.c).
+void openmbot_peripherals_wake(void);
 peripherals_snapshot_t openmbot_peripherals_snapshot(void);
 
 typedef enum {

@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "esp_bt.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -45,6 +46,11 @@ static openmbot_gamepad_t latest;   // guarded by state_lock
 static int64_t latest_us;           // guarded by state_lock
 static uint32_t drops;              // guarded by state_lock
 static bool started;
+// Bluetooth memory release: with gamepad mode off at boot the controller is never started and its ~60 KB of
+// static DRAM (BTDM data/bss) is returned to the heap (internal RAM audit, docs/MEMORY.md). Gamepad mode set while
+// released is persisted and takes effect after the next reboot.
+static bool bt_released;
+static bool reboot_needed;
 static volatile bool pair_request;
 static uint8_t scan_state = GAMEPAD_SCAN_OFF;  // guarded by state_lock
 static int64_t pairing_deadline_us;            // guarded by state_lock
@@ -529,13 +535,32 @@ void openmbot_gamepad_start(void) {
     }
     mode_on = stored != 0;  // default off
     drivers_set_present(DRV_GAMEPAD, false, 0, 0);
+    if (!mode_on) {
+        bt_released = esp_bt_controller_mem_release(ESP_BT_MODE_BTDM) == ESP_OK;
+        if (bt_released) {
+            return;  // no BTstack task, no controller: gamepad mode needs a reboot to start it
+        }
+    }
     pair_registration.callback = set_pairing;
     mode_registration.callback = mode_callback;
     xTaskCreatePinnedToCore(bt_task, "core_gamepad", BT_TASK_STACK, NULL, BT_TASK_PRIORITY, NULL, BT_TASK_CORE);
 }
 
+// Gamepad mode requested while the Bluetooth memory is released: persist it, the next boot starts the controller.
+static void request_after_reboot(void) {
+    mode_on = true;
+    mode_save();
+    reboot_needed = true;
+}
+
 void openmbot_gamepad_pair(bool on) {
     if (!started) {
+        return;
+    }
+    if (bt_released) {
+        if (on) {
+            request_after_reboot();
+        }
         return;
     }
     pair_request = on;
@@ -546,12 +571,26 @@ void openmbot_gamepad_mode_set(bool on) {
     if (!started) {
         return;
     }
+    if (bt_released) {
+        if (on) {
+            request_after_reboot();
+        }
+        return;
+    }
     mode_request = on;
     btstack_run_loop_execute_on_main_thread(&mode_registration);
 }
 
 bool openmbot_gamepad_radio_busy(void) {
     return mode_on && powered;
+}
+
+bool openmbot_gamepad_reboot_needed(void) {
+    return reboot_needed;
+}
+
+bool openmbot_gamepad_bt_released(void) {
+    return bt_released;
 }
 
 bool openmbot_gamepad_mode_get(void) {

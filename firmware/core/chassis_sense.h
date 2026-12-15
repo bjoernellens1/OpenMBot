@@ -21,7 +21,8 @@ typedef struct {
     bool use;              // the classifier trusts this sense
 } chassis_sense_t;
 
-void openmbot_chassis_sense_start(void);
+// Sampling runs inside the peripheral task: it calls this on every wake-up (rate-limited to 1 Hz inside).
+void openmbot_chassis_sense_poll(int64_t now_us);
 chassis_sense_t openmbot_chassis_sense(void);
 // Any argument < 0 keeps the current value (use / high_is_on: 0 or 1). False for a pin that is not an ADC1 pin.
 bool openmbot_chassis_sense_config(int pin, int threshold_mv, int high_is_on, int use);

@@ -48,6 +48,7 @@
 #endif
 #if OPENMBOT_HW
 #include "hw_command.h"
+#include "events.h"
 #include "hw_reset.h"
 #include "peripherals.h"
 #include "selftest.h"
@@ -726,6 +727,38 @@ static bool due(schedule_t *entry, int64_t now_us) {
     return true;
 }
 
+// Event ring (events.h, docs/STATUS.md "Visibility"): every new event goes out once as STATUSTEXT; when a peer
+// appears the whole ring is sent again, so a host that connects later still gets what happened at boot. At most
+// four per pass. Also OM_IRAM / OM_IFREE (NAMED_VALUE_INT, 1 Hz): largest free block and total free internal RAM.
+static void send_events(int64_t now_us, uint32_t *next, bool *was_peer, int64_t *mem_sent_us) {
+    if (have_peer && !*was_peer) {
+        *next = openmbot_event_oldest();
+    }
+    *was_peer = have_peer;
+    if (*next < openmbot_event_oldest()) {
+        *next = openmbot_event_oldest();
+    }
+    for (unsigned sent = 0; sent < 4 && *next < openmbot_event_posted(); ++*next) {
+        ev_entry_t entry;
+        if (!openmbot_event_get(*next, &entry)) {
+            continue;
+        }
+        mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, entry.severity, entry.text, 0, 0);
+        send_message();
+        ++sent;
+    }
+    if (have_peer && now_us - *mem_sent_us >= 1000000) {
+        *mem_sent_us = now_us;
+        const openmbot_mem_t mem = openmbot_mem_snapshot();
+        mavlink_msg_named_value_int_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint32_t)(now_us / 1000),
+            "om_iram", (int32_t)mem.internal_largest);
+        send_message();
+        mavlink_msg_named_value_int_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint32_t)(now_us / 1000),
+            "om_ifree", (int32_t)mem.internal_free);
+        send_message();
+    }
+}
+
 static void serve(void *arg) {
     schedule_t heartbeat = {1000000, 0};
     schedule_t status = {1000000, 100000};
@@ -745,6 +778,9 @@ static void serve(void *arg) {
     int64_t power_sent_us = 0;
     uint32_t power_key = 0;
     #endif
+    uint32_t event_next = 0;
+    bool event_was_peer = false;
+    int64_t mem_sent_us = 0;
     uint32_t heartbeat_owner = 0;
     uint8_t state_key[12] = {0};
     uint32_t present_key = 0;
@@ -789,6 +825,7 @@ static void serve(void *arg) {
             heartbeat_owner = owner_now;
             send_heartbeat();
         }
+        send_events(now_us, &event_next, &event_was_peer, &mem_sent_us);
         if (!debug_gate_open(DEBUG_GATE_MAVLINK)) {
             // Debug mode: the heartbeat above stays, every other stream is off.
             vTaskDelay(pdMS_TO_TICKS(TICK_MS));

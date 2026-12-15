@@ -43,7 +43,7 @@ enum {
 };
 
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-static hist_writer_t writer;
+static hist_writer_t *writer;  // 2.2 KB, allocated in PSRAM by openmbot_history_start()
 static uint8_t *ring;
 static uint32_t ring_blocks;
 static uint32_t sealed;  // blocks handed to the ring since boot (the next sequence number)
@@ -91,9 +91,15 @@ void openmbot_history_start(void) {
     if (ring == NULL) {
         return;
     }
+    writer = heap_caps_calloc(1, sizeof(*writer), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (writer == NULL) {
+        heap_caps_free(ring);
+        ring = NULL;
+        return;
+    }
     ring_blocks = bytes / HIST_BLOCK_BYTES;
     free_psram_after = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    hist_writer_init(&writer, emit, NULL);
+    hist_writer_init(writer, emit, NULL);
     available = true;
 }
 
@@ -197,7 +203,10 @@ void openmbot_history_tick(uint64_t slot, int64_t tick_us, const core_sample_t s
     }
     #endif
 
-    hist_writer_push(&writer, slot, (uint64_t)tick_us, &in);
+    if (writer == NULL) {
+        return;
+    }
+    hist_writer_push(writer, slot, (uint64_t)tick_us, &in);
 }
 
 // native_core.history_status() -> (version, available, block_bytes, ring_blocks, sealed_blocks,
@@ -212,7 +221,7 @@ static mp_obj_t history_status(void) {
         MP_OBJ_NEW_SMALL_INT(HIST_BLOCK_BYTES),
         mp_obj_new_int_from_uint(ring_blocks),
         mp_obj_new_int_from_uint(end),
-        mp_obj_new_int_from_uint(writer.dropped),
+        mp_obj_new_int_from_uint(writer != NULL ? writer->dropped : 0),
         mp_obj_new_int_from_uint(free_psram_after),
     };
     return mp_obj_new_tuple(MP_ARRAY_SIZE(items), items);
@@ -237,7 +246,9 @@ static mp_obj_t history_blocks(size_t n_args, const mp_obj_t *args) {
     uint64_t cursor;
     mp_obj_int_to_bytes(args[0], sizeof(cursor), (byte *)&cursor, false, false, true);
     if (n_args > 1 && mp_obj_is_true(args[1])) {
-        writer.flush = 1;
+        if (writer != NULL) {
+            writer->flush = 1;
+        }
     }
     portENTER_CRITICAL(&lock);
     const uint32_t end = sealed;

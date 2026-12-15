@@ -386,8 +386,59 @@ def _bolt(canvas, x, y, color):
     canvas.rect(x + 2, y + 13, 4, 3, color)
 
 
+def _report(where, exc):
+    """A failure of the display itself: console and event ring, never silent."""
+    try:
+        print("status_display:", where, repr(exc))
+        import native_core
+
+        native_core.event(3, ("display %s: %r" % (where, exc))[:50])
+    except Exception:
+        pass
+
+
+_FOOTER_Y = 119
+
+
+def _footer(canvas, st):
+    """Bottom line (1x text): the last unacknowledged error in red, else the compact services line
+    (W wifi, L link, M mavlink, S shield, P post: green ok, amber warn, red failed, grey not up yet)."""
+    err = st.get("err")
+    svc = st.get("svc")
+    if err is None and not svc:
+        return
+    colours = {"green": GREEN, "amber": AMBER, "red": RED, "blue": BLUE, "grey": GREY}
+    canvas.rect(0, _FOOTER_Y, WIDTH, HEIGHT - _FOOTER_Y, BLACK)
+    if err:
+        canvas.text(err[:16], 0, _FOOTER_Y + 1, 1, RED)
+        return
+    for index, (letter, key) in enumerate(svc):
+        canvas.text(letter, 4 + 24 * index, _FOOTER_Y + 1, 1, colours.get(key, GREY))
+
+
+def render_boot(canvas, model):
+    """The boot list (visibility.boot_model): banner, then label, mark and detail of every service."""
+    colours = {"blue": BLUE, "green": GREEN, "amber": AMBER, "red": RED, "grey": GREY}
+    canvas.clear()
+    word, key = model["banner"]
+    bg = colours[key]
+    canvas.rect(0, 0, WIDTH, 18, bg)
+    canvas.text(word, (WIDTH - 16 * len(word)) // 2, 1, 2, WHITE)
+    for index, (label, mark, key, detail) in enumerate(model["rows"]):
+        y = 22 + 20 * index
+        canvas.text(label, 0, y, 1, WHITE)
+        canvas.text(mark, 104, y, 1, colours[key])
+        if detail:
+            canvas.text(detail[:15], 8, y + 10, 1, GREY if key == "grey" else colours[key])
+
+
 def render(canvas, st):
     """Draws one frame for state dict `st` (see collect()). Pure layout; no hardware."""
+    _render_status(canvas, st)
+    _footer(canvas, st)
+
+
+def _render_status(canvas, st):
     canvas.clear()
     word, bg, reason = mode_of(st)
     fg = BLACK if bg == AMBER else WHITE
@@ -543,6 +594,14 @@ def collect(speed=None, wlan=None):
             st["ip"] = wlan.ifconfig()[0]
     except Exception:
         pass
+    try:  # services line and the last error (visibility.py)
+        import visibility
+
+        st.update(visibility.screen_fields())
+    except ImportError:
+        pass
+    except Exception as e:
+        _report("visibility", e)
     return st
 
 
@@ -798,6 +857,19 @@ def _display_open():
         return True
 
 
+def _poll_selftest():
+    """Serves a MAV_CMD_USER_3 rerun request: selftest.poll() starts a one-shot thread for it (the display thread
+    itself must keep drawing the self-test screen)."""
+    try:
+        import selftest
+
+        selftest.poll()
+    except ImportError:
+        pass
+    except Exception as e:
+        _report("selftest poll", e)
+
+
 def _present_screen(mode):
     """Tell native_core a redraw happened (counter + 16-bit content tag in the MAVLink presentation)."""
     try:
@@ -840,6 +912,7 @@ def _run():
     frame_leds = isinstance(leds, NativeLeds)
     last_led = None
     post_shown = None
+    boot_shown = None
     while _running:
         post = _post
         if post is not None:  # power-on self-test owns the screen and the LEDs (selftest.py)
@@ -863,6 +936,25 @@ def _run():
         if post_shown is not None:  # self-test finished: redraw the normal status at once
             post_shown = None
             shown = None
+        try:
+            import visibility
+
+            if visibility.boot_active() and not panel_asleep:  # boot list: what has started, what failed
+                model = visibility.boot_model()
+                if model != boot_shown:
+                    render_boot(canvas, model)
+                    lcd.flush(canvas.buffer)
+                    _present_screen("BOOT")
+                    boot_shown = model
+                time.sleep_ms(100)
+                continue
+            if boot_shown is not None:
+                boot_shown = None
+                shown = None
+        except ImportError:
+            pass
+        except Exception as e:
+            _report("boot screen", e)
         if not _display_open():  # debug mode (docs/DEBUG.md): display and LED bar off the bus
             tick += 1
             time.sleep_ms(100)
@@ -881,6 +973,8 @@ def _run():
                     shown = None  # redraw after SLPOUT
             except Exception:
                 pass
+            if tick % 5 == 0:
+                _poll_selftest()
             if tick % 5 == 0 and not standby and not panel_asleep:  # LCD at 2 Hz; standby keeps the backlight off
                 st = collect(speed, _wlan)
                 if "speed" in st and st["speed"] is not None:
@@ -919,28 +1013,41 @@ def _run():
 
 
 def start():
-    """Starts the 2 Hz display thread. Returns False instead of raising."""
+    """Starts the 2 Hz display thread (stack 8192, then smaller when internal RAM is short). Returns False and
+    reports the error (console, event ring, boot list) instead of raising."""
     global _running
     if _running:
         return True
     try:
         import _thread
-
-        _thread.stack_size(8192)
-        _running = True
-        _thread.start_new_thread(_guarded, ())
-        return True
-    except Exception:
-        _running = False
+    except ImportError:
         return False
+    last = None
+    for stack in (8192, 6144, 4096):
+        try:
+            _thread.stack_size(stack)
+            _running = True
+            _thread.start_new_thread(_guarded, ())
+            return True
+        except Exception as e:
+            _running = False
+            last = e
+            _report("thread %d" % stack, e)
+    try:
+        import visibility
+
+        visibility.error("display thread", last)
+    except Exception as e:
+        print("status_display: cannot report:", repr(e))
+    return False
 
 
 def _guarded():
     global _running
     try:
         _run()
-    except Exception:
-        pass
+    except Exception as e:
+        _report("stopped", e)
     _running = False
 
 

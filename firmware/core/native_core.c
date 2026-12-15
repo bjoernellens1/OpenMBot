@@ -57,6 +57,7 @@
 #include "peripherals.h"
 #include "shield_supervisor.h"
 #include "power_state.h"
+#include "events.h"
 #endif
 
 #define ACQUISITION_CORE 0
@@ -1175,6 +1176,58 @@ static mp_obj_t core_power_checkin_pending(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(core_power_checkin_pending_obj, core_power_checkin_pending);
 #endif
 
+// Memory metric and event ring (events.h, docs/MEMORY.md, docs/STATUS.md): health()['mem'], health()['errors'],
+// native_core.mem(), native_core.errors(), native_core.event(severity, text).
+static mp_obj_t mem_dict(void) {
+    const openmbot_mem_t mem = openmbot_mem_snapshot();
+    mp_obj_t dict = mp_obj_new_dict(0);
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_internal_free), mp_obj_new_int_from_uint(mem.internal_free));
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_internal_largest), mp_obj_new_int_from_uint(mem.internal_largest));
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_internal_min), mp_obj_new_int_from_uint(mem.internal_min));
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_psram_free), mp_obj_new_int_from_uint(mem.psram_free));
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_psram_largest), mp_obj_new_int_from_uint(mem.psram_largest));
+    #if OPENMBOT_GAMEPAD
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_bt_released), mp_obj_new_bool(openmbot_gamepad_bt_released()));
+    #endif
+    return dict;
+}
+
+static mp_obj_t core_mem(void) {
+    return mem_dict();
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_mem_obj, core_mem);
+
+// errors() -> [(ms, severity, text), ...]: the last 8 errors and warnings, oldest first.
+static mp_obj_t errors_list(void) {
+    ev_entry_t entries[EV_PROBLEMS_MAX];
+    const unsigned count = openmbot_event_problems(entries, EV_PROBLEMS_MAX);
+    mp_obj_t list = mp_obj_new_list(0, NULL);
+    for (unsigned i = 0; i < count; ++i) {
+        mp_obj_t item[3] = {mp_obj_new_int_from_uint(entries[i].ms), MP_OBJ_NEW_SMALL_INT(entries[i].severity),
+            mp_obj_new_str(entries[i].text, strlen(entries[i].text))};
+        mp_obj_list_append(list, mp_obj_new_tuple(3, item));
+    }
+    return list;
+}
+
+static mp_obj_t core_errors(void) {
+    return errors_list();
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_errors_obj, core_errors);
+
+// event(severity, text): post to the ring and send as STATUSTEXT. Severity 3 error, 4 warning, 6 info.
+static mp_obj_t core_event(mp_obj_t severity, mp_obj_t text) {
+    size_t length;
+    const char *chars = mp_obj_str_get_data(text, &length);
+    char buffer[EV_TEXT_BYTES];
+    length = length < sizeof(buffer) - 1 ? length : sizeof(buffer) - 1;
+    memcpy(buffer, chars, length);
+    buffer[length] = '\0';
+    openmbot_event_post((uint8_t)mp_obj_get_int(severity), buffer);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(core_event_obj, core_event);
+
 #if OPENMBOT_HW
 // ---- hardware reset, shield state and peripheral power (docs/POWER.md) ----
 static void dict_put(mp_obj_t dict, const char *key, mp_obj_t value) {
@@ -1653,6 +1706,8 @@ static mp_obj_t core_health(void) {
         STORE(MP_QSTR_power_state, power_state_dict());
     }
     #endif
+    STORE(MP_QSTR_mem, mem_dict());
+    STORE(MP_QSTR_errors, errors_list());
     #undef UINT
     #undef STORE
     return dict;
@@ -1918,6 +1973,9 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_power_keep_awake), MP_ROM_PTR(&core_power_keep_awake_obj) },
     { MP_ROM_QSTR(MP_QSTR_power_checkin_pending), MP_ROM_PTR(&core_power_checkin_pending_obj) },
     #endif
+    { MP_ROM_QSTR(MP_QSTR_mem), MP_ROM_PTR(&core_mem_obj) },
+    { MP_ROM_QSTR(MP_QSTR_errors), MP_ROM_PTR(&core_errors_obj) },
+    { MP_ROM_QSTR(MP_QSTR_event), MP_ROM_PTR(&core_event_obj) },
     #if OPENMBOT_HW
     { MP_ROM_QSTR(MP_QSTR_system_reset), MP_ROM_PTR(&core_system_reset_obj) },
     { MP_ROM_QSTR(MP_QSTR_last_reset), MP_ROM_PTR(&core_last_reset_obj) },

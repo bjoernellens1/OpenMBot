@@ -34,6 +34,9 @@ typedef struct {
 
 /* True while Bluetooth is powered (gamepad mode on and HCI working): the radio is shared with Wi-Fi. */
 bool openmbot_gamepad_radio_busy(void);
+/* Bluetooth memory was returned to the heap at boot (gamepad mode off): mode on takes effect after a reboot. */
+bool openmbot_gamepad_bt_released(void);
+bool openmbot_gamepad_reboot_needed(void);
 
 /* Starts the BTstack/Bluepad32 task. Idempotent. */
 void openmbot_gamepad_start(void);

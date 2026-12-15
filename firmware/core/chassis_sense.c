@@ -8,13 +8,14 @@
 #include "freertos/task.h"
 
 #include "hw_logic.h"
+#include "peripherals.h"
 
-#define SENSE_STACK_BYTES 3072
 #define SENSE_PERIOD_MS 1000
 #define SENSE_READS 16
 #define SENSE_FULL_SCALE_MV 3100  // 12 dB attenuation, uncalibrated
 
-static TaskHandle_t sense_handle;
+static volatile bool kick_pending;
+static int64_t last_poll_us;
 static portMUX_TYPE sense_lock = portMUX_INITIALIZER_UNLOCKED;
 static chassis_sense_t state = {
     // GPIO33 measured on hardware 2026-12-15 (USB attached): chassis on ~3070 mV (raw ~4060), off ~1650 mV (raw 2181).
@@ -70,18 +71,18 @@ static bool sample_and_publish(void) {
     return ok;
 }
 
-static void sense_task(void *arg) {
-    (void)arg;
-    for (;;) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(SENSE_PERIOD_MS));
-        sample_and_publish();
+// Called by the peripheral task (peripherals.c, wakes at least every 200 ms): samples once per second, or at once
+// after a kick. There is no task of its own (a 3 KB internal stack saved, docs/MEMORY.md).
+void openmbot_chassis_sense_poll(int64_t now_us) {
+    if (!kick_pending && now_us - last_poll_us < SENSE_PERIOD_MS * 1000LL) {
+        return;
+    }
+    last_poll_us = now_us;
+    sample_and_publish();
+    if (kick_pending) {
+        kick_pending = false;
         kick_done = true;
     }
-}
-
-void openmbot_chassis_sense_start(void) {
-    // Stack from the heap: static task stacks overflowed dram0_0_seg (the reset, peripheral and sense tasks together).
-    xTaskCreatePinnedToCore(sense_task, "chassis_sense", SENSE_STACK_BYTES, NULL, 1, &sense_handle, 1);
 }
 
 chassis_sense_t openmbot_chassis_sense(void) {
@@ -122,9 +123,8 @@ bool openmbot_chassis_sense_config(int pin, int threshold_mv, int high_is_on, in
 
 bool openmbot_chassis_sense_kick(void) {
     kick_done = false;
-    if (sense_handle != NULL) {
-        xTaskNotifyGive(sense_handle);
-    }
+    kick_pending = true;
+    openmbot_peripherals_wake();
     for (int waited = 0; !kick_done && waited < 500; waited += 10) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
