@@ -147,7 +147,7 @@ The fused estimate (`estimation.c`) is a 6D pose: x, y, z and roll, pitch, yaw. 
 
 ODOMETRY converts the quaternion from FLU to FRD by negating its y and z vector components. The separate ATTITUDE stream retains its legacy tilt signs and the HUD can display the corresponding Euler angles. Height uses the body x-axis's vertical component, so forward travel on an uphill slope increases z. While the wheels are stale, fresh orientation is still published with the last wheel position.
 
-The dashboard treats the rendered floor as level and uses a separate IMU lift preview for short vertical movements. It estimates gravity from the quaternion, learns the vertical acceleration baseline at rest, and only integrates bounded rest-to-rest bursts with quiet wheels and little rotation. That preview is for display, and it does not feed height or position into localization.
+The dashboard treats the rendered floor as level and uses a separate IMU travel preview for short pickups. It rotates acceleration into the world frame, learns the stationary baseline and integrates bounded rest-to-rest bursts with quiet wheels and little rotation. Upward acceleration starts the preview. Lateral and fore–aft motion are reported while the preview is above the floor. That preview is for display, and it does not feed height or position into localization.
 
 **Host numbers** (`python3 tests/test_attitude.py`, 200 Hz IMU noise 0.02 g / 0.5 deg/s, 12 bumps/s of 0.3-0.8 g and +/-8 deg/s while rolling, stop-and-go 0.5 m/s with 1 m/s^2 and S-turns up to 1.5 rad/s, bias 0.4 / -0.3 deg/s on x/y):
 

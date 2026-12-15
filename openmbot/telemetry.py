@@ -260,75 +260,90 @@ class PoseSelector:
         return self._out, source, quality
 
 
-class VerticalLift:
-    """Short, rest-to-rest IMU height preview in the dashboard. Never used for odometry."""
+class HandlingPreview:
+    """Short, rest-to-rest IMU travel for visualization, independent of odometry."""
 
-    MAX_BURST_S = 1.0
-    MAX_HEIGHT_M = 0.5
+    MAX_BURST_S = 1.3
+    MAX_HEIGHT_M = 0.65
+    MAX_LATERAL_M = 0.35
     QUIET_G = 0.025
-    START_G = 0.08
+    START_G = 0.05
 
     def __init__(self):
         self.reset()
 
     def reset(self):
-        self.height = self.velocity = self.previous = 0.0
-        self.origin = self.elapsed = self.quiet = 0.0
-        self.baseline = 1.0
+        self.position = self.velocity = self.previous = (0.0, 0.0, 0.0)
+        self.origin = self.position
+        self.elapsed = self.quiet = 0.0
+        self.baseline = (0.0, 0.0, 1.0)
         self.last = None
         self.moving = False
+
+    def _abort(self):
+        if self.moving:
+            self.position = self.origin
+        self.velocity = self.previous = (0.0, 0.0, 0.0)
+        self.quiet = 0.0
+        self.moving = False
+
+    def _display(self):
+        x, y, z = self.position
+        return (x, y, z) if z > 0 else (0.0, 0.0, 0.0)
 
     def update(self, stamp_us, acceleration_g, q, gyro_rps, *, wheels_quiet):
         if not wheels_quiet:
             self.reset()
-            return 0.0
+            return self.position
         if stamp_us == self.last:
-            return self.height
+            return self._display()
         dt = (stamp_us - self.last) / 1e6 if self.last is not None else 0
         if dt < 0 or dt > 0.15:
             self.reset()
         self.last = stamp_us
         w, x, y, z = q
-        ux, uy, uz = 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)
         ax, ay, az = acceleration_g
-        vertical = ux * ax + uy * ay + uz * az
-        lateral = math.hypot(ax - vertical * ux, ay - vertical * uy, az - vertical * uz)
-        if dt <= 0 or dt > 0.15 or gyro_rps > 0.6 or lateral > 0.15 or abs(vertical - 1) > 0.7:
-            # Rotating the board can accelerate an off-centre IMU. Discard ongoing
-            # integration but keep the last settled height when the robot is turned by hand.
-            if self.moving:
-                self.height = self.origin
-            self.moving = False
-            self.velocity = self.quiet = 0.0
-            return self.height
-        residual = vertical - self.baseline
+        # Rotate the accelerometer into world FLU using v + 2*qv x (qv x v + qw*v).
+        cx, cy, cz = y * az - z * ay + w * ax, z * ax - x * az + w * ay, x * ay - y * ax + w * az
+        world = (ax + 2 * (y * cz - z * cy), ay + 2 * (z * cx - x * cz), az + 2 * (x * cy - y * cx))
+        if dt <= 0 or dt > 0.15 or gyro_rps > 0.8 or math.hypot(*world[:2]) > 0.35 or abs(world[2] - 1) > 0.7:
+            # Rapid rotations can accelerate an off-centre IMU. Hold settled
+            # travel and drop the integration across an unreliable burst.
+            self._abort()
+            return self._display()
+        residual = tuple(value - bias for value, bias in zip(world, self.baseline))
+        quiet_acceleration = math.hypot(*residual) < self.QUIET_G
+        airborne = self.position[2] > 0.02
         if not self.moving:
-            if abs(residual) < self.QUIET_G:
+            if quiet_acceleration:
                 self.quiet += dt
-                self.baseline += min(dt, 1) * residual
-            elif self.quiet >= 0.15 and (residual >= self.START_G or
-                                         (self.height > 0 and residual <= -self.START_G)):
+                self.baseline = tuple(bias + dt * error for bias, error in zip(self.baseline, residual))
+            elif self.quiet >= 0.14 and (residual[2] >= self.START_G or
+                                         (airborne and math.hypot(*residual) >= self.START_G)):
                 self.moving = True
-                self.origin, self.elapsed, self.quiet = self.height, 0.0, 0.0
+                self.origin, self.elapsed, self.quiet = self.position, 0.0, 0.0
             else:
                 self.quiet = 0.0
+        acceleration = tuple(value * 9.80665 for value in residual)
         if self.moving:
-            acceleration = residual * 9.80665
-            velocity = self.velocity + 0.5 * (self.previous + acceleration) * dt
-            self.height += 0.5 * (self.velocity + velocity) * dt
+            velocity = tuple(v + 0.5 * (before + after) * dt
+                             for v, before, after in zip(self.velocity, self.previous, acceleration))
+            self.position = tuple(p + 0.5 * (before + after) * dt
+                                  for p, before, after in zip(self.position, self.velocity, velocity))
             self.velocity, self.elapsed = velocity, self.elapsed + dt
-            self.quiet = self.quiet + dt if abs(residual) < self.QUIET_G else 0.0
+            self.quiet = self.quiet + dt if quiet_acceleration else 0.0
             if self.quiet >= 0.12:
-                # Endpoint is at rest. Remove the displacement from a linear velocity drift.
-                self.height -= 0.5 * velocity * self.elapsed
-                self.height = min(self.MAX_HEIGHT_M, max(0.0, self.height))
-                if self.height < 0.02:
-                    self.height = 0.0
-                self.velocity, self.moving = 0.0, False
-            elif self.elapsed > self.MAX_BURST_S or not -0.07 <= self.height <= self.MAX_HEIGHT_M:
-                self.height, self.velocity, self.quiet, self.moving = self.origin, 0.0, 0.0, False
-        self.previous = residual * 9.80665
-        return max(0.0, self.height)
+                # Endpoint is at rest. Remove displacement from a linear velocity drift.
+                self.position = tuple(p - 0.5 * v * self.elapsed for p, v in zip(self.position, velocity))
+                self.velocity, self.moving = (0.0, 0.0, 0.0), False
+                if self.position[2] < 0.02:
+                    self.position = self.velocity
+            dx, dy, height = self.position
+            if self.elapsed > self.MAX_BURST_S or not -0.07 <= height <= self.MAX_HEIGHT_M or math.hypot(dx, dy) > self.MAX_LATERAL_M:
+                self.position = self.origin
+                self._abort()
+        self.previous = acceleration
+        return self._display()
 
 
 def lift_evidence(wheel_w, gyro_z, wheel_a=None, accel_x=None):

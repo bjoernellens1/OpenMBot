@@ -219,6 +219,23 @@ def test_real_backend_fill_has_sim_key_parity_and_device_values():
     assert real["eyes"][1] == 5 and real["range_m"] == pytest.approx(0.45)
 
 
+
+def test_dashboard_delivers_full_pose_with_imu_sample():
+    rx = mt.MavlinkTelemetry("127.0.0.1")
+    cov = [0.01] * 21
+    q = (math.sqrt(0.5), 0.0, -math.sqrt(0.5), 0.0)
+    msg = _encoder.odometry_encode(5_000_000, mav.MAV_FRAME_LOCAL_FRD, mav.MAV_FRAME_BODY_FRD,
+                                   1.2, -0.5, -0.09, q, 0, 0, 0, 0, 0, 0, cov, cov, 0, 0, 0)
+    for packet in stream():
+        rx.feed(packet)
+    rx.feed(pack(msg))
+    rx.feed(pack(_encoder.scaled_imu_encode(5000, -1000, 0, 0, 0, 0, 0, 0, 0, 0)))
+    pose = _payload(_RealStub(rx))["pose"]
+    assert pose["q"] == pytest.approx((q[0], q[1], -q[2], q[3]), abs=1e-6)
+    assert pose["z"] == pytest.approx(0.09)
+    assert (pose["lift_x"], pose["lift_y"], pose["lift_m"]) == (0, 0, 0)
+
+
 def test_real_backend_without_mavlink_stays_null():
     payload = _payload(_RealStub(mt.MavlinkTelemetry("127.0.0.1")))
     assert payload["roll"] is None and payload["battery_v"] is None and payload["colors"] is None

@@ -559,7 +559,7 @@ class TelemetryHub:
     def __init__(self, teleop, sonar_offset=None, rate_hz=60.0, calibration=None, quad_palette=None,
                  slam_preview=False, debug=None):
         from openmbot.sparse_map import PoseTrack, SparseMap
-        from openmbot.telemetry import LiftDetector, PoseSelector, TiltFilter, WheelOdometry, YawUnwrapper, VerticalLift
+        from openmbot.telemetry import HandlingPreview, LiftDetector, PoseSelector, TiltFilter, WheelOdometry, YawUnwrapper
         self.teleop, self.rate_s = teleop, 1.0 / rate_hz
         self.calibration = calibration or _CAL
         self.quad_palette = quad_palette or {}
@@ -572,7 +572,7 @@ class TelemetryHub:
                                    gyro_weight=cal.gyro_weight, gyro_scale=cal.gyro_scale, gyro_bias_rps=cal.gyro_bias_rps)
         self.selector, self.lift, self.imu_yaw = PoseSelector(), LiftDetector(), YawUnwrapper()
         self.tilt = TiltFilter()
-        self.vertical_lift = VerticalLift()
+        self.handling_preview = HandlingPreview()
         self.map = SparseMap()
         self.debug = debug         # optional DebugLog: telemetry snapshots at 5 Hz
         self.slam = None
@@ -612,7 +612,7 @@ class TelemetryHub:
         self._map_stats = self.map.stats()
         self.track = type(self.track)()
         self.tilt = type(self.tilt)()
-        self.vertical_lift.reset()
+        self.handling_preview.reset()
         self._last_sample = None
         self._last_pose_us = None
         if self.slam is not None:
@@ -727,15 +727,15 @@ class TelemetryHub:
             roll, pitch = self.tilt.update(*tel["tilt"])
         if self._imu_alignment is None and yaw is not None and imu is not None:
             self._imu_alignment = _wrap(yaw - imu)
-        lift_m = 0.0
+        lift_x = lift_y = lift_m = 0.0
         imu_sample = tel.get("imu_sample")
         if mode == "real" and orientation is not None and imu_sample and pose_us is not None:
             imu_us, acceleration, gyro_rate = imu_sample
             if abs(imu_us - pose_us) <= 60_000:
                 wheels_quiet = (abs(self.teleop.linear) + abs(self.teleop.angular) < 0.02
                                 and max(abs(left_rps or 0), abs(right_rps or 0)) < 0.4)
-                lift_m = self.vertical_lift.update(imu_us, acceleration, orientation, gyro_rate,
-                                                   wheels_quiet=wheels_quiet and not lifted)
+                lift_x, lift_y, lift_m = self.handling_preview.update(
+                    imu_us, acceleration, orientation, gyro_rate, wheels_quiet=wheels_quiet and not lifted)
         if x is not None and not self._sim_stream:
             # real link: pose and sample both carry device time; map at the pose interpolated to the echo's stamp
             t_pose = (tel["pose_t_us"] if tel.get("pose_t_us") is not None and source == "device-estimate" else pose_t_us) / 1e6
@@ -780,9 +780,13 @@ class TelemetryHub:
             elif not tipped and not lifted:
                 self._orientation_offset = _wrap(yaw - pose["yaw"])
             half_offset = 0.5 * self._orientation_offset
-            c, s = math.cos(half_offset), math.sin(half_offset)
-            display_pose["q"] = (c * w - s * qz, c * qx - s * qy, c * qy + s * qx, c * qz + s * w)
+            cosine, sine = math.cos(half_offset), math.sin(half_offset)
+            display_pose["q"] = (cosine * w - sine * qz, cosine * qx - sine * qy,
+                                 cosine * qy + sine * qx, cosine * qz + sine * w)
+            c_offset, s_offset = math.cos(self._orientation_offset), math.sin(self._orientation_offset)
             display_pose["lift_m"] = lift_m
+            display_pose["lift_x"] = c_offset * lift_x - s_offset * lift_y
+            display_pose["lift_y"] = s_offset * lift_x + c_offset * lift_y
         payload = {
             "t_dev_us": s.device_time_us, "pose_t_us": (pose_t_us or None) if x is not None else None,
             "t_host_us": int(s.timestamp_s * 1e6),

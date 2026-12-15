@@ -2,7 +2,8 @@
 // sample and interpolates (or extrapolates briefly), snapping after a gap > 0.5 s. No allocations
 // after construction: sample() writes into a caller-supplied output object.
 
-const FIELDS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right', 'lift'];
+const FIELDS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right'];
+const HANDLING = ['lift', 'liftX', 'liftY'];
 const ANGLES = new Set(['yaw', 'roll', 'pitch']);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -38,7 +39,7 @@ export class TelemetryBuffer {
   constructor(capacity = 64, delayMs = 50, gapMs = 500, extrapMs = 100) {
     this.cap = capacity; this.delay = delayMs; this.gap = gapMs; this.extrap = extrapMs;
     this.t = new Float64Array(capacity);
-    this.v = FIELDS.map(() => new Float64Array(capacity));
+    this.v = [...FIELDS, ...HANDLING].map(() => new Float64Array(capacity));
     this.q = Array.from({length: capacity}, () => ({}));
     this.n = 0; this.head = 0;       // ring: newest at (head-1)
     this.offset = null;              // local ms - device ms (tracks the minimum: least-delayed sample)
@@ -47,7 +48,7 @@ export class TelemetryBuffer {
   reset() { this.n = 0; this.head = 0; this.offset = null; this.rejects = 0; }
   push(tMs, localMs, s) {
     if (!Number.isFinite(tMs) || !Number.isFinite(localMs)) return false;
-    for (let k = 0; k < FIELDS.length; k++) if (!Number.isFinite(s[FIELDS[k]] ?? (FIELDS[k] === "lift" ? 0 : NaN))) return false;   // never buffer NaN
+    for (let k = 0; k < FIELDS.length; k++) if (!Number.isFinite(s[FIELDS[k]])) return false;   // never buffer NaN
     const newest = this.n ? this.t[(this.head - 1 + this.cap) % this.cap] : -Infinity;
     if (tMs === newest) return false;                                                     // repeat of the same sample
     if (tMs < newest) {                                                                   // out of order
@@ -60,7 +61,8 @@ export class TelemetryBuffer {
     this.offset = this.offset === null || off < this.offset ? off : this.offset + 0.02 * (off - this.offset);
     const i = this.head;
     this.t[i] = tMs;
-    for (let k = 0; k < FIELDS.length; k++) this.v[k][i] = s[FIELDS[k]] ?? 0;
+    for (let k = 0; k < FIELDS.length; k++) this.v[k][i] = s[FIELDS[k]];
+    for (let k = 0; k < HANDLING.length; k++) this.v[FIELDS.length + k][i] = Number.isFinite(s[HANDLING[k]]) ? s[HANDLING[k]] : 0;
     if (Array.isArray(s.q) && s.q.length === 4) copyQuaternion(this.q[i], ...s.q);
     else this.q[i].hasQ = 0;
     this.head = (i + 1) % this.cap; if (this.n < this.cap) this.n++;
@@ -82,7 +84,7 @@ export class TelemetryBuffer {
         const a = this.v[k][prev], b = this.v[k][newest];
         out[FIELDS[k]] = ANGLES.has(FIELDS[k]) ? wrap(b + wrap(b - a) * f) : b + (b - a) * f;
       }
-      out.lift = this.v[FIELDS.length - 1][newest];
+      this.handling(newest, newest, 0, out);
       this.copyOrientation(newest, out);   // Hold orientation during extrapolation.
       return true;
     }
@@ -96,6 +98,7 @@ export class TelemetryBuffer {
           const a = this.v[q][lo], b = this.v[q][hi];
           out[FIELDS[q]] = ANGLES.has(FIELDS[q]) ? wrap(a + wrap(b - a) * f) : a + (b - a) * f;
         }
+        this.handling(lo, hi, f, out);
         if (this.q[lo].hasQ && this.q[hi].hasQ) interpolateQuaternion(this.q[lo], this.q[hi], f, out);
         else this.copyOrientation(f < 1 ? lo : hi, out);
         return true;
@@ -106,7 +109,14 @@ export class TelemetryBuffer {
   }
   copy(i, out) {
     for (let k = 0; k < FIELDS.length; k++) out[FIELDS[k]] = this.v[k][i];
+    this.handling(i, i, 0, out);
     this.copyOrientation(i, out);
+  }
+  handling(lo, hi, f, out) {
+    for (let k = 0; k < HANDLING.length; k++) {
+      const field = this.v[FIELDS.length + k];
+      out[HANDLING[k]] = field[lo] + f * (field[hi] - field[lo]);
+    }
   }
   copyOrientation(i, out) {
     const {hasQ, qw, qx, qy, qz} = this.q[i];

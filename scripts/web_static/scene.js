@@ -14,12 +14,12 @@ import * as W from './world.js';
 import * as fx from './fx.js';
 import { xr, xrFrame, initXR } from './xr.js';
 
-const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0, qw: 1, qx: 0, qy: 0, qz: 0, hasQ: 0, lift: 0 };   // qw..qz/hasQ: native pose quaternion [w,x,y,z] FLU body->world when pose.q arrives; legacy Euler axes stay for HUD/camera/fallback
+const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0, qw: 1, qx: 0, qy: 0, qz: 0, hasQ: 0, lift: 0, liftX: 0, liftY: 0 };   // qw..qz/hasQ: native pose quaternion [w,x,y,z] FLU body->world when pose.q arrives; legacy Euler axes stay for HUD/camera/fallback
 const parkButton = $('park-sound');
 const park = parkButton ? parkingAlert(parkButton, enabled => postJson('/park', { enabled })) : null;
 const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', robotGeneration: 0, led: null, ledDirty: false, eyes: null, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
-const DISP_KEYS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right', 'qw', 'qx', 'qy', 'qz', 'hasQ', 'lift'], goodDisp = { ...disp };
+const DISP_KEYS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right', 'qw', 'qx', 'qy', 'qz', 'hasQ', 'lift', 'liftX', 'liftY'], goodDisp = { ...disp };
 let visualZ = 0, fallSpeed = 0, floor = null;
 let goodAt = null;            // performance.now() of the last sample with a usable pose and device time (null: none yet)
 const lastGood = { roll: 0, pitch: 0, left: 0, right: 0 };
@@ -66,16 +66,16 @@ function onTelemetry(p) {
     if (isNum(pose.roll ?? p.roll)) lastGood.roll = pose.roll ?? p.roll;
     if (isNum(pose.pitch)) lastGood.pitch = pose.pitch; else if (isNum(p.pitch)) lastGood.pitch = p.pitch;
     if (isNum(w.left_rad)) lastGood.left = w.left_rad; if (isNum(w.right_rad)) lastGood.right = w.right_rad;
-    const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, z: isNum(pose.z) ? pose.z : 0, lift: isNum(pose.lift_m) ? pose.lift_m : 0, yaw: pose.yaw,
+    const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, z: isNum(pose.z) ? pose.z : 0, lift: finite(pose.lift_m), liftX: finite(pose.lift_x), liftY: finite(pose.lift_y), yaw: pose.yaw,
       roll: lastGood.roll, pitch: lastGood.pitch, left: lastGood.left, right: lastGood.right };
     const qv = listOk(pose.q, 4) && pose.q[0] ** 2 + pose.q[1] ** 2 + pose.q[2] ** 2 + pose.q[3] ** 2 > 1e-8 ? [pose.q[0], pose.q[1], pose.q[2], pose.q[3]] : null;   // native quaternion; absent -> legacy Euler; buffer validates again
     goodAt = now;
     if (buf.push(tMs, now, s)) {       // a stationary robot repeats itself: pulse, paint and stamp only on change
-      const moved = !lastS || ['x', 'y', 'z', 'yaw', 'roll', 'pitch'].some(k => Math.abs(s[k] - lastS[k]) > 1e-4) || rangeChanged || !!qv !== !!lastS.q || (qv && qv.some((v, i) => v !== lastS.q[i]));
+      const moved = !lastS || ['x', 'y', 'z', 'lift', 'liftX', 'liftY', 'yaw', 'roll', 'pitch'].some(k => Math.abs(s[k] - lastS[k]) > 1e-4) || rangeChanged || !!qv !== !!lastS.q || (qv && qv.some((v, i) => v !== lastS.q[i]));
       lastS = s;
       if (moved) {
         fresh = true; cur.colorsFresh = !cur.onStand;
-        if (cur.range != null && !cur.onStand) sensors.addHit(s, cur.range);
+        if (cur.range != null && !cur.onStand && s.lift < 0.025) sensors.addHit(s, cur.range);
       }
     }
   }
@@ -117,7 +117,7 @@ const TAN = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
 function updateCamera(dt) {
   const k = 1 - Math.exp(-dt * 9);
   for (const f of ['x', 'y', 'w', 'h']) free[f] += (freeT[f] - free[f]) * k;
-  cam.tx += (disp.x - cam.tx) * (1 - Math.exp(-dt * 12)); cam.ty += (disp.y - cam.ty) * (1 - Math.exp(-dt * 12)); cam.yaw += wrapA(disp.yaw - cam.yaw) * (1 - Math.exp(-dt * 4));
+  cam.tx += (disp.x + disp.liftX - cam.tx) * (1 - Math.exp(-dt * 12)); cam.ty += (disp.y + disp.liftY - cam.ty) * (1 - Math.exp(-dt * 12)); cam.yaw += wrapA(disp.yaw - cam.yaw) * (1 - Math.exp(-dt * 4));
   if (!cam.dragging && view !== 'orbit') { cam.dragYaw *= Math.exp(-dt * 2.5); cam.dragPitch *= Math.exp(-dt * 2.5); }
   let yaw = cam.yaw + cam.dragYaw, pitch = 0.62 + cam.dragPitch * 0.5;
   if (view === 'top') { yaw = 0; pitch = 1.5; } else if (view === 'orbit') { yaw = cam.dragYaw; pitch = 0.6 + cam.dragPitch; }
@@ -187,7 +187,7 @@ function frame(time, xrFrameObj) {
     if (cur.mode !== 'sim') { Object.assign(disp, goodDisp); }                      // robot: hold the last good pose, never invent motion
     else { const s = TELE.s; let v = 0, w = 0; if (s) { v = TELE.measLin != null ? TELE.measLin : s.linear; w = TELE.measAng != null ? TELE.measAng : s.angular; }
     disp.x += v * Math.cos(disp.yaw) * dt; disp.y += v * Math.sin(disp.yaw) * dt; disp.yaw = wrapA(disp.yaw + w * dt); disp.left += v / 0.0325 * dt; disp.right += v / 0.0325 * dt;
-    disp.qw = 1; disp.qx = 0; disp.qy = 0; disp.qz = 0; disp.hasQ = 0; }   // dead reckoning is planar: clear stale q
+    disp.qw = 1; disp.qx = 0; disp.qy = 0; disp.qz = 0; disp.hasQ = 0; disp.lift = disp.liftX = disp.liftY = 0; }   // dead reckoning is planar: clear stale q
   }
   sanitize(disp, goodDisp, DISP_KEYS);                         // a NaN here would blank the bloom pass
   const moved = Math.abs(disp.x - px) + Math.abs(disp.y - py) + Math.abs(disp.yaw - pyaw) > 1e-5;
@@ -209,7 +209,7 @@ function frame(time, xrFrameObj) {
     visualZ = Math.max(contact, visualZ - fallSpeed * dt);
     if (visualZ === contact) fallSpeed = 0;
   } else visualZ = disp.z;
-  N.base_footprint.position.set(disp.x, disp.y, visualZ);
+  N.base_footprint.position.set(disp.x + disp.liftX, disp.y + disp.liftY, visualZ);
   N.left_wheel.rotation.y = disp.left; N.right_wheel.rotation.y = disp.right;
   W.floorTick(disp.x, disp.y, cur.mode, xr.active && xr.mode === 'ar');
   sensors.tick(cur, disp, now, dt, fresh); fresh = false; cur.colorsFresh = false;

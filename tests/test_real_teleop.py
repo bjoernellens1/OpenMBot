@@ -501,9 +501,9 @@ def test_debug_log_writes_messages_commands_and_never_blocks(tmp_path, peer):
 
 
 def test_vertical_lift_preview_integrates_short_rest_to_rest_motion():
-    from openmbot.telemetry import VerticalLift
+    from openmbot.telemetry import HandlingPreview
 
-    lift = VerticalLift()
+    lift = HandlingPreview()
     stamp = 0
 
     def feed(count, vertical, *, gyro=0.0, quiet=True, tilt=False):
@@ -513,7 +513,7 @@ def test_vertical_lift_preview_integrates_short_rest_to_rest_motion():
         for _ in range(count):
             stamp += 20_000
             value = lift.update(stamp, acceleration, q, gyro, wheels_quiet=quiet)
-        return value
+        return value[2]
 
     assert feed(30, 1.01, tilt=True) == 0
     assert feed(12, 1.17, tilt=True) > 0.035
@@ -526,3 +526,28 @@ def test_vertical_lift_preview_integrates_short_rest_to_rest_motion():
     assert feed(16, 1.01, tilt=True) == 0
     feed(12, 1.17)
     assert feed(3, 1.0, quiet=False) == 0
+
+
+def test_handling_preview_tracks_lateral_travel_while_airborne():
+    from openmbot.telemetry import HandlingPreview
+
+    preview = HandlingPreview()
+    stamp = 0
+
+    def feed(n, ax, az):
+        nonlocal stamp
+        for _ in range(n):
+            stamp += 20_000
+            value = preview.update(stamp, (ax, 0.0, az), (1, 0, 0, 0), 0.0, wheels_quiet=True)
+        return value
+
+    assert feed(30, 0, 1) == (0, 0, 0)
+    assert feed(12, 0.12, 1) == (0, 0, 0)  # lateral motion alone cannot start pickup
+    feed(20, 0, 1)
+    feed(12, 0.12, 1.16)
+    feed(12, -0.12, 0.84)
+    x, y, z = feed(16, 0, 1)
+    assert x == pytest.approx(0.068, abs=0.012)
+    assert y == pytest.approx(0)
+    assert z == pytest.approx(0.09, abs=0.015)
+    assert feed(50, 0, 1) == (x, y, z)
