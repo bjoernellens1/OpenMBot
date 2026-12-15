@@ -11,36 +11,43 @@ from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import JointState, Range
+from sensor_msgs.msg import BatteryState, Imu, JointState, Range
 from std_srvs.srv import Trigger
 from tf2_ros import TransformBroadcaster
 
-from openmbot.native_robot import NativeRobot
 
 from openmbot_ros.bridge import _diagonal, _UNOBSERVED
-from openmbot_ros.twin_core import DiffDriveOdometry, LinkSupervisor, MotionGovernor
+from openmbot_ros.twin_core import DiffDriveOdometry, LinkSupervisor, MotionGovernor, flu_attitude, open_backend
 
 
 class RobotBridge(Node):
     def __init__(self, robot=None, connect=None):
         super().__init__("openmbot_bridge")
         self.declare_parameter("host", "")
-        self.declare_parameter("port", 7447)
+        self.declare_parameter("protocol", "mavlink")  # "mavlink" (default) or "link" (fallback)
+        self.declare_parameter("port", 0)              # 0 = protocol default (UDP 14550 / TCP 7447)
         self.declare_parameter("key", "~/.config/openmbot/link.key")
         self.declare_parameter("allow_motion", False)
         self.declare_parameter("base_frame", "base_footprint")
         self._allow_motion = self.get_parameter("allow_motion").value
         self._base = self.get_parameter("base_frame").value
         key = os.path.expanduser(self.get_parameter("key").value)
+        self._protocol = self.get_parameter("protocol").value
 
         def open_link(timeout_s):
-            return NativeRobot.connect_tcp(
-                self.get_parameter("host").value, self.get_parameter("port").value,
-                key, timeout_s=timeout_s, allow_motion=self._allow_motion,
+            return open_backend(
+                self._protocol, self.get_parameter("host").value, self.get_parameter("port").value,
+                key, timeout_s, self._allow_motion,
             )
 
         self._connect = connect or open_link
         self._robot = robot if robot is not None else self._connect(3.0)
+        # MAVLink-only extras (ATTITUDE, BATTERY_STATUS) come from a telemetry receiver beside the session.
+        self._telemetry = None
+        if self._protocol == "mavlink" and robot is None:
+            from openmbot.mavlink_telemetry import MavlinkTelemetry
+            self._telemetry = MavlinkTelemetry(self.get_parameter("host").value,
+                                               self.get_parameter("port").value or 14550).start()
         # NOTE: never name this `_clock`: rclpy.Node.get_clock() returns Node._clock.
         self._steady = Clock(clock_type=ClockType.STEADY_TIME)
         self._link = LinkSupervisor(backoff_s=1.0)
@@ -50,6 +57,8 @@ class RobotBridge(Node):
         self._joints = self.create_publisher(JointState, "joint_states", 10)
         self._odom = self.create_publisher(Odometry, "odom", 10)
         self._sonar = self.create_publisher(Range, "sonar/front", 10)
+        self._imu = self.create_publisher(Imu, "imu/data", 10)
+        self._battery = self.create_publisher(BatteryState, "battery", 10)
         self._tf = TransformBroadcaster(self)
         best_effort = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.create_subscription(TwistStamped, "cmd_vel", self._on_stamped, best_effort)
@@ -141,6 +150,31 @@ class RobotBridge(Node):
             sonar.max_range = 3.0
             sonar.range = sample.range_m
             self._sonar.publish(sonar)
+        self._publish_mavlink_extras(stamp)
+
+    def _publish_mavlink_extras(self, stamp):
+        """Imu orientation from ATTITUDE and BatteryState voltage; nothing is published while a stream is stale."""
+        if self._telemetry is None:
+            return
+        snapshot = self._telemetry.snapshot()
+        orientation = flu_attitude(snapshot)
+        if orientation is not None:
+            imu = Imu()
+            imu.header.stamp = stamp
+            imu.header.frame_id = "imu_link"
+            imu.orientation = Quaternion(x=orientation[0], y=orientation[1], z=orientation[2], w=orientation[3])
+            imu.orientation_covariance[0] = 0.01  # nominal; not characterised
+            imu.angular_velocity_covariance[0] = -1.0     # rates and acceleration are not streamed over MAVLink
+            imu.linear_acceleration_covariance[0] = -1.0
+            self._imu.publish(imu)
+        if snapshot.get("battery_v") is not None:
+            battery = BatteryState()
+            battery.header.stamp = stamp
+            battery.voltage = snapshot["battery_v"]
+            battery.present = True
+            battery.power_supply_technology = BatteryState.POWER_SUPPLY_TECHNOLOGY_LION
+            battery.percentage = float("nan")
+            self._battery.publish(battery)
 
     def _sample_stamp(self, sample):
         """Message stamp: the device acquisition time (docs/TIMING.md) when the sample carries one."""
@@ -189,6 +223,8 @@ class RobotBridge(Node):
             self._robot.close()
         except Exception:
             pass
+        if self._telemetry is not None:
+            self._telemetry.stop()
         return super().destroy_node()
 
 

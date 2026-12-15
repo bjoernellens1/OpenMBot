@@ -15,6 +15,7 @@ def _bridge(context):
         params = dict(
             common,
             host=LaunchConfiguration("host").perform(context),
+            protocol=LaunchConfiguration("protocol").perform(context),
             allow_motion=LaunchConfiguration("allow_motion").perform(context).lower() == "true",
         )
         key = LaunchConfiguration("key").perform(context)
@@ -38,6 +39,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("backend", default_value="sim", description="sim or robot"),
         DeclareLaunchArgument("host", default_value="", description="Robot host (backend:=robot)"),
+        DeclareLaunchArgument("protocol", default_value="mavlink", description="mavlink (default) or link (fallback)"),
         DeclareLaunchArgument("key", default_value="", description="Link key file; empty uses ~/.config/openmbot/link.key"),
         DeclareLaunchArgument("allow_motion", default_value="false", description="Allow /cmd_vel to move the robot"),
         DeclareLaunchArgument("rviz", default_value="true", description="Open RViz"),

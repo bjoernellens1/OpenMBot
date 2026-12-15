@@ -285,6 +285,76 @@
       "sidebarDimension": 240,
       "minYValue": -0.4,
       "maxYValue": 0.9
+    },
+    "Indicator!stop": {
+      "foxglovePanelTitle": "Stop reason",
+      "lichtblickPanelTitle": "Stop reason",
+      "path": "/status.stop_reason",
+      "style": "bulb",
+      "fallbackColor": "#9aa5b1",
+      "fallbackLabel": "no MAVLink status",
+      "rules": [
+        {
+          "operator": "=",
+          "rawValue": "idle",
+          "color": "#2fbf71",
+          "label": "Idle / driving"
+        },
+        {
+          "operator": "=",
+          "rawValue": "requested",
+          "color": "#3b9cff",
+          "label": "Stopped by request"
+        },
+        {
+          "operator": "=",
+          "rawValue": "expired",
+          "color": "#ef4444",
+          "label": "Stopped: expired"
+        },
+        {
+          "operator": "=",
+          "rawValue": "encoder_stale",
+          "color": "#ef4444",
+          "label": "Stopped: encoder_stale"
+        },
+        {
+          "operator": "=",
+          "rawValue": "wheel_stalled",
+          "color": "#ef4444",
+          "label": "Stopped: wheel_stalled"
+        },
+        {
+          "operator": "=",
+          "rawValue": "session_changed",
+          "color": "#ef4444",
+          "label": "Stopped: session_changed"
+        },
+        {
+          "operator": "=",
+          "rawValue": "vm_reset",
+          "color": "#ef4444",
+          "label": "Stopped: vm_reset"
+        },
+        {
+          "operator": "=",
+          "rawValue": "maintenance",
+          "color": "#ef4444",
+          "label": "Stopped: maintenance"
+        },
+        {
+          "operator": "=",
+          "rawValue": "watchdog_failure",
+          "color": "#ef4444",
+          "label": "Stopped: watchdog_failure"
+        },
+        {
+          "operator": "=",
+          "rawValue": "link_lost",
+          "color": "#ef4444",
+          "label": "Stopped: link_lost"
+        }
+      ]
     }
   },
   "globalVariables": {},
@@ -312,14 +382,19 @@
         "direction": "column",
         "first": {
           "direction": "row",
-          "first": "Indicator!link",
-          "second": {
+          "first": {
             "direction": "row",
-            "first": "Indicator!motion",
-            "second": "Indicator!battery",
-            "splitPercentage": 50
+            "first": "Indicator!link",
+            "second": {
+              "direction": "row",
+              "first": "Indicator!motion",
+              "second": "Indicator!battery",
+              "splitPercentage": 50
+            },
+            "splitPercentage": 34
           },
-          "splitPercentage": 34
+          "second": "Indicator!stop",
+          "splitPercentage": 75
         },
         "second": "Plot!speed",
         "splitPercentage": 18

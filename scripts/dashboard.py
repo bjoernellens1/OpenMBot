@@ -358,6 +358,60 @@ class LinkSource:
             pass
 
 
+class MavlinkSource:
+    """Read-only MavlinkRobot (wheels, range) plus a MavlinkTelemetry receiver for the richer streams.
+
+    Never arms or drives the robot. `extras()` returns the JSON payloads of /imu/attitude, /estimate and
+    /status from the newest ATTITUDE / ODOMETRY / BATTERY_STATUS / OPENMBOT_STATE; a payload is None while
+    its stream is not received (stale after 1.5 s).
+    """
+
+    def __init__(self, host: str, key_path: str, timeout_s: float = 3.0, *, robot=None, telemetry=None):
+        if robot is None:
+            from openmbot.robot_factory import connect_robot
+            robot = connect_robot(host, "mavlink", key=os.path.expanduser(key_path), timeout_s=timeout_s,
+                                  allow_motion=False)
+        if telemetry is None:
+            from openmbot.mavlink_telemetry import MavlinkTelemetry
+            telemetry = MavlinkTelemetry(host)
+        self._robot = robot
+        self._telemetry = telemetry
+        self._telemetry.start()
+        self.diagnostics = LinkDiagnostics(self._robot, host=host)
+        self.diagnostics.note_connected()
+
+    def sample(self, dt_s: float):
+        started = time.monotonic()
+        sample = self._robot.read_sensors()
+        self.diagnostics.note_request(started, time.monotonic(), sample)
+        return sample
+
+    def extras(self) -> dict:
+        tel = self._telemetry.snapshot()
+        try:
+            flags = self._robot.status_flags()
+        except Exception:
+            flags = {}
+        return {"/imu/attitude": imu_attitude_payload(tel), "/estimate": estimate_payload(tel),
+                "/status": status_payload(tel, flags)}
+
+    def close(self):
+        for closer in (self._telemetry.stop, self._robot.close):
+            try:
+                closer()
+            except Exception:
+                pass
+
+
+def open_source(protocol: str, host: str, key_path: str):
+    """The real-robot source for --protocol: MAVLink (default, with the extra topics) or the Link fallback."""
+    if protocol == "mavlink":
+        return MavlinkSource(host, key_path)
+    if protocol == "link":
+        return LinkSource(host, key_path)
+    raise ValueError(f"unknown protocol {protocol!r}")
+
+
 # --------------------------------------------------------------------------
 # Foxglove sinks (all foxglove imports live here; helpers above stay testable)
 # --------------------------------------------------------------------------
@@ -515,6 +569,34 @@ def diagnostics_summary(snap: dict) -> dict:
     }
 
 
+def imu_attitude_payload(tel: dict):
+    """/imu/attitude: MAVLink ATTITUDE in the pose's counter-clockwise convention (yaw is IMU yaw)."""
+    if tel.get("tilt") is None:
+        return None
+    roll, pitch = tel["tilt"]
+    yaw = tel.get("imu_yaw")
+    return {"roll_rad": roll, "pitch_rad": pitch, "yaw_rad": yaw,
+            "roll_deg": math.degrees(roll), "pitch_deg": math.degrees(pitch),
+            "yaw_deg": None if yaw is None else math.degrees(yaw),
+            "yaw_gyro_rad": tel.get("yaw_gyro")}
+
+
+def estimate_payload(tel: dict):
+    """/estimate: the robot's own fused pose estimate (MAVLink ODOMETRY), x/y in m, yaw counter-clockwise."""
+    pose = tel.get("pose")
+    if pose is None:
+        return None
+    return {"x_m": pose["x"], "y_m": pose["y"], "yaw_rad": pose["yaw"], "yaw_deg": math.degrees(pose["yaw"]),
+            "source": tel.get("pose_source")}
+
+
+def status_payload(tel: dict, flags: dict):
+    """/status: battery voltage, motion stop reason, quad colour raw bytes and the session flags."""
+    return {"battery_v": tel.get("battery_v"), "stop_reason": tel.get("stop_reason"),
+            "stop_code": tel.get("stop_code"), "colors_raw": tel.get("colors_raw"),
+            "armed": flags.get("armed"), "owner": flags.get("owner")}
+
+
 def publish_log(sinks, message: str, timestamp_ns: int):
     """One /log line about a connection transition: a foxglove Log message when the
     installed SDK supports it, plain JSON otherwise (foxglove-sdk may be absent)."""
@@ -610,6 +692,14 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
                                          "linear_kmh": odom.linear * 3.6,
                                          "yaw_deg": math.degrees(yaw), "x_m": x, "y_m": y})
 
+        extras = getattr(source, "extras", None)
+        if extras is not None:
+            for topic, payload in extras().items():
+                if payload is None:
+                    continue
+                for sink in sinks:
+                    sink.publish_json(topic, payload)
+
         if diag is not None:
             snap = diag.snapshot()
             if prev_diag_state is not None and snap["state"] != prev_diag_state:
@@ -683,14 +773,17 @@ def serve_robot_model(port: int):
     return server
 
 
-def main(argv=None) -> int:
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--sim", action="store_true",
                       help="use the simulated robot (drives a slow circle)")
-    mode.add_argument("--host", help="real robot Link TCP host, read-only")
+    mode.add_argument("--host", help="real robot host, read-only")
+    parser.add_argument("--protocol", choices=("mavlink", "link"), default="mavlink",
+                        help="robot protocol for --host: MAVLink 2 (default, adds /imu/attitude, /estimate, "
+                             "/status) or the Link TCP fallback")
     parser.add_argument("--key", default="~/.config/openmbot/link.key",
-                        help="32-byte Link key file for --host")
+                        help="32-byte Link key file for --host (MAVLink signing key is derived from it)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT,
                         help=f"Foxglove WebSocket port (default {DEFAULT_PORT})")
     parser.add_argument("--record", metavar="OUT.MCAP",
@@ -701,12 +794,16 @@ def main(argv=None) -> int:
                         help=f"sample/publish rate in Hz (default {DEFAULT_RATE_HZ:g})")
     parser.add_argument("--duration", type=float, default=None,
                         help=argparse.SUPPRESS)  # bounded run, used by tests
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
 
     if args.sim:
         source = SimSource()
     else:
-        source = LinkSource(args.host, args.key)
+        source = open_source(args.protocol, args.host, args.key)
 
     sinks = open_sinks(port=args.port, record=args.record)
     model_server = serve_robot_model(args.model_port) if args.model_port else None

@@ -17,6 +17,30 @@ def _wrap(angle):
     return math.atan2(math.sin(angle), math.cos(angle))
 
 
+def open_backend(protocol, host, port, key, timeout_s, allow_motion):
+    """Connect the physical robot with the `protocol` parameter: "mavlink" (default) or "link"; port 0 = default."""
+    from openmbot.robot_factory import connect_robot
+    return connect_robot(host, protocol, key=key, timeout_s=timeout_s, port=port or None,
+                         allow_motion=allow_motion)
+
+
+def flu_attitude(telemetry):
+    """(x, y, z, w) quaternion in ROS FLU from a MavlinkTelemetry snapshot, or None without ATTITUDE.
+
+    The snapshot holds roll/pitch in MAVLink FRD (pitch up positive) and the IMU yaw already counter-clockwise;
+    FRD to FLU flips the y axis, so pitch changes sign and roll and yaw keep theirs.
+    """
+    tilt, yaw = telemetry.get("tilt"), telemetry.get("imu_yaw")
+    if tilt is None or yaw is None:
+        return None
+    roll, pitch = tilt[0], -tilt[1]
+    cr, sr = math.cos(roll / 2), math.sin(roll / 2)
+    cp, sp = math.cos(pitch / 2), math.sin(pitch / 2)
+    cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
+    return (sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy)
+
+
 class DiffDriveOdometry:
     """Integrate planar pose from forward-positive wheel angles (radians)."""
 

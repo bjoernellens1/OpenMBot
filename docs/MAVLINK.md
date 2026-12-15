@@ -153,6 +153,21 @@ with connect_robot("10.42.0.230") as robot:          # protocol="mavlink" by def
 
 `MavlinkRobot` mirrors `NativeRobot`: `arm`, `command_velocity` (returns after the first setpoint; a refusal from the robot raises on the next call), `stop` (waits for the ack), `status_flags` (armed, driving, owner, stop reason; `maintenance` is always false until M4), `read_sensors` (`SensorSample` from `WHEEL_DISTANCE` and `DISTANCE_SENSOR`, wheel angle = distance / 0.0325 m), `reboot`, `sync_clock`, `close`. Connection loss raises `ConnectionError` after 3 s without robot traffic, `TimeoutError` when the robot never answers, as the Link client does. `say()` stays Link-only.
 
+## Clients
+
+| Tool | Protocol |
+| --- | --- |
+| `scripts/teleop.py` (terminal) | MAVLink by default; `--protocol link` fallback; `--usb` is always the Link |
+| `scripts/dashboard.py --host` | MAVLink by default (adds `/imu/attitude`, `/estimate`, `/status`); `--protocol link` fallback |
+| ROS twin bridge (`robot_bridge`, launch `protocol:=mavlink\|link`) | MAVLink by default; also publishes `imu/data` (orientation from `ATTITUDE`) and `battery` (voltage) |
+| `scripts/mavlink_monitor.py`, QGroundControl | MAVLink, read-only |
+| `scripts/teleop_web.py` (web teleop) | switched separately |
+| `scripts/qemu_*` | Link only: QEMU has no MAVLink transport |
+| `scripts/robot_recover.py`, USB install/OTA/REPL tools, ROS `native_reader` | Link over USB (maintenance and recovery) |
+| `say()` speech streaming | Link only |
+
+There is no host gamepad bridge: the DualShock 4 is read by the firmware itself ([Gamepad](GAMEPAD.md)). Link stays as the explicit fallback and for USB maintenance until M4.
+
 ## Tests
 
 `tests/test_mavlink_m3.py` compiles `native_mavlink_cmd.c` on the host against a fake motion authority (`tests/mavlink_cmd_host.c`) and drives it with pymavlink-signed packets: signing gate, replay, frames and masks, owner exclusion, silence watchdog, reboot, no-key mode, a static guard (no allocation, blocking calls or data-dependent loops on the command path) and a per-message cost pin. `tests/test_mavlink_robot.py` runs `MavlinkRobot` over UDP against a fake robot that executes the same C logic, including lease expiry when the sender goes silent.

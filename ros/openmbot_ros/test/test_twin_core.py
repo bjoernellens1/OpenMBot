@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "openmbot_ros"))
 
-from twin_core import HALF_TRACK_M, LinkSupervisor, MotionGovernor, WHEEL_RADIUS_M, DiffDriveOdometry  # noqa: E402
+from twin_core import HALF_TRACK_M, LinkSupervisor, flu_attitude, open_backend, MotionGovernor, WHEEL_RADIUS_M, DiffDriveOdometry  # noqa: E402
 
 
 class FakeRobot:
@@ -104,3 +104,22 @@ def test_odometry_relatch_keeps_pose_and_skips_jump():
     odom.relatch()
     odom.update(50.0, 50.0, 5.0)
     assert odom.x == x
+
+
+def test_open_backend_defaults_to_the_protocol_port_and_forwards_the_protocol(monkeypatch):
+    seen = []
+    monkeypatch.setattr("openmbot.robot_factory.connect_robot",
+                        lambda host, protocol, **kw: seen.append((host, protocol, kw)) or "robot")
+    assert open_backend("mavlink", "10.0.0.2", 0, "/k", 3.0, False) == "robot"
+    assert seen[-1] == ("10.0.0.2", "mavlink", {"key": "/k", "timeout_s": 3.0, "port": None, "allow_motion": False})
+    open_backend("link", "10.0.0.2", 7448, "/k", 1.0, True)
+    assert seen[-1][1] == "link" and seen[-1][2]["port"] == 7448 and seen[-1][2]["allow_motion"] is True
+
+
+def test_flu_attitude_is_a_unit_quaternion_with_yaw_counter_clockwise():
+    assert flu_attitude({"tilt": None, "imu_yaw": None}) is None
+    x, y, z, w = flu_attitude({"tilt": (0.0, 0.0), "imu_yaw": math.pi / 2})
+    assert (x, y) == (0.0, 0.0) and math.isclose(z, math.sin(math.pi / 4)) and math.isclose(w, math.cos(math.pi / 4))
+    q = flu_attitude({"tilt": (0.1, 0.2), "imu_yaw": -0.3})
+    assert math.isclose(sum(v * v for v in q), 1.0)
+    assert flu_attitude({"tilt": (0.0, 0.2), "imu_yaw": 0.0})[1] < 0  # FRD nose-up pitch becomes FLU -y

@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from openmbot import _motion_wire  # noqa: E402
 from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
 from openmbot.native_robot import NativeRobot  # noqa: E402
+from openmbot.robot_factory import PROTOCOLS, connect_robot  # noqa: E402
 
 # keys 1-9, 0: ten speed limits (m/s, rad/s); level 10 is near the firmware's 180 rpm wheel clamp
 PRESETS = tuple((round(0.085 * n, 3), round(0.4 * n, 1)) for n in range(1, 11))  # level 10 = 0.85 m/s, 4.0 rad/s
@@ -347,21 +348,31 @@ def draw(screen, teleop, title):
     screen.refresh()
 
 
-def main(argv=None):
+def open_robot(args):
+    """Connect as the arguments say: USB is always the Link (maintenance path), Wi-Fi follows --protocol."""
+    if args.usb:
+        robot = NativeRobot.connect_usb(args.usb, timeout_s=15.0, wait_for_startup=True, allow_motion=True)
+        return robot, f"USB {args.usb}"
+    robot = connect_robot(args.host, args.protocol, key=os.path.expanduser(args.key), timeout_s=3.0,
+                          port=args.port, allow_motion=True)
+    return robot, f"Wi-Fi {args.protocol} {args.host}"
+
+
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--host", default="10.42.0.230")
-    ap.add_argument("--port", type=int, default=7447)
+    ap.add_argument("--protocol", choices=PROTOCOLS, default="mavlink",
+                    help="Wi-Fi protocol: MAVLink 2 (UDP 14550, default) or the OpenMBot Link fallback (TCP 7447)")
+    ap.add_argument("--port", type=int, default=None, help="UDP 14550 (mavlink) or TCP 7447 (link)")
     ap.add_argument("--key", default="~/.config/openmbot/link.key")
     ap.add_argument("--log", help="write key events and every command/reply to this file")
     ap.add_argument("--usb", help="drive over USB instead of Wi-Fi (resets the CyberPi on open)")
-    args = ap.parse_args(argv)
-    if args.usb:
-        robot = NativeRobot.connect_usb(args.usb, timeout_s=15.0, wait_for_startup=True, allow_motion=True)
-        title = f"USB {args.usb}"
-    else:
-        robot = NativeRobot.connect_tcp(args.host, args.port, key=os.path.expanduser(args.key),
-                                        timeout_s=3.0, allow_motion=True)
-        title = f"Wi-Fi {args.host}:{args.port}"
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    robot, title = open_robot(args)
     with robot:
         global LOG
         if args.log:

@@ -288,16 +288,24 @@
       "sidebarDimension": 240
     },
     "Plot!yaw": {
-      "foxglovePanelTitle": "Odometry yaw (deg)",
-      "lichtblickPanelTitle": "Odometry yaw (deg)",
-      "title": "Odometry yaw (deg)",
+      "foxglovePanelTitle": "Yaw (deg): odometry vs IMU",
+      "lichtblickPanelTitle": "Yaw (deg): odometry vs IMU",
+      "title": "Yaw (deg): odometry vs IMU",
       "paths": [
         {
           "value": "/speed.yaw_deg",
           "enabled": true,
           "timestampMethod": "receiveTime",
-          "label": "yaw (deg)",
+          "label": "odometry yaw (deg)",
           "color": "#c77dff",
+          "lineSize": 2
+        },
+        {
+          "value": "/imu/attitude.yaw_deg",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "IMU yaw (deg, MAVLink)",
+          "color": "#2fbf71",
           "lineSize": 2
         }
       ],
@@ -344,6 +352,17 @@
       "xAxisVal": "timestamp",
       "followingViewWidth": 20,
       "sidebarDimension": 240
+    },
+    "StateTransitions!stop": {
+      "paths": [
+        {
+          "value": "/status.stop_reason",
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "isSynced": true,
+      "foxglovePanelTitle": "Stop reason (MAVLink)",
+      "lichtblickPanelTitle": "Stop reason (MAVLink)"
     }
   },
   "globalVariables": {},
@@ -359,7 +378,12 @@
       "second": {
         "direction": "column",
         "first": "RawMessages!diagnostics",
-        "second": "StateTransitions!link",
+        "second": {
+          "direction": "column",
+          "first": "StateTransitions!link",
+          "second": "StateTransitions!stop",
+          "splitPercentage": 50
+        },
         "splitPercentage": 78
       },
       "splitPercentage": 55

@@ -31,6 +31,9 @@ class LinkDiagnostics:
 
     ``robot_or_none`` may be a NativeRobot, a reconnecting wrapper exposing public
     ``status()``/``battery_state()``, or None for a simulated session (state "sim").
+    A MavlinkRobot has no Link status calls: connection state, RTT and sample age still work, the
+    status poll (uptime, free memory, battery percent) is skipped; the MAVLink battery voltage is
+    published by the dashboard on /status instead.
     A NativeRobot is exposed through its private ``_client`` LinkClient (status /
     battery_state) under the robot's own lock.
     """

@@ -23,15 +23,17 @@ doc; this page only links to them.
 
 ### Teleoperation — keyboard (`scripts/teleop.py`)
 
-Terminal hold-to-drive teleop over Link TCP (or `--usb`). ros2 `teleop_twist_keyboard` layout
+Terminal hold-to-drive teleop over MAVLink 2 (UDP 14550, default) or, with `--protocol link`, the Link TCP
+fallback; `--usb` always uses the Link (USB maintenance path). ros2 `teleop_twist_keyboard` layout
 (`u i o / j k l / m , .`) plus arrows; hold several keys to blend forward and turn. Key options:
-`--host` (default `10.42.0.230`), `--port` (7447), `--key` (`~/.config/openmbot/link.key`),
+`--host` (default `10.42.0.230`), `--protocol {mavlink,link}` (default `mavlink`), `--port` (protocol default), `--key` (`~/.config/openmbot/link.key`),
 `--log FILE`, `--usb DEVICE`. Safety: hold-to-drive with a 300 ms lease renewed at 20 Hz — if the
 program dies or the link drops, the robot stops within about 0.3 s; `k`/Space stop immediately,
 Esc/Ctrl-C quit and stop. Speed limits: `q`/`z` both, `w`/`x` linear, `e`/`c` angular (±10 %),
 `1`-`9`/`0` pick preset limits 1-10 (level 10 = 0.85 m/s, 4.0 rad/s, firmware clamps wheel rpm
-on top), `g` toggles link diagnostics. Needs: TCP 7447 to the robot and the 32-byte Link key
-([Link TCP](LINK-TCP.md), [Teleop](TELEOP.md)).
+on top), `g` toggles link diagnostics (the battery percent is Link-only; MAVLink shows connection, RTT and
+sample age). Needs: UDP 14550 (or TCP 7447 with `--protocol link`) and the 32-byte Link key, from which the
+MAVLink signing key is derived ([MAVLink](MAVLINK.md#clients), [Link TCP](LINK-TCP.md), [Teleop](TELEOP.md)).
 
 ### Teleoperation — browser / phone / gamepad (`scripts/teleop_web.py`)
 
@@ -49,12 +51,13 @@ See [Teleop](TELEOP.md).
 ### Dashboard (`scripts/dashboard.py`)
 
 A standalone Foxglove WebSocket server (no ROS required) streaming `/tf`, `/odom`, `/path`,
-`/wheels`, `/range`, `/scene`, `/robot_description`, `/speed` and `/diagnostics` at 20 Hz for
+`/wheels`, `/range`, `/scene`, `/robot_description`, `/speed`, `/diagnostics` and, over MAVLink, `/imu/attitude`, `/estimate`, `/status` at 20 Hz for
 Lichtblick or Foxglove, with saved layouts in `docs/lichtblick/`. Options: `--sim` / `--host`
-(one required), `--key`, `--port` (8765), `--record OUT.mcap`, `--model-port` (8766, serves the
+(one required), `--protocol {mavlink,link}`, `--key`, `--port` (8765), `--record OUT.mcap`, `--model-port` (8766, serves the
 URDF for the 3D panel; 0 = off), `--rate` (Hz). Safety: **read-only** — the real-robot session
-always connects with `allow_motion=False`; it never arms or drives. Needs: TCP 8765 (Foxglove
-WebSocket) and TCP 8766 (URDF), TCP 7447 to the robot, and the `foxglove-sdk` pip package. See
+never arms or drives. It uses MAVLink by default (`--protocol mavlink`, UDP 14550) and then also
+publishes `/imu/attitude`, `/estimate` and `/status`; `--protocol link` is the TCP 7447 fallback without them. Needs: TCP 8765 (Foxglove
+WebSocket) and TCP 8766 (URDF), UDP 14550 (or TCP 7447) to the robot, and the `foxglove-sdk` pip package. See
 [Dashboard](DASHBOARD.md).
 
 ### MAVLink monitor (`scripts/mavlink_monitor.py`)
@@ -164,12 +167,12 @@ Details: [Drivers](DRIVERS.md), [MAVLink](MAVLINK.md#odometry), [Gamepad](GAMEPA
 
 | Port | Direction | App |
 | --- | --- | --- |
-| TCP 7447 | host → robot | Link TCP (teleop, dashboard, recover) |
+| TCP 7447 | host → robot | Link TCP (fallback `--protocol link`, web teleop, recover, QEMU tools) |
 | TCP 7448 | host → robot | Wi-Fi OTA |
 | TCP 8080 | LAN → host | browser teleop web server |
 | TCP 8765 | viewer → host | dashboard Foxglove WebSocket |
 | TCP 8766 | viewer → host | dashboard URDF server |
-| UDP 14550 | robot ⇄ host | MAVLink telemetry |
+| UDP 14550 | robot ⇄ host | MAVLink (terminal teleop, dashboard, ROS bridge by default; telemetry) |
 
 ## Summary
 

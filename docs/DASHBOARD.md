@@ -26,11 +26,13 @@ Simulated robot (drives a slow circle so the 3D view moves):
 python scripts/dashboard.py --sim
 ```
 
-Real robot over Link TCP (read-only; `--key` defaults to
-`~/.config/openmbot/link.key`, the 32-byte Link key file):
+Real robot over MAVLink 2 (default, read-only; `--key` defaults to
+`~/.config/openmbot/link.key`, the 32-byte Link key file the signing key is derived from). Use
+`--protocol link` for the Link TCP fallback, which has no IMU, estimate or status topics:
 
 ```bash
 python scripts/dashboard.py --host 10.42.0.230 --key ~/.config/openmbot/link.key
+python scripts/dashboard.py --host 10.42.0.230 --protocol link
 ```
 
 Options:
@@ -38,6 +40,7 @@ Options:
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--sim` / `--host HOST` | — | simulated vs. real robot (mutually exclusive, one required) |
+| `--protocol {mavlink,link}` | `mavlink` | protocol for `--host` |
 | `--key PATH` | `~/.config/openmbot/link.key` | Link key file for `--host` |
 | `--port PORT` | `8765` | Foxglove WebSocket port |
 | `--record OUT.mcap` | — | also write the stream to an MCAP file (via `foxglove.open_mcap`) alongside the live server |
@@ -65,6 +68,9 @@ trail) and **JSON** or raw-text panels for `/wheels` and `/range`.
 | `/wheels` | JSON | `{"left_rad", "right_rad", "left_rpm", "right_rpm"}`; RPM from encoder deltas between samples |
 | `/range` | JSON | `{"range_m"}`, `null` when the sonar saw no echo |
 | `/scene` | `SceneUpdate` | a beam line and a small cone marker in `sonar_link`, published while an echo is present |
+| `/imu/attitude` | JSON | MAVLink only: `{"roll_deg", "pitch_deg", "yaw_deg", "roll_rad", "pitch_rad", "yaw_rad", "yaw_gyro_rad"}` from `ATTITUDE`, yaw counter-clockwise like the pose; not published while the stream is stale |
+| `/estimate` | JSON | MAVLink only: the robot's own pose estimate (`ODOMETRY`) `{"x_m", "y_m", "yaw_rad", "yaw_deg", "source"}` |
+| `/status` | JSON | MAVLink only: `{"battery_v", "stop_reason", "stop_code", "colors_raw", "armed", "owner"}`; `stop_reason` is the motion stop reason of `OPENMBOT_STATE` (`idle`, `requested`, `expired`, `encoder_stale`, ...), `colors_raw` the four raw quad-colour bytes (unmapped) |
 | `/robot_description` | JSON | `{"urdf": "<the mBot2 URDF text>"}` |
 
 ### URDF expansion
@@ -91,8 +97,8 @@ automatically when `foxglove-sdk` is not installed.
 
 Three Lichtblick/Foxglove layouts live in `docs/lichtblick/`. In Lichtblick open **Layouts -> Import from file** and pick the file:
 
-- `openmbot-drive.json` - chase-camera 3D view following `base_link` (robot model, driven path, sonar beam), speed / sonar range / battery gauges, link / motion / battery indicators and a speed-and-turn-rate plot.
-- `openmbot-diagnostics.json` - top-down 3D view, `/diagnostics` key/values, link-state timeline and plots for wheel rpm, body velocity, sonar range, battery, odometry position and yaw, and wheel encoders. There is no IMU topic yet, so yaw is odometry only.
+- `openmbot-drive.json` - chase-camera 3D view following `base_link` (robot model, driven path, sonar beam), speed / sonar range / battery gauges, link / motion / battery / stop-reason indicators (the stop reason needs MAVLink) and a speed-and-turn-rate plot.
+- `openmbot-diagnostics.json` - top-down 3D view, `/diagnostics` key/values, link-state timeline and plots for wheel rpm, body velocity, sonar range, battery, odometry position and yaw, and wheel encoders. The yaw plot shows odometry yaw next to the MAVLink IMU yaw (`/imu/attitude.yaw_deg`, empty with `--protocol link`), and a second timeline shows the stop reason (`/status.stop_reason`).
 - `openmbot-overview.json` - large 3D view with the three key gauges.
 
 ![Drive layout](img/lichtblick-drive.png)

@@ -29,7 +29,7 @@ m , .        back-left, back, back-right
 | `1`-`9`, `0` | speed limit 1-10 |
 | `Esc` / Ctrl-C | quit (terminal only) |
 
-Start it with `python scripts/teleop.py` (Wi-Fi) or `--usb /dev/ttyUSB0`.
+Start it with `python scripts/teleop.py` (Wi-Fi, MAVLink 2 by default), `--protocol link` (the Link TCP fallback) or `--usb /dev/ttyUSB0` (always the Link). The signing key is derived from the same `~/.config/openmbot/link.key`.
 
 ## Browser app (`scripts/teleop_web.py`)
 
