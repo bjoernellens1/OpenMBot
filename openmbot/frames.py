@@ -34,4 +34,7 @@ def frames_from_spec():
     joints = [{"name": f.joint_name, "type": f.joint_type, "parent": f.parent, "child": f.name,
                "xyz": list(f.xyz), "rpy": list(f.rpy), "axis": [0.0, 1.0, 0.0] if f.joint_type == "continuous" else [0.0, 0.0, 1.0],
                "kind": f.kind, **f.meta} for f in spec.FRAMES if f.parent]
-    return {"root": "base_footprint", "links": [f.name for f in spec.FRAMES], "joints": joints}
+    floor = {"radius": spec.WHEEL_RADIUS_M, "halfTrack": spec.HALF_TRACK_M, "width": spec.WHEEL_WIDTH_M,
+             "casterX": spec.CASTER_X_M, "casterZ": spec.CASTER_RADIUS_M - spec.WHEEL_RADIUS_M,
+             "bodySize": spec.BODY_BOX_M, "bodyCenter": spec.BODY_BOX_CENTER_M}
+    return {"root": "base_footprint", "links": [f.name for f in spec.FRAMES], "joints": joints, "floor": floor}

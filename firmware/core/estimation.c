@@ -324,11 +324,15 @@ static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_
     };
     *base = imu;
     attitude_step(att, &in);
+    if (fusion->gyro_valid && in.v_valid && !fusion->hold) {
+        attitude_align_heading(att, fusion->fyaw_rad, in.dt_s);
+    }
     const openmbot_attitude_t out = {
         .valid = att->valid, .roll_rad = att->roll_rad, .pitch_rad = att->pitch_rad,
         .raw_roll_rad = att->raw_roll_rad, .raw_pitch_rad = att->raw_pitch_rad, .weight = att->weight,
         .time_us = imu.sample_us, .up_x = att->valid ? att->gx : 0.0f,
         .roll_rate_rps = in.gx_rps - att->bx, .pitch_rate_rps = in.gy_rps - att->by,
+        .q = {att->q[0], att->q[1], att->q[2], att->q[3]},
     };
     portENTER_CRITICAL(&lock);  // keep the position block the pair step owns
     memcpy(&published_attitude, &out, offsetof(openmbot_attitude_t, x_m));

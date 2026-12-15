@@ -271,24 +271,33 @@ static void send_odometry(int64_t now_us, int64_t *sent_stamp_us) {
     openmbot_fusion_t fusion;
     openmbot_attitude_t att;
     openmbot_estimation_pose_read(&state, &fusion, &att);
-    if (!state.valid || state.time_us == *sent_stamp_us || now_us - state.oldest_receipt_us > 80000) {
+    const bool wheels_fresh = state.valid && now_us - state.oldest_receipt_us <= 80000;
+    if (!wheels_fresh) {
+        // Keep reporting orientation while held or while the chassis is off.
+        // The last wheel-derived position stays fixed until a fresh pair arrives.
+        att = openmbot_attitude_read();
+    }
+    const bool tilt = att.valid && att.time_us > 0 && now_us - att.time_us <= 80000;
+    const int64_t stamp = wheels_fresh ? state.time_us : (tilt ? att.time_us : 0);
+    if (stamp <= *sent_stamp_us) {
         return;
     }
-    // Fused (gyro yaw) once the gyro has latched: the estimator then advances yaw from the wheels
-    // whenever the gyro is not fresh, so the continuous fused frame never drops out.
-    // Position is the 6D estimate (att.x/y/z, level = identical to the planar fused x/y); before
-    // the gyro latches the wheel-only planar pose is sent with roll = pitch = 0.
     const bool use_fused = fusion.gyro_valid;
-    const bool tilt = use_fused && att.valid && now_us - att.time_us <= 80000;
     const float x = use_fused ? att.x_m : state.x_m;
     const float y = use_fused ? att.y_m : state.y_m;
     const float z_up = use_fused ? att.z_m : 0.0f;
     const float yaw = use_fused ? fusion.fyaw_rad : state.yaw_rad;
     const float w = use_fused ? fusion.fw_rps : state.w_rps;
     float q[4];
-    // The filter's pitch is rotation about body +Y in FLU, like its gyro rate.
-    // FRD reverses that axis as well as yaw.
-    attitude_quaternion(tilt ? att.roll_rad : 0.0f, tilt ? -att.pitch_rad : 0.0f, -yaw, q);
+    if (tilt) {
+        // Change both frames from FLU to FRD, keeping the quaternion through the wire.
+        q[0] = att.q[0];
+        q[1] = att.q[1];
+        q[2] = -att.q[2];
+        q[3] = -att.q[3];
+    } else {
+        attitude_quaternion(0.0f, 0.0f, -yaw, q);
+    }
     // Honest diagonal (x y z roll pitch yaw): wheel odometry drifts ~3 % of the path (1 sigma), z
     // ~5 % of the path on slopes; roll/pitch ~1.5 deg while the accelerometer is weighted, 4 deg
     // while the gyro carries it; yaw has no absolute reference (grows with the path, 2 deg/m).
@@ -300,7 +309,7 @@ static void send_odometry(int64_t now_us, int64_t *sent_stamp_us) {
         pose_covariance[i] = NAN;
     }
     pose_covariance[0] = pose_covariance[6] = pos_var;               // x, y
-    pose_covariance[11] = use_fused ? 1.0e-6f + 0.0025f * path * path : NAN;  // z
+    pose_covariance[11] = (use_fused || tilt) ? 1.0e-6f + 0.0025f * path * path : NAN;  // z
     pose_covariance[15] = pose_covariance[18] = tilt ? tilt_sigma * tilt_sigma : NAN;  // roll, pitch
     pose_covariance[20] = 1.0e-4f + 0.0012f * path * path;           // yaw (0.035 rad per m)
     float velocity_covariance[21];
@@ -308,13 +317,13 @@ static void send_odometry(int64_t now_us, int64_t *sent_stamp_us) {
         velocity_covariance[i] = NAN;
     }
     mavlink_msg_odometry_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
-        (uint64_t)state.time_us, MAV_FRAME_LOCAL_FRD, MAV_FRAME_BODY_FRD,
+        (uint64_t)stamp, MAV_FRAME_LOCAL_FRD, MAV_FRAME_BODY_FRD,
         x, -y, -z_up, q,
         state.rate_valid ? state.v_mps : NAN, 0.0f, 0.0f,
         tilt ? att.roll_rate_rps : NAN, tilt ? -att.pitch_rate_rps : NAN, state.rate_valid ? -w : NAN,
         pose_covariance, velocity_covariance, 0, MAV_ESTIMATOR_TYPE_NAIVE, 0);
     if (send_message()) {
-        *sent_stamp_us = state.time_us;
+        *sent_stamp_us = stamp;
     }
 }
 

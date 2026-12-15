@@ -30,7 +30,7 @@ class In(ctypes.Structure):
 class Att(ctypes.Structure):
     _fields_ = [("valid", ctypes.c_bool)] + [(n, ctypes.c_float) for n in (
         "gx", "gy", "gz", "bx", "by", "roll", "pitch", "raw_roll", "raw_pitch", "weight", "v_f", "dvdt",
-        "lp_x", "lp_y", "lp_z", "hf2", "prev_x", "prev_y", "prev_z", "jolt_s", "age_s", "starve_s")]
+        "lp_x", "lp_y", "lp_z", "hf2", "prev_x", "prev_y", "prev_z", "jolt_s", "age_s", "starve_s")] + [("q", ctypes.c_float * 4)]
 
 
 class Pose(ctypes.Structure):
@@ -294,6 +294,24 @@ def test_logic_is_allocation_free_and_isolated():
     assert "while" not in text and not re.search(r"\bfor\s*\(", text)  # bounded: straight-line code
     header = (CORE / "attitude_logic.h").read_text()
     assert "#include \"py/" not in header and "esp_" not in header
+
+
+@needs_cc
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_quaternion_stays_continuous_through_vertical_and_inversion(lib, direction):
+    att = Att()
+    dt = 0.01
+    rate = direction * math.pi / 2
+    lib.attitude_step(ctypes.byref(att), ctypes.byref(In(dt, 0, 0, 1)))
+    previous = tuple(att.q)
+    for step in range(1, 401):
+        pitch = rate * dt * step
+        inp = In(dt, 0, 0, 0, 0, rate)  # gyro-only during saturated or rejected acceleration
+        lib.attitude_step(ctypes.byref(att), ctypes.byref(inp))
+        assert math.hypot(*att.q) == pytest.approx(1, abs=1e-6)
+        assert sum(a * b for a, b in zip(previous, att.q)) > 0.999
+        assert att.q[:] == pytest.approx([math.cos(pitch / 2), 0, math.sin(pitch / 2), 0], abs=0.005)
+        previous = tuple(att.q)
 
 
 def test_wiring_guards():

@@ -46,6 +46,7 @@ SONAR_LINK_XY = tuple(mbot2_spec.FRAME["sonar_link"].xyz[:2])   # base_link -> s
 SONAR_LINK_Z = mbot2_spec.FRAME["sonar_link"].xyz[2]
 
 DEADMAN_S = 0.3
+CONTROLLER_TIMEOUT_S = 0.75
 MODE_HOLD_S = 0.6  # a held joystick must not drive the new backend right after a switch
 TOKEN_CHARS = string.ascii_letters + string.digits
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -80,6 +81,8 @@ class AnalogTeleop(T.Teleop):
         self.trace = None      # optional callable(kind, **fields): DebugLog.log
         self._control_lock = threading.Lock()
         self._require_neutral = False
+        self.controller = None
+        self.controller_until = 0.0
 
     def step(self, start):
         # A control tick must finish on the same connection it used when selecting the command.
@@ -556,7 +559,7 @@ class TelemetryHub:
     def __init__(self, teleop, sonar_offset=None, rate_hz=60.0, calibration=None, quad_palette=None,
                  slam_preview=False, debug=None):
         from openmbot.sparse_map import PoseTrack, SparseMap
-        from openmbot.telemetry import LiftDetector, PoseSelector, TiltFilter, WheelOdometry, YawUnwrapper
+        from openmbot.telemetry import LiftDetector, PoseSelector, TiltFilter, WheelOdometry, YawUnwrapper, VerticalLift
         self.teleop, self.rate_s = teleop, 1.0 / rate_hz
         self.calibration = calibration or _CAL
         self.quad_palette = quad_palette or {}
@@ -569,6 +572,7 @@ class TelemetryHub:
                                    gyro_weight=cal.gyro_weight, gyro_scale=cal.gyro_scale, gyro_bias_rps=cal.gyro_bias_rps)
         self.selector, self.lift, self.imu_yaw = PoseSelector(), LiftDetector(), YawUnwrapper()
         self.tilt = TiltFilter()
+        self.vertical_lift = VerticalLift()
         self.map = SparseMap()
         self.debug = debug         # optional DebugLog: telemetry snapshots at 5 Hz
         self.slam = None
@@ -579,6 +583,7 @@ class TelemetryHub:
         self._track_t = None
         self._echo_t = None
         self._imu_alignment = None
+        self._orientation_offset = 0.0
         self.mirror = None
         self._sim_stream, self._decay_t = False, 0.0
         try:
@@ -602,10 +607,12 @@ class TelemetryHub:
         self._track_t = None
         self._echo_t = None
         self._imu_alignment = None
+        self._orientation_offset = 0.0
         self.map.clear()
         self._map_stats = self.map.stats()
         self.track = type(self.track)()
         self.tilt = type(self.tilt)()
+        self.vertical_lift.reset()
         self._last_sample = None
         self._last_pose_us = None
         if self.slam is not None:
@@ -677,6 +684,10 @@ class TelemetryHub:
             right_rps *= cal.right_encoder_scale
         pose = tel.get("pose")
         spatial = (pose["z"], pose["roll"], pose["pitch"]) if pose and "pitch" in pose else ()
+        orientation = pose.get("q") if pose else None
+        # The projection of the nose is unreliable near vertical. This is a planar
+        # sonar map, so keep handling echoes out of it and do not reject the pose for its yaw.
+        tipped = orientation is not None and 1 - 2 * (orientation[1] ** 2 + orientation[2] ** 2) < 0.7
         quality, lifted = "ok", False
         pose_t_us = s.device_time_us or 0
         if pose and tel.get("pose_source", "simulator") != "device-estimate":
@@ -700,7 +711,8 @@ class TelemetryHub:
             out, source, quality = self.selector.update(
                 t_s, dev, (ox, oy, oyaw) if have_wheels else None,
                 (fx, fy, fyaw) if have_wheels and self.imu_yaw.value is not None else None,
-                hold=lifted, device_stamp_us=tel.get("pose_t_us"), prefer_host=cal != _CAL and not spatial)
+                hold=lifted, device_stamp_us=tel.get("pose_t_us"), prefer_host=cal != _CAL and not spatial,
+                check_yaw=not tipped)
             x, y, yaw = out if out is not None else (None, None, None)
             if source == "device-estimate" and tel.get("pose_t_us") is not None:
                 pose_t_us = tel["pose_t_us"]
@@ -715,6 +727,15 @@ class TelemetryHub:
             roll, pitch = self.tilt.update(*tel["tilt"])
         if self._imu_alignment is None and yaw is not None and imu is not None:
             self._imu_alignment = _wrap(yaw - imu)
+        lift_m = 0.0
+        imu_sample = tel.get("imu_sample")
+        if mode == "real" and orientation is not None and imu_sample and pose_us is not None:
+            imu_us, acceleration, gyro_rate = imu_sample
+            if abs(imu_us - pose_us) <= 60_000:
+                wheels_quiet = (abs(self.teleop.linear) + abs(self.teleop.angular) < 0.02
+                                and max(abs(left_rps or 0), abs(right_rps or 0)) < 0.4)
+                lift_m = self.vertical_lift.update(imu_us, acceleration, orientation, gyro_rate,
+                                                   wheels_quiet=wheels_quiet and not lifted)
         if x is not None and not self._sim_stream:
             # real link: pose and sample both carry device time; map at the pose interpolated to the echo's stamp
             t_pose = (tel["pose_t_us"] if tel.get("pose_t_us") is not None and source == "device-estimate" else pose_t_us) / 1e6
@@ -726,7 +747,7 @@ class TelemetryHub:
             self._track_t = t_pose
             self.track.add(t_pose, x, y, yaw, *spatial)
             # Metered samples can repeat the last sonar packet. Feed the median and map only distinct echoes.
-            if mode == "real" and not lifted:
+            if mode == "real" and not (lifted or tipped or lift_m > 0.025):
                 self._real_echo(t_echo, raw_range, rng, source if s.range_device_time_us is not None else None)
             elif (mode != "real" and not lifted and raw_range is not None and t_echo is not None
                     and (self._echo_t is None or t_echo > self._echo_t) and t_echo <= pose_t_us + 50_000):
@@ -750,6 +771,18 @@ class TelemetryHub:
         display_pose = None if x is None else {"x": x, "y": y, "yaw": yaw}
         if display_pose is not None and spatial:
             display_pose.update(z=spatial[0], roll=spatial[1], pitch=spatial[2])
+        if display_pose is not None and orientation is not None:
+            # Apply the same world-frame rotation as the 2D device pose. A wheel hold
+            # freezes translation but leaves the IMU orientation live.
+            w, qx, qy, qz = orientation
+            if source == "device-estimate":
+                self._orientation_offset = self.selector.heading_offset
+            elif not tipped and not lifted:
+                self._orientation_offset = _wrap(yaw - pose["yaw"])
+            half_offset = 0.5 * self._orientation_offset
+            c, s = math.cos(half_offset), math.sin(half_offset)
+            display_pose["q"] = (c * w - s * qz, c * qx - s * qy, c * qy + s * qx, c * qz + s * w)
+            display_pose["lift_m"] = lift_m
         payload = {
             "t_dev_us": s.device_time_us, "pose_t_us": (pose_t_us or None) if x is not None else None,
             "t_host_us": int(s.timestamp_s * 1e6),
@@ -1002,7 +1035,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path not in ("/cmd", "/mode", "/sim/reset", "/map/clear", "/park", "/robot/address", "/robot/wake"):
+            if path not in ("/cmd", "/stop", "/mode", "/sim/reset", "/map/clear", "/park", "/robot/address", "/robot/wake"):
                 return self.reply(404, b"not found", "text/plain")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -1011,21 +1044,40 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                 candidate = self.headers.get("X-Teleop-Token") or body.get("token")
                 if not self._auth(candidate):
                     return self.reply(403, b"forbidden", "text/plain")
+                client = body.get("client_id")
+                if client is not None and (not isinstance(client, str) or not re.fullmatch(r"[a-f0-9]{32}", client)):
+                    return self.reply(400, b"bad client id", "text/plain")
+                if path == "/stop":
+                    with teleop._control_lock:
+                        with teleop.lock:
+                            teleop._require_neutral = True
+                            teleop.hold_until = max(teleop.hold_until, time.monotonic() + DEADMAN_S)
+                        teleop.halt()
+                    return self.reply(200, json.dumps(state_of(teleop)).encode(), "application/json")
                 if path != "/cmd":
+                    with teleop.lock:
+                        passive = time.monotonic() < teleop.controller_until and teleop.controller != client
+                    if passive:
+                        return self.reply(409, b'{"error":"Another dashboard has control."}', "application/json")
                     return self._control(path, body)
                 forward = clamp_axis(body.get("forward"))
                 turn = clamp_axis(body.get("turn"))
                 speed, turnrate = body.get("speed"), body.get("turnrate")
             except (ValueError, TypeError):
                 return self.reply(400, b"bad request", "text/plain")
-            now = time.monotonic()
-            if teleop.trace is not None:
-                teleop.trace("http_cmd", forward=forward, turn=turn, speed=speed, turnrate=turnrate,
-                             status=teleop.status, refusals=teleop.refusals, rearms=teleop.rearms)
-            deadline = now + DEADMAN_S
-            generation = body.get("robot_generation", 0)
             with teleop.lock:
-                if type(generation) is int and generation == getattr(teleop.robot, "generation", 0):
+                now = time.monotonic()
+                generation = body.get("robot_generation", 0)
+                generation_ok = type(generation) is int and generation == getattr(teleop.robot, "generation", 0)
+                available = now >= teleop.controller_until
+                active = (not available and client == teleop.controller)
+                if generation_ok and available and (client is None or body.get("visible") is not False):
+                    # An expired lease cannot be replaced by a held key or joystick.
+                    if client is not None:
+                        teleop._require_neutral = True
+                    teleop.controller, active = client, True
+                if active and generation_ok and body.get("visible") is not False:
+                    teleop.controller_until = now + CONTROLLER_TIMEOUT_S
                     if now < teleop.hold_until or teleop._require_neutral:
                         if now >= teleop.hold_until and not forward and not turn:
                             teleop._require_neutral = False
@@ -1034,6 +1086,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                         teleop.speed = min(max(float(speed), 0.02), T.MAX_SPEED)
                     if isinstance(turnrate, (int, float)) and math.isfinite(turnrate):
                         teleop.turn = min(max(float(turnrate), 0.1), T.MAX_TURN)
+                    deadline = now + DEADMAN_S
                     teleop.analog = (forward, turn, deadline)
                     held = {(0, 0): math.inf}
                     if forward:
@@ -1041,10 +1094,18 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                     if turn:
                         held[(0, turn)] = deadline
                     teleop.held = held
-            note = getattr(teleop.robot, "note_browser_activity", None)
-            if note is not None:
-                note()
-            self.reply(200, json.dumps(state_of(teleop)).encode(), "application/json")
+                else:
+                    active = False
+            if active:
+                if teleop.trace is not None:
+                    teleop.trace("http_cmd", forward=forward, turn=turn, speed=speed, turnrate=turnrate,
+                                 status=teleop.status, refusals=teleop.refusals, rearms=teleop.rearms)
+                note = getattr(teleop.robot, "note_browser_activity", None)
+                if note is not None:
+                    note()
+            state = state_of(teleop)
+            state["control_active"] = active
+            self.reply(200, json.dumps(state).encode(), "application/json")
 
         def _control(self, path, body):
             robot = teleop.robot

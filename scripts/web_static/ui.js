@@ -1,20 +1,20 @@
 
 // Controls and panels: keys, joystick, gamepad, STOP, the 50 ms /cmd loop (deadman), status, chart, drawer,
 // backend switch, PWA install and wake lock. The 3D scene (scene.js) only reads TELE.
-import { TELE, TOKEN, $, postJson } from './lib/tele.js';
+import { TELE, TOKEN, CLIENT_ID, $, postJson } from './lib/tele.js';
 import { powerPill } from './lib/power.js';
 
 const keys=new Set(), K={ArrowUp:[1,0],w:[1,0],ArrowDown:[-1,0],s:[-1,0],ArrowLeft:[0,1],a:[0,1],ArrowRight:[0,-1],d:[0,-1]};
 let joy=null,gp=null,stopHeld=false;
 // robot_generation echoed on every /cmd (old servers default a missing value to 0);
 // genHold ignores held/new drive input until local axes are neutral once after an address change
-let gen=0,genHold=false;
+let gen=0,genHold=false,controlActive=null,lastControlPoll=-Infinity;
 const clamp=v=>Math.max(-1,Math.min(1,v));
 function chips(){document.querySelectorAll('kbd[data-k]').forEach(k=>k.classList.toggle('on',keys.has(k.dataset.k.toLowerCase())||keys.has(k.dataset.k)))}
 function keyOf(e){return e.key.length==1?e.key.toLowerCase():e.key}
 const editing=t=>t?.matches?.('input, textarea, select') || t?.isContentEditable;
 addEventListener('keydown',e=>{
-  if(e.key==='Escape'||(e.key===' '&&!editing(e.target))){clear();flashStop();e.preventDefault();return}
+  if(e.key==='Escape'||(e.key===' '&&!editing(e.target))){TELE.sendStop();flashStop();e.preventDefault();return}
   if(editing(e.target)||genHold)return;
   const k=keyOf(e);if(K[k]&&(!e.repeat||keys.has(k))){keys.add(k);chips();e.preventDefault()}});
 addEventListener('keyup',e=>{keys.delete(keyOf(e));chips()});
@@ -23,7 +23,7 @@ addEventListener('blur',clear);document.addEventListener('visibilitychange',()=>
 // STOP: always zero while pressed; also drops every other input source
 const stopBtn=$('stop');
 function flashStop(){stopBtn.classList.add('flash');setTimeout(()=>stopBtn.classList.remove('flash'),180)}
-stopBtn.addEventListener('pointerdown',e=>{stopHeld=true;keys.clear();joy=null;resetKnob();chips();stopBtn.setPointerCapture(e.pointerId)});
+stopBtn.addEventListener('pointerdown',e=>{TELE.sendStop();stopHeld=true;keys.clear();joy=null;resetKnob();chips();stopBtn.setPointerCapture(e.pointerId)});
 ['pointerup','pointercancel','lostpointercapture'].forEach(t=>stopBtn.addEventListener(t,()=>{stopHeld=false}));
 // joystick: pointer events (mouse + touch), knob springs back to zero on release
 const joybase=$('joybase'),knob=$('knob'),vline=$('vline');
@@ -149,7 +149,7 @@ function render(s,d){
   else if(nolink){key='nolink';txt='NO LINK'}
   else if(s.status.startsWith('REF')||(s.error&&!s.status.startsWith('DRIV'))){key='refused';txt='REFUSED'}
   else if(s.status.startsWith('DRIV')){key='driving';txt='DRIVING'}
-  setState(key,txt);$('state').title=s.status;
+  setState(key,controlActive===false&&key!=='nolink'?'VIEW ONLY':txt);$('state').title=controlActive===false?'Another dashboard has control. '+s.status:s.status;
   $('vlin').textContent=s.linear.toFixed(2)+' m/s';$('vang').textContent=s.angular.toFixed(2)+' rad/s';
   encUpdate(s.left_deg,s.right_deg);
   const ml=Math.max(+sp.value,0.05),ma=Math.max(+tr.value,0.1);
@@ -165,10 +165,16 @@ setInterval(async()=>{pollGamepad();
   $('gpad').textContent=gp?('Gamepad: '+gp.id):'Gamepad: none (left stick drive, right stick turn, RT full speed, B stop)';
   const nowMs=performance.now();
   if(nowMs-sendWin>=1000){sendHz=sends*1000/(nowMs-sendWin);sends=0;sendWin=nowMs}
-  if(busy)return;busy=true;
-  const body=cmd();TELE.cmd=body;if(TOKEN)body.token=TOKEN;
+  if(busy||document.hidden||(controlActive===false&&nowMs-lastControlPoll<250))return;
+  busy=true;lastControlPoll=nowMs;
+  const body=cmd();
+  if(controlActive!==true)body.forward=body.turn=0;
+  body.client_id=CLIENT_ID;TELE.cmd=body;if(TOKEN)body.token=TOKEN;
   const t0=performance.now();
   try{const r=await fetch('/cmd',{method:'POST',body:JSON.stringify(body)});const s=await r.json();
+    const active=s.control_active!==false;
+    if(active!==controlActive){clear();genHold=active;}
+    controlActive=active;
     lastRtt=performance.now()-t0;lastGood=performance.now();sends++;TELE.reachable=true;
     render(s,s.diagnostics);
   }catch(e){
@@ -249,7 +255,7 @@ $('addrform')?.addEventListener('submit',async e=>{
     else{addrDirty=false;addrWaiting=addrIn.value=j.robot_address;applyGeneration(j);setModeUi(j.mode);addrIn.blur()}
   }catch{addrStat.textContent='Dashboard connection lost.'}
   addrPending=false;addrBtn.disabled=false});
-TELE.sendStop=()=>{keys.clear();joy=null;resetKnob();postJson('/cmd',{forward:0,turn:0,speed:+sp.value,turnrate:+tr.value,robot_generation:gen}).catch(()=>{})};
+TELE.sendStop=()=>{clear();genHold=true;postJson('/stop',{}).catch(()=>{})};
 
 
 // manifest keeps the token so the installed app opens authorised

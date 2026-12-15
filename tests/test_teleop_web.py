@@ -292,3 +292,40 @@ def test_fake_session_reports_sim_state():
         assert _post(base, {})["diagnostics"]["state"] == "sim"
     finally:
         teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_dashboard_control_is_shared_across_listeners():
+    robot = teleop_web.FakeRobot()
+    teleop, worker, primary = teleop_web.serve(robot, "127.0.0.1:0")
+    phone = teleop_web.ThreadingHTTPServer(("127.0.0.1", 0), teleop_web.make_handler(teleop))
+    for server in (primary, phone):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def post(server, client, forward, path="/cmd", **kwargs):
+        url = f"http://127.0.0.1:{server.server_address[1]}{path}"
+        body = {"client_id": client * 32, "forward": forward, "speed": 0.12, **kwargs}
+        with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode())) as response:
+            return json.load(response)
+
+    try:
+        assert post(primary, "a", 0)["control_active"]
+        assert post(primary, "a", 1)["control_active"]
+        assert not post(phone, "b", 0)["control_active"]
+        assert teleop.analog[0] == 1
+        with pytest.raises(urllib.error.HTTPError) as error:
+            post(phone, "b", 0, path="/mode", mode="sim")
+        assert error.value.code == 409
+        post(phone, "b", 0, path="/stop")
+        assert teleop.analog is None
+        with teleop.lock:
+            teleop.controller_until = teleop.hold_until = 0
+        assert post(phone, "b", 1)["control_active"]
+        assert teleop.analog[0] == 0  # must release input before moving
+        assert post(phone, "b", 0)["control_active"]
+        assert post(phone, "b", 1)["control_active"]
+        assert not post(primary, "a", 0)["control_active"]
+        assert teleop.analog[0] == 1
+    finally:
+        phone.shutdown()
+        phone.server_close()
+        teleop_web.shutdown(robot, teleop, worker, primary)

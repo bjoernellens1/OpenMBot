@@ -178,6 +178,11 @@ class PoseSelector:
         self._was_held = False
         self._device_sample = None
         self._device_plausible = True
+        self._check_device_yaw = True
+
+    @property
+    def heading_offset(self):
+        return 0.0 if self._transform is None else self._transform[2]
 
     def _stuck(self, t, device, wheel):
         wm = wr = dm = dr = 0.0
@@ -196,7 +201,7 @@ class PoseSelector:
             return True
         return wheel_rad >= self.MIN_WHEEL_RAD and dev_rad < self.STUCK_RAD
 
-    def _accept_device(self, device, stamp_us):
+    def _accept_device(self, device, stamp_us, check_yaw):
         if self._device_sample is not None:
             last_us, last = self._device_sample
             dt = (stamp_us - last_us) / 1e6
@@ -207,11 +212,12 @@ class PoseSelector:
             distance, yaw = _pose_delta(last, device)
             # Allow noise and speeds above the commanded limits. Reject frame swaps from older firmware,
             # which may alternate between raw and gyro-fused x/y/yaw when the gyro briefly goes stale.
-            self._device_plausible = dt > 0 and distance <= 0.03 + 1.2 * dt and yaw <= 0.12 + 6.0 * dt
+            self._device_plausible = dt > 0 and distance <= 0.03 + 1.2 * dt and (not (check_yaw and self._check_device_yaw) or yaw <= 0.12 + 6.0 * dt)
         self._device_sample = stamp_us, device
+        self._check_device_yaw = check_yaw
         return self._device_plausible
 
-    def update(self, t, device, wheel, fused=None, hold=False, *, device_stamp_us=None, prefer_host=False):
+    def update(self, t, device, wheel, fused=None, hold=False, *, device_stamp_us=None, prefer_host=False, check_yaw=True):
         """t seconds; device / wheel / fused are (x, y, yaw) or None. Returns (pose or None, source, quality)."""
         if (device is not None and device_stamp_us is not None and self._device_sample is not None
                 and device_stamp_us < self._device_sample[0] - 1_000_000):
@@ -219,7 +225,7 @@ class PoseSelector:
             previous = self._out
             self.reset()
             self._out = previous
-        jumped = device is not None and device_stamp_us is not None and not self._accept_device(device, device_stamp_us)
+        jumped = device is not None and device_stamp_us is not None and not self._accept_device(device, device_stamp_us, check_yaw)
         if jumped:
             self._host_reason = "device-jump"
         if hold and self._out is not None:
@@ -252,6 +258,77 @@ class PoseSelector:
         self._out = _apply(self._transform, pose)
         self.source, self.quality = source, quality
         return self._out, source, quality
+
+
+class VerticalLift:
+    """Short, rest-to-rest IMU height preview in the dashboard. Never used for odometry."""
+
+    MAX_BURST_S = 1.0
+    MAX_HEIGHT_M = 0.5
+    QUIET_G = 0.025
+    START_G = 0.08
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.height = self.velocity = self.previous = 0.0
+        self.origin = self.elapsed = self.quiet = 0.0
+        self.baseline = 1.0
+        self.last = None
+        self.moving = False
+
+    def update(self, stamp_us, acceleration_g, q, gyro_rps, *, wheels_quiet):
+        if not wheels_quiet:
+            self.reset()
+            return 0.0
+        if stamp_us == self.last:
+            return self.height
+        dt = (stamp_us - self.last) / 1e6 if self.last is not None else 0
+        if dt < 0 or dt > 0.15:
+            self.reset()
+        self.last = stamp_us
+        w, x, y, z = q
+        ux, uy, uz = 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)
+        ax, ay, az = acceleration_g
+        vertical = ux * ax + uy * ay + uz * az
+        lateral = math.hypot(ax - vertical * ux, ay - vertical * uy, az - vertical * uz)
+        if dt <= 0 or dt > 0.15 or gyro_rps > 0.6 or lateral > 0.15 or abs(vertical - 1) > 0.7:
+            # Rotating the board can accelerate an off-centre IMU. Discard ongoing
+            # integration but keep the last settled height when the robot is turned by hand.
+            if self.moving:
+                self.height = self.origin
+            self.moving = False
+            self.velocity = self.quiet = 0.0
+            return self.height
+        residual = vertical - self.baseline
+        if not self.moving:
+            if abs(residual) < self.QUIET_G:
+                self.quiet += dt
+                self.baseline += min(dt, 1) * residual
+            elif self.quiet >= 0.15 and (residual >= self.START_G or
+                                         (self.height > 0 and residual <= -self.START_G)):
+                self.moving = True
+                self.origin, self.elapsed, self.quiet = self.height, 0.0, 0.0
+            else:
+                self.quiet = 0.0
+        if self.moving:
+            acceleration = residual * 9.80665
+            velocity = self.velocity + 0.5 * (self.previous + acceleration) * dt
+            self.height += 0.5 * (self.velocity + velocity) * dt
+            self.velocity, self.elapsed = velocity, self.elapsed + dt
+            self.quiet = self.quiet + dt if abs(residual) < self.QUIET_G else 0.0
+            if self.quiet >= 0.12:
+                # Endpoint is at rest. Remove the displacement from a linear velocity drift.
+                self.height -= 0.5 * velocity * self.elapsed
+                self.height = min(self.MAX_HEIGHT_M, max(0.0, self.height))
+                if self.height < 0.02:
+                    self.height = 0.0
+                self.velocity, self.moving = 0.0, False
+            elif self.elapsed > self.MAX_BURST_S or not -0.07 <= self.height <= self.MAX_HEIGHT_M:
+                self.height, self.velocity, self.quiet, self.moving = self.origin, 0.0, 0.0, False
+        self.previous = residual * 9.80665
+        return max(0.0, self.height)
 
 
 def lift_evidence(wheel_w, gyro_z, wheel_a=None, accel_x=None):

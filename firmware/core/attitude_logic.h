@@ -9,7 +9,7 @@
 // tests/test_attitude.py compiles it on the host.
 //
 // Frame: IMU chip axes == robot FLU (x forward, y left, z up; accel Z = +1 g flat), the same
-// assumption as SCALED_IMU in native_mavlink.c. The state is the unit vector of "up" in that body
+// assumption as SCALED_IMU in native_mavlink.c. The filter propagates a unit quaternion and derives "up" in the body
 // frame (what a resting accelerometer reads). The filtered angles use rotation about the FLU body axes:
 // roll = atan2(gy, gz), pitch = atan2(-gx, hypot(gy, gz)) (negative when nose-up).
 // The accelerometer measures specific force f = up + a_lin, so a_lin (forward dv/dt,
@@ -37,11 +37,14 @@ typedef struct {
     float weight;               // accelerometer weight 0..1 of the last step (0 = gyro only)
     // Internals.
     float v_f, dvdt, lp_x, lp_y, lp_z, hf2, prev_x, prev_y, prev_z, jolt_s, age_s, starve_s;
+    float q[4];  // body FLU to local FLU, (w, x, y, z)
 } attitude_t;
 
 void attitude_reset(attitude_t *a);
 // One window. dt_s outside (0, ATT_MAX_DT_S] re-initialises from the accelerometer.
 void attitude_step(attitude_t *a, const attitude_in_t *in);
+// Weakly align to fused planar heading while upright. Call only with a fresh heading.
+void attitude_align_heading(attitude_t *a, float heading, float dt);
 // Quaternion (w, x, y, z) of the FRD body in the local FRD frame from FRD roll, pitch, yaw
 // (ZYX order), as MAVLink ODOMETRY carries it.
 void attitude_quaternion(float roll, float pitch, float yaw_frd, float q[4]);

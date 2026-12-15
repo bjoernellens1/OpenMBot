@@ -178,7 +178,7 @@ def test_first_load_stays_under_budget():
 
 def test_page_js_line_budget():
     lines = sum(len(f.read_text().splitlines()) for f in PAGE_JS)
-    assert lines <= 1550, lines
+    assert lines <= 1620, lines
 
 
 def test_make_certificate_in_tmp_dir(tmp_path):

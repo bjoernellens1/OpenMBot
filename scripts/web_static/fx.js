@@ -15,12 +15,13 @@ scene.add(bg);
 export const setBackdrop = (mode) => { bg.material.uniforms.uK.value = mode === 'sim' ? 0.05 : 0.02; };
 
 // ---- selective bloom: only HDR emissives (LEDs, wall top edges, hit cores) exceed the threshold
+export const hdr = renderer.extensions.has("EXT_color_buffer_float");
 export let post = null;
 export async function loadPost(w, h, dpr) {
   const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
     import('three/addons/postprocessing/EffectComposer.js'), import('three/addons/postprocessing/RenderPass.js'),
     import('three/addons/postprocessing/UnrealBloomPass.js'), import('three/addons/postprocessing/OutputPass.js')]);
-  const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 });
+  const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
   const composer = new EffectComposer(renderer, rt); composer.setPixelRatio(dpr); composer.setSize(w, h);
   composer.addPass(new RenderPass(scene, camera)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.5, 0.55, 0.9)); composer.addPass(new OutputPass());
   post = composer; return post;

@@ -5,7 +5,7 @@ import { THREE, renderer, scene, camera, rig, key, toThree, Q, tier, $, ACC, ref
 const noReflect = (o) => o && o.traverse((c) => c.layers.disable(L.refl));
 import { TELE, postJson } from './lib/tele.js';
 import { isNum, assignFinite, sanitize, finite } from './lib/finite.js';
-import { TelemetryBuffer } from './lib/interp.js';
+import { TelemetryBuffer, floorContact } from './lib/interp.js';
 import { parkingAlert } from './lib/proximity.js';
 import { startStream } from './telemetry.js';
 import { N, buildTree, buildRobot, loadMeshes, applyLed, refreshLed, applyEyes, setScreen, takeScreenUpdate } from './robot.js';
@@ -14,12 +14,13 @@ import * as W from './world.js';
 import * as fx from './fx.js';
 import { xr, xrFrame, initXR } from './xr.js';
 
-const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
+const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0, qw: 1, qx: 0, qy: 0, qz: 0, hasQ: 0, lift: 0 };   // qw..qz/hasQ: native pose quaternion [w,x,y,z] FLU body->world when pose.q arrives; legacy Euler axes stay for HUD/camera/fallback
 const parkButton = $('park-sound');
 const park = parkButton ? parkingAlert(parkButton, enabled => postJson('/park', { enabled })) : null;
 const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', robotGeneration: 0, led: null, ledDirty: false, eyes: null, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
-const DISP_KEYS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right'], goodDisp = { ...disp };
+const DISP_KEYS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right', 'qw', 'qx', 'qy', 'qz', 'hasQ', 'lift'], goodDisp = { ...disp };
+let visualZ = 0, fallSpeed = 0, floor = null;
 let goodAt = null;            // performance.now() of the last sample with a usable pose and device time (null: none yet)
 const lastGood = { roll: 0, pitch: 0, left: 0, right: 0 };
 
@@ -42,7 +43,7 @@ function onTelemetry(p) {
     cur.mode = p.mode; TELE.mode = p.mode; document.body.dataset.mode = p.mode; fx.setBackdrop(p.mode);
     // Radio pose packets arrive in bursts. Buffer the view only; the control and live range stay immediate.
     buf.delay = p.mode === 'real' ? 150 : 50;
-    buf.reset(); park?.reset(); resetSensors(); W.resetMap(); goodAt = null; lastS = null;
+    buf.reset(); park?.reset(); resetSensors(); W.resetMap(); goodAt = null; lastS = null; visualZ = fallSpeed = 0;
   }
   TELE.tel = p; W.setArena(p.arena, p.mode === 'sim');
   const colors = Array.isArray(p.colors) && p.colors.length === 4 && p.colors.every(rgbOk) ? p.colors : null;
@@ -65,11 +66,12 @@ function onTelemetry(p) {
     if (isNum(pose.roll ?? p.roll)) lastGood.roll = pose.roll ?? p.roll;
     if (isNum(pose.pitch)) lastGood.pitch = pose.pitch; else if (isNum(p.pitch)) lastGood.pitch = p.pitch;
     if (isNum(w.left_rad)) lastGood.left = w.left_rad; if (isNum(w.right_rad)) lastGood.right = w.right_rad;
-    const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, z: isNum(pose.z) ? pose.z : 0, yaw: pose.yaw,
+    const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, z: isNum(pose.z) ? pose.z : 0, lift: isNum(pose.lift_m) ? pose.lift_m : 0, yaw: pose.yaw,
       roll: lastGood.roll, pitch: lastGood.pitch, left: lastGood.left, right: lastGood.right };
+    const qv = listOk(pose.q, 4) && pose.q[0] ** 2 + pose.q[1] ** 2 + pose.q[2] ** 2 + pose.q[3] ** 2 > 1e-8 ? [pose.q[0], pose.q[1], pose.q[2], pose.q[3]] : null;   // native quaternion; absent -> legacy Euler; buffer validates again
     goodAt = now;
     if (buf.push(tMs, now, s)) {       // a stationary robot repeats itself: pulse, paint and stamp only on change
-      const moved = !lastS || ['x', 'y', 'z', 'yaw', 'roll', 'pitch'].some(k => Math.abs(s[k] - lastS[k]) > 1e-4) || rangeChanged;
+      const moved = !lastS || ['x', 'y', 'z', 'yaw', 'roll', 'pitch'].some(k => Math.abs(s[k] - lastS[k]) > 1e-4) || rangeChanged || !!qv !== !!lastS.q || (qv && qv.some((v, i) => v !== lastS.q[i]));
       lastS = s;
       if (moved) {
         fresh = true; cur.colorsFresh = !cur.onStand;
@@ -110,7 +112,7 @@ canvas.addEventListener('pointermove', (e) => { if (e.pointerId !== dragId) retu
 for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, (e) => { if (e.pointerId === dragId) { dragId = null; cam.dragging = false; } });
 canvas.addEventListener('wheel', (e) => { cam.zoom = Math.max(0.4, Math.min(3, cam.zoom * Math.exp(e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
 canvas.addEventListener('dblclick', () => { cam.zoom = 1; cam.dragYaw = cam.dragPitch = 0; });
-const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a)), P3 = new THREE.Vector3(), L3 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), TOP_UP = new THREE.Vector3(1, 0, 0);
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a)), P3 = new THREE.Vector3(), L3 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), TOP_UP = new THREE.Vector3(1, 0, 0), QINV = new THREE.Quaternion(), QL = new THREE.Quaternion(), ZAX = new THREE.Vector3(0, 0, 1);
 const TAN = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
 function updateCamera(dt) {
   const k = 1 - Math.exp(-dt * 9);
@@ -123,7 +125,7 @@ function updateCamera(dt) {
   const span = (0.17 * Math.sin(pitch) + 0.07 * Math.cos(pitch)) / 0.25 * cam.zoom, eff = Math.min(free.h, free.w * 1.25);
   cam.D += (span / (2 * TAN) * H_ / eff - cam.D) * k;
   const D = cam.D, cp = Math.cos(pitch), sp = Math.sin(pitch), fx_ = Math.cos(yaw), fz = -Math.sin(yaw), ahead = view === 'chase' ? 0.05 : 0;
-  toThree(P3, cam.tx, cam.ty, 0.03); L3.set(P3.x + fx_ * ahead, P3.y, P3.z + fz * ahead);
+  toThree(P3, cam.tx, cam.ty, visualZ + 0.03); L3.set(P3.x + fx_ * ahead, P3.y, P3.z + fz * ahead);
   camera.position.set(L3.x - fx_ * D * cp, L3.y + D * sp, L3.z - fz * D * cp);
   camera.up.copy(view === 'top' ? TOP_UP : UP); camera.lookAt(L3);
   const ox = W_ / 2 - (free.x + free.w / 2), oy = H_ / 2 - (free.y + free.h * (view === 'chase' ? 0.64 : 0.5));
@@ -135,7 +137,7 @@ function updateCamera(dt) {
 const baseDpr = () => Math.min(window.devicePixelRatio || 1, tier === 'phone' ? 1.5 : 2);
 function applyQuality() {
   const lv = Q.level, x = xr.active;
-  Q.planar = !x && lv < 1; Q.bloom = tier === 'desktop' && !x && lv < 2 && !!fx.post; Q.shadows = tier !== 'phone' && !x && lv < 3;
+  Q.planar = fx.hdr && !x && lv < 1; Q.bloom = fx.hdr && tier === 'desktop' && !x && lv < 2 && !!fx.post; Q.shadows = tier !== 'phone' && !x && lv < 3;
   Q.dpr = x ? 1 : lv >= 5 ? 1 : lv === 4 ? Math.min(baseDpr(), 1.25) : baseDpr();
   renderer.shadowMap.enabled = Q.shadows; key.castShadow = Q.shadows;
   renderer.setPixelRatio(Q.dpr); renderer.setSize(W_, H_, false);
@@ -160,7 +162,11 @@ let hudT = 0, last = performance.now(), lastFree = 0, lastDraw = 0;
 function updateHudDom(now) {
   if (now - hudT < 100) return; hudT = now;
   const nd = $('nodata'); if (nd) { const st = cur.mode === 'sim' || !TELE.sceneReady ? null : (goodAt === null ? Infinity : (now - goodAt > 1000 ? (now - goodAt) / 1000 : null)); nd.hidden = st === null; if (st !== null) nd.textContent = st === Infinity ? 'NO DATA' : `NO DATA (stale ${st.toFixed(1)}s)`; }
-  const sb = $('standbadge'); if (sb) sb.hidden = !cur.onStand;
+  const sb = $('standbadge');
+  if (sb) {
+    sb.hidden = !cur.onStand && disp.lift < 0.02;
+    sb.textContent = cur.onStand ? 'ON STAND' : 'IMU LIFT ESTIMATE';
+  }
   $('hr').textContent = deg(disp.roll); $('hp').textContent = deg(-disp.pitch); $('hy').textContent = deg(disp.yaw);
   $('hi').textContent = cur.yawImu == null ? '--' : deg(wrapA(cur.yawImu)); $('hd').textContent = cur.range == null ? 'no echo' : cur.range.toFixed(2) + ' m';
   sw.forEach((s, k) => {
@@ -180,7 +186,8 @@ function frame(time, xrFrameObj) {
   if (!buf.sample(now, disp) || (cur.mode === 'sim' && now - streamAt > 1500)) {      // simulator without stream: dead-reckon the commanded speed
     if (cur.mode !== 'sim') { Object.assign(disp, goodDisp); }                      // robot: hold the last good pose, never invent motion
     else { const s = TELE.s; let v = 0, w = 0; if (s) { v = TELE.measLin != null ? TELE.measLin : s.linear; w = TELE.measAng != null ? TELE.measAng : s.angular; }
-    disp.x += v * Math.cos(disp.yaw) * dt; disp.y += v * Math.sin(disp.yaw) * dt; disp.yaw = wrapA(disp.yaw + w * dt); disp.left += v / 0.0325 * dt; disp.right += v / 0.0325 * dt; }
+    disp.x += v * Math.cos(disp.yaw) * dt; disp.y += v * Math.sin(disp.yaw) * dt; disp.yaw = wrapA(disp.yaw + w * dt); disp.left += v / 0.0325 * dt; disp.right += v / 0.0325 * dt;
+    disp.qw = 1; disp.qx = 0; disp.qy = 0; disp.qz = 0; disp.hasQ = 0; }   // dead reckoning is planar: clear stale q
   }
   sanitize(disp, goodDisp, DISP_KEYS);                         // a NaN here would blank the bloom pass
   const moved = Math.abs(disp.x - px) + Math.abs(disp.y - py) + Math.abs(disp.yaw - pyaw) > 1e-5;
@@ -189,7 +196,20 @@ function frame(time, xrFrameObj) {
   const lcdUpdated = takeScreenUpdate();
   const idle = now - activeAt > 1500 && !cur.ledDirty && !lcdUpdated;  // never defer changed LCD/LED data
   if (idle && now - lastDraw < 1000) return;
-  N.base_footprint.position.set(disp.x, disp.y, disp.z); N.base_footprint.rotation.set(0, 0, disp.yaw); N.base_link.rotation.set(disp.roll, disp.pitch, 0, 'ZYX');
+  N.base_footprint.rotation.set(0, 0, disp.yaw);   // footprint keeps legacy yaw (path ribbon + mirror live under it)
+  if (disp.hasQ === 1) { QINV.setFromAxisAngle(ZAX, -disp.yaw); N.base_link.quaternion.multiplyQuaternions(QINV, QL.set(disp.qx, disp.qy, disp.qz, disp.qw)); }   // full q on base_link (eyes/LEDs/sonar/screen are its children), cancelling parent yaw
+  else N.base_link.rotation.set(disp.roll, disp.pitch, 0, 'ZYX');   // legacy fallback
+  // The real dashboard's ground is flat. Integrated wheel climb is reported
+  // in telemetry but cannot locate that plane or measure a robot held in the air.
+  if (cur.mode === 'real' && floor) {
+    const {x, y, z, w} = N.base_link.quaternion;
+    const floorZ = floorContact(floor, 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y));
+    fallSpeed += 9.81 * dt;
+    const contact = floorZ + Math.max(0, disp.lift);
+    visualZ = Math.max(contact, visualZ - fallSpeed * dt);
+    if (visualZ === contact) fallSpeed = 0;
+  } else visualZ = disp.z;
+  N.base_footprint.position.set(disp.x, disp.y, visualZ);
   N.left_wheel.rotation.y = disp.left; N.right_wheel.rotation.y = disp.right;
   W.floorTick(disp.x, disp.y, cur.mode, xr.active && xr.mode === 'ar');
   sensors.tick(cur, disp, now, dt, fresh); fresh = false; cur.colorsFresh = false;
@@ -206,10 +226,12 @@ xr.onEnd = () => { fx.bg.visible = true; renderer.setClearColor(0, 0); W.setGrid
 addEventListener('visibilitychange', () => { last = performance.now(); });
 (async () => {
   let frames; try { frames = await (await fetch('/frames.json')).json(); } catch (e) { return; }
-  buildTree(frames); buildRobot(); buildSensors(); W.applyMapStyle(); reflect(N.base_footprint); noReflect(N.sonar_link);
+  buildTree(frames);
+  floor = frames.floor ?? null;
+  buildRobot(); buildSensors(); W.applyMapStyle(); reflect(N.base_footprint); noReflect(N.sonar_link);
   resize(); fx.setBackdrop(cur.mode);
   loadMeshes().then((ok) => { TELE.glb = ok; reflect(N.base_footprint); noReflect(N.sonar_link); });
-  if (tier === 'desktop') fx.loadPost(W_, H_, Q.dpr).then(applyQuality).catch(() => {});
+  if (tier === 'desktop' && fx.hdr) fx.loadPost(W_, H_, Q.dpr).then(applyQuality).catch(() => {});
   startStream(onTelemetry, (snap) => W.onMap(snap)); initXR();
   renderer.setAnimationLoop(frame); TELE.sceneReady = true;
   window.__scene = { xr, session: () => renderer.xr.getSession(), fx, W, THREE, scene, camera, N, rig, disp, cur, view: () => view, setView, free, cam, Q, setLevel: (n) => { Q.level = n; applyQuality(); } };

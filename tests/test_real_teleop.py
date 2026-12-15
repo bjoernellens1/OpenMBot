@@ -498,3 +498,31 @@ def test_debug_log_writes_messages_commands_and_never_blocks(tmp_path, peer):
     assert {"WHEEL_DISTANCE", "DISTANCE_SENSOR", "HEARTBEAT"} <= rx_types
     assert next(line for line in lines if line["kind"] == "rx" and line["msg"] == "DISTANCE_SENSOR")["time_boot_ms"] >= 0
     assert all("t" in line and "wall" in line for line in lines)
+
+
+def test_vertical_lift_preview_integrates_short_rest_to_rest_motion():
+    from openmbot.telemetry import VerticalLift
+
+    lift = VerticalLift()
+    stamp = 0
+
+    def feed(count, vertical, *, gyro=0.0, quiet=True, tilt=False):
+        nonlocal stamp
+        q = (math.sqrt(0.5), 0, math.sqrt(0.5), 0) if tilt else (1, 0, 0, 0)
+        acceleration = (-vertical, 0, 0) if tilt else (0, 0, vertical)
+        for _ in range(count):
+            stamp += 20_000
+            value = lift.update(stamp, acceleration, q, gyro, wheels_quiet=quiet)
+        return value
+
+    assert feed(30, 1.01, tilt=True) == 0
+    assert feed(12, 1.17, tilt=True) > 0.035
+    feed(12, 0.85, tilt=True)
+    lifted = feed(16, 1.01, tilt=True)
+    assert lifted == pytest.approx(0.09, abs=0.015)
+    assert feed(70, 1.01, tilt=True) == lifted  # held at rest, no drift
+    feed(12, 0.85, tilt=True)
+    feed(12, 1.17, tilt=True)
+    assert feed(16, 1.01, tilt=True) == 0
+    feed(12, 1.17)
+    assert feed(3, 1.0, quiet=False) == 0

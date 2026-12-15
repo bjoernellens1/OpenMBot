@@ -104,6 +104,7 @@ def test_full_odometry_uses_one_frd_pose_and_converts_it_to_flu():
     rx.feed(pack(msg), now=1.1)
     out = rx.snapshot(now=1.2)
     assert out["pose_t_us"] == 6_000_000
+    assert out["pose"].pop("q") == pytest.approx((q[0], q[1], -q[2], -q[3]), abs=1e-6)
     assert out["pose"] == pytest.approx({"x": 1.2, "y": 0.5, "z": 0.09, "roll": roll,
                                         "pitch": -pitch, "yaw": -yaw}, abs=1e-6)
 

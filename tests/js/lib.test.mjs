@@ -144,3 +144,19 @@ console.log('js ok');
   for (let i = 0; i < 6; i++) b.push(100 + i * 50, 3000 + i * 50, S(100 + i));
   b.sample(3300, out); assert.ok(out.x >= 100, `rebased after reboot: ${out.x}`);
 }
+
+{ // A negative-sign packet is the same rotation. Interpolate through vertical, hold through a gap.
+  const b = new TelemetryBuffer(8, 0), out = {};
+  const sample = (pitch, sign) => ({x: 0, y: 0, z: 0.25, yaw: 0, roll: 0, pitch,
+    left: 0, right: 0, q: [sign * Math.cos(pitch / 2), 0, sign * Math.sin(pitch / 2), 0]});
+  b.push(100, 100, sample(Math.PI / 3, 1));
+  b.push(200, 200, sample(2 * Math.PI / 3, -1));
+  assert.equal(b.sample(150, out), true);
+  assert.equal(out.hasQ, 1);
+  near(out.qy, Math.SQRT1_2, 1e-6, 'middle of pitch rotation');
+  assert.equal(b.sample(250, out), true);
+  near(Math.abs(out.qy), Math.sqrt(3) / 2, 1e-6, 'quaternion held on extrapolation');
+  b.push(300, 300, {...sample(0, 1), q: null});
+  b.sample(300, out);
+  assert.equal(out.hasQ, 0);
+}

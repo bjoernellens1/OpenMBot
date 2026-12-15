@@ -63,6 +63,7 @@ typedef struct {
     int64_t time_us;  // esp_timer time of the IMU window end
     float up_x;               // world-vertical component of the body x-axis (attitude_logic.h)
     float roll_rate_rps, pitch_rate_rps;  // bias-corrected body rates in the published angle convention
+    float q[4];               // body FLU to local FLU, (w, x, y, z)
     // Position block below is written by the pair step, everything above by the IMU pass.
     // 6D fused position (attitude_logic.h attitude_pose_t): x y horizontal (planar-compatible), z up.
     float x_m, y_m, z_m, path_m;  // keep contiguous and last: copied as one block

@@ -274,12 +274,15 @@ class MavlinkTelemetry:
                 if math.isfinite(odometry.z) and all(0 < covariance[i] < math.inf for i in (11, 15, 18)):
                     roll = math.atan2(2 * (w * qx + qy * qz), 1 - 2 * (qx * qx + qy * qy))
                     pitch = math.asin(max(-1.0, min(1.0, 2 * (w * qy - qz * qx))))
-                    pose.update(z=-odometry.z, roll=roll, pitch=pitch)
+                    pose.update(z=-odometry.z, roll=roll, pitch=pitch, q=(w, qx, qy, qz))
                 tel["pose"] = pose
                 tel["pose_source"] = "device-estimate"
                 tel["pose_t_us"] = int(odometry.time_usec)
         imu = self._get("SCALED_IMU", now)
         if imu is not None:
+            tel["imu_sample"] = (imu.time_boot_ms * 1000,
+                                 (imu.xacc / 1000, -imu.yacc / 1000, -imu.zacc / 1000),
+                                 math.hypot(imu.xgyro, imu.ygyro, imu.zgyro) / 1000)
             tel["accel_x_g"] = imu.xacc / 1000.0   # FRD x forward, same sign as the robot's forward
         power = self._get("OPENMBOT_POWER", now, POWER_STALE_S)
         if power is not None:

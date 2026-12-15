@@ -45,6 +45,14 @@ void attitude_reset(attitude_t *a) {
     *a = (attitude_t){0};
 }
 
+// Body FLU to local FLU. The gravity vector is the third row of the rotation matrix.
+static void refresh_up(attitude_t *a) {
+    const float w = a->q[0], x = a->q[1], y = a->q[2], z = a->q[3];
+    a->gx = 2.0f * (x * z - w * y);
+    a->gy = 2.0f * (y * z + w * x);
+    a->gz = 1.0f - 2.0f * (x * x + y * y);
+}
+
 static void publish(attitude_t *a) {
     a->roll_rad = atan2f(a->gy, a->gz);
     a->pitch_rad = atan2f(-a->gx, sqrtf(a->gy * a->gy + a->gz * a->gz));
@@ -62,9 +70,21 @@ static void init_from(attitude_t *a, float x, float y, float z, bool keep_bias) 
         return;  // weightless or no data: stay invalid
     }
     a->valid = true;
-    a->gx = x / n;
-    a->gy = y / n;
-    a->gz = z / n;
+    // Shortest rotation taking the measured body up to world up. Around the
+    // antipode, use the other well-conditioned construction (start at half a roll).
+    const float ux = x / n, uy = y / n, uz = z / n;
+    if (uz >= 0.0f) {
+        const float w = sqrtf(0.5f * (1.0f + uz));
+        a->q[0] = w;
+        a->q[1] = 0.5f * uy / w;
+        a->q[2] = -0.5f * ux / w;
+    } else {
+        const float qx = sqrtf(0.5f * (1.0f - uz));
+        a->q[0] = 0.5f * uy / qx;
+        a->q[1] = qx;
+        a->q[3] = 0.5f * ux / qx;
+    }
+    refresh_up(a);
     a->lp_x = a->prev_x = x;
     a->lp_y = a->prev_y = y;
     a->lp_z = a->prev_z = z;
@@ -155,15 +175,42 @@ void attitude_step(attitude_t *a, const attitude_in_t *in) {
     const float wx = in->gx_rps - a->bx + k * ex;
     const float wy = in->gy_rps - a->by + k * ey;
     const float wz = in->gz_rps + k * ez;
-    // dg/dt = g x w (the world-fixed "up" rotates opposite to the body).
-    const float ngx = a->gx + dt * (a->gy * wz - a->gz * wy);
-    const float ngy = a->gy + dt * (a->gz * wx - a->gx * wz);
-    const float ngz = a->gz + dt * (a->gx * wy - a->gy * wx);
-    const float inv = 1.0f / sqrtf(ngx * ngx + ngy * ngy + ngz * ngz);
-    a->gx = ngx * inv;
-    a->gy = ngy * inv;
-    a->gz = ngz * inv;
+    // dq/dt = q * (0, body rate) / 2. Integrate and renormalize every window.
+    const float w0 = a->q[0], x0 = a->q[1], y0 = a->q[2], z0 = a->q[3];
+    const float h = 0.5f * dt;
+    const float qw = w0 - h * (x0 * wx + y0 * wy + z0 * wz);
+    const float qx = x0 + h * (w0 * wx + y0 * wz - z0 * wy);
+    const float qy = y0 + h * (w0 * wy + z0 * wx - x0 * wz);
+    const float qz = z0 + h * (w0 * wz + x0 * wy - y0 * wx);
+    const float inv = 1.0f / sqrtf(qw * qw + qx * qx + qy * qy + qz * qz);
+    a->q[0] = qw * inv;
+    a->q[1] = qx * inv;
+    a->q[2] = qy * inv;
+    a->q[3] = qz * inv;
+    refresh_up(a);
     publish(a);
+}
+
+void attitude_align_heading(attitude_t *a, float heading, float dt) {
+    // The projected heading is well-conditioned here. Fade the planar reference
+    // out with tilt so handling, vertical pitch and inversion are carried by the gyro.
+    if (!a->valid || a->gz <= 0.7f) {
+        return;
+    }
+    const float w = a->q[0], x = a->q[1], y = a->q[2], z = a->q[3];
+    const float fx = 1.0f - 2.0f * (y * y + z * z);
+    const float fy = 2.0f * (x * y + w * z);
+    const float c = cosf(heading), s = sinf(heading);
+    const float error = atan2f(s * fx - c * fy, c * fx + s * fy);
+    const float gain = clampf((a->gz - 0.7f) * 5.0f, 0.0f, 1.0f);
+    const float delta = a->age_s == 0.0f && gain == 1.0f
+        ? error : clamp_abs(12.0f * gain * error, 3.0f) * clampf(dt, 0.0f, ATT_MAX_DT_S);
+    const float ch = cosf(0.5f * delta), sh = sinf(0.5f * delta);
+    // Rotate about world up. This leaves the predicted gravity unchanged.
+    a->q[0] = ch * w - sh * z;
+    a->q[1] = ch * x - sh * y;
+    a->q[2] = ch * y + sh * x;
+    a->q[3] = ch * z + sh * w;
 }
 
 void attitude_quaternion(float roll, float pitch, float yaw_frd, float q[4]) {
