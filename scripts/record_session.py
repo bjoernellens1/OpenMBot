@@ -169,7 +169,6 @@ class Recorder:
         self.robot, self.writer, self.clock, self.sleep = robot, writer, clock, sleep
         self._stop = threading.Event()
         self._threads = []
-        self.motion_sent = False
 
     def start(self):
         self.robot.on_datagram = lambda data, now: self.writer.add_mavlink(data, now)
@@ -202,40 +201,42 @@ class Recorder:
     # -- protocol
     def run_protocol(self, name, *, drive=False, prompt=lambda text: None, step=False):
         """Run the segments of a protocol. With drive=False nothing is commanded; the operator moves the robot."""
-        armed = False
+        for seg, v, w, seconds, text in PROTOCOLS[name]:
+            if abs(v) > MOTION_LIMITS["v"] or abs(w) > MOTION_LIMITS["w"]:
+                raise ValueError(f"segment {seg} exceeds the script motion limits")
+            if text:
+                prompt(text)
+            if step:
+                prompt(f"Press Enter to start '{seg}' ({seconds:g} s)")
+            self._record_segment(seg, v, w, seconds, drive and (v != 0 or w != 0))
+            self.writer.add_event("segment", self.clock(), name=seg, phase="end")
+
+    def _record_segment(self, name, v, w, seconds, moving):
+        if moving:
+            self.robot.arm()
         try:
-            for seg, v, w, seconds, text in PROTOCOLS[name]:
-                if abs(v) > MOTION_LIMITS["v"] or abs(w) > MOTION_LIMITS["w"]:
-                    raise ValueError(f"segment {seg} exceeds the script motion limits")
-                if text:
-                    prompt(text)
-                if step:
-                    prompt(f"Press Enter to start '{seg}' ({seconds:g} s)")
-                self.writer.add_event("segment", self.clock(), name=seg, phase="start", v=v, w=w, seconds=seconds)
-                end = self.clock() + seconds
-                moving = drive and (v != 0 or w != 0)
-                if moving and not armed:
-                    self.robot.arm()
-                    armed = True
-                while self.clock() < end:
-                    if moving:
-                        try:
-                            self.robot.command_velocity(v, w, 0.4)
-                        except RuntimeError as error:
-                            # The firmware disarmed (stall, stop reason, refusal): keep recording, re-arm at the next segment.
-                            self.writer.add_event("note", self.clock(), text=f"motion ended: {error}", segment=seg)
-                            moving = armed = False
-                        else:
-                            self.writer.add_event("command", self.clock(), v=v, w=w)
-                            self.motion_sent = True
-                    self.sleep(0.2)
-                if moving:
-                    self.writer.add_event("command", self.clock(), v=0.0, w=0.0)
-                self.writer.add_event("segment", self.clock(), name=seg, phase="end")
+            begin = self.clock()
+            end = begin + seconds
+            self.writer.add_event("segment", begin, name=name, phase="start", v=v, w=w, seconds=seconds)
+            while (remaining := end - (stamp := self.clock())) > 0.0:
+                if moving and remaining >= 0.001:
+                    try:
+                        self.robot.command_velocity(v, w, min(0.4, remaining))
+                    except RuntimeError as error:
+                        self.writer.add_event("note", self.clock(), text=f"motion ended: {error}", segment=name)
+                        moving = False
+                        self._stop_segment()
+                    else:
+                        self.writer.add_event("command", stamp, v=v, w=w)
+                self.sleep(min(0.2, remaining))
         finally:
-            if armed:
-                self.robot.stop()
-                self.writer.add_event("command", self.clock(), v=0.0, w=0.0)
+            if moving:
+                self._stop_segment()
+
+    def _stop_segment(self):
+        stamp = self.clock()
+        self.robot.stop()
+        self.writer.add_event("command", stamp, v=0.0, w=0.0)
 
 
 class Console:
@@ -332,10 +333,6 @@ def main(argv=None):
             rec.stop()
             if stream is not None:
                 stream.close()
-            try:
-                robot.stop()
-            except Exception:
-                pass
             robot.close()
         print("done:", writer.counts)
     return 0

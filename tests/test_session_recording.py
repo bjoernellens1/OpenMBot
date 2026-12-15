@@ -89,6 +89,8 @@ class FakeRobot:
     def arm(self): self.calls.append("arm")
     def command_velocity(self, v, w, d): self.calls.append(("v", v, w))
     def stop(self): self.calls.append("stop")
+    def sync_clock(self): pass
+    def close(self): self.calls.append("close")
 
 
 def fake_clock():
@@ -116,6 +118,39 @@ def test_protocol_with_drive_arms_commands_and_stops(tmp_path):
     assert robot.calls[0] == "arm" and robot.calls[-1] == "stop"
     speeds = {c[1] for c in robot.calls if isinstance(c, tuple)}
     assert max(abs(v) for v in speeds) <= R.MOTION_LIMITS["v"]
+
+
+def test_stop_precedes_the_next_prompt_and_bounds_the_last_setpoint(tmp_path, monkeypatch):
+    now, sleep = fake_clock()
+    robot = FakeRobot()
+    monkeypatch.setitem(R.PROTOCOLS, "test", [
+        ("speed", 0.2, 0, 0.25, ""),
+        ("pause", 0, 0, 0.5, "check wheels"),
+    ])
+
+    def velocity(v, w, duration):
+        assert now() + duration <= 0.25 + 1e-12
+        robot.calls.append(("v", v, w))
+
+    def prompt(_):
+        assert robot.calls[-1] == "stop"
+
+    robot.command_velocity = velocity
+    path = tmp_path / "p.omsession"
+    with SessionWriter(path, clock=now) as writer:
+        R.Recorder(robot, writer, clock=now, sleep=sleep).run_protocol("test", drive=True, prompt=prompt)
+    commands = [(event["t"], event["v"]) for event in _events(path) if event["kind"] == "command"]
+    assert commands == [(0.0, 0.2), (0.2, 0.2), (0.25, 0.0)]
+
+
+def test_passive_cli_closes_without_a_stop_command(tmp_path, monkeypatch):
+    from openmbot.mavlink_robot import MavlinkRobot
+
+    robot = FakeRobot()
+    monkeypatch.setattr(MavlinkRobot, "connect", lambda *args: robot)
+    path = tmp_path / "p.omsession"
+    assert R.main(["--host", "fake", "--out", str(path), "--seconds", "0.001", "--no-stdin"]) == 0
+    assert robot.calls == ["close"]
 
 
 def test_drive_stops_on_error_and_keeps_recording(tmp_path):

@@ -76,7 +76,8 @@ clock. Raw datagrams are stored rather than decoded values so a decoder fix appl
 ### Bench protocol
 
 Preconditions: robot on Wi-Fi, one Link client only (stop the dashboard and teleop), charged battery, quiet room, someone at the power switch for
-anything that moves. Without `--drive` nothing is commanded.
+anything that moves. Without `--drive` the recorder sends no motion or stop commands. A driven segment
+expires its final setpoint by the segment boundary and explicitly stops before the next operator prompt.
 
 1. Stand, wheels free, observe only, 60 s: `record_session.py --host H --out stand_idle.omsession --label stand_idle --seconds 60`; do not touch it. Gives the noise floor of IMU and (later) mic.
 2. Stand, scripted speeds: `--protocol stand --drive --audio usb|wifi` (about 150 s). Ten speed steps 0.05-0.5 m/s give the speed -> pitch map (`fit_pitch_speed`), then forward, reverse, spins, a gentle one-wheel squeeze (type `hand_stall` when you squeeze: the pitch must drop and strain noise rise),
