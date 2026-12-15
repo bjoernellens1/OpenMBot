@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -72,7 +73,6 @@ enum {
 
 static StaticTask_t mav_task;
 static TaskHandle_t mav_handle;
-static StackType_t mav_stack[STACK_BYTES / sizeof(StackType_t)];
 static bool started;
 static uint16_t udp_port;
 // Single writer (the task); readers take unlocked word-sized snapshots for health display.
@@ -600,8 +600,14 @@ void openmbot_mavlink_start(uint16_t port, const uint8_t *psk) {
         .sin_port = htons(port),
         .sin_addr.s_addr = htonl(INADDR_BROADCAST),
     };
-    mav_handle = xTaskCreateStaticPinnedToCore(serve, "mavlink", sizeof(mav_stack), NULL,
-        MAV_PRIORITY, mav_stack, &mav_task, MAV_CORE);
+    // One-time stack from the internal heap: the 6144-byte M3 stack as static .bss overflowed
+    // dram0_0_seg by 2488 bytes. Never freed; the task loop itself allocates nothing.
+    StackType_t *stack = heap_caps_malloc(STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (stack == NULL) {
+        return;
+    }
+    mav_handle = xTaskCreateStaticPinnedToCore(serve, "mavlink", STACK_BYTES / sizeof(StackType_t), NULL,
+        MAV_PRIORITY, stack, &mav_task, MAV_CORE);
     if (mav_handle != NULL) {
         started = true;
     }
