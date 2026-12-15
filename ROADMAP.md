@@ -142,6 +142,16 @@ Measure only a demonstrated bottleneck or a requirement: fresh sample age/rate, 
 
 Full Blockly/browser IDE, mandatory micro-ROS (optional adapter is MAVLink stage M6), advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
 
+### Deferred follow-up: sparse-sensing SLAM (noted 2026-12-15)
+
+When picked up, prototype in the simulator arena first (known ground truth, measured error):
+- backbone: the on-device fused odometry (wheels + gyro);
+- a sweep behaviour that turns in place every ~1 m or when uncertain, to build a 360° sonar "multi-scan" (in the spirit of Beevers & Huang, *SLAM with sparse sensing*, ICRA 2006);
+- a host-side Rao-Blackwellised grid particle filter (50–100 particles) on the device-stamped samples, with the existing `openmbot/mapping.py` / `openmbot/sparse_map.py` grids as maps;
+- optional exact loop closures from coloured floor marks read by the quad colour sensor, and Wi-Fi RSSI as a weak prior later.
+
+Expected: room-scale maps, walls to ~5–10 cm. Long featureless corridors and clutter stay weak. Show the result in the 3D web teleop map view.
+
 ### Deferred educational companion: OpenMBot Arena
 
 [OpenMBot Arena](docs/ARENA.md) remains a separate future educational project for shared simulation/physical challenges. Do not create a second runtime or active workstream.
