@@ -179,6 +179,67 @@ Add `--native-link-base --native-link-candidate` when both applications use nati
 
 The test rejects a bad digest, cuts power during a sector write and during confirmation, and checks guest and host readback of a complete candidate. It verifies rollback for an unconfirmed or damaged candidate, persistent boot selection after confirmation, and files shared by both slots. A full-size application can take several minutes to write in QEMU. Physical app-slot updates require bench evidence.
 
+## Digital twin: live, emulated, simulated and replayed
+
+Provide a lightweight browser dashboard and optional research capabilities on the **same data/model/visualization path**. Do not build two twins or maintain separate rendering engines. Use the existing SDK/backend, map, recorder and QEMU world; no mandatory ROS installation, new embedded middleware, proprietary cloud service or separate project.
+
+### Selected viewer and canonical interfaces
+
+Start with an existing [Lichtblick](https://lichtblick-suite.github.io/docs/) browser/desktop viewer and a checked-in dashboard layout. It supports Foxglove WebSocket, ROS message schemas, 3D visualization, plots and MCAP playback; reuse its panels rather than write our own Three.js renderer, web framework, charts, playback controls or frontend build system. Verify that a pinned prebuilt viewer and selected layout work locally/offline. Offer hosted viewer only as an optional convenience, not a required cloud dependency. Keep the visualization adapter read-only and bound to loopback by default. No custom frontend, Rerun, or additional rendering dependency unless a concrete missing capability warrants a small presentation-only extension.
+
+```mermaid
+flowchart TD
+    Real[Physical Core: Link now, MAVLink 2 target] --> SDK[Existing SDK / backend]
+    Guest[Actual firmware in QEMU] --> SDK
+    World[Shared deterministic simulator] <-->|Virtual peripherals / finite wheel commands| Guest
+    World --> SDK
+    Log[Recorded sensor/state/command stream] --> SDK
+    SDK --> Project[One projection to standard ROS message schemas]
+    Model[One versioned URDF and calibration] --> Project
+    Project --> Standalone[Optional Python WebSocket and MCAP sink]
+    Project --> ROS[Existing ROS 2 Jazzy publisher]
+    Standalone --> View[Same Lichtblick dashboard layout]
+    ROS --> Bridge[Upstream Foxglove bridge]
+    Bridge --> View
+    ROS --> Research[RViz / rosbag2 / Gazebo / external tracking]
+```
+
+Canonical interfaces: keep MAVLink 2 as the selected embedded wire protocol (#132), existing SDK types and native recording semantics as the internal contract, and standard ROS 2 message definitions as the host visualization/research interchange. Use SI units and REP-103/105 frames. Do not invent a second dashboard DTO hierarchy, general-purpose state bus, custom serialization or an alternative map format.
+
+| State | Canonical host interface |
+| --- | --- |
+| Robot geometry | URDF/Xacro (one model; cleared visual assets) |
+| Transforms / joint state | tf2_msgs/TFMessage, sensor_msgs/JointState |
+| Local pose, twist and covariance | nav_msgs/Odometry |
+| IMU, range, battery | sensor_msgs/Imu, Range, BatteryState |
+| Map and trajectory | nav_msgs/OccupancyGrid, nav_msgs/Path |
+| Runtime status | diagnostic_msgs/DiagnosticArray |
+| Commands | Existing SDK managed motion; geometry_msgs/TwistStamped in ROS when qualified |
+| Recordings | Existing onboard OMBR plus host MCAP with standard schemas; rosbag2 for research |
+
+One shared conversion from SDK/recorder data to canonical fields, used by both sinks. Reuse the current ROS publisher logic; adapt the type construction/serialization boundary rather than duplicate data conversion. In research mode use the existing ROS driver and upstream foxglove_bridge, and rosbag2. For the no-ROS install, first verify a small optional Python adapter using the upstream Foxglove SDK (MIT, WebSocket and MCAP) and, if needed, rosbags' Jazzy type store/CDR serializer. Publish the exact ROS 2 schema (ros2msg/ros2idl + CDR), using upstream type definitions and libraries rather than hand-writing serializers. These are candidate optional extras, not core dependencies; pin only after a working end-to-end demo. Confirm actual browser URDF/model asset loading, transform and map rendering, late-join static data, live/replay timestamp behavior, and packaging before selecting the minimal standalone implementation. If a separate type serializer is necessary, share the semantic field projection with the ROS publisher; never create parallel sensor processing. No ROS runtime, Node/npm, new HTTP server or GPU simulation is required for the proposed lightweight dashboard. Prebuilt viewer installation/serving is separate from the Python adapter unless a supported bundle is proven.
+
+### Dashboard layout
+
+One saved layout with a large robot-following, slightly elevated 3D view, orbit/top-down controls, articulated robot, floor occupancy grid, measured sonar cone/return, trajectory and pose uncertainty; compact speed/battery/link/fault indicators and plots of sensor values on the side. Use standard marker or viewer scene schemas only for presentation primitives not represented directly by standard messages, derived from the same model/state. Use no fake obstacle meshes, 3D reconstruction or exact robot pose claims from sparse sonar. Unknown/free/occupied map regions are distinct, and collision geometry is distinct from estimated occupancy. Use existing replay controls, not a second timeline. A clean FSD-inspired layout is a configuration target, not a UI clone or a new renderer.
+
+### Shared model, provenance and time
+
+- Use one measured, provenance-cleared robot description; a provisional primitive URDF is acceptable before full geometry is measured. Generate downstream meshes/collision/SDF from canonical data only as needed. Do not duplicate model parameters or publish private donor assets. Unmeasured geometry remains explicitly provisional.
+- Use `odom -> base_link -> sensor/wheel frames` and optional `map -> odom` from a single localization authority. Native pose when available, otherwise clearly labeled host estimate. The current native odometry is simulation-gated and Link does not stream every state yet. Show absent sensors as unavailable, not zero. Preserve per-field acquisition/receipt timestamps, session, freshness, calibration, uncertainty and provenance; do not imply ROS wall time is device acquisition time.
+- Physical telemetry, simulated observations, estimated state, simulation truth and predictions are distinct. Only independent tracking provides real ground truth. Use separate namespaces/frames for shadow simulation and truth; never feed truth to deployable estimation. Bound queues, keep acquisition independent of viewer/recorder, mark gaps and session changes. Interpolation is display-only, bounded and labeled. Retain the onboard recorder and existing replay format; host MCAP is a derived/export format, not a firmware requirement.
+- QEMU reuses the actual firmware, virtual mBuild and shared deterministic world; one physics clock/owner. The viewer never advances physics or acquires its own UART connection. Pause/step/speed control applies to simulation/replay only, not physical motion. Do not claim unsupported emulated peripherals or radio fidelity.
+
+### Optional research extension
+
+ROS 2 Jazzy is the research integration layer, with the same URDF, messages, frames and viewer layout. Use RViz only when existing ROS workflows need it, rosbag2/MCAP for research recordings, and Gazebo Harmonic when the simple simulator cannot represent the required dynamics, contact or sensor behavior. Connect QEMU to that world through the existing virtual-peripheral boundary when a specific experiment needs full firmware-in-the-loop. MuJoCo stays optional for measured research/learning needs, not a second default simulator. Use external motion capture and one shadow twin for system identification: admitted commands in, compare measured vs predicted wheel/pose/sensor state and covariance, fit offline and validate on held-out trajectories. No automatic calibration changes or motion authority from the visualization layer.
+
+### First increment and scope
+
+After the current physical Core milestone, start with the existing simulator, one provisional URDF, an existing viewer layout and standard joint/odom/map/sensor topics. Reuse the same projection for live read-only physical Link (MAVLink after migration), QEMU and one recording. The standalone optional install must work with a clean supported Python environment and a browser/viewer without ROS; research mode must consume the same canonical interface. Measure only a representative live update workload and verify a single recording/replay and reconnect. Do not require all sensor channels, a comprehensive dynamics model, custom UI, research dependencies or a new application schema before the initial demo. Stop at this acceptance; extend only for a demonstrated use case.
+
+References: [Lichtblick live data](https://lichtblick-suite.github.io/docs/docs/connecting-to-data/live-data/), [supported schemas](https://lichtblick-suite.github.io/docs/docs/visualization/message-schemas/), [Foxglove SDK](https://github.com/foxglove/foxglove-sdk), [ROS 2 CDR schemas](https://docs.foxglove.dev/docs/getting-started/custom/custom-schema-encodings), [rosbags type store](https://ternaris.gitlab.io/rosbags/topics/typesys.html). This is a proposed design; viewer interoperability, performance and installation have not yet been tested on OpenMBot.
+
 ## Donor boundaries
 
 Internal prototypes provide firmware/protocol knowledge, sensing, safety, odometry, mapping, calibration, exploration and simulation evidence. University-owned code and vendor artifacts are not assumed redistributable. Keep exact approved revisions, files and rights in the [provenance record](PROVENANCE.md). Keep private source details private. Use independent tests and permitted code. Research autonomy and large CAD assets remain outside the required production runtime.
