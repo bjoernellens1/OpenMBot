@@ -11,7 +11,7 @@ NO_ECHO_M = 300.0  # ultrasonic "no echo" sentinel (MAVLink DISTANCE_SENSOR max,
 TELEMETRY_KEYS = (
     "t_dev_us", "t_host_us", "pose", "pose_source", "roll", "pitch", "yaw_imu", "yaw_odom",
     "wheel", "range_m", "range_t_us", "colors", "battery_v", "battery_percent", "rtt_ms",
-    "leds", "arena", "mode", "link",
+    "led", "screen", "arena", "mode", "link",
 )
 
 

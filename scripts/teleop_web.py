@@ -137,11 +137,9 @@ class SimBackend:
         with self._lock:
             a = self.arena
             x, y, yaw = a.pose
-            moving = abs(a._v) > 1e-3 or abs(a._w) > 1e-3
             room = a._room
             return {
                 "colors": a.colors(), "imu_yaw": round(a.imu_yaw, 4), "tilt": a.tilt(),
-                "leds": ["#2fbf71" if moving else "#4cc9f0"] * 5,
                 "pose": {"x": round(x, 4), "y": round(y, 4), "yaw": round(yaw, 4)},
                 "arena": {"room": [room.min_x_m, room.max_x_m, room.min_y_m, room.max_y_m],
                           "boxes": [[b.x_m, b.y_m, b.half_x_m, b.half_y_m] for b in a.boxes],
@@ -349,11 +347,26 @@ def manifest(start_url="/"):
     }
 
 
+# TEMPORARY: feature frames that the URDF does not define yet (nominal, unmeasured). Delete this table
+# when the single-source robot model generator provides them in frames.json.
+TEMPORARY_FRAMES = (
+    ("quad_color_link", "base_link", (0.075, 0.0, -0.02)),
+    *((f"color_spot_{k}", "quad_color_link", (0.0, y, 0.0)) for k, y in enumerate((0.045, 0.015, -0.015, -0.045))),
+)
+
+
 def robot_frames():
     """Frame tree (joint origins) from the expanded URDF, via dashboard.load_robot_description."""
     import dashboard
     from openmbot.frames import frames_from_urdf
-    return frames_from_urdf(dashboard.load_robot_description())
+    frames = frames_from_urdf(dashboard.load_robot_description())
+    have = {j["child"] for j in frames["joints"]}
+    for child, parent, xyz in TEMPORARY_FRAMES:
+        if child not in have:
+            frames["joints"].append({"name": child + "_joint", "type": "fixed", "parent": parent, "child": child,
+                                     "xyz": list(xyz), "rpy": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "temporary": True})
+            frames["links"].append(child)
+    return frames
 
 
 class TelemetryHub:
@@ -373,9 +386,15 @@ class TelemetryHub:
         self.odom = WheelOdometry(_CAL.wheel_radius_m, _CAL.wheel_track_m)
         self.tilt = TiltFilter()
         self.map = SparseMap()
+        self.mirror = None
+        try:
+            from openmbot.robot_mirror import Mirror
+            self.mirror = Mirror()
+        except Exception:  # the robot display code needs the repo's scripts; telemetry works without it
+            pass
         self.cv = threading.Condition()
         self.seq, self.payload, self.mode = 0, b"", None
-        self._last_sample, self._map_t, self._rates = None, 0.0, []
+        self._last_sample, self._map_t, self._rates, self._screen_sent = None, 0.0, [], 0
         self.running = True
 
     def reset(self):
@@ -394,10 +413,19 @@ class TelemetryHub:
         if mode != self.mode:
             self.mode = mode
             self.reset()
+        led, screen = None, 0
+        if self.mirror is not None:
+            from openmbot.robot_mirror import state_from
+            led, screen = self.mirror.step(state_from(self.teleop, self.teleop.diagnostics.snapshot()), time.monotonic())
         s = self.teleop.sample
         if s is None or s is self._last_sample:
-            return False
+            if led is None and screen == self._screen_sent:
+                return False
+            self._screen_sent = screen
+            self._publish({"led": led, "screen": screen})   # lights/screen changed between samples
+            return True
         self._last_sample = s
+        self._screen_sent = screen
         tel = robot.telemetry() if hasattr(robot, "telemetry") else {}
         t_s = s.device_time_us / 1e6 if s.device_time_us is not None else s.timestamp_s
         ox, oy, oyaw = self.odom.update(s.left_encoder_rad, s.right_encoder_rad, t_s)
@@ -437,15 +465,18 @@ class TelemetryHub:
                 {"r": c[0], "g": c[1], "b": c[2], "grey": round(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2])}
                 for c in colors],
             "battery_v": None, "battery_percent": d.get("battery_percent"), "rtt_ms": d.get("rtt_ms"),
-            "leds": tel.get("leds"), "arena": tel.get("arena"), "mode": mode, "link": d.get("state"),
-            "map": diff, "map_stats": {**self.map.stats(), "hz": round(len(self._rates) / 2.0, 1)},
+            "arena": tel.get("arena"), "mode": mode, "link": d.get("state"),
+            "led": list(self.mirror.led) if self.mirror is not None else None, "screen": screen, "map": diff, "map_stats": {**self.map.stats(), "hz": round(len(self._rates) / 2.0, 1)},
         }
+        self._publish(payload)
+        return True
+
+    def _publish(self, payload):
         data = json.dumps(payload, separators=(",", ":")).encode()
         with self.cv:
             self.seq += 1
             self.payload = data
             self.cv.notify_all()
-        return True
 
     def run(self):
         while self.running and self.teleop.running:
@@ -545,6 +576,11 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                 if token and self._query_auth(url):
                     start = f"/?token={token}"
                 self.reply(200, json.dumps(manifest(start)).encode(), "application/manifest+json", "no-cache")
+            elif path == "/screen.png":
+                png = hub.mirror.png if hub is not None and hub.mirror is not None else b""
+                if not png:
+                    return self.reply(404, b"no screen", "text/plain")
+                self.reply(200, png, "image/png", "no-store")
             elif path == "/frames.json":
                 self.reply(200, frames_json, "application/json", "public, max-age=3600")
             elif path == "/meshes/index.json":

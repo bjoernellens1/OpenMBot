@@ -100,25 +100,4 @@
     <child link="imu_link"/>
     <origin xyz="0 0 0.02"/>
   </joint>
-
-  <!-- Quad colour sensor: four spots under the front edge, looking down at the floor. The mounting
-       offsets are NOMINAL (not yet measured on the robot); spots are 3 cm apart along +Y. -->
-  <link name="quad_color_link"/>
-  <joint name="quad_color_joint" type="fixed">
-    <parent link="base_link"/>
-    <child link="quad_color_link"/>
-    <origin xyz="0.075 0 -0.02"/>
-  </joint>
-  <xacro:macro name="color_spot" params="index y">
-    <link name="color_spot_${index}"/>
-    <joint name="color_spot_${index}_joint" type="fixed">
-      <parent link="quad_color_link"/>
-      <child link="color_spot_${index}"/>
-      <origin xyz="0 ${y} 0"/>
-    </joint>
-  </xacro:macro>
-  <xacro:color_spot index="0" y="0.045"/>
-  <xacro:color_spot index="1" y="0.015"/>
-  <xacro:color_spot index="2" y="-0.015"/>
-  <xacro:color_spot index="3" y="-0.045"/>
 </robot>

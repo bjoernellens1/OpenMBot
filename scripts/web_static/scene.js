@@ -54,6 +54,17 @@ const glow = (color, opacity = 1, blending = THREE.AdditiveBlending) => new THRE
   vertexShader: 'attribute float aA; attribute float aU; varying float vA; varying float vU; void main(){vA=aA;vU=aU;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
   fragmentShader: 'uniform vec3 uColor; uniform float uOpacity; varying float vA; varying float vU; void main(){float e=smoothstep(0.55,1.0,abs(vU));gl_FragColor=vec4(uColor,vA*uOpacity*(0.3+0.7*e));}',
 });
+// beam: additive, depth-write off; soft centre, glowing rim (fresnel), falloff along the beam, outward scan band
+const beamMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uColor: { value: new THREE.Color('#4cc9f0') }, uOpacity: { value: 1 }, uScan: { value: 2 } },
+  vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vX; void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);vN=normalize(normalMatrix*normal);vV=-mv.xyz;vX=position.x;gl_Position=projectionMatrix*mv;}',
+  fragmentShader: `uniform vec3 uColor; uniform float uOpacity; uniform float uScan; varying vec3 vN; varying vec3 vV; varying float vX;
+    void main(){float rim=pow(1.0-abs(dot(normalize(vN),normalize(vV))),2.2);
+      float along=smoothstep(0.0,0.12,vX)*(1.0-0.55*smoothstep(0.5,1.0,vX));
+      float scan=exp(-pow((vX-uScan)/0.05,2.0))*0.7;
+      gl_FragColor=vec4(uColor,(0.05+0.5*rim+scan)*along*uOpacity);}`,
+});
 const TMPV = new THREE.Vector3(), TMPV2 = new THREE.Vector3(), TMPQ = new THREE.Quaternion(), TMPC = new THREE.Color();
 const toThree = (out, x, y, z) => out.set(x, z, -y);     // ROS -> three (camera only; geometry lives in `world`)
 
@@ -115,8 +126,30 @@ const mats = {
   eye: new THREE.MeshStandardMaterial({ color: 0x101820, metalness: 0.6, roughness: 0.3 }),
   ring: new THREE.MeshBasicMaterial({ color: 0x4cc9f0 }),
 };
-const leds = [];
 const wheels = {};
+// robot lights/screen mirror (the robot's own LED + display code evaluated on the server)
+const ledRig = [];
+let screenMesh = null; const screenImg = new Image(), screenTex = new THREE.Texture(screenImg);
+screenTex.colorSpace = THREE.SRGBColorSpace; screenTex.magFilter = screenTex.minFilter = THREE.NearestFilter; screenTex.generateMipmaps = false;
+screenImg.onload = () => { screenTex.needsUpdate = true; };
+let haloTex = null;
+function registerLed(mat, x, y, z, size = 0.05) {
+  haloTex = haloTex || radialTex('rgba(255,255,255,1)', 'rgba(255,255,255,0)');
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: 0x000000, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  sp.position.set(x, y, z); sp.scale.setScalar(size); sp.visible = false; N.base_link.add(sp); ledRig.push({ mat, sp });
+}
+function makeScreen(x, y, z, w, h) {
+  screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
+  screenMesh.position.set(x, y, z); N.base_link.add(screenMesh); return screenMesh;
+}
+const lg = (v) => Math.pow(Math.max(0, Math.min(1, v / 255)), 0.6);   // dim LEDs stay visible
+function applyLed(led) {
+  for (let i = 0; i < ledRig.length && i < 5; i++) {
+    const r = lg(led[i * 3]), g = lg(led[i * 3 + 1]), b = lg(led[i * 3 + 2]), lum = Math.max(r, g, b), m = ledRig[i].mat;
+    if (m.emissive) { m.emissive.setRGB(r, g, b); m.emissiveIntensity = lum ? 1.2 : 0; m.color.setRGB(r * 0.3 + 0.03, g * 0.3 + 0.03, b * 0.3 + 0.03); } else m.color.setRGB(r * 0.9 + 0.05, g * 0.9 + 0.05, b * 0.9 + 0.05);
+    const sp = ledRig[i].sp; sp.visible = lum > 0.02; sp.material.color.setRGB(r, g, b); sp.material.opacity = Math.min(1, 0.3 + lum * 0.7);
+  }
+}
 function addMesh(parent, geo, mat, x = 0, y = 0, z = 0, cast = true) {
   const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; parent.add(m); return m;
 }
@@ -124,11 +157,10 @@ function buildProcedural() {
   const body = N.base_link;
   addMesh(body, new RoundedBoxGeometry(0.17, 0.13, 0.05, 3, 0.012), mats.body, 0, 0, 0.0);
   addMesh(body, new RoundedBoxGeometry(0.15, 0.11, 0.01, 2, 0.004), mats.board, -0.004, 0, 0.03);
-  const sc = addMesh(body, new THREE.PlaneGeometry(0.07, 0.04), mats.screen, 0.0, 0, 0.0356, false);
-  sc.userData.screen = true;
+  makeScreen(0.0, 0, 0.0356, 0.04, 0.04);
   for (let i = 0; i < 5; i++) {      // RGB LED strip along the front edge of the top board
     const m = new THREE.MeshBasicMaterial({ color: 0x4cc9f0 });
-    addMesh(body, new THREE.SphereGeometry(0.0055, 10, 8), m, 0.066, -0.04 + i * 0.02, 0.0365, false); leds.push(m);
+    addMesh(body, new THREE.SphereGeometry(0.0055, 10, 8), m, 0.066, -0.04 + i * 0.02, 0.0365, false); registerLed(m, 0.066, -0.04 + i * 0.02, 0.0365, 0.07);
   }
   const caster = N.caster_link; if (caster) addMesh(caster, new THREE.SphereGeometry(0.01, 14, 10), mats.hub);
   for (const side of ['left_wheel', 'right_wheel']) {
@@ -163,6 +195,22 @@ async function tryMeshes() {
     // GLBs carry the glTF Y-up node transform: undo it once per mesh to sit in the ROS-frame link
     const hold = (obj, link) => { const h = new THREE.Group(); h.rotation.x = Math.PI / 2; h.add(obj); link.add(h); };
     hold(b.scene, N.base_link);
+    for (const r of ledRig) { N.base_link.remove(r.sp); r.sp.material.dispose(); } ledRig.length = 0;
+    if (screenMesh) { N.base_link.remove(screenMesh); screenMesh = null; }
+    N.base_link.updateWorldMatrix(true, true);   // one consistent pass: ancestors and the new meshes
+    const bb = new THREE.Box3(), cc = new THREE.Vector3(), byName = {};
+    b.scene.traverse((o) => { if (o.isMesh && o.material && o.material.name) byName[o.material.name] = o; });
+    for (const nm of ['led_red', 'led_orange', 'led_green', 'led_cyan', 'led_purple']) {
+      const o = byName[nm]; if (!o) continue;
+      bb.setFromObject(o); bb.getCenter(cc); N.base_link.worldToLocal(cc);    // link-frame centre of the LED
+      o.material = o.material.clone(); registerLed(o.material, cc.x, cc.y, cc.z + 0.004, 0.07);
+    }
+    if (byName.screen_bg) {
+      bb.setFromObject(byName.screen_bg); const mn = N.base_link.worldToLocal(bb.min.clone()), mx = N.base_link.worldToLocal(bb.max.clone());
+      const m = makeScreen((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, Math.max(mn.z, mx.z) + 0.0004, Math.abs(mx.x - mn.x), Math.abs(mx.y - mn.y));
+      m.rotation.z = Math.PI / 2; m.scale.set(1, 1, 1); m.geometry.dispose(); m.geometry = new THREE.PlaneGeometry(Math.abs(mx.y - mn.y), Math.abs(mx.x - mn.x));
+    }
+    if (cur.led) applyLed(cur.led);
     for (const side of ['left_wheel', 'right_wheel']) { const c = w.scene.clone(true); c.traverse((o) => { if (o.isMesh) o.castShadow = true; }); hold(c, N[side]); }
     return true;
   } catch (e) { return false; }
@@ -178,7 +226,7 @@ function coneGeo() {
   g.setAttribute('aA', new THREE.BufferAttribute(a, 1)); g.setAttribute('aU', new THREE.BufferAttribute(u, 1));
   return g;
 }
-const sonar = { root: new THREE.Group(), cone: null, disc: null, rim: null, dash: null, label: null, ctx: null, tex: null, lastTxt: '', lastT: 0, pulse: 0, r: 0.5, hasEcho: false };
+const sonar = { root: new THREE.Group(), cone: null, disc: null, rim: null, dash: null, label: null, ctx: null, tex: null, lastTxt: '', lastT: 0, pulse: 0, scan: 2, r: 0.5, hasEcho: false };
 const sonarCol = new THREE.Color();
 function ramp(r) {       // cyan -> amber -> red under 0.3 / 0.15 m
   if (r >= 0.3) return sonarCol.set('#4cc9f0');
@@ -186,7 +234,7 @@ function ramp(r) {       // cyan -> amber -> red under 0.3 / 0.15 m
   return sonarCol.set('#ffb703').lerp(TMPC.set('#ef4444'), Math.min(1, (0.15 - r) / 0.1));
 }
 function buildSonar() {
-  const mCone = glow('#4cc9f0', 0.9); sonar.cone = new THREE.Mesh(coneGeo(), mCone);
+  sonar.cone = new THREE.Mesh(coneGeo(), beamMat.clone());
   const discMat = glow('#4cc9f0', 0.22);
   const dg = new THREE.CircleGeometry(Math.tan(HALF), 40); dg.rotateY(Math.PI / 2);
   { const n = dg.attributes.position.count; dg.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(n).fill(0.9), 1)); dg.setAttribute('aU', new THREE.BufferAttribute(new Float32Array(n).fill(0.0), 1)); }
@@ -211,17 +259,18 @@ function drawLabel(txt) {
   x.fillStyle = '#fff'; x.font = '600 30px system-ui,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(txt, 80, 33);
   sonar.tex.needsUpdate = true;
 }
-function updateSonar(range, nowMs, newSample) {
+function updateSonar(range, nowMs, newSample, dt) {
   const echo = range != null;
   sonar.hasEcho = echo;
   const r = echo ? Math.max(0.03, Math.min(range, 3)) : 0.6;
   sonar.r += (r - sonar.r) * 0.35;
-  if (echo && newSample) sonar.pulse = 1;
+  if (echo && newSample) { sonar.pulse = 1; sonar.scan = 0; }
+  sonar.scan = Math.min(2, sonar.scan + dt * 2.2); sonar.cone.material.uniforms.uScan.value = sonar.scan;
   sonar.pulse *= 0.9;
   const col = echo ? ramp(range) : sonarCol.set('#6fb8d6');
   const rr = sonar.r, p = 1 + 0.06 * sonar.pulse;
   sonar.cone.scale.set(rr, rr, rr); sonar.cone.visible = echo;
-  sonar.cone.material.uniforms.uColor.value.copy(col); sonar.cone.material.uniforms.uOpacity.value = 0.5;
+  sonar.cone.material.uniforms.uColor.value.copy(col); sonar.cone.material.uniforms.uOpacity.value = 1.0;
   sonar.disc.visible = sonar.rim.visible = echo;
   sonar.disc.position.x = sonar.rim.position.x = rr; sonar.disc.scale.setScalar(rr * p); sonar.rim.scale.setScalar(rr * p);
   sonar.disc.material.uniforms.uColor.value.copy(col); sonar.rim.material.uniforms.uColor.value.copy(col);
@@ -328,7 +377,15 @@ pathGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((PN 
 { const a = new Float32Array((PN + 1) * 2), u = new Float32Array((PN + 1) * 2), idx = [];
   for (let i = 0; i <= PN; i++) { a[i * 2] = a[i * 2 + 1] = Math.pow(1 - i / PN, 1.2); u[i * 2] = -1; u[i * 2 + 1] = 1; if (i < PN) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2); }
   pathGeo.setAttribute('aA', new THREE.BufferAttribute(a, 1)); pathGeo.setAttribute('aU', new THREE.BufferAttribute(u, 1)); pathGeo.setIndex(idx); }
-const pathMat = glow('#2f8bff', 1.0);
+const pathMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uColor: { value: new THREE.Color('#2f8bff') }, uOpacity: { value: 1 }, uPhase: { value: 0 } },
+  vertexShader: 'attribute float aA; attribute float aU; varying float vA; varying float vU; varying float vS; void main(){vA=aA;vU=aU;vS=1.0-pow(aA,0.83);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+  fragmentShader: `uniform vec3 uColor; uniform float uOpacity; uniform float uPhase; varying float vA; varying float vU; varying float vS;
+    void main(){float soft=1.0-smoothstep(0.55,1.0,abs(vU)); float edge=smoothstep(0.78,0.96,abs(vU))*(1.0-smoothstep(0.96,1.0,abs(vU)));
+      float ch=smoothstep(0.30,0.5,abs(fract(vS*7.0-uPhase+abs(vU)*0.35)-0.5));
+      gl_FragColor=vec4(uColor,vA*uOpacity*(soft*(0.16+0.5*ch)+edge*0.9));}`,
+});
 const pathMesh = new THREE.Mesh(pathGeo, pathMat); pathMesh.frustumCulled = false; pathMesh.renderOrder = 1;
 let pv = 0, pw = 0, pk = 0;
 function updatePath(dt) {
@@ -336,7 +393,7 @@ function updatePath(dt) {
   const k = 1 - Math.exp(-dt * 10); pv += (v - pv) * k; pw += (w - pw) * k;
   const moving = Math.abs(pv) > 0.015;
   pk += ((moving ? 1 : 0) - pk) * (1 - Math.exp(-dt * 8));
-  pathMesh.visible = pk > 0.02; pathMat.uniforms.uOpacity.value = pk;
+  pathMesh.visible = pk > 0.02; pathMat.uniforms.uOpacity.value = pk; pathMat.uniforms.uPhase.value = (pathMat.uniforms.uPhase.value + dt * Math.abs(pv) * 5) % 1;
   if (!pathMesh.visible) return;
   const T = 1.5, p = pathGeo.attributes.position.array, hw = 0.05;
   for (let i = 0; i <= PN; i++) {
@@ -506,10 +563,13 @@ const rate = { n: 0, t: 0, hz: 0 };
 function onTelemetry(p) {
   const nowMs = performance.now();
   streamAt = nowMs;
+  if (p.led) { cur.led = p.led; cur.ledDirty = true; }
+  if (p.screen && p.screen !== cur.screenV) { cur.screenV = p.screen; screenImg.src = '/screen.png?v=' + p.screen + (TOKEN ? '&token=' + encodeURIComponent(TOKEN) : ''); }
+  if (p.mode === undefined) return;   // lights/screen-only update
   if (p.mode !== cur.mode) { cur.mode = p.mode; TELE.mode = p.mode; document.body.dataset.mode = p.mode; buf.reset(); trN = 0; clearMapView(); cache.clear(); hitT.fill(-1e9); }
   TELE.tel = p; cur.mode = p.mode;
   arena.visible = p.mode === 'sim' && !!p.arena; if (p.arena) buildArena(p.arena);
-  cur.leds = p.leds; cur.colors = p.colors; cur.yawImu = p.yaw_imu;
+  cur.colors = p.colors; cur.yawImu = p.yaw_imu;
   if (p.pose) {
     const tMs = (p.t_dev_us != null ? p.t_dev_us : p.t_host_us) / 1000;
     const w = p.wheel || {};
@@ -729,11 +789,11 @@ function frame(time, xrFrame) {
   updatePath(dt); ringGroup.position.set(disp.x, disp.y, 0); yawArm.rotation.z = disp.yaw;
   imuArm.visible = cur.yawImu != null; imuArm.rotation.z = cur.yawImu || 0;
   pushTrail(disp.x, disp.y);
-  updateSonar(cur.range, now, sampleFlag);
+  updateSonar(cur.range, now, sampleFlag, dt);
   updateColor(cur.colors, cur.colorsFresh, now, 0, disp); cur.colorsFresh = false; sampleFlag = false;
   fadeHits(now);
   if (voxDirty && mapStyle === 'voxels') rebuildVox();
-  if (cur.leds) for (let i = 0; i < leds.length; i++) leds[i].color.set(cur.leds[i % cur.leds.length]);
+  if (cur.ledDirty && cur.led) { cur.ledDirty = false; applyLed(cur.led); }
   const accent = ACC[cur.mode] || ACC.real; mats.screen.color.copy(accent); mats.ring.color.copy(accent); yawMark.material.color.copy(accent);
   gridMat.uniforms.uColor.value.set(cur.mode === 'sim' ? '#4de6d8' : '#5aa8ff');
   if (xrActive) { xrPlace(); drawHud(now); } else { updateCamera(dt); }
