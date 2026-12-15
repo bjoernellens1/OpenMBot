@@ -30,6 +30,7 @@ float mprof_step(mprof_t *p, float target, const mprof_limits_t *limits, float d
     const float envelope = sqrtf(2.0f * MARGIN * jerk * remaining);
     const float a_des = s * fminf(a_lim, envelope);
     const float step = jerk * dt;
+    const float a_before = p->a;
     if (a_des > p->a + step) {
         p->a += step;
     } else if (a_des < p->a - step) {
@@ -38,8 +39,7 @@ float mprof_step(mprof_t *p, float target, const mprof_limits_t *limits, float d
         p->a = a_des;
     }
     // Trapezoidal integration of v.
-    const float a_before = p->a;
-    p->v += a_before * dt;
+    p->v += 0.5f * (a_before + p->a) * dt;
     if ((p->v - target) * s > 0.0f) {  // crossed the target within the step: settle on it
         p->v = target;
         p->a = 0.0f;

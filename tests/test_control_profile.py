@@ -57,20 +57,21 @@ def test_reversal_passes_through_zero_smoothly(lib):
     assert max(jerks) <= 15.0 * 1.5 * 1.0001 + 1e-3                   # the deceleration phase scales its jerk by a_dec/a_acc
 
 
-def test_retarget_during_the_ramp_overshoots_by_at_most_the_jerk_stopping_term(lib):
+@pytest.mark.parametrize("target", [0.15, 0.18])
+def test_retarget_during_the_ramp_overshoots_by_at_most_the_jerk_stopping_term(lib, target):
     lib.chp_reset()
     a = ctypes.c_float()
     for _ in range(20):                                               # accelerating toward 0.4
-        lib.chp_step(0.4, 1.0, 1.5, 15.0, DT, ctypes.byref(a))
+        initial_speed = lib.chp_step(0.4, 1.0, 1.5, 15.0, DT, ctypes.byref(a))
     accel = a.value
     peak = 0.0
     v = 0.0
     for _ in range(300):
-        v = lib.chp_step(0.15, 1.0, 1.5, 15.0, DT, ctypes.byref(a))
+        v = lib.chp_step(target, 1.0, 1.5, 15.0, DT, ctypes.byref(a))
         peak = max(peak, v)
     bound = accel * accel / (2 * 15.0 * 1.5)                          # a^2 / (2 jerk) with the deceleration jerk
-    assert peak - 0.15 <= bound + 0.01
-    assert abs(v - 0.15) < 1e-6
+    assert peak - max(initial_speed, target) <= bound + 0.01
+    assert abs(v - target) < 1e-6
 
 
 def test_random_target_sequences_never_break_the_limits(lib):

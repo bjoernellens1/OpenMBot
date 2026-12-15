@@ -112,8 +112,10 @@ def make_plan(mode: str = "floor", speeds=(0.06, 0.12, 0.24, 0.40), turn_rates=(
         big = v >= 0.24
         dur = 1.6 if v < 0.3 else 1.2
         add(f"step_up_{v:.2f}", "big" if big else "linear", _hold(0.5) + _hold(dur, sign * v))
-        # Step down to a half without stopping (a zero setpoint would drop the lease).
-        add(f"step_down_{v:.2f}", "big" if big else "linear", _hold(dur, sign * v / 2))
+        # A large downward step must exercise the deceleration limit. Keep the
+        # command nonzero so it does not drop the motion lease.
+        down = v / 4 if big else v / 2
+        add(f"step_down_{v:.2f}", "big" if big else "linear", _hold(dur, sign * down))
         add(f"rest_{v:.2f}", "rest", _hold(0.8))
         sign = -sign
     # Chirp 0.3 -> 3 Hz around 0.15 m/s (the setpoint stream is 20 Hz).
