@@ -17,7 +17,11 @@ self.addEventListener('fetch', (event) => {
   const req = event.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   if (LIVE.some((p) => url.pathname === p || url.pathname.startsWith(p + '/'))) return;   // never touch live endpoints
-  if (req.mode === 'navigate') {            // page: network first so updates win, cached shell when offline
+  // The page, the app's own scripts and frames: network first so an update is never hidden behind a stale
+  // cache; the cached copy only serves offline. Big, versioned assets (three.js, icons, meshes) stay cache first.
+  const appCode = url.pathname === '/frames.json' || (url.pathname.startsWith('/static/') && !url.pathname.startsWith('/static/three/')
+    && !url.pathname.startsWith('/static/icons/'));
+  if (req.mode === 'navigate' || appCode) {
     event.respondWith(fetch(req).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); return r; })
       .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || Response.error())));
     return;
