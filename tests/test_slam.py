@@ -187,6 +187,10 @@ def test_live_slam_deduplicates_and_accepts_new_clock_after_reset():
         assert worker.snapshot()["samples"] == 0
         worker.submit(10_000, (3.0, 2.0, 0.5), 1.2)
         assert wait_for_stamp(10_000)["pose"] == pytest.approx({"x": 3.0, "y": 2.0, "yaw": 0.5})
+        during_gap = worker.snapshot((3.0, 3.0, 1.0), 1_000_000)
+        assert during_gap["pose"] == pytest.approx({"x": 3.0, "y": 3.0, "yaw": 1.0})
+        assert during_gap["stamp_us"] == 10_000 and during_gap["pose_t_us"] == 1_000_000
+        assert during_gap["samples"] == 1 and during_gap["scans"] == 0
     finally:
         worker.close()
 

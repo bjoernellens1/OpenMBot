@@ -6,7 +6,7 @@ The simulator has ground-truth tests, and an opt-in dashboard preview processes 
 
 Start the real dashboard with `python scripts/teleop_web.py --host ROBOT_IP --slam-preview`. **Debug** shows the processed sample and scan counts, and how far the SLAM pose differs from the display pose. The `slam` object in `/telemetry` carries the candidate pose, spread, sample age, scan processing time and dropped-input count. The dashboard host runs the filter on a bounded queue. Drive and turn manually so the filter sees obstacles from different directions. The normal pose and map remain the source for the 3D view while the candidate is evaluated.
 
-The host interpolates fused pose to the CyberPi's sonar timestamp. It skips saturation at the firmware's 3 m ceiling, samples without a nearby position on the same clock, and samples flagged as wheel slip or stand use. Clearing the map, switching robot or backend, or observing a device clock restart resets the candidate.
+The host interpolates fused pose to the CyberPi's sonar timestamp. It skips saturation at the firmware's 3 m ceiling, samples without a nearby position on the same clock, and samples flagged as wheel slip or stand use. During a gap in echoes, the reported candidate applies the last correction to current odometry. `stamp_us` records the last processed sonar sample, while `pose_t_us` dates the current candidate pose. Clearing the map, switching robot or backend, or observing a device clock restart resets the candidate.
 
 The preview uses eight particles, 6 cm cells, a 65° in-place scan threshold and a narrower motion-noise model for already-fused odometry. In replay of three real drives (5,262 timestamped sonar readings), scan processing p95 was 1.0, 5.6 and 6.6 ms on the dashboard host. Compared with an odometry-only version of the same mapper, mean next-echo prediction error on paired readings was 11→11 cm, 26→24 cm and 57→39 cm. The third recording's median error rose from 15 to 26 cm. This checks how well the existing map predicts subsequent echoes. Pose and wall accuracy still need a floor drive with independent position and heading references.
 
@@ -80,7 +80,7 @@ Wall accuracy is only measured through the precision column (cells within 5 cm o
 
 - Long featureless corridors: a wall seen only from one side fixes the distance but not the position along it; the cloud elongates and odometry error along the corridor is not corrected. Use the colour marks or a sweep near a corner.
 - Clutter and thin objects: the wide beam returns the nearest surface in 30 degrees, so small obstacles smear into arcs until other poses carve them; the likelihood is only as good as the early, smeared map.
-- Sonar-blind surfaces: incidence above about 38 deg returns nothing; glass and soft furniture are unreliable.
+- Sonar-blind surfaces: smooth walls can reflect sound away at oblique angles. Turn the front sensor toward the wall and repeat from separated positions. Use the resulting echoes as wall evidence and treat missed returns as ambiguous.
 - Fixed window: the block table is bounded by `bounds` (default the arena plus margin); a real home needs a hashed table so the window can grow.
 - Sweeps cost time (about 6.6 s per metre of driving at the default); the planner is open loop and does not yet pick informative places to sweep.
 - The live preview is experimental. The injected simulator drift is a model, and there is no measured pose or wall error for the live preview yet.

@@ -54,7 +54,7 @@ export function setArena(a, sim) {
 // ---------------------------------------------------------------- live map
 export const cache = new BlockCache();
 export let mapStyle = localStorage.getItem('mapStyle') || 'voxels';
-const B = 16, WALL_H = 0.15, OCC_SHOW = 6, PROV_SHOW = 5;
+const B = 16, WALL_H = 0.15, OCC_SHOW = 6, PROV_SHOW = 3;
 let vox = null, cap = 0, top = 0, epoch = -1, busy = false;
 let hc, ht, fl, alive, ck, sx, sy;
 const slotOf = new Map(), freeSlots = [], tiles = new Map(), tileGroup = new THREE.Group(); odom.add(tileGroup);

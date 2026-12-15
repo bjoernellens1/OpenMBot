@@ -143,3 +143,18 @@ def test_straight_sonar_approach_confirms_wall_while_stationary_scan_stays_tenta
         stationary.add_sample(i * 0.15, 0.0, 0.02, 0.0, 1.02)
     assert moving.sample(1.02, 0.02)[0] >= sparse_map.OCC_SHOW
     assert max(int(block[0].max()) for block in stationary.blocks.values()) < sparse_map.OCC_SHOW
+
+
+def test_spin_in_place_draws_tentative_walls_without_confirming_them():
+    m = sparse_map.SparseMap()
+    # One full turn at the Normal preset (2.2 rad/s), with usable returns near each wall normal.
+    for i in range(math.ceil(math.tau / 0.22) + 2):
+        yaw = i * 0.22
+        dx, dy = math.cos(yaw), math.sin(yaw)
+        near_normal = abs(math.remainder(yaw, math.pi / 2)) <= math.radians(13)
+        echo = 1.0 / max(abs(dx), abs(dy)) - SENSOR_FORWARD_M if near_normal else None
+        m.add_sample(i * 0.1, SENSOR_FORWARD_M * dx, SENSOR_FORWARD_M * dy, yaw, echo, pivot=(0.0, 0.0))
+    cells = [((x + 0.5) * m.res, (y + 0.5) * m.res) for x, y in occupied_cells(m, thresh=3)]
+    for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+        assert any(abs(dx * x + dy * y - 1.0) < 0.08 for x, y in cells)
+    assert not occupied_cells(m)

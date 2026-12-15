@@ -664,13 +664,13 @@ class TelemetryHub:
             self._track_t = t_pose
             self.track.add(t_pose, x, y, yaw)
             # Metered samples can repeat the last sonar packet. Feed the median and map only distinct echoes.
-            if (not lifted and raw_range is not None and t_echo is not None
+            if mode == "real" and not lifted:
+                self._real_echo(t_echo, raw_range, rng, source if s.range_device_time_us is not None else None)
+            elif (mode != "real" and not lifted and raw_range is not None and t_echo is not None
                     and (self._echo_t is None or t_echo > self._echo_t) and t_echo <= pose_t_us + 50_000):
                 self._echo_t = t_echo
                 px, py, pyaw = self.track.at(t_echo / 1e6)
                 self._map_sample(t_echo / 1e6, px, py, pyaw, rng)
-            if self.slam is not None and mode == "real" and not lifted:
-                self._slam_sample(s.range_device_time_us, raw_range, rng, source)
         now = time.monotonic()
         diff = None
         if self.map.dirty and now - self._map_t >= self.MAP_PERIOD_S:
@@ -707,7 +707,8 @@ class TelemetryHub:
             "battery_percent": d.get("battery_percent") if mode == "sim" else tel.get("battery_percent", d.get("battery_percent")),
             "power": _power_view(tel.get("power")), "rtt_ms": d.get("rtt_ms"),
             "arena": tel.get("arena"), "mode": mode, "link": d.get("state"), "robot_generation": generation,
-            "slam": self.slam.snapshot() if mode == "real" and self.slam is not None else None,
+            "slam": self.slam.snapshot((x, y, yaw) if x is not None else None, pose_t_us)
+            if mode == "real" and self.slam is not None else None,
             "led": list(self.mirror.led) if self.mirror is not None else None, "eyes": tel.get("eyes"), "screen": screen,
             "map": diff, "map_stats": {**self._map_stats, "hz": round(len(self._rates) / 2.0, 1)},
         }
@@ -731,22 +732,20 @@ class TelemetryHub:
         sy = y + self.sonar_offset[0] * math.sin(yaw) + self.sonar_offset[1] * math.cos(yaw)
         self.map.add_sample(t, sx, sy, yaw, rng, pivot=(x, y))
 
-    def _slam_sample(self, stamp_us, raw_range, rng, source):
-        from openmbot.telemetry import NO_ECHO_M
-        if stamp_us is None or not self.track.h or source not in ("device-estimate", "host-odometry+imu"):
+    def _real_echo(self, stamp_us, raw_range, rng, source):
+        if stamp_us is None or (self._echo_t is not None and stamp_us <= self._echo_t):
+            return
+        # A miss is ambiguous, including the firmware's saturated 3 m values.
+        if raw_range is None or raw_range >= 3.0 or rng is None or rng < 0.03:
             return
         timestamp = stamp_us / 1e6
-        oldest, latest = self.track.h[0][0], self.track.h[-1][0]
-        if not (max(oldest, latest - 0.25) <= timestamp <= latest):
+        pose = self.track.bracketed_at(timestamp)
+        if pose is None:
             return
-        preceding = next(pose_time for pose_time, *_ in reversed(self.track.h) if pose_time <= timestamp)
-        if timestamp - preceding > 0.25:
-            return
-        # Current MAVLink firmware clamps out-of-range readings to 3 m, indistinguishable
-        # from a return at maximum range. Treat that packet as unknown for SLAM.
-        if raw_range != NO_ECHO_M and (raw_range is None or raw_range >= 3.0 or rng is None or rng < 0.03):
-            return
-        self.slam.submit(stamp_us, self.track.at(timestamp), rng)
+        self._echo_t = stamp_us
+        self._map_sample(timestamp, *pose, rng)
+        if self.slam is not None and source in ("device-estimate", "host-odometry+imu"):
+            self.slam.submit(stamp_us, pose, rng)
 
     def _map_events(self, robot):
         """Sim: integrate every ultrasonic sample since the last tick at its own timestamp and pose."""

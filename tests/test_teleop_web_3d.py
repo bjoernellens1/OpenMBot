@@ -346,24 +346,28 @@ class _FakeSampleBackend(_Stub):
         return SensorSample(1.0, 1.0, 300.0, 12.0, "host_receipt", device_time_us=5_000_000, range_device_time_us=5_000_000)
 
 
-def test_slam_sample_uses_bracketed_device_time_and_ignores_saturated_sonar():
+def test_real_echo_uses_bracketed_device_time_and_ignores_saturated_sonar():
     from types import SimpleNamespace
 
     hub = teleop_web.TelemetryHub(SimpleNamespace(diagnostics=None))
     samples = []
+    map_samples = []
     hub.slam = SimpleNamespace(submit=lambda *sample: samples.append(sample))
+    hub._map_sample = lambda *sample: map_samples.append(sample)
     hub.track.add(2.0, 0.0, 1.0, 0.0)
     hub.track.add(2.2, 0.4, 1.0, 0.2)
-    hub._slam_sample(2_100_000, 0.8, 0.79, "host-odometry+imu")
-    hub._slam_sample(2_200_000, 3.0, 2.95, "device-estimate")
-    hub._slam_sample(2_201_000, 0.8, 0.79, "device-estimate")
-    hub._slam_sample(2_100_000, 0.8, 0.79, "wheel-odometry")
+    hub._real_echo(2_100_000, 0.8, 0.79, "host-odometry+imu")
+    hub._real_echo(2_100_000, 0.8, 0.79, "host-odometry+imu")
+    hub._real_echo(2_200_000, 3.0, 2.95, "device-estimate")
+    hub._real_echo(2_201_000, 0.8, 0.79, "device-estimate")
+    hub._real_echo(2_180_000, 0.8, 0.79, "wheel-odometry")
     hub.track.add(3.0, 1.0, 1.0, 0.3)
-    hub._slam_sample(2_990_000, 0.8, 0.79, "device-estimate")
-    assert len(samples) == 1
+    hub._real_echo(2_990_000, 0.8, 0.79, "device-estimate")
+    assert len(samples) == 1 and len(map_samples) == 2
     stamp, pose, echo = samples[0]
     assert stamp == 2_100_000 and echo == 0.79
     assert pose == pytest.approx((0.2, 1.0, 0.1))
+    assert map_samples[0] == pytest.approx((2.1, *pose, echo))
 
 
 # ---- telemetry maths ---------------------------------------------------------------------------

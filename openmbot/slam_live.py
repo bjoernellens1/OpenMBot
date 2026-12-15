@@ -92,13 +92,22 @@ class LiveSlam:
             self._dropped = 0
             self._latest = None
 
-    def snapshot(self):
+    def snapshot(self, odom=None, pose_t_us=None):
         with self._cv:
             latest = self._latest
             stats = {"mode": "shadow", "scans": 0, "samples": 0, "dropped": self._dropped}
         if latest is not None:
-            data, received = latest
+            data, received, last_odom = latest
             stats.update(data, age_ms=round((time.monotonic() - received) * 1000, 1))
+            if "pose" in stats and odom is not None and pose_t_us is not None and pose_t_us >= stats["stamp_us"]:
+                # Apply the last correction to current odometry during a gap in echoes.
+                pose = stats["pose"]
+                dx, dy = odom[0] - last_odom[0], odom[1] - last_odom[1]
+                yaw_correction = pose["yaw"] - last_odom[2]
+                c, s = math.cos(yaw_correction), math.sin(yaw_correction)
+                x, y = pose["x"] + c * dx - s * dy, pose["y"] + s * dx + c * dy
+                stats.update(pose={"x": x, "y": y, "yaw": math.remainder(odom[2] + yaw_correction, math.tau)},
+                             pose_t_us=pose_t_us, offset_m=round(math.hypot(x - odom[0], y - odom[1]), 3))
         return stats
 
     def close(self):
@@ -133,7 +142,7 @@ class LiveSlam:
                 x, y, yaw = session.pose()
                 sigma_m, sigma_yaw = estimator.spread()
                 stats = {
-                    "stamp_us": stamp, "samples": samples, "scans": estimator.scans,
+                    "stamp_us": stamp, "pose_t_us": stamp, "samples": samples, "scans": estimator.scans,
                     "matched_particles": estimator.matched, "scan_ms": round(scan_ms, 1),
                     "pose": {"x": x, "y": y, "yaw": yaw},
                     "offset_m": round(math.hypot(x - odom[0], y - odom[1]), 3),
@@ -153,4 +162,4 @@ class LiveSlam:
                 session = None
             with self._cv:
                 if epoch == self._epoch:
-                    self._latest = stats, received
+                    self._latest = stats, received, odom

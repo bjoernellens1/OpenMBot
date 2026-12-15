@@ -41,7 +41,6 @@ HIT_GAP_S = 0.1
 BEAM_HALF_RAD = Calibration().sonar_beam_width_rad / 2      # 15 deg: the real beam (shared constant)
 MAX_RANGE_M = Calibration().sonar_max_range_m               # 3 m
 MIN_RANGE_M = 0.03
-SPIN_LIMIT_RPS = math.radians(90.0)
 
 
 class PoseTrack:
@@ -72,6 +71,15 @@ class PoseTrack:
                 return x0 + f * (x1 - x0), y0 + f * (y1 - y0), a0 + f * da
         return h[-1][1:]
 
+    def bracketed_at(self, t, max_delta_s=0.25):
+        """Interpolate only when there are nearby poses on both sides of the sample."""
+        if not self.h or not max(self.h[0][0], self.h[-1][0] - max_delta_s) <= t <= self.h[-1][0]:
+            return None
+        preceding = next(stamp for stamp, *_ in reversed(self.h) if stamp <= t)
+        if t - preceding > max_delta_s:
+            return None
+        return self.at(t)
+
 
 class SparseMap:
     def __init__(self, resolution_m=0.04, truncation_m=0.08, beam_half_rad=BEAM_HALF_RAD,
@@ -93,10 +101,8 @@ class SparseMap:
         self._reset_state()
 
     def _reset_state(self):
-        self._bucket = 0
         self._bucket_pose = None
-        self._bucket_n = 0
-        self._bucket_t = -1e9
+        self._view_counts = {}
         self._pending = deque(maxlen=3)
 
     def clear(self):
@@ -138,17 +144,18 @@ class SparseMap:
 
     # -- filtered front end ------------------------------------------------------------------------
     def add_sample(self, t, sx, sy, yaw, range_m, pivot=None):
-        """Time-ordered samples with outlier and spin filtering. The middle of every three samples
-        is integrated with the median of the three ranges (a lone spike or dropout is dropped), and
-        skipped while the robot spins faster than 90 deg/s (pose/time alignment too uncertain).
-        Returns the number of cells updated."""
-        self._pending.append((t, sx, sy, yaw, range_m, pivot))
+        """Use a median for nearby views and integrate new directions at their own timestamps."""
+        sample = (t, sx, sy, yaw, range_m, pivot)
+        if self._pending:
+            previous_t, _, _, previous_yaw, _, _ = self._pending[-1]
+            if t - previous_t > 0.25 or abs(math.remainder(yaw - previous_yaw, math.tau)) > self.beam_half / 2:
+                self._pending.clear()
+                self._pending.append(sample)
+                return self.integrate(sx, sy, yaw, range_m, t=t, pivot=pivot) if range_m is not None else 0
+        self._pending.append(sample)
         if len(self._pending) < 3:
             return 0
-        (t0, _, _, y0, r0, _), (t1, x1, y1, a1, r1, pv), (t2, _, _, y2, r2, _) = self._pending
-        span = t2 - t0
-        if span > 0 and abs(math.atan2(math.sin(y2 - y0), math.cos(y2 - y0))) / span > SPIN_LIMIT_RPS:
-            return 0
+        (_, _, _, _, r0, _), (t1, x1, y1, a1, r1, pv), (_, _, _, _, r2, _) = self._pending
         inf = float("inf")
         vals = sorted(inf if r is None else r for r in (r0, r1, r2))
         med = vals[1]
@@ -165,17 +172,17 @@ class SparseMap:
         a new viewpoint from turning on the spot (default: the sensor itself)."""
         pose = (sx, sy) if pivot is None else tuple(pivot)
         bp = self._bucket_pose
-        # a "position bucket": turning on the spot adds no new viewpoint (the same arc stays ambiguous)
+        # A new heading covers new cells. A new chassis position can also confirm previously seen cells.
         if bp is None or math.hypot(pose[0] - bp[0], pose[1] - bp[1]) > self.bucket_m:
-            self._bucket += 1
-            self._bucket_pose, self._bucket_n, self._bucket_t = pose, 0, -1e9
-        elif t is not None and t - self._bucket_t < HIT_GAP_S:
-            return 0            # same pose, too soon: not independent information
-        n_rep = self._bucket_n
-        self._bucket_n += 1
+            self._bucket_pose = pose
+            self._view_counts.clear()
+        sectors = max(1, round(math.pi / self.beam_half))
+        sector = round(yaw * sectors / math.tau) % sectors
+        n_rep, last_t = self._view_counts.get(sector, (0, -math.inf))
+        if t is not None and t - last_t < HIT_GAP_S:
+            return 0
+        self._view_counts[sector] = n_rep + 1, t if t is not None else last_t
         damp = 1.0 / (n_rep + 1) ** 2
-        if t is not None:
-            self._bucket_t = t
 
         hit = range_m is not None
         res, half, trunc = self.res, self.beam_half, self.trunc
