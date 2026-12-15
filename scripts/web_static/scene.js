@@ -157,5 +157,5 @@ addEventListener('visibilitychange', () => { last = performance.now(); });
   if (tier === 'desktop') fx.loadPost(W_, H_, Q.dpr).then(applyQuality).catch(() => {});
   startStream(onTelemetry, (snap) => W.onMap(snap)); initXR();
   renderer.setAnimationLoop(frame); TELE.sceneReady = true;
-  window.__scene = { fx, W, THREE, scene, camera, N, rig, disp, cur, view: () => view, setView, free, cam, Q, setLevel: (n) => { Q.level = n; applyQuality(); } };
+  window.__scene = { xr, session: () => renderer.xr.getSession(), fx, W, THREE, scene, camera, N, rig, disp, cur, view: () => view, setView, free, cam, Q, setLevel: (n) => { Q.level = n; applyQuality(); } };
 })();
