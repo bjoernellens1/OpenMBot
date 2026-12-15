@@ -38,10 +38,12 @@ def test_chunk_path_writes_straight_to_flash():
 def test_update_blocks_motion_and_refuses_when_armed():
     text = _text("native_ota.c")
     begin = _function(text, "begin_update")
-    assert "openmbot_motion_status()" in begin and "motion.owner != 0" in begin
-    assert begin.index("openmbot_motion_status()") < begin.index("openmbot_motion_set_maintenance(true)")
-    assert begin.index("openmbot_motion_set_maintenance(true)") < begin.index("esp_ota_begin(")
-    assert "openmbot_motion_set_maintenance(false)" in _function(text, "release_block")
+    assert begin.index("openmbot_link_begin_ota()") < begin.index("openmbot_motion_try_maintenance()")
+    assert begin.index("openmbot_motion_try_maintenance()") < begin.index("esp_ota_begin(")
+    assert "authority.owner == 0 && !authority.maintenance" in _function(_text("motion.c"), "openmbot_motion_try_maintenance")
+    assert "!ota_reserved" in _function(_text("native_link.c"), "reserve_usb_maintenance")
+    finish = _function(text, "release_block")
+    assert "openmbot_motion_set_maintenance(false)" in finish and "openmbot_link_end_ota()" in finish
     assert "release_block()" in _function(text, "close_session")
 
 

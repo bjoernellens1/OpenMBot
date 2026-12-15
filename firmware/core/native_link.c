@@ -270,6 +270,36 @@ static bool link_uart_write(const uint8_t *bytes, size_t length) {
     return ok;
 }
 
+#if OPENMBOT_LINK_TCP
+static bool ota_reserved, usb_maintenance_reserved;
+
+bool openmbot_link_begin_ota(void) {
+    portENTER_CRITICAL(&rx_lock);
+    const bool available = !ota_reserved && !usb_maintenance_reserved && !openmbot_link_maintenance;
+    if (available) {
+        ota_reserved = true;
+    }
+    portEXIT_CRITICAL(&rx_lock);
+    return available;
+}
+
+void openmbot_link_end_ota(void) {
+    portENTER_CRITICAL(&rx_lock);
+    ota_reserved = false;
+    portEXIT_CRITICAL(&rx_lock);
+}
+
+static bool reserve_usb_maintenance(void) {
+    portENTER_CRITICAL(&rx_lock);
+    const bool available = !ota_reserved;
+    if (available) {
+        usb_maintenance_reserved = true;
+    }
+    portEXIT_CRITICAL(&rx_lock);
+    return available;
+}
+#endif
+
 static bool uart_sink(void *context, const uint8_t *encoded, size_t length) {
     return link_uart_write(encoded, length);
 }
@@ -486,10 +516,13 @@ static void dispatch(link_state_t *link) {
             write_le64(payload + 8, (uint64_t)esp_timer_get_time());  // tx stamp, just before framing
             payload_length = 16;
         } else if (operation == LINK_MAINTENANCE && payload_length == 0 && !link->remote) {
-            if (openmbot_link_repl_ready) {
-                maintenance = true;
-            } else {
-                payload[0] = 0;  // not ready: the VM is still starting; the host retries (empty reply = entered)
+            #if OPENMBOT_LINK_TCP
+            maintenance = openmbot_link_repl_ready && reserve_usb_maintenance();
+            #else
+            maintenance = openmbot_link_repl_ready;
+            #endif
+            if (!maintenance) {
+                payload[0] = 0;  // VM still starting or Wi-Fi OTA has reserved flash
                 payload_length = 1;
             }
         } else if (operation == LINK_REBOOT && payload_length == 0 && link->remote) {
@@ -524,6 +557,13 @@ static void dispatch(link_state_t *link) {
     #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     if (maintenance && !sent) {
         openmbot_motion_set_maintenance(false);
+    }
+    #endif
+    #if OPENMBOT_LINK_TCP
+    if (maintenance && !sent) {
+        portENTER_CRITICAL(&rx_lock);
+        usb_maintenance_reserved = false;
+        portEXIT_CRITICAL(&rx_lock);
     }
     #endif
     if (sent && maintenance) {

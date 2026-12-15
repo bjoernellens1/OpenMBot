@@ -44,6 +44,8 @@ otherwise.
 
 - Motion is disarmed and blocked (the same authority as USB maintenance) from BEGIN until the update
   fails or the new image boots. The update is refused outright while any owner holds the lease.
+- Wi-Fi OTA and USB maintenance reserve flash exclusively. A USB maintenance request can retry after
+  an update fails or the new image boots.
 - Rollback stays enabled: the new image is pending-verify. The host confirms it only after
   reconnecting over Wi-Fi to the new image; if it never does, the next reset rolls back to the old
   slot, exactly like the USB path. `native_core.ota_state()` returns `(running_label, pending_verify)`.

@@ -46,6 +46,8 @@ void openmbot_link_session_init_tcp(openmbot_link_session_t *session,
 // Dispatches one COBS frame without its delimiter; returns false if it was malformed.
 bool openmbot_link_session_frame(openmbot_link_session_t *session,
                                  const uint8_t *encoded, size_t length);
+bool openmbot_link_begin_ota(void);
+void openmbot_link_end_ota(void);
 // `ota_port` 0 disables the authenticated OTA listener (docs/OTA-WIFI.md).
 void openmbot_link_tcp_start(uint16_t port, uint16_t ota_port, const uint8_t key[32]);
 openmbot_link_tcp_health_t openmbot_link_tcp_health(void);

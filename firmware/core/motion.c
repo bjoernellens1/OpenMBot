@@ -137,6 +137,17 @@ void openmbot_motion_set_maintenance(bool blocked) {
     portEXIT_CRITICAL(&motion_lock);
 }
 
+bool openmbot_motion_try_maintenance(void) {
+    portENTER_CRITICAL(&motion_lock);
+    const bool available = authority.owner == 0 && !authority.maintenance;
+    if (available) {
+        authority.maintenance = true;
+        disarm_locked(MOTION_MAINTENANCE);
+    }
+    portEXIT_CRITICAL(&motion_lock);
+    return available;
+}
+
 openmbot_motion_status_t openmbot_motion_status(void) {
     portENTER_CRITICAL(&motion_lock);
     openmbot_motion_status_t status = {

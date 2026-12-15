@@ -18,6 +18,7 @@
 
 #include "motion.h"
 #include "native_ota.h"
+#include "native_link.h"
 
 enum {
     MAC_BYTES = 32,
@@ -101,7 +102,10 @@ static void abort_update(void) {
 static void release_block(void) {
     // After a successful END the block stays until the new image boots.
     if (ota.blocked && reboot_at_us == 0) {
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         openmbot_motion_set_maintenance(false);
+        #endif
+        openmbot_link_end_ota();
         ota.blocked = false;
     }
 }
@@ -173,17 +177,21 @@ static uint8_t begin_update(const uint8_t *payload, size_t length) {
     if (length != BEGIN_BYTES) {
         return ST_BAD_REQUEST;
     }
-    openmbot_motion_status_t motion = openmbot_motion_status();
-    if (motion.owner != 0 || motion.driving || motion.maintenance) {
-        return ST_ARMED;  // refuse while any owner holds the lease or maintenance is active
-    }
     uint32_t size = payload[1] | (uint32_t)payload[2] << 8 | (uint32_t)payload[3] << 16
         | (uint32_t)payload[4] << 24;
     const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
     if (target == NULL || size == 0 || size > target->size) {
         return ST_SIZE;
     }
-    openmbot_motion_set_maintenance(true);  // disarms and refuses ARM until the update ends
+    if (!openmbot_link_begin_ota()) {
+        return ST_ARMED;   // Another OTA or USB maintenance has reserved flash.
+    }
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+    if (!openmbot_motion_try_maintenance()) {
+        openmbot_link_end_ota();
+        return ST_ARMED;
+    }
+    #endif
     ota.blocked = true;
     // Sequential writes: erase lazily instead of the whole slot up front.
     if (esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &ota.handle) != ESP_OK) {

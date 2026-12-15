@@ -49,6 +49,8 @@ void openmbot_motion_disarm(motion_stop_t reason);
 // Disarms only while `owner` holds the lease; returns whether it did.
 bool openmbot_motion_disarm_owner(motion_owner_t owner, motion_stop_t reason);
 void openmbot_motion_set_maintenance(bool blocked);
+// Reserve maintenance only when no owner is armed and no other maintenance holds it.
+bool openmbot_motion_try_maintenance(void);
 // Disarms of an armed owner per motion_stop_t reason since boot.
 void openmbot_motion_stop_counts(uint32_t out[16]);
 

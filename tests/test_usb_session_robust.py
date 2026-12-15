@@ -64,7 +64,8 @@ def test_firmware_wiring():
     source = (CORE / "native_link.c").read_text()
     patch_text = (CORE / "micropython-v1.29.0-native-link.patch").read_text()
     assert source.count("uart0_pm_maint_remaining_s(") == 2  # idle callback and the countdown share one rule
-    assert "if (openmbot_link_repl_ready)" in source
+    assert "maintenance = openmbot_link_repl_ready" in source
+    assert "openmbot_link_repl_ready && reserve_usb_maintenance()" in source
     assert "payload[0] = 0;" in re.search(r"LINK_MAINTENANCE && payload_length == 0.*?link->sequence = sequence", source, re.S).group(0)
     assert "openmbot_link_note_tx(len);" in patch_text
     assert "openmbot_link_repl_ready = true;" in patch_text
