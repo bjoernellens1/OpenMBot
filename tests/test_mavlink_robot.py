@@ -72,7 +72,7 @@ class FakeRobot:
                 data, address = self.sock.recvfrom(2048)
             except socket.timeout:
                 data = None
-            now = time.monotonic()
+            now = (self.clock or time.monotonic)()  # heartbeat and stream cadence follow the (manual) test clock
             with self.lock:
                 if data is not None:
                     self.peer = address
