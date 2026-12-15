@@ -105,7 +105,7 @@ def test_no_other_uart0_tx_in_core_sources():
 
 def test_repl_stdout_reaches_uart0_only_in_maintenance_which_holds_the_lock():
     patch_text = (CORE / "micropython-v1.29.0-native-link.patch").read_text()
-    assert re.search(r"\+\s+if \(openmbot_link_maintenance\)\n\+\s+#endif\n\+\s+\{\n\+\s+uart_stdout_tx_strn", patch_text)
+    assert re.search(r"\+\s+if \(openmbot_link_maintenance\)\n\+\s+#endif\n\+\s+\{\n(\+\s+#if[^\n]*\n\+\s+openmbot_link_note_tx[^\n]*\n\+\s+#endif\n)?\+\s+uart_stdout_tx_strn", patch_text)
     link_c = _strip((CORE / "native_link.c").read_text())
     dispatch = _body(link_c, "static void dispatch(")
     assert re.search(r"openmbot_link_maintenance = true;\s*openmbot_uart0_pm_service\(\);", dispatch)

@@ -59,6 +59,10 @@ void openmbot_link_start(void);
 void openmbot_link_set_gc_free(size_t bytes);
 // Called from the UART0 ISR in maintenance; the idle auto-exit counts from the last RX byte.
 void openmbot_link_note_rx(size_t length);
+// Called when the REPL writes to UART0 in maintenance; renews the idle auto-exit like an RX byte.
+void openmbot_link_note_tx(size_t length);
+// True once MicroPython can take over UART0; MAINTENANCE answers a 1-byte 0 payload until then.
+extern volatile bool openmbot_link_repl_ready;
 // Milliseconds since the last UART0 RX byte; UINT32_MAX if none yet.
 uint32_t openmbot_link_rx_age_ms(void);
 // Seconds until maintenance auto-exits (restart); 0 when not counting.

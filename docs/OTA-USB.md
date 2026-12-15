@@ -35,8 +35,9 @@ Requires pySerial (`python -m pip install '.[stock-usb]'`).
 | baud | 115200 only | optional `native_core.maint_baud` raise to 921600 |
 
 The Link MAINTENANCE entry is unchanged from the reference:
-`wait_for(STARTUP_DELIMITERS)` → `hello(resync=True)` → `request(MAINTENANCE)` →
-wait for `>>> `.
+`wait_for(STARTUP_DELIMITERS)` → `hello(resync=True)` → `LinkClient.enter_maintenance()`: retry
+`MAINTENANCE` with backoff (not-ready reply or no reply) for up to 20 s, then wait for `>>> `, sending
+Ctrl-C while a still-running `main.py` (self-test, Wi-Fi join) holds the VM.
 
 ## Transfer protocol
 

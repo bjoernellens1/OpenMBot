@@ -9,7 +9,6 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from openmbot import link  # noqa: E402
 from openmbot._usb import open_port  # noqa: E402
 from openmbot.link_client import LinkClient  # noqa: E402
 from openmbot.native_robot import _SerialLinkWire  # noqa: E402
@@ -46,9 +45,7 @@ def main(argv=None):
     wire = _SerialLinkWire(port, 10.0)
     client = LinkClient(wire, timeout_s=10.0)
     client.open_usb_session(wait_for_startup=True)  # wake preamble + HELLO retries (light sleep)
-    if client.request(link.MAINTENANCE):
-        raise SystemExit("unexpected maintenance payload")
-    client.wait_for(b">>> ")
+    client.enter_maintenance()  # retries a not-ready robot; Ctrl-C breaks a still-running main.py
 
     def read_until(marker, timeout=30.0):
         buf = bytearray()

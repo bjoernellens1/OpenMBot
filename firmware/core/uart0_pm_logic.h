@@ -23,3 +23,8 @@ typedef struct {
 
 // True while light sleep must stay off to keep UART0 intact.
 bool uart0_pm_hold(const uart0_pm_inputs_t *inputs);
+
+// Maintenance inactivity timeout: seconds left before the auto-exit. The idle time is counted from the most
+// recent of the last UART0 RX byte and the last REPL output (timestamps are low-32-bit microseconds; wrap-safe).
+// Returns 0 when limit_s has elapsed without either.
+uint32_t uart0_pm_maint_remaining_s(uint32_t now_us, uint32_t last_rx_us, uint32_t last_tx_us, uint32_t limit_s);
