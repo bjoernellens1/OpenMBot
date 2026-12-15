@@ -4,7 +4,7 @@
 Prints pose error (RMS / max position, final heading) and map precision / recall against the true arena for the
 odometry-only map and the particle-filter map, and saves a top-down PNG. See docs/SLAM.md.
 
-    python3 scripts/slam_sim.py [--particles 60] [--seed 0] [--loop-closure] [--out DIR]
+    python3 scripts/slam_sim.py [--particles 60] [--seed 0] [--loop-closure] [--steer own|truth] [--out DIR]
 """
 
 import argparse
@@ -20,11 +20,13 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from openmbot import sim_arena, slam  # noqa: E402
 from openmbot.sim_arena import ArenaRobot  # noqa: E402
-from test_sparse_map_quality import box_distance, metrics, occupied_cells  # noqa: E402
+from test_sparse_map_quality import metrics, occupied_cells  # noqa: E402
 
 # A loop through the arena that starts and ends at the origin, clear of the default boxes.
 WAYPOINTS = [(0.3, -1.0), (0.3, -2.5), (-0.6, -3.0), (-2.2, -3.0), (-2.2, -1.0), (-2.0, 0.3), (-1.0, 0.2), (-0.5, 0.7), (0.0, 0.0)]
 STEP_S = 0.1
+STOP_RANGE_M = 0.25               # own-pose steering: stop and sweep when the sonar sees something this close
+BACKOFF_STEPS = 8                # then reverse 0.8 s at 0.15 m/s before steering on
 
 
 class Clock:
@@ -35,20 +37,33 @@ class Clock:
 
 
 def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, scale=1.03, gyro_bias_rps=0.0015,
-              res=0.04, max_s=600.0):
-    """Drive the waypoints with a sweep every metre; returns a dict with the trace, both filters and the arena."""
+              res=0.04, max_s=600.0, steer="truth", **pf_args):
+    """Drive the waypoints with a sweep every metre; returns a dict with the trace, both filters and the arena.
+    steer="truth" aims with the simulator's ground-truth pose (the tests); steer="own" aims with the filter's own
+    slam.pose() and stops and sweeps when the sonar sees something closer than STOP_RANGE_M."""
     clock = Clock()
     arena = ArenaRobot(clock=clock)
     arena.sync()
     odo = slam.DriftOdometry(scale, gyro_bias_rps)
     marks = slam.FloorMarks(sim_arena.floor_rgb) if loop_closure else None
-    pf = slam.GridSlam(particles, seed=seed, res=res, floor_marks=marks)
-    base = slam.GridSlam(1, seed=seed, res=res, noise=slam.Noise.none())      # odometry-only map
+    pf = slam.GridSlam(particles, seed=seed, res=res, floor_marks=marks, **pf_args)
+    base = slam.GridSlam(1, seed=seed, res=res, noise=slam.Noise.none(), match=False)      # odometry-only map
     planner = slam.SweepPlanner()
     seen, trace, queue, target, sweeps, sweeping = set(), [], [], 0, 0, False
+    collisions, stops, last_range, blocks = 0, 0, None, 0
     while target < len(waypoints) and clock.t - 100.0 < max_s:
-        x, y, yaw = arena.pose
+        x, y, yaw = arena.pose if steer == "truth" else pf.pose()
         if not queue:
+            if steer == "own" and last_range is not None and last_range < STOP_RANGE_M:
+                last_range, stops, blocks = None, stops + 1, blocks + 1
+                queue, sweeps = planner.profile() + [(-0.15, 0.0, STEP_S)] * BACKOFF_STEPS, sweeps + 1
+                planner.swept()
+                for f in (pf, base):
+                    f.begin_sweep()
+                sweeping = True
+                if blocks > 3:                      # the same waypoint keeps being blocked: give up on it
+                    target, blocks = target + 1, 0
+                continue
             if planner.update(odo.pose or (0.0, 0.0, 0.0), *pf.spread()):
                 queue, sweeps = planner.profile(), sweeps + 1
                 planner.swept()
@@ -59,7 +74,7 @@ def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, sca
                 wx, wy = waypoints[target]
                 err = slam.wrap(math.atan2(wy - y, wx - x) - yaw)
                 if math.hypot(wx - x, wy - y) < 0.08:
-                    target += 1
+                    target, blocks = target + 1, 0
                     continue
                 v = 0.0 if abs(err) > 0.35 else 0.3
                 arena.command_velocity(v, float(np.clip(2.0 * err, -0.9, 0.9)), STEP_S * 1.5)
@@ -71,6 +86,7 @@ def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, sca
         for ev in arena.sync_events():
             t = ev["t_us"] * 1e-6
             if ev["kind"] == "sonar":
+                last_range = ev["range_m"]
                 od = odo.update(t, ev["pose"])
                 for f in (pf, base):
                     f.add_sample(t, od, ev["range_m"])
@@ -87,6 +103,8 @@ def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, sca
                     seen.add((math.floor((sx + best[0] * math.cos(best[1])) / res), math.floor((sy + best[0] * math.sin(best[1])) / res)))
             elif ev["kind"] == "color":
                 pf.update_colors(ev["colors"])
+        if arena._collided:
+            arena._collided, collisions = False, collisions + 1
         if sweeping and not queue:
             for f in (pf, base):
                 f.end_sweep()
@@ -94,7 +112,8 @@ def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, sca
     for f in (pf, base):
         f.end_sweep()
     return {"arena": arena, "trace": trace, "pf": pf, "base": base, "seen": seen, "sweeps": sweeps,
-            "duration_s": clock.t - 100.0, "res": res, "collided": arena._collided}
+            "duration_s": clock.t - 100.0, "res": res, "collisions": collisions, "stops": stops, "steer": steer,
+            "reached": target}
 
 
 def pose_errors(trace, which):
@@ -155,15 +174,20 @@ def main():
     ap.add_argument("--particles", type=int, default=60)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--loop-closure", action="store_true")
+    ap.add_argument("--steer", choices=("own", "truth"), default="own", help="aim with the filter's own pose (default) or the ground truth")
     ap.add_argument("--out", default="/tmp/claude-1000/s/593957970178/scratchpad/slam")
     args = ap.parse_args()
-    run = run_drive(particles=args.particles, seed=args.seed, loop_closure=args.loop_closure)
+    run = run_drive(particles=args.particles, seed=args.seed, loop_closure=args.loop_closure, steer=args.steer)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     png = out / ("slam_lc.png" if args.loop_closure else "slam.png")
     render(run, png)
-    print("drive %.0f s, %d sweeps, %d scans, %d resamples, collided=%s, %d B/particle" % (
-        run["duration_s"], run["sweeps"], run["pf"].scans, run["pf"].resamples, run["collided"], run["pf"].bytes_per_particle))
+    mem = run["pf"].memory()
+    print("drive %.0f s (steer %s, %d/%d waypoints), %d sweeps, %d scans, %d resamples, %d recoveries, %d collisions, %d stops" % (
+        run["duration_s"], run["steer"], run["reached"], len(WAYPOINTS), run["sweeps"], run["pf"].scans, run["pf"].resamples,
+        run["pf"].recoveries, run["collisions"], run["stops"]))
+    print("memory: %.0f kB/particle (dense window %.0f kB), %.2f MB for %d particles, %d blocks, %.0f%% of block references shared" % (
+        mem["per_particle"] / 1e3, mem["dense_per_particle"] / 1e3, mem["total"] / 1e6, run["pf"].n, mem["blocks"], 100 * mem["shared"]))
     print("%-9s %8s %8s %9s %9s %7s %6s" % ("", "rms[m]", "max[m]", "head[deg]", "precision", "recall", "cells"))
     for name, r in summary(run).items():
         print("%-9s %8.3f %8.3f %9.1f %9.3f %7.3f %6d" % (name, r["rms_m"], r["max_m"], r["heading_deg"], r["precision"], r["recall"], r["cells"]))

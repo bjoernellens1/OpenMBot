@@ -14,12 +14,16 @@ conditioned on the particle's trajectory):
     beam cone), with a penalty when the beam would pass through a wall the map already knows;
   * map update: wide-beam inverse sensor model like sparse_map (free evidence inside the cone, occupied arc at
     the range weighted by angle), vectorised over particles and beams, clipped per scan;
-  * resampling when the effective sample size falls under N/2, with a little roughening;
-  * optional colour prior (`FloorMarks`): the particle's predicted floor colours under the quad spots must
-    match the observed ones (a known floor mark pins the pose, a loop closure without data association).
-Memory is bounded by construction: every particle owns one dense float32 window of H x W cells
-(`bytes_per_particle`); resampling copies the survivors' grids, nothing grows with the drive.
-`to_sparse_map` exports a particle's map in the exact block format of `sparse_map.SparseMap`.
+  * improved proposal (as in GMapping): before a multi-scan weighs the particles, every particle's pose is
+    refined by a small coarse-to-fine correlative search over x / y / yaw against the likelihood field of its OWN
+    map, so the weights compare well aligned particles instead of rewarding lucky noise;
+  * resampling when the effective sample size falls under N/2, with a little roughening; a collapse (N_eff under
+    N/10) triples the roughening so the cloud can find its way back (recovery rule);
+  * optional colour prior (`FloorMarks`), gated: used only when one mark colour is seen and the cloud is near it.
+Maps are 16 x 16 cell blocks in one shared pool; a particle holds a table of block slots, resampling shares
+blocks between survivors (reference counted) and a particle copies a block only when it writes into a shared one
+(copy-on-write), so memory scales with the explored area and the history the particles really differ in
+(`memory()`). `to_sparse_map` exports a particle's map in the exact block format of `sparse_map.SparseMap`.
 """
 
 import math
@@ -109,13 +113,19 @@ class DriftOdometry:
 
 # -- floor marks ----------------------------------------------------------------------------------------------
 class FloorMarks:
-    """Known floor colours: lookup(x, y) -> (r, g, b) in the map frame (e.g. sim_arena.floor_rgb)."""
+    """Known floor colours: lookup(x, y) -> (r, g, b) in the map frame (e.g. sim_arena.floor_rgb).
 
-    def __init__(self, lookup, tol=45.0, penalty=0.8):
-        self.lookup, self.tol, self.penalty = lookup, tol, penalty
+    Conservative prior: it only acts when (1) at least one quad spot sees a mark (a colour away from the plain floor,
+    so "no mark seen" never penalises anybody), (2) all marks seen share one colour (identity unambiguous), (3) the
+    cloud is compact (position std <= gate_m) and (4) at least min_mass of it already predicts exactly the observed
+    colours, i.e. the mark is within the cloud's reach. Otherwise it stays silent: a wrong prior pulls a good cloud off."""
 
-    def log_weights(self, poses, colors):
-        """Per particle: -penalty for every quad spot whose predicted colour differs from the observed one."""
+    def __init__(self, lookup, tol=45.0, penalty=0.8, gate_m=0.35, min_mass=0.05):
+        self.lookup, self.tol, self.penalty, self.gate_m, self.min_mass = lookup, tol, penalty, gate_m, min_mass
+        self.base = lookup(1e6, 1e6)                  # the plain floor colour
+
+    def mismatches(self, poses, colors):
+        """Per particle: the number of quad spots whose predicted colour differs from the observed one."""
         out = np.zeros(len(poses))
         for n, (x, y, yaw) in enumerate(poses):
             c, s = math.cos(yaw), math.sin(yaw)
@@ -123,8 +133,27 @@ class FloorMarks:
                 px = x + mbot2_spec.QUAD_X * c - side * s
                 py = y + mbot2_spec.QUAD_X * s + side * c
                 if math.dist(self.lookup(px, py), seen) > self.tol:
-                    out[n] -= self.penalty
+                    out[n] += 1
         return out
+
+    def gate(self, poses, colors, w):
+        """True when the prior may be applied to a cloud (poses N x 3, weights w) that observed `colors`."""
+        marks = [c for c in colors if math.dist(c, self.base) > self.tol]
+        if not marks or any(math.dist(c, marks[0]) > self.tol for c in marks):
+            return False
+        m = w @ poses[:, :2]
+        if math.sqrt(float(w @ np.sum((poses[:, :2] - m) ** 2, axis=1))) > self.gate_m:
+            return False
+        return float(w[self.mismatches(poses, colors) == 0].sum()) >= self.min_mass
+
+    def log_weights(self, poses, colors, w=None):
+        """Per particle: -penalty for every quad spot whose predicted colour differs from the observed one, or
+        zeros when the gate is closed (w: the cloud weights, default uniform)."""
+        poses = np.asarray(poses)
+        w = np.full(len(poses), 1.0 / len(poses)) if w is None else w
+        if not self.gate(poses, colors, w):
+            return np.zeros(len(poses))
+        return -self.penalty * self.mismatches(poses, colors)
 
 
 @dataclass
@@ -136,40 +165,105 @@ class Noise:
     yaw_walk: float = 0.01              # yaw random walk (rad / sqrt(s)): lets the cloud follow a gyro bias
     rough_m: float = 0.008              # roughening after resampling
     rough_rad: float = 0.004
+    scale_prior: float = 0.03           # odometry scale error carried per particle: initial std ...
+    bias_prior: float = 0.003           # ... and gyro bias (rad/s) std; both are estimated by the filter
+    scale_rough: float = 0.002          # their roughening after resampling
+    bias_rough: float = 0.0003
 
     @classmethod
     def none(cls):
-        return cls(0, 0, 0, 0, 0, 0, 0)
+        return cls(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+
+BLOCK = 16
+BLOCK_CELLS = BLOCK * BLOCK
+ZERO = 0                                    # pool slot 0: the shared, never written empty block
+_PINNED = 1 << 40                           # its reference count: always "shared"
 
 
 class GridSlam:
     def __init__(self, particles=100, seed=0, bounds=(-4.5, -4.5, 2.5, 4.5), res=0.04, noise=None, temperature=0.3,
                  weigh_travel=True, floor_marks=None, l_free=0.15, l_occ=3.0, rays=7, min_beams=6, beam_deg=3.0,
-                 travel_scan_m=0.5, occ_thresh=0.8):
+                 travel_scan_m=0.5, occ_thresh=0.8, keep_neff=0.3, match=True, match_margin=0.0, match_xy_m=0.03, match_yaw_deg=6.0, match_prior=3.0):
         self.n, self.res, self.noise = particles, res, noise or Noise()
         self.rng = np.random.default_rng(seed)
         self.temperature, self.weigh_travel, self.floor_marks = temperature, weigh_travel, floor_marks
         self.l_free, self.l_occ, self.min_beams, self.occ_thresh = l_free, l_occ, min_beams, occ_thresh
         self.beam_rad, self.travel_scan_m = math.radians(beam_deg), travel_scan_m
-        self.cx0, self.cy0 = math.floor(bounds[0] / res), math.floor(bounds[1] / res)
-        self.w = math.ceil(bounds[2] / res) - self.cx0
-        self.h = math.ceil(bounds[3] / res) - self.cy0
-        self.grids = np.zeros((particles, self.h, self.w), np.float32)
+        self.keep_neff, self.match_margin = keep_neff, match_margin
+        self.match_arc = [1, 3, 5] if rays == 7 else list(range(rays))
+        self.match, self.match_xy, self.match_yaw, self.match_prior = match, match_xy_m, math.radians(match_yaw_deg), match_prior
+        cx0, cy0 = math.floor(bounds[0] / res), math.floor(bounds[1] / res)
+        self.bx0, self.by0 = cx0 // BLOCK, cy0 // BLOCK                 # block table window (cells outside it are not mapped)
+        self.nbx = (math.ceil(bounds[2] / res) - 1) // BLOCK - self.bx0 + 1
+        self.nby = (math.ceil(bounds[3] / res) - 1) // BLOCK - self.by0 + 1
+        self.tab = np.zeros((particles, self.nby, self.nbx), np.int32)  # block slot per particle and block (0 = empty)
+        self.pool = np.zeros((max(64, 4 * particles), BLOCK, BLOCK), np.float32)
+        self.refs = np.zeros(len(self.pool), np.int64)
+        self.refs[ZERO] = _PINNED
         self.poses = np.zeros((particles, 3))
+        self.scale = 1.0 + self.rng.normal(0, self.noise.scale_prior, particles)     # per-particle odometry error model
+        self.bias = self.rng.normal(0, self.noise.bias_prior, particles)
         self.logw = np.zeros(particles)
         self.offs = np.linspace(-BEAM_HALF_RAD, BEAM_HALF_RAD, rays)
         g = np.exp(-0.5 * (self.offs / (BEAM_HALF_RAD / 2)) ** 2)
         self.fang, self.gocc = np.exp(-0.5 * (self.offs / BEAM_HALF_RAD) ** 2), g / g.sum()
         self.steps = np.arange(1, round(MAX_RANGE_M / res) + 1) * res
-        self.best, self.scans, self.resamples = 0, 0, 0
+        k = np.arange(-3, 4)
+        self.stamp = (k[None, :] * np.ones((7, 1), int), k[:, None] * np.ones((1, 7), int),
+                      np.exp(-0.5 * ((k[None, :] ** 2 + k[:, None] ** 2) / 1.5 ** 2)))   # likelihood-field kernel (6 cm)
+        self.best, self.scans, self.resamples, self.recoveries, self.matched = 0, 0, 0, 0, 0
         self._odom = None
         self._t = None
         self._scan = None
         self._sweeping = False
 
+    # -- memory --------------------------------------------------------------------------------------------------
+    def memory(self):
+        """Bytes held: the block pool in use, the tables and the poses; `dense_equivalent` is what the same maps
+        would take as one dense window per particle; `shared` the fraction of block references that are shared."""
+        used = int(np.count_nonzero(self.refs[1:] > 0))
+        refs = int(np.count_nonzero(self.tab))
+        fixed = self.tab.nbytes + self.poses.nbytes + self.logw.nbytes
+        total = used * BLOCK_CELLS * 4 + fixed
+        return {"blocks": used, "block_refs": refs, "total": total, "per_particle": total / self.n,
+                "dense_per_particle": self.nbx * self.nby * BLOCK_CELLS * 4 + 3 * 8,
+                "shared": 1.0 - used / refs if refs else 0.0}
+
     @property
     def bytes_per_particle(self):
-        return self.grids[0].nbytes + self.poses[0].nbytes
+        return self.memory()["per_particle"]
+
+    def _alloc(self, k):
+        free = np.flatnonzero(self.refs[1:] == 0) + 1
+        if len(free) < k:
+            cap = max(2 * len(self.pool), len(self.pool) + k - len(free))
+            self.pool = np.concatenate([self.pool, np.zeros((cap - len(self.pool), BLOCK, BLOCK), np.float32)])
+            self.refs = np.concatenate([self.refs, np.zeros(cap - len(self.refs), np.int64)])
+            free = np.flatnonzero(self.refs[1:] == 0) + 1
+        return free[:k]
+
+    def _read(self, pn, cx, cy):
+        """Log-odds of absolute cells (cx, cy) in the maps of particles pn (broadcast arrays), and the in-window mask."""
+        bx, by = (cx >> 4) - self.bx0, (cy >> 4) - self.by0
+        ok = (bx >= 0) & (bx < self.nbx) & (by >= 0) & (by < self.nby)
+        slot = self.tab[pn, np.clip(by, 0, self.nby - 1), np.clip(bx, 0, self.nbx - 1)]
+        return np.where(ok, self.pool[slot, cy & 15, cx & 15], 0.0), ok
+
+    def _own(self, pid, bx, by):
+        """Copy-on-write: make the blocks (particle pid, block bx, by) private to their particle (arrays of pairs)."""
+        old = self.tab[pid, by, bx]
+        need = self.refs[old] > 1
+        if need.any():
+            slots = self._alloc(int(need.sum()))
+            self.pool[slots] = self.pool[old[need]]
+            np.subtract.at(self.refs, old[need], 1)
+            self.refs[slots] = 1
+            self.tab[pid[need], by[need], bx[need]] = slots
+
+    def particle_grid(self, index):
+        """Dense (rows = cell y, cols = cell x) log-odds of one particle over its table window, origin cell (bx0*16, by0*16)."""
+        return self.pool[self.tab[index]].transpose(0, 2, 1, 3).reshape(self.nby * BLOCK, self.nbx * BLOCK)
 
     # -- estimate ----------------------------------------------------------------------------------------------
     def weights(self):
@@ -226,7 +320,10 @@ class GridSlam:
         """Four floor colours (r, g, b) under the quad sensor, at the current odometry pose."""
         if self.floor_marks is None or self._odom is None:
             return
-        self.logw += self.floor_marks.log_weights(self.poses, colors)
+        lw = self.floor_marks.log_weights(self.poses, colors, self.weights())
+        if not lw.any():
+            return
+        self.logw += lw
         self._normalise()
         if self.neff() < self.n / 2:
             self._resample()
@@ -248,6 +345,9 @@ class GridSlam:
             a1 = rot1 + rng.normal(0, sr, n) if sr else np.full(n, rot1)
             d = trans + rng.normal(0, st, n) if st else np.full(n, trans)
             a2 = rot2 + rng.normal(0, sr, n) if sr else np.full(n, rot2)
+            dt = max(t - self._t, 0.0)
+            a2 = a2 - self.bias * dt                          # the particle's own gyro bias estimate ...
+            d = d / self.scale                                # ... and wheel scale estimate
             th = self.poses[:, 2] + a1
             self.poses[:, 0] += d * np.cos(th)
             self.poses[:, 1] += d * np.sin(th)
@@ -261,19 +361,118 @@ class GridSlam:
             return
         lx, ly, lh, r = np.array(sc["beams"]).T
         p0 = sc["start"]
-        c, s = np.cos(p0[:, 2])[:, None], np.sin(p0[:, 2])[:, None]
-        wx, wy = p0[:, 0:1] + c * lx - s * ly, p0[:, 1:2] + s * lx + c * ly
-        wh = p0[:, 2:3] + lh
-        if weigh or (self.weigh_travel and not sc["sweep"]):
-            self.logw += self.temperature * self._loglik(wx, wy, wh, r)
-            self._normalise()
+        weighing = weigh or (self.weigh_travel and not sc["sweep"])
+        beams = lambda q: ((q[:, 0:1] + np.cos(q[:, 2])[:, None] * lx - np.sin(q[:, 2])[:, None] * ly),
+                           (q[:, 1:2] + np.sin(q[:, 2])[:, None] * lx + np.cos(q[:, 2])[:, None] * ly), q[:, 2:3] + lh)
+        wx, wy, wh = beams(p0)
+        if weighing:
+            ll = self._loglik(wx, wy, wh, r)
+            if self.match:
+                p1 = self._match_scan(p0, lx, ly, lh, r)
+                moved = np.any(p1 != p0, axis=1)
+                if moved.any():
+                    ll1 = self._loglik(*beams(p1), r)
+                    better = moved & (ll1 > ll + self.match_margin)          # take the matched pose only where it explains the scan better
+                    self._shift(better, p0, p1)
+                    p0 = np.where(better[:, None], p1, p0)
+                    ll = np.where(better, ll1, ll)
+                    self.matched += int(better.sum())
+                    wx, wy, wh = beams(p0)
+            self._weigh(ll)
         self._integrate(wx, wy, wh, r)
         self.scans += 1
         if self.neff() < self.n / 2:
             self._resample()
 
+    def _weigh(self, loglik):
+        """Add a tempered scan log-likelihood. Beams are correlated and the likelihood very peaked, so the temperature
+        (at most `temperature`) is lowered until the cloud keeps keep_neff * N effective particles: one scan may
+        not wipe out the hypotheses that a later scan could still prefer."""
+        lo, hi = 0.0, self.temperature
+        base = self.logw
+        def neff(t):
+            w = np.exp(base + t * loglik - (base + t * loglik).max())
+            return w.sum() ** 2 / (w ** 2).sum()
+        if neff(hi) < self.keep_neff * self.n:
+            for _ in range(12):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if neff(mid) >= self.keep_neff * self.n else (lo, mid)
+            t = lo
+        else:
+            t = hi
+        self.logw = base + t * loglik
+        self._normalise()
+
     def _cells(self, x, y):
-        return np.floor(x / self.res).astype(np.int64) - self.cx0, np.floor(y / self.res).astype(np.int64) - self.cy0
+        return np.floor(x / self.res).astype(np.int64), np.floor(y / self.res).astype(np.int64)
+
+    # -- scan-to-map matching (improved proposal) -------------------------------------------------------------------
+    def _field(self, index):
+        """Likelihood field of one particle's map: Gaussian-smoothed (6 cm) occupied cells, 0..1, over the table window."""
+        g = self.particle_grid(index)
+        iy, ix = np.nonzero(g > self.occ_thresh)
+        h, w = g.shape
+        if len(iy) < 12:
+            return None
+        sx, sy, sw = self.stamp
+        fy, fx = (iy[:, None, None] + sy).ravel(), (ix[:, None, None] + sx).ravel()
+        ok = (fy >= 0) & (fy < h) & (fx >= 0) & (fx < w)
+        ev = np.minimum(g[iy, ix], 3.0)[:, None, None] / 3.0                 # more evidence, more weight
+        f = np.bincount((fy * w + fx)[ok], weights=(ev * sw).ravel()[ok], minlength=h * w)
+        return np.minimum(f, 1.0).reshape(h, w)
+
+    def _search(self, field, p0, ex, ey, dx, dy, dyaw, rxy, ryaw):
+        """Score of every (dx, dy, dyaw) candidate (arrays): summed field value at the shifted scan endpoints (ex, ey in the
+        scan frame) minus a prior that keeps the unshifted pose on ties."""
+        ang = p0[2] + dyaw
+        c, s = np.cos(ang)[:, None, None], np.sin(ang)[:, None, None]
+        cx = np.floor((p0[0] + dx[:, None, None] + c * ex - s * ey) / self.res).astype(np.int64) - self.bx0 * BLOCK
+        cy = np.floor((p0[1] + dy[:, None, None] + s * ex + c * ey) / self.res).astype(np.int64) - self.by0 * BLOCK
+        h, w = field.shape
+        ok = (cx >= 0) & (cx < w) & (cy >= 0) & (cy < h)
+        val = np.where(ok, field[np.clip(cy, 0, h - 1), np.clip(cx, 0, w - 1)], 0.0).max(axis=2).sum(axis=1)
+        return val - self.match_prior * ((dx ** 2 + dy ** 2) / rxy ** 2 + (dyaw / ryaw) ** 2)
+
+    def _match_scan(self, p0, lx, ly, lh, r):
+        """Candidate start poses: every particle's coarse-to-fine correlative search against its own map around the
+        scan's start pose (p0 where the map holds too little to match)."""
+        hit = np.isfinite(r)
+        if hit.sum() < 12:
+            return p0
+        ang = lh[hit][:, None] + self.offs[self.match_arc]                  # the echo's range arc across the cone
+        ex, ey = lx[hit][:, None] + r[hit][:, None] * np.cos(ang), ly[hit][:, None] + r[hit][:, None] * np.sin(ang)
+        out = p0.copy()
+        rxy, ryaw = self.match_xy, self.match_yaw
+        stages = ((rxy, rxy / 3, ryaw, ryaw / 3), (rxy / 3, rxy / 6, ryaw / 3, ryaw / 6))
+        cache = {}
+        for n in range(self.n):
+            key = self.tab[n].tobytes()
+            if key not in cache:
+                cache[key] = self._field(n)
+            field = cache[key]
+            if field is None:
+                continue
+            best = np.zeros(3)
+            for span_xy, step_xy, span_yaw, step_yaw in stages:
+                kx = np.arange(-round(span_xy / step_xy), round(span_xy / step_xy) + 1) * step_xy
+                kt = np.arange(-round(span_yaw / step_yaw), round(span_yaw / step_yaw) + 1) * step_yaw
+                gx, gy, gt = np.meshgrid(kx + best[0], kx + best[1], kt + best[2], indexing="ij")
+                gx, gy, gt = gx.ravel(), gy.ravel(), gt.ravel()
+                sc = self._search(field, p0[n], ex, ey, gx, gy, gt, rxy, ryaw)
+                k = int(np.argmax(sc))
+                best = np.array([gx[k], gy[k], gt[k]])
+            out[n] = [p0[n, 0] + best[0], p0[n, 1] + best[1], wrap(p0[n, 2] + best[2])]
+        return out
+
+    def _shift(self, keep, p0, p1):
+        """Move the particles in `keep` from their scan start poses p0 to the matched ones p1; their current poses follow rigidly."""
+        for n in np.flatnonzero(keep):
+            dth = wrap(p1[n, 2] - p0[n, 2])
+            rel = self.poses[n, :2] - p0[n, :2]
+            c, s = math.cos(dth), math.sin(dth)
+            self.poses[n, 0] += p1[n, 0] - p0[n, 0] + (c - 1) * rel[0] - s * rel[1]
+            self.poses[n, 1] += p1[n, 1] - p0[n, 1] + s * rel[0] + (c - 1) * rel[1]
+            self.poses[n, 2] = wrap(self.poses[n, 2] + dth)
 
     def _predict(self, wx, wy, wh, chunk=10):
         """Echo range each particle's map predicts for every beam: nearest occupied cell inside the cone
@@ -284,8 +483,7 @@ class GridSlam:
             ang = wh[sl, :, None] + self.offs
             ix, iy = self._cells(wx[sl, :, None, None] + np.cos(ang)[..., None] * self.steps,
                                  wy[sl, :, None, None] + np.sin(ang)[..., None] * self.steps)
-            ok = (ix >= 0) & (ix < self.w) & (iy >= 0) & (iy < self.h)
-            l = self.grids[sl][np.arange(sl.stop - sl.start)[:, None, None, None], np.clip(iy, 0, self.h - 1), np.clip(ix, 0, self.w - 1)]
+            l, ok = self._read(np.arange(sl.start, sl.stop)[:, None, None, None], ix, iy)
             occ = ok & (l > self.occ_thresh)
             first = np.where(occ.any(axis=3), self.steps[occ.argmax(axis=3)], np.inf)
             out[sl] = first.min(axis=2)
@@ -294,7 +492,7 @@ class GridSlam:
     def _loglik(self, wx, wy, wh, r):
         """Log-likelihood per particle of a scan (N x B beam poses) against that particle's own map: Gaussian on
         the difference between the echo and the range the map predicts, in a mixture with a uniform outlier term."""
-        if not np.any(self.grids > self.occ_thresh):
+        if not np.any(self.pool > self.occ_thresh):
             return np.zeros(self.n)
         pred = self._predict(wx, wy, wh)
         hit = np.isfinite(r)[None, :]
@@ -306,35 +504,49 @@ class GridSlam:
         return np.log(lik).sum(axis=1)
 
     def _integrate(self, wx, wy, wh, r, chunk=10):
-        """Wide-beam inverse sensor model for all particles: free along the cone, occupied arc at the range."""
+        """Wide-beam inverse sensor model for all particles: free along the cone, occupied arc at the range. Writes only
+        into blocks the particle owns (copy-on-write)."""
         hit = np.isfinite(r)
         rr = np.where(hit, r, MAX_RANGE_M)
         tol = 0.03 + 0.01 * rr
         lf = np.where(hit, self.l_free, 0.1)                                # B
         lo = self.l_occ / (1.0 + (rr / 3.0) ** 2)
-        hw, size = self.h * self.w, self.h * self.w
         for c0 in range(0, self.n, chunk):
             sl = slice(c0, min(self.n, c0 + chunk))
-            n = sl.stop - sl.start
             ang = wh[sl, :, None] + self.offs                               # n x B x K
             ca, sa = np.cos(ang), np.sin(ang)
             px = wx[sl, :, None, None] + ca[..., None] * self.steps
             py = wy[sl, :, None, None] + sa[..., None] * self.steps
             free = self.steps < (rr - tol)[None, :, None, None]
-            ix, iy = self._cells(px, py)
-            ok = free & (ix >= 0) & (ix < self.w) & (iy >= 0) & (iy < self.h)
-            base = np.arange(n)[:, None, None, None] * size
+            cx, cy = self._cells(px, py)
+            pid = np.broadcast_to(np.arange(sl.start, sl.stop)[:, None, None, None], cx.shape)
+            ok = free & self._inside(cx, cy)
             wgt = np.broadcast_to((-lf[:, None] * self.fang)[None, :, :, None], ok.shape)
-            delta = np.bincount((base + iy * self.w + ix)[ok], weights=wgt[ok], minlength=n * size)
+            parts = [(pid[ok], cx[ok], cy[ok], wgt[ok])]
             # occupied arc at the range (hits only), spread over the cone by the angular Gaussian
             ex, ey = wx[sl, hit, None] + rr[hit][None, :, None] * ca[:, hit], wy[sl, hit, None] + rr[hit][None, :, None] * sa[:, hit]
             jx, jy = self._cells(ex, ey)
-            ok2 = (jx >= 0) & (jx < self.w) & (jy >= 0) & (jy < self.h)
-            base2 = np.arange(n)[:, None, None] * size
-            w2 = np.broadcast_to((lo[hit][:, None] * self.gocc)[None], ok2.shape)
-            occ = np.bincount((base2 + jy * self.w + jx)[ok2], weights=w2[ok2], minlength=n * size)
-            d = np.clip(delta + occ, -1.0, 1.5).reshape(n, self.h, self.w)
-            self.grids[sl] = np.clip(self.grids[sl] + d, -L_CLAMP, L_CLAMP)
+            ok2 = self._inside(jx, jy)
+            pid2 = np.broadcast_to(np.arange(sl.start, sl.stop)[:, None, None], jx.shape)
+            w2 = np.broadcast_to((lo[hit][:, None] * self.gocc)[None], jx.shape)
+            parts.append((pid2[ok2], jx[ok2], jy[ok2], w2[ok2]))
+            pid_e, cx_e, cy_e, w_e = (np.concatenate(x) for x in zip(*parts))
+            if not len(pid_e):
+                continue
+            bx, by = (cx_e >> 4) - self.bx0, (cy_e >> 4) - self.by0
+            touched = np.zeros(self.n * self.nby * self.nbx, bool)
+            touched[(pid_e * self.nby + by) * self.nbx + bx] = True
+            t = np.flatnonzero(touched)
+            self._own(t // (self.nby * self.nbx), t % self.nbx, (t // self.nbx) % self.nby)
+            flat = self.tab[pid_e, by, bx].astype(np.int64) * BLOCK_CELLS + (cy_e & 15) * BLOCK + (cx_e & 15)
+            delta = np.bincount(flat, weights=w_e, minlength=self.pool.size)
+            idx = np.flatnonzero(delta)
+            pool = self.pool.reshape(-1)
+            pool[idx] = np.clip(pool[idx] + np.clip(delta[idx], -1.0, 1.5), -L_CLAMP, L_CLAMP)
+
+    def _inside(self, cx, cy):
+        bx, by = (cx >> 4) - self.bx0, (cy >> 4) - self.by0
+        return (bx >= 0) & (bx < self.nbx) & (by >= 0) & (by < self.nby)
 
     # -- resampling --------------------------------------------------------------------------------------------
     def _normalise(self):
@@ -344,15 +556,23 @@ class GridSlam:
 
     def _resample(self):
         w = self.weights()
+        collapsed = self.neff() < self.n / 10
         idx = np.searchsorted(np.cumsum(w), (self.rng.random() + np.arange(self.n)) / self.n)
         idx = np.minimum(idx, self.n - 1)
-        self.poses, self.grids = self.poses[idx], self.grids[idx]
+        self.poses, self.tab = self.poses[idx], self.tab[idx]
+        self.scale, self.bias = self.scale[idx], self.bias[idx]          # survivors share their blocks
+        self.refs = np.bincount(self.tab.ravel(), minlength=len(self.refs)).astype(np.int64)
+        self.refs[ZERO] = _PINNED
         if self._scan is not None:
             self._scan["start"] = self._scan["start"][idx]
         nz = self.noise
         if nz.rough_m:
-            self.poses[:, :2] += self.rng.normal(0, nz.rough_m, (self.n, 2))
-            self.poses[:, 2] = wrap(self.poses[:, 2] + self.rng.normal(0, nz.rough_rad, self.n))
+            k = 3.0 if collapsed else 1.0                                 # recovery: widen the cloud after a collapse
+            self.recoveries += collapsed
+            self.poses[:, :2] += self.rng.normal(0, k * nz.rough_m, (self.n, 2))
+            self.poses[:, 2] = wrap(self.poses[:, 2] + self.rng.normal(0, k * nz.rough_rad, self.n))
+            self.scale += self.rng.normal(0, nz.scale_rough, self.n)
+            self.bias += self.rng.normal(0, nz.bias_rough, self.n)
         self.logw[:] = -math.log(self.n)
         self.best = int(np.argmax(idx == self.best))        # a survivor of the best particle
         self.resamples += 1
@@ -361,25 +581,18 @@ class GridSlam:
     def to_sparse_map(self, index=None):
         """The map of one particle (default: the best) as a sparse_map.SparseMap in the same 16x16 block format,
         so `.snapshot()` / `.take_diff()` can feed the existing 3D teleop view unchanged."""
-        l = self.grids[self.best if index is None else index]
+        slots = self.tab[self.best if index is None else index]
         sm = SparseMap(resolution_m=self.res)
-        b = 16
-        bx0, by0 = self.cx0 // b, self.cy0 // b
-        nbx, nby = (self.cx0 + self.w - 1) // b - bx0 + 1, (self.cy0 + self.h - 1) // b - by0 + 1
-        pad = np.zeros((nby * b, nbx * b), np.float32)
-        oy, ox = self.cy0 - by0 * b, self.cx0 - bx0 * b
-        pad[oy:oy + self.h, ox:ox + self.w] = l
         keys = set()
-        for j in range(nby):
-            for i in range(nbx):
-                tile = pad[j * b:(j + 1) * b, i * b:(i + 1) * b].reshape(-1)
-                if not np.any(np.abs(tile) > 0.05):
-                    continue
-                block = sm._block((bx0 + i, by0 + j))
-                block[4][:] = tile
-                block[5][:] = np.where(tile > 0.5, MIN_HITS, 0)
-                block[2][:] = np.where(np.abs(tile) > 0.05, 4, 0)
-                keys.add((bx0 + i, by0 + j))
+        for j, i in zip(*np.nonzero(slots)):
+            tile = self.pool[slots[j, i]].reshape(-1)
+            if not np.any(np.abs(tile) > 0.05):
+                continue
+            block = sm._block((self.bx0 + int(i), self.by0 + int(j)))
+            block[4][:] = tile
+            block[5][:] = np.where(tile > 0.5, MIN_HITS, 0)
+            block[2][:] = np.where(np.abs(tile) > 0.05, 4, 0)
+            keys.add((self.bx0 + int(i), self.by0 + int(j)))
         sm._export(keys)
         sm.rev += 1
         return sm
