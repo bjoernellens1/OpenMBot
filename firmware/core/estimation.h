@@ -54,7 +54,7 @@ typedef struct {
 } openmbot_pose_fixed_t;
 
 // Gyro-aided roll/pitch of the fused estimate (attitude_logic.h): published with the same estimator
-// task, FRD angle convention of MAVLink ATTITUDE. valid = the filter runs on a healthy gyro; the raw
+// task, in body FLU axes. valid = the filter runs on a healthy gyro; the raw
 // accelerometer-only tilt of the same window and the accelerometer weight (0 = gyro only) are
 // diagnostics.
 typedef struct {

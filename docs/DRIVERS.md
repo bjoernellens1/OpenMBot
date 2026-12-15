@@ -145,7 +145,7 @@ The fused estimate (`estimation.c`) is a 6D pose: x, y, z and roll, pitch, yaw. 
 
 **Position.** Wheel travel runs along the 3D body x-axis: a step `ds` climbs `ds * up_x` and shortens the horizontal part by `sqrt(1 - up_x^2)` (up_x clamped to 0.9). The planar fused x/y are untouched; the 6D x/y are those plus an accumulated correction that is exactly zero on a level floor (below `|up_x| = 2.4e-4`), so flat driving matches the old odometry bit for bit. z is up in the estimator and sent as `-z` (FRD). Roll/pitch rates and the covariance diagonal (x/y 3 % of path, z 5 %, roll/pitch 1.5 deg with accelerometer weight or 4 deg gyro-only, yaw 2 deg/m) are filled; unknown entries are NaN.
 
-**Sign convention (needs one hardware check).** ATTITUDE keeps the pre-existing mapping `pitch = atan2(-gx, hypot(gy, gz))`, `roll = atan2(gy, gz)`. If the chip x axis really points forward, a resting nose-up robot reads `ax > 0` and this mapping gives a negative pitch, while z climbs correctly (it uses the physical `up_x`). Verify once by tilting the nose up on the bench; if the pitch reads negative, flip the pitch sign in `attitude_logic.c publish()` and in `estimation.c`'s quaternion call together.
+The filter represents pitch about body +Y in FLU, where nose-up is negative. ODOMETRY reverses pitch and yaw when encoding the FRD quaternion. The separate ATTITUDE stream retains its legacy tilt signs. Height uses the body x-axis's vertical component, so forward travel on an uphill slope increases z.
 
 **Host numbers** (`python3 tests/test_attitude.py`, 200 Hz IMU noise 0.02 g / 0.5 deg/s, 12 bumps/s of 0.3-0.8 g and +/-8 deg/s while rolling, stop-and-go 0.5 m/s with 1 m/s^2 and S-turns up to 1.5 rad/s, bias 0.4 / -0.3 deg/s on x/y):
 

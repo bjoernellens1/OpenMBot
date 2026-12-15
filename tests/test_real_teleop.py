@@ -85,6 +85,15 @@ def test_selector_rejects_jumps_between_device_odometry_frames():
     assert all(0 <= b - a <= 0.021 for a, b in zip(poses, poses[1:]))
 
 
+def test_selector_resumes_device_pose_after_reboot_without_jumping():
+    selector = T.PoseSelector()
+    before, _, _ = selector.update(4.0, (0.5, 0.1, 0.2), (0.5, 0.1, 0.2), device_stamp_us=4_000_000)
+    after, source, quality = selector.update(0.1, (0, 0, 0), (0, 0, 0), device_stamp_us=100_000)
+    assert after == pytest.approx(before) and source == "device-estimate" and quality == "ok"
+    moved, source, _ = selector.update(0.2, (0.01, 0, 0), (0.01, 0, 0), device_stamp_us=200_000)
+    assert moved[0] > after[0] and source == "device-estimate"
+
+
 def test_imu_yaw_unwraps_and_wheel_odometry_follows_the_gyro():
     unwrap, wrapped = T.YawUnwrapper(), None
     for k in range(0, 400, 10):                       # firmware yaw grows without bound

@@ -286,7 +286,9 @@ static void send_odometry(int64_t now_us, int64_t *sent_stamp_us) {
     const float yaw = use_fused ? fusion.fyaw_rad : state.yaw_rad;
     const float w = use_fused ? fusion.fw_rps : state.w_rps;
     float q[4];
-    attitude_quaternion(tilt ? att.roll_rad : 0.0f, tilt ? att.pitch_rad : 0.0f, -yaw, q);
+    // The filter's pitch is rotation about body +Y in FLU, like its gyro rate.
+    // FRD reverses that axis as well as yaw.
+    attitude_quaternion(tilt ? att.roll_rad : 0.0f, tilt ? -att.pitch_rad : 0.0f, -yaw, q);
     // Honest diagonal (x y z roll pitch yaw): wheel odometry drifts ~3 % of the path (1 sigma), z
     // ~5 % of the path on slopes; roll/pitch ~1.5 deg while the accelerometer is weighted, 4 deg
     // while the gyro carries it; yaw has no absolute reference (grows with the path, 2 deg/m).
@@ -345,7 +347,7 @@ static void send_imu(int64_t now_us) {
     // gated): the same state as ODOMETRY. Without it (IMU just started) the raw tilt is sent.
     const openmbot_attitude_t att = openmbot_attitude_read();
     const float roll = att.valid ? att.roll_rad : atan2f(ay, az);
-    const float pitch = att.valid ? att.pitch_rad : atan2f(-ax, sqrtf(ay * ay + az * az));  // nose-up positive (FRD)
+    const float pitch = att.valid ? att.pitch_rad : atan2f(-ax, sqrtf(ay * ay + az * az));  // legacy ATTITUDE tilt
     const float yaw = fusion.gyro_valid && gyro_ok ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
     mavlink_msg_attitude_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
         roll, pitch, yaw, gx, -gy, -gz_ccw);

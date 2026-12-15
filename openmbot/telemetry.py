@@ -213,6 +213,12 @@ class PoseSelector:
 
     def update(self, t, device, wheel, fused=None, hold=False, *, device_stamp_us=None, prefer_host=False):
         """t seconds; device / wheel / fused are (x, y, yaw) or None. Returns (pose or None, source, quality)."""
+        if (device is not None and device_stamp_us is not None and self._device_sample is not None
+                and device_stamp_us < self._device_sample[0] - 1_000_000):
+            # A reboot opens a fresh device pose stream. Re-align it to the last good display pose.
+            previous = self._out
+            self.reset()
+            self._out = previous
         jumped = device is not None and device_stamp_us is not None and not self._accept_device(device, device_stamp_us)
         if jumped:
             self._host_reason = "device-jump"

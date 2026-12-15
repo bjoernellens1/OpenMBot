@@ -32,7 +32,7 @@ typedef struct {
     bool valid;                 // state initialised from an accelerometer window
     float gx, gy, gz;           // unit "up" vector in the body frame
     float bx, by;               // gyro x/y bias estimate, rad/s
-    float roll_rad, pitch_rad;  // published (FRD sign convention above)
+    float roll_rad, pitch_rad;  // rotation about the body FLU x and y axes
     float raw_roll_rad, raw_pitch_rad;  // accelerometer-only tilt of the same window (debug)
     float weight;               // accelerometer weight 0..1 of the last step (0 = gyro only)
     // Internals.

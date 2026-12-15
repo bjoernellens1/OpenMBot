@@ -63,7 +63,7 @@ function onTelemetry(p) {
     const w = p.wheel || {};
     // null / NaN roll, pitch and wheel angles hold their last good value instead of becoming 0 or NaN
     if (isNum(pose.roll ?? p.roll)) lastGood.roll = pose.roll ?? p.roll;
-    if (isNum(pose.pitch)) lastGood.pitch = pose.pitch; else if (isNum(p.pitch)) lastGood.pitch = -p.pitch;
+    if (isNum(pose.pitch)) lastGood.pitch = pose.pitch; else if (isNum(p.pitch)) lastGood.pitch = p.pitch;
     if (isNum(w.left_rad)) lastGood.left = w.left_rad; if (isNum(w.right_rad)) lastGood.right = w.right_rad;
     const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, z: isNum(pose.z) ? pose.z : 0, yaw: pose.yaw,
       roll: lastGood.roll, pitch: lastGood.pitch, left: lastGood.left, right: lastGood.right };
