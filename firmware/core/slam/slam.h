@@ -12,6 +12,10 @@
 // SLAM_STATE_IN_PSRAM (the OPENMBOT_SLAM image) and enables CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY, so the state is in PSRAM (slower: the bench measures that case).
 #ifdef SLAM_STATE_IN_PSRAM
 #include "esp_attr.h"
+#include "sdkconfig.h"
+#if !CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
+#error "SLAM PSRAM build requires CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY"
+#endif
 #define SLAM_BSS EXT_RAM_BSS_ATTR
 #else
 #define SLAM_BSS

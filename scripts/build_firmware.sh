@@ -123,6 +123,10 @@ create_tree() {
   if (( SLAM )); then
     cat "$CORE/sdkconfig.slam" >> "$WORK/source/ports/esp32/boards/sdkconfig.spiram_esp32"
   fi
+  # ESP-IDF retains values in the generated sdkconfig even after defaults change.
+  if [[ -f "$BUILD_DIR/sdkconfig" ]]; then
+    mv "$BUILD_DIR/sdkconfig" "$BUILD_DIR/sdkconfig.openmbot-previous"
+  fi
   current_stamp > "$STAMP"
 }
 

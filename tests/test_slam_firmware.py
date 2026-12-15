@@ -98,6 +98,8 @@ def test_build_script_passes_the_flag_only_behind_the_option():
     script = (ROOT / "scripts" / "build_firmware.sh").read_text()
     assert 'OPENMBOT_SLAM:-0' in script and "export OPENMBOT_SLAM=1" in script
     assert script.count("export OPENMBOT_SLAM=1") == 1 and "sdkconfig.slam" in script
+    assert 'mv "$BUILD_DIR/sdkconfig" "$BUILD_DIR/sdkconfig.openmbot-previous"' in script
+    assert '#if !CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY' in (SLAM / 'slam.h').read_text()
     assert (CORE / "sdkconfig.slam").read_text().strip().splitlines()[-1] == "CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y"
     out = subprocess.run(["bash", str(ROOT / "scripts" / "build_firmware.sh"), "--dry-run", "--work", "/nonexistent-dry"], capture_output=True,
                          text=True, timeout=60)
