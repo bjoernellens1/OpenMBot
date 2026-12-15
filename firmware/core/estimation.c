@@ -4,6 +4,7 @@
 // the IMU (OPENMBOT_IMU off or chip absent) gyro-only and fused stay None instead of being faked.
 
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -16,6 +17,7 @@
 
 #include "core_state.h"
 #include "debug_gates.h"
+#include "attitude_logic.h"
 #include "estimation.h"
 #include "imu.h"
 
@@ -66,6 +68,7 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_estimation_t published;
 static openmbot_fusion_t published_fusion;
 static openmbot_pose_fixed_t published_fixed;
+static openmbot_attitude_t published_attitude;
 static history_t *history;
 static uint64_t history_written;
 static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
@@ -278,11 +281,65 @@ static int32_t to_fixed(float value, float scale) {
     return (int32_t)(scaled + (scaled < 0.0f ? -0.5f : 0.5f));
 }
 
+#if OPENMBOT_IMU
+// Attitude hook (attitude_logic.c): one filter step per >= ATT_MIN_SAMPLES fresh IMU samples,
+// independent of the encoder pairs so the tilt keeps running while the chassis is off.
+#define ATT_MIN_SAMPLES 4
+static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_estimation_t *wheel,
+    bool encoders_current, const openmbot_fusion_t *fusion, int64_t now) {
+    const openmbot_imu_t imu = openmbot_imu_read();
+    const bool healthy = imu.ok && now - imu.last_us <= GYRO_FRESH_US && imu.rate_hz > 0.0f
+        && imu.gyro_lsb_per_dps > 0.0f && imu.accel_lsb_per_g > 0.0f && imu.gyro_valid
+        && imu.gyro_bad == base->gyro_bad;
+    if (!healthy) {
+        if (att->valid || published_attitude.valid) {
+            attitude_reset(att);
+            const openmbot_attitude_t none = {0};
+            portENTER_CRITICAL(&lock);
+            memcpy(&published_attitude, &none, offsetof(openmbot_attitude_t, x_m));
+            portEXIT_CRITICAL(&lock);
+        }
+        *base = imu;
+        return;
+    }
+    const uint32_t n = imu.count - base->count;
+    if (n < ATT_MIN_SAMPLES) {
+        return;
+    }
+    const float inv = 1.0f / (float)n;
+    const float ag = inv / imu.accel_lsb_per_g;
+    const float to_rps = DEG_TO_RAD / imu.gyro_lsb_per_dps * inv;
+    const attitude_in_t in = {
+        .dt_s = (float)n / imu.rate_hz,
+        .ax_g = (float)(imu.sum_ax - base->sum_ax) * ag, .ay_g = (float)(imu.sum_ay - base->sum_ay) * ag,
+        .az_g = (float)(imu.sum_az - base->sum_az) * ag,
+        .gx_rps = (float)(imu.sum_gx - base->sum_gx) * to_rps, .gy_rps = (float)(imu.sum_gy - base->sum_gy) * to_rps,
+        .gz_rps = GYRO_Z_SIGN * (float)(imu.sum_gz - base->sum_gz) * to_rps - fusion->bias_rps,
+        .v_mps = wheel->v_mps, .v_valid = encoders_current && wheel->valid && wheel->rate_valid,
+        .still = fusion->stationary,
+    };
+    *base = imu;
+    attitude_step(att, &in);
+    const openmbot_attitude_t out = {
+        .valid = att->valid, .roll_rad = att->roll_rad, .pitch_rad = att->pitch_rad,
+        .raw_roll_rad = att->raw_roll_rad, .raw_pitch_rad = att->raw_pitch_rad, .weight = att->weight,
+        .time_us = imu.sample_us, .up_x = att->valid ? att->gx : 0.0f,
+        .roll_rate_rps = in.gx_rps - att->bx, .pitch_rate_rps = in.gy_rps - att->by,
+    };
+    portENTER_CRITICAL(&lock);  // keep the position block the pair step owns
+    memcpy(&published_attitude, &out, offsetof(openmbot_attitude_t, x_m));
+    portEXIT_CRITICAL(&lock);
+}
+#endif
+
 static void estimate(void *arg) {
     openmbot_estimation_t next = {0};
     openmbot_fusion_t fusion = {.bias_rps = GYRO_BIAS_PRIOR_RPS};
+    attitude_t att;
+    attitude_reset(&att);
+    attitude_pose_t pose6 = {0};
     #if OPENMBOT_IMU
-    openmbot_imu_t base = {0}, idle_base = {0};
+    openmbot_imu_t base = {0}, idle_base = {0}, att_base = {0};
     int64_t idle_since_us = 0;
     #endif
     uint32_t sequences[2] = {0};
@@ -309,6 +366,11 @@ static void estimate(void *arg) {
             idle_rest(&fusion, &idle_base, &idle_since_us, now);
         } else {
             idle_since_us = 0;
+        }
+        #endif
+        #if OPENMBOT_IMU
+        if (gate) {
+            attitude_pass(&att, &att_base, &next, encoders_current, &fusion, now);
         }
         #endif
         if (usable) {
@@ -343,8 +405,10 @@ static void estimate(void *arg) {
                         fusion_gyro_lost(&fusion);
                     }
                     #endif
+                    const float fx_before = fusion.fx_m, fy_before = fusion.fy_m;
                     fuse_step(&fusion, ds, dyaw_w, next.rate_valid ? (float)dt_us * 1e-6f : 0.0f,
                         left_deg == 0 && right_deg == 0, gyro_dt_s, gyro_rps, accel_g, gxy_rps);
+                    attitude_pose_advance(&pose6, ds, fusion.fx_m - fx_before, fusion.fy_m - fy_before, att.valid ? att.gx : 0.0f);
                 }
                 #if OPENMBOT_IMU
                 base = imu;
@@ -386,10 +450,12 @@ static void estimate(void *arg) {
                         (int32_t)record.flags,
                     },
                 };
+                const float pos6[4] = {fusion.fx_m + pose6.corr_x_m, fusion.fy_m + pose6.corr_y_m, pose6.z_m, pose6.path_m};
                 portENTER_CRITICAL(&lock);
                 published = next;
                 published_fixed = fixed;
                 published_fusion = fusion;
+                memcpy(&published_attitude.x_m, pos6, sizeof(pos6));  // x y z path: contiguous tail
                 if (history != NULL) {
                     history[history_written++ % HISTORY_RECORDS] = record;
                 }
@@ -425,6 +491,13 @@ openmbot_estimation_t openmbot_estimation_read(void) {
     return copy;
 }
 
+openmbot_attitude_t openmbot_attitude_read(void) {
+    portENTER_CRITICAL(&lock);
+    const openmbot_attitude_t copy = published_attitude;
+    portEXIT_CRITICAL(&lock);
+    return copy;
+}
+
 openmbot_pose_fixed_t openmbot_estimation_pose_fixed(void) {
     portENTER_CRITICAL(&lock);
     const openmbot_pose_fixed_t copy = published_fixed;
@@ -445,6 +518,14 @@ void openmbot_estimation_fusion_read(openmbot_estimation_t *state, openmbot_fusi
     portENTER_CRITICAL(&lock);
     *state = published;
     *fusion = published_fusion;
+    portEXIT_CRITICAL(&lock);
+}
+
+void openmbot_estimation_pose_read(openmbot_estimation_t *state, openmbot_fusion_t *fusion, openmbot_attitude_t *att) {
+    portENTER_CRITICAL(&lock);
+    *state = published;
+    *fusion = published_fusion;
+    *att = published_attitude;
     portEXIT_CRITICAL(&lock);
 }
 
