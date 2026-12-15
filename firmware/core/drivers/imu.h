@@ -47,3 +47,8 @@ esp_err_t openmbot_imu_reg_write(uint8_t reg, uint8_t value);
 uint16_t openmbot_imu_wom_threshold(int mg);
 // Short critical section copying the struct; no allocation, safe from any task.
 openmbot_imu_t openmbot_imu_read(void);
+// Low-power request (power manager, before deep sleep): only sets a flag; the IMU task applies it
+// between cycles. Low power: gyro off (PWR_MGMT_2 0x6C = 0x07), FIFO disabled, accel kept with
+// wake-on-motion armed (ACCEL_INTEL_CTRL 0x69 = 0xC0, WOM INT_ENABLE bits), and the task polls
+// only INT_STATUS every 200 ms. Clearing the request re-runs configure() (full 200 Hz FIFO).
+void openmbot_imu_set_low_power(bool on);

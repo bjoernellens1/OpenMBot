@@ -330,7 +330,19 @@ static size_t read_state(uint8_t *payload, size_t length) {
         payload[0] = flags;
         payload[1] = remaining;
         payload[2] = remaining >> 8;
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+        // Diagnostics (older clients read only the first 3 bytes): latest stop reason and
+        // per-reason disarm counts since boot, saturated at 255.
+        payload[3] = (uint8_t)motion.stop;
+        uint32_t counts[16];
+        openmbot_motion_stop_counts(counts);
+        for (int i = 0; i < 16; ++i) {
+            payload[4 + i] = counts[i] > 255 ? 255 : (uint8_t)counts[i];
+        }
+        return 20;
+        #else
         return 3;
+        #endif
     }
     if (selector == LINK_SONAR) {
         core_sample_t sample;

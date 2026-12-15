@@ -19,6 +19,9 @@
 #include <string.h>
 
 #include "driver/i2c_master.h"
+#ifdef CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -182,6 +185,12 @@ static esp_err_t configure(void) {
 // Dim task loop: no allocation, no formatting, no floating point, no lock shared with callers.
 static void dim_task(void *arg) {
     (void)arg;
+#ifdef CONFIG_PM_ENABLE
+    // The automatic light sleep stops the APB clock and breaks I2C mid-transfer: hold this
+    // lock for each batch of writes/reads below (one acquire/release pair per batch).
+    esp_pm_lock_handle_t pm_lock;
+    esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "board_io", &pm_lock);
+#endif
     uint8_t shadow[LED_CHANNELS];  // DIM registers as last written (init wrote 0)
     for (size_t i = 0; i < LED_CHANNELS; ++i) {
         shadow[i] = 0;
@@ -205,6 +214,9 @@ static void dim_task(void *arg) {
         portEXIT_CRITICAL(&pending_lock);
         int64_t start = esp_timer_get_time();
         if (adopt) {
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_acquire(pm_lock);
+#endif
             for (size_t ch = 0; ch < LED_CHANNELS; ++ch) {
                 if (values[ch] != shadow[ch]) {
                     if (write_reg(dev_sink, dim_reg((uint8_t)ch), values[ch]) == ESP_OK) {
@@ -216,24 +228,39 @@ static void dim_task(void *arg) {
                     }
                 }
             }
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_release(pm_lock);
+#endif
         }
         uint32_t took = (uint32_t)(esp_timer_get_time() - start);
         if (took > stat_max_slot_us) {
             stat_max_slot_us = took;
         }
         if (lcd != lcd_applied) {
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_acquire(pm_lock);
+#endif
             if (write_reg(dev_rail, 0x03, lcd) == ESP_OK) {
                 lcd_applied = lcd;
             } else {
                 ++stat_errors;
             }
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_release(pm_lock);
+#endif
             xSemaphoreGive(lcd_done);
         }
         if (inputs_request) {
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_acquire(pm_lock);
+#endif
             bool ok = read_reg(dev_rail, 0x00, &inputs_value[0]) == ESP_OK
                 && read_reg(dev_rail, 0x01, &inputs_value[1]) == ESP_OK
                 && read_reg(dev_sink, 0x00, &inputs_value[2]) == ESP_OK
                 && read_reg(dev_sink, 0x01, &inputs_value[3]) == ESP_OK;
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_release(pm_lock);
+#endif
             if (!ok) {
                 ++stat_errors;
             }

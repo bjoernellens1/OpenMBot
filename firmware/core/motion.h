@@ -42,6 +42,8 @@ void openmbot_motion_disarm(motion_stop_t reason);
 // Disarms only while `owner` holds the lease; returns whether it did.
 bool openmbot_motion_disarm_owner(motion_owner_t owner, motion_stop_t reason);
 void openmbot_motion_set_maintenance(bool blocked);
+// Disarms of an armed owner per motion_stop_t reason since boot.
+void openmbot_motion_stop_counts(uint32_t out[16]);
 
 #if OPENMBOT_MOTION
 // UART2 owner only. Returns true with wheel rpm for a fresh lease; *stop reports and clears a

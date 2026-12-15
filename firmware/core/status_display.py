@@ -143,6 +143,41 @@ def led_frame(st, car, t_ms, booting=False):
     return tuple(channel for colour in leds for channel in colour)
 
 
+# Standby: LED 3 alone, one slow breathe per 8 s (see standby_led_frame).
+_STANDBY_PERIOD_MS = 8000
+_STANDBY_FADE_MS = 1000  # 0 -> peak over 1 s, peak -> 0 over 1 s, then dark for the remaining 6 s
+_STANDBY_PEAK = (0, 38, 10)  # ~15 % brightness peak (38/255), soft green
+
+
+def standby_led_frame(t_ms):
+    """LED frame for 'standby': all off except LED 3 breathing; 15 ints, pure.
+
+    One breathe per 8 s: brightness rises 0 -> peak over 1 s, falls back over 1 s,
+    then stays off for the remaining 6 s. Returns a tuple of 15 ints (R, G, B for LEDs 1..5).
+    """
+    leds = [(0, 0, 0)] * 5
+    phase = t_ms % _STANDBY_PERIOD_MS
+    if phase < _STANDBY_FADE_MS:  # fade in: 0 -> peak
+        frac = phase / _STANDBY_FADE_MS
+    elif phase < 2 * _STANDBY_FADE_MS:  # fade out: peak -> 0
+        frac = 1 - (phase - _STANDBY_FADE_MS) / _STANDBY_FADE_MS
+    else:  # dark for the remaining 6 s of the 8 s cycle
+        frac = 0.0
+    leds[2] = tuple(int(c * frac) for c in _STANDBY_PEAK)
+    return tuple(channel for colour in leds for channel in colour)
+
+
+def _power_level():
+    """native_core.power_level() -> 'active'|'idle'|'standby'|'deep'; 'active' when missing."""
+    try:
+        import native_core
+        if hasattr(native_core, "power_level"):
+            return native_core.power_level()
+    except Exception:
+        pass
+    return "active"
+
+
 def native_board_io():
     """The native_core module when it owns the I2C bus and LED PWM, else None."""
     try:
@@ -655,13 +690,20 @@ def _run():
     start_ms = time.ticks_ms()
     _boot_ms = start_ms
     frame_leds = isinstance(leds, NativeLeds)
+    last_led = None
     while _running:
         if not _display_open():  # debug mode (docs/DEBUG.md): display and LED bar off the bus
             tick += 1
             time.sleep_ms(100)
             continue
         try:
-            if tick % 5 == 0:  # LCD at 2 Hz
+            level = _power_level()
+            if level == "deep":  # the firmware drives the LEDs itself; touch neither LCD nor LEDs
+                last_led = None
+                shown = None
+                continue
+            standby = level == "standby"
+            if tick % 5 == 0 and not standby:  # LCD at 2 Hz; standby keeps the backlight off
                 st = collect(speed, _wlan)
                 if "speed" in st and st["speed"] is not None:
                     st["speed"] = round(st["speed"], 1)
@@ -670,16 +712,25 @@ def _run():
                     lcd.flush(canvas.buffer)
                     shown = st
             if leds is not None:  # LEDs at 10 Hz
-                import native_core
-                lights = car.update(native_core.encoders(), native_core.status().get("driving", False), 100)
-                if frame_leds:
+                if standby and frame_leds:  # one slow breathe on LED 3 only
                     t_ms = time.ticks_diff(time.ticks_ms(), start_ms)
-                    leds.show_frame(led_frame(st, lights, t_ms, booting=t_ms < 1500))
-                else:  # SoftI2C fallback keeps the mode words
-                    word = mode_of(st)[0]
-                    if lights and word not in ("FAULT", "MAINT"):
-                        word = lights
-                    leds.show(word)
+                    frame = standby_led_frame(t_ms)
+                    if frame != last_led:
+                        leds.show_frame(frame)
+                        last_led = frame
+                else:
+                    import native_core
+                    lights = car.update(native_core.encoders(), native_core.status().get("driving", False), 100)
+                    if frame_leds:
+                        t_ms = time.ticks_diff(time.ticks_ms(), start_ms)
+                        leds.show_frame(led_frame(st, lights, t_ms, booting=t_ms < 1500))
+                        last_led = None
+                    else:  # SoftI2C fallback keeps the mode words
+                        word = mode_of(st)[0]
+                        if lights and word not in ("FAULT", "MAINT"):
+                            word = lights
+                        leds.show(word)
+                        last_led = None
         except Exception:
             shown = None
         tick += 1

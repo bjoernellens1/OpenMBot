@@ -19,6 +19,9 @@ enum {
 size_t mbuild_frame_car_speed(uint8_t *out, float left_rpm, float right_rpm, int32_t duration_ms);
 size_t mbuild_frame_car_stop(uint8_t *out);
 size_t mbuild_frame_encoder_speed(uint8_t *out, uint8_t port, float rpm);
+// Shield command 21 encoder_motor_release: one raw 7-bit BYTE parameter, the motor port (1 or 2).
+// Sent before deep sleep so the wheels are released instead of held.
+size_t mbuild_frame_encoder_release(uint8_t *out, uint8_t port);
 
 // Eye LEDs of an m_led_ultrasonic_sensor: eight raw 0..255 brightness bytes (set_led_bri).
 size_t mbuild_frame_sonar_eyes(uint8_t *out, uint8_t block, const uint8_t levels[8]);

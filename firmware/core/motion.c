@@ -22,6 +22,7 @@
 #define MAX_LEASE_MS 500
 #define STALL_TIMEOUT_US 220000
 #if OPENMBOT_MOTION
+#define STALL_START_TIMEOUT_US 450000
 // UNCALIBRATED nominal mBot2 geometry; replace with bench measurements.
 #define WHEEL_RADIUS_MM 32.5f
 #define HALF_TRACK_MM 56.0f
@@ -30,9 +31,12 @@
 #define STALL_CHECK_MIN_MM_S 69
 #else
 #define STALL_CHECK_MIN_MM_S 40
+#define STALL_START_TIMEOUT_US STALL_TIMEOUT_US
 // The QEMU peer uses the simulator's 120 mm axle track.
 #define HALF_TRACK_MM 60
 #endif
+
+#include "motion_stall.h"
 
 _Static_assert(pdMS_TO_TICKS(CONTROL_PERIOD_MS) > 0, "C4 requires at least a 100 Hz RTOS tick");
 
@@ -41,11 +45,7 @@ static StaticTask_t control_task;
 static StackType_t control_stack[STACK_BYTES / sizeof(StackType_t)];
 static uint32_t generation;
 
-typedef struct {
-    core_sample_t encoder;
-    int64_t last_progress_us;
-    int8_t sign;
-} monitored_wheel_t;
+typedef stall_watch_t monitored_wheel_t;
 
 static struct {
     motion_owner_t owner;
@@ -73,7 +73,20 @@ static float wheel_right_rpm;
 static bool stop_pending;
 #endif
 
+static uint32_t stop_counts[16];  // disarms per reason since boot (diagnostics)
+
+void openmbot_motion_stop_counts(uint32_t out[16]) {
+    portENTER_CRITICAL(&motion_lock);
+    for (int i = 0; i < 16; ++i) {
+        out[i] = stop_counts[i];
+    }
+    portEXIT_CRITICAL(&motion_lock);
+}
+
 static void disarm_locked(motion_stop_t reason) {
+    if (authority.owner != 0 && (unsigned)reason < 16) {
+        ++stop_counts[reason];
+    }
     #if OPENMBOT_MOTION
     stop_pending = true;
     wheel_left_rpm = wheel_right_rpm = 0;
@@ -194,9 +207,7 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
             int8_t sign = progress_sign(linear, angular, i);
             // A renewal with the same direction keeps the stall timer running.
             if (!renewal || sign != authority.wheel[i].sign) {
-                authority.wheel[i].encoder = wheels[i];
-                authority.wheel[i].last_progress_us = now;
-                authority.wheel[i].sign = sign;
+                stall_start(&authority.wheel[i], wheels[i].wire_value, wheels[i].receipt_us, now, sign);
             }
         }
         authority.deadline_us = now + lifetime * 1000;
@@ -239,19 +250,7 @@ static motion_stop_t wheel_stop(const core_sample_t wheels[2], int64_t now) {
         if (!encoder_valid(i, sample, now)) {
             return MOTION_ENCODER_STALE;
         }
-        monitored_wheel_t *watch = &authority.wheel[i];
-        if (watch->sign == 0) {
-            continue;
-        }
-        if (sample->receipt_us > watch->encoder.receipt_us) {
-            // Difference in the modulo-2^32 shield angle domain.
-            int32_t delta = (uint32_t)sample->wire_value - (uint32_t)watch->encoder.wire_value;
-            if ((watch->sign > 0 && delta > 0) || (watch->sign < 0 && delta < 0)) {
-                watch->last_progress_us = sample->receipt_us;
-                watch->encoder = *sample;
-            }
-        }
-        if (now - watch->last_progress_us >= STALL_TIMEOUT_US) {
+        if (stall_update(&authority.wheel[i], sample->wire_value, sample->receipt_us, now)) {
             return MOTION_WHEEL_STALLED;
         }
     }
