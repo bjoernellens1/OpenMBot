@@ -11,9 +11,10 @@ import math
 import time
 
 from .telemetry import tilt_from_accel
+from .model import mbot2_spec
 from .sim import Robot, Room, _BODY_RADIUS_M, _SONAR_OFFSETS_RAD, _SONAR_RANGE_M
 
-SENSOR_FORWARD_M = _BODY_RADIUS_M  # the ultrasonic eyes sit at the front of the chassis
+SENSOR_FORWARD_M = mbot2_spec.FRAME["sonar_link"].xyz[0]  # sonar_link: midpoint between the transducers
 STEP_S = 0.02
 
 
@@ -131,11 +132,11 @@ class ArenaRobot(Robot):
         return tilt_from_accel(ax, ay, az)
 
     def colors(self):
-        """Four floor patches in front of the chassis as (r, g, b) 0-255 from the floor track."""
+        """The four floor patches under the quad sensor as (r, g, b) 0-255 from the floor track."""
         out = []
-        for side in (-0.045, -0.015, 0.015, 0.045):
-            px = self._x + 0.11 * math.cos(self._yaw) - side * math.sin(self._yaw)
-            py = self._y + 0.11 * math.sin(self._yaw) + side * math.cos(self._yaw)
+        for side in mbot2_spec.QUAD_SPOT_Y:      # the spot frames of the model, straight below the sensor
+            px = self._x + mbot2_spec.QUAD_X * math.cos(self._yaw) - side * math.sin(self._yaw)
+            py = self._y + mbot2_spec.QUAD_X * math.sin(self._yaw) + side * math.cos(self._yaw)
             out.append(floor_rgb(px, py))
         return out
 

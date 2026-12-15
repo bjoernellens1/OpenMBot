@@ -18,7 +18,10 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 import teleop_web  # noqa: E402
 from openmbot import sparse_map, telemetry  # noqa: E402
 from openmbot.frames import frames_from_urdf  # noqa: E402
+from openmbot.model.mbot2_spec import FRAME  # noqa: E402
 from openmbot.sim_arena import ArenaRobot, Box  # noqa: E402
+
+SONAR_X = FRAME["sonar_link"].xyz[0]   # 0.0935: midpoint between the transducers
 
 NODE = shutil.which("node")
 
@@ -99,21 +102,55 @@ def test_service_worker_syntax_and_excludes_live_paths(tmp_path):
     assert handler.index("LIVE.some") < handler.index("respondWith")
 
 
+WEB = ROOT / "scripts/web_static"
+PAGE_JS = sorted([*WEB.glob("*.js"), *(WEB / "lib").glob("*.js")])
+
+
 @pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_page_modules_pass_node_check(tmp_path):
-    files = [ROOT / "scripts/web_static/scene.js", *(ROOT / "scripts/web_static/lib").glob("*.js")]
-    for f in files:
+    for f in PAGE_JS:
         copy = tmp_path / (f.stem + ".mjs")
         copy.write_text(f.read_text())
         result = subprocess.run([NODE, "--check", str(copy)], capture_output=True, text=True)
         assert result.returncode == 0, (f, result.stderr)
 
 
-def test_scene_frame_function_has_no_per_frame_allocation():
-    src = (ROOT / "scripts/web_static/scene.js").read_text()
-    body = src[src.index("function frame(time, xrFrame)"):src.index("let lastCompute = 0;")]
-    assert "new THREE." not in body and not re.search(r"\bnew \w+\(", body), "allocation in the render function"
-    assert not re.search(r"[=(,]\s*\{[^}]*:", body.replace("{ ", "{")), "object literal in the render function"
+def _function_body(file, name):
+    src = (WEB / file).read_text()
+    start = src.index(f"function {name}(")
+    depth, i = 0, src.index("{", src.index(")", start))
+    for j in range(i, len(src)):
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return src[i:j + 1]
+    raise AssertionError(name)
+
+
+HOT_PATH = (("scene.js", "frame"), ("scene.js", "updateCamera"), ("scene.js", "adapt"), ("sensors.js", "updateSonar"),
+            ("sensors.js", "updateColor"), ("sensors.js", "updatePath"), ("sensors.js", "pushTrail"), ("sensors.js", "fadeHits"),
+            ("world.js", "wallsTick"), ("world.js", "floorTick"), ("fx.js", "planarTick"), ("xr.js", "poll"))
+
+
+@pytest.mark.parametrize("file,name", HOT_PATH)
+def test_hot_path_has_no_allocation_or_gpu_sync(file, name):
+    """Static guard: the per-frame functions never allocate objects and never read back from the GPU."""
+    body = _function_body(file, name)
+    assert not re.search(r"\bnew \w+", body), f"allocation in {name}"
+    assert not re.search(r"[=(,]\s*\{[^}]*:", body.replace("{ ", "{")) or name in ("poll",), f"object literal in {name}"
+    for banned in ("readPixels", "getError", ".finish(", "getBufferSubData", "readRenderTargetPixels", "await "):
+        assert banned not in body, f"{banned} in {name}"
+
+
+def test_first_load_stays_under_budget():
+    """Everything the page can load on first visit, excluding the GLBs, stays under 1.5 MB."""
+    total = sum(f.stat().st_size for f in WEB.rglob("*") if f.is_file() and "icons" not in f.parts)
+    total += (WEB / "icons/icon-192.png").stat().st_size
+    assert total <= 1_500_000, total
+
+
+def test_page_js_line_budget():
+    lines = sum(len(f.read_text().splitlines()) for f in PAGE_JS)
+    assert lines <= 1500, lines
 
 
 def test_make_certificate_in_tmp_dir(tmp_path):
@@ -203,9 +240,9 @@ def test_http_mode_switch_resets_deadman_and_holds_commands():
 
 def test_sim_needs_no_network_and_sonar_raycast_hits_wall():
     arena = ArenaRobot(boxes=())
-    assert arena.sonar_range() == pytest.approx(2.0 - 0.08, abs=1e-9)  # +x wall at 2.0, sensor 0.08 ahead
+    assert arena.sonar_range() == pytest.approx(2.0 - SONAR_X, abs=1e-9)  # +x wall at 2.0, sonar_link ahead
     boxed = ArenaRobot(boxes=(Box(1.0, 0.0, 0.1, 0.5),))
-    assert boxed.sonar_range() == pytest.approx(0.9 - 0.08, abs=1e-9)
+    assert boxed.sonar_range() == pytest.approx(0.9 - SONAR_X, abs=1e-9)
     boxed.command_velocity(0.5, 0.0, 5.0)
     boxed.advance(5.0)
     assert boxed.pose[0] < 0.9 - 0.08 + 1e-6  # stopped by the box, never inside it
@@ -283,6 +320,21 @@ def test_sparse_blocks_allocated_on_demand_and_diff_roundtrip():
 
 # ---- JS module tests ---------------------------------------------------------------------------
 @pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_spec_frames_match_urdf_and_sonar_link_is_transducer_midpoint():
+    import dashboard
+    from openmbot.frames import frames_from_spec
+    spec_f, urdf_f = frames_from_spec(), frames_from_urdf(dashboard.load_robot_description())
+    by = {j["child"]: j for j in urdf_f["joints"]}
+    assert {j["child"] for j in spec_f["joints"]} == set(by) and spec_f["root"] == urdf_f["root"]
+    for j in spec_f["joints"]:
+        assert j["xyz"] == pytest.approx(by[j["child"]]["xyz"], abs=1e-6) and j["parent"] == by[j["child"]]["parent"]
+    for name in ("quad_color_link", "quad_spot_0", "cyberpi_screen", "cyberpi_led_4", "sonar_eye_7", "cyberpi_speaker"):
+        assert name in by
+    left, right, link = (FRAME[n].xyz for n in ("sonar_left", "sonar_right", "sonar_link"))
+    assert link == pytest.approx([(a + b) / 2 for a, b in zip(left, right)], abs=1e-9)
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_js_modules_match_python(tmp_path):
     import dashboard
     frames = frames_from_urdf(dashboard.load_robot_description())
@@ -292,14 +344,14 @@ def test_js_modules_match_python(tmp_path):
         pos, chain, name = [0.0, 0.0, 0.0], [], link
         while name in tree:
             chain.append(tree[name]); name = tree[name]["parent"]
+        assert all(j["rpy"] == [0.0, 0.0, 0.0] for j in chain[1:])   # a frame's own rpy (spots look down) does not move its origin
         for j in chain:
-            assert j["rpy"] == [0.0, 0.0, 0.0]
             pos = [a + b for a, b in zip(pos, j["xyz"])]
         c, s = math.cos(yaw), math.sin(yaw)
         return [x + c * pos[0] - s * pos[1], y + s * pos[0] + c * pos[1], pos[2]]
 
     cases = []
-    for link in ("sonar_link", "left_wheel", "right_wheel", "color_spot_0", "caster_link"):
+    for link in ("sonar_link", "left_wheel", "right_wheel", "quad_spot_0", "caster_link"):
         for pose in ({"x": 0.0, "y": 0.0, "yaw": 0.0}, {"x": 1.0, "y": -2.0, "yaw": 0.7}):
             cases.append({"link": link, "name": "pose", "pose": pose, "roll": 0, "pitch": 0, "wheel": None,
                           "expect": compose(link, pose["x"], pose["y"], pose["yaw"])})

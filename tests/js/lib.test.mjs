@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { TelemetryBuffer, lerpAngle } from '../../scripts/web_static/lib/interp.js';
-import { buildFrameTree, worldMatrix, position, sonarHit, transformPoint } from '../../scripts/web_static/lib/frames.js';
+import { buildFrameTree, worldMatrix, position, sonarHit, transformPoint } from './frames.js';
 import { decodeBlock, BlockCache } from '../../scripts/web_static/lib/mapblock.js';
 import { mapXrInput } from '../../scripts/web_static/lib/xrinput.js';
 
@@ -16,9 +16,9 @@ for (const c of fx.cases) {
   const p = position(m);
   for (let i = 0; i < 3; i++) near(p[i], c.expect[i], 1e-3, `${c.link} ${c.name}[${i}]`);
 }
-{ // sonar hit for pose (1, 0, 90 deg), range 0.5: sonar at x=0.08 ahead, heading +y => (1, 0.58, 0.0825)
+{ // sonar hit for pose (1, 0, 90 deg), range 0.5: sonar_link 0.0935 ahead (transducer midpoint), heading +y => (1, 0.5935, 0.0645)
   const h = sonarHit(tree, { x: 1, y: 0, yaw: Math.PI / 2 }, 0, 0, 0.5);
-  near(h[0], 1.0, 1e-6, 'hit x'); near(h[1], 0.58, 1e-6, 'hit y'); near(h[2], 0.0825, 1e-6, 'hit z');
+  near(h[0], 1.0, 1e-6, 'hit x'); near(h[1], 0.5935, 1e-6, 'hit y'); near(h[2], 0.0645, 1e-6, 'hit z');
 }
 
 // --- interpolation: smooth, ~50 ms behind, snaps over a gap, shortest-way angles

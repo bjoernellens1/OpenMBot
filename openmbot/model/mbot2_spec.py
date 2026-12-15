@@ -103,7 +103,7 @@ def _build_frames():
         Frame("left_wheel", (0.0, HALF_TRACK_M, 0.0), joint_type="continuous", kind="wheel"),
         Frame("right_wheel", (0.0, -HALF_TRACK_M, 0.0), joint_type="continuous", kind="wheel"),
         Frame("caster_link", (CASTER_X_M, 0.0, CASTER_RADIUS_M - WHEEL_RADIUS_M), kind="caster"),
-        Frame("sonar_link", (0.08, 0.0, 0.05), kind="sonar"),
+        Frame("sonar_link", (SONAR_TUBE_FRONT_X, 0.0, SONAR_EYE_Z), kind="sonar"),  # midpoint of the two transducers
         Frame("imu_link", (0.0, 0.0, 0.02), kind="imu"),
         Frame("sonar_left", (SONAR_TUBE_FRONT_X, SONAR_EYE_Y, SONAR_EYE_Z), kind="transducer"),
         Frame("sonar_right", (SONAR_TUBE_FRONT_X, -SONAR_EYE_Y, SONAR_EYE_Z), kind="transducer"),

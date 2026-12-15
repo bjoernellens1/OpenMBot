@@ -3,7 +3,8 @@
 // cached or served from cache: a lost link must show NO LINK, not stale data.
 const CACHE = 'openmbot-drive-__VERSION__';
 const LIVE = ['/cmd', '/state', '/telemetry', '/map', '/mode', '/sim', '/ws', '/api'];
-const SHELL = ['/static/scene.js', '/static/lib/interp.js', '/static/lib/frames.js', '/static/lib/mapblock.js', '/static/lib/xrinput.js',
+const SHELL = ['/static/ui.js', '/static/scene.js', '/static/core.js', '/static/robot.js', '/static/sensors.js', '/static/world.js', '/static/fx.js', '/static/xr.js', '/static/telemetry.js',
+  '/static/lib/tele.js', '/static/lib/interp.js', '/static/lib/mapblock.js', '/static/lib/xrinput.js',
   '/static/three/three.module.min.js', '/static/three/three.core.min.js', '/static/icons/icon-192.png', '/static/icons/icon-512.png', '/frames.json'];
 
 self.addEventListener('install', (event) => {

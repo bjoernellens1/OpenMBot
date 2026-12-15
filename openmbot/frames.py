@@ -25,3 +25,13 @@ def frames_from_urdf(text):
     children = {j["child"] for j in joints}
     root = next(link for link in links if link not in children)
     return {"root": root, "links": links, "joints": joints}
+
+
+def frames_from_spec():
+    """The same tree straight from the one robot spec (openmbot.model.mbot2_spec), plus each frame's
+    kind and metadata (LED colour, eye index, screen size) for the 3D page. Joint origins are local."""
+    from openmbot.model import mbot2_spec as spec
+    joints = [{"name": f.joint_name, "type": f.joint_type, "parent": f.parent, "child": f.name,
+               "xyz": list(f.xyz), "rpy": list(f.rpy), "axis": [0.0, 1.0, 0.0] if f.joint_type == "continuous" else [0.0, 0.0, 1.0],
+               "kind": f.kind, **f.meta} for f in spec.FRAMES if f.parent]
+    return {"root": "base_footprint", "links": [f.name for f in spec.FRAMES], "joints": joints}
