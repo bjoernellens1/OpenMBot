@@ -272,3 +272,50 @@ the adaptive ceiling. The sand split-traction run travelled 6.3% farther
 but p95 slip rose from 0.552 to 0.585 m/s. These are individual simulation
 trials with estimated ground parameters. The adaptive profile stays opt-in
 while its timing and slip response are checked against physical recordings.
+
+## Native turn tracking
+
+Build the test library using the same libc as the process running the bench
+(inside the Jazzy container when using Podman):
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -Ifirmware/core \
+  sim/gazebo/turn_bridge.c firmware/core/turn_logic.c \
+  firmware/core/attitude_logic.c -lm -o /data/turn-native.so
+python3 -m sim.gazebo.bench --limits --manoeuvre hard_corners \
+  --control-profile adaptive-grip --native-turn-library /data/turn-native.so \
+  --out /data/turn-corners.jsonl
+```
+
+The outer loop follows the heading implied by the requested yaw rate. A
+quaternion projects the nose onto the horizontal plane and transforms the
+fast body gyro into the corresponding heading rate when the chassis banks.
+The kernel adds bounded yaw trim to the differential wheel target. High tilt
+or stale attitude releases the accumulated heading error and returns to the
+direct request. Free teleoperation uses body-relative inputs and the same
+signed yaw convention in reverse.
+
+Build with `OPENMBOT_TURN_CONTROL=1 scripts/build_firmware.sh` to include
+the experimental kernel in the ESP32's 100 Hz motion task. It uses the
+existing onboard attitude and gyro, static FP32 state and the normal wheel
+mix and shield limits. A stop or new motion generation takes priority over
+the trim. The gyro and attitude reach the controller directly on the device.
+The IMU and shield bus retain their own update periods. End-to-end motor
+response needs physical timing.
+
+With the same adaptive-grip profile and wheel PID, the native path reduced
+heading error on the split-traction crossing (seed 1103) on all three
+surfaces. On sharp turn reversals the RMS heading error changed from
+17.40° to 17.42° on office floor, 23.46° to 24.81° on gravel and 21.83°
+to 23.30° on sand.
+
+| Surface | Split-traction heading RMS, gyro → native | Constant-arc heading RMS, gyro → native | Arc radius RMS, gyro → native |
+| --- | ---: | ---: | ---: |
+| Office | 15.71° → 13.91° | 11.43° → 5.81° | 18 → 37 mm |
+| Gravel | 14.95° → 13.07° | 10.15° → 8.68° | 29 → 36 mm |
+| Sand | 19.38° → 17.81° | 10.20° → 5.83° | 49 → 70 mm |
+
+The constant-arc comparison used seed 1107, 0.55 m/s and 0.95 rad/s. Peak
+speed stayed within 0.002 m/s of the comparator on each surface. Arc
+heading improved while path radius error increased. This profile stays
+opt-in pending further work on curved paths and physical validation.

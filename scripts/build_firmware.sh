@@ -122,9 +122,12 @@ run_container() {
   printf 'include(/openmbot/firmware/core/micropython.cmake)\n' > "$WORK/user.cmake"
 
   local extra_env=""
+  if [[ "${OPENMBOT_TURN_CONTROL:-0}" == 1 ]]; then
+    extra_env=$'export OPENMBOT_TURN_CONTROL=1\n'
+  fi
   if (( GAMEPAD )); then
     [[ -n "${OPENMBOT_BLUEPAD32_DIR:-}" ]] || die "OPENMBOT_BLUEPAD32_DIR is not set (build_gamepad_image.sh sets it)"
-    extra_env=$'export OPENMBOT_GAMEPAD=1\n'
+    extra_env+=$'export OPENMBOT_GAMEPAD=1\n'
     extra_env+="export OPENMBOT_BLUEPAD32_DIR=/work/bluepad32\n"
     extra_env+="export OPENMBOT_GAMEPAD_COMPONENTS=/openmbot/firmware/core/gamepad\n"
   fi

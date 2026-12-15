@@ -13,6 +13,11 @@
 #include "core_state.h"
 #include "motion.h"
 #include "debug_gates.h"
+#if OPENMBOT_TURN_CONTROL
+#include "estimation.h"
+#include "imu.h"
+#include "turn_logic.h"
+#endif
 #if OPENMBOT_HW
 #include "power_state.h"
 #endif
@@ -74,6 +79,9 @@ static volatile uint32_t c4_stop_reason;
 static float wheel_left_rpm;
 static float wheel_right_rpm;
 static bool stop_pending;
+#if OPENMBOT_TURN_CONTROL
+static uint32_t turn_epoch;  // increments on disarm; reset heading across leases
+#endif
 #endif
 
 // Power-state gate (power_state.h): chassis off or battery critical.
@@ -105,6 +113,9 @@ static void disarm_locked(motion_stop_t reason) {
     #if OPENMBOT_MOTION
     stop_pending = true;
     wheel_left_rpm = wheel_right_rpm = 0;
+    #if OPENMBOT_TURN_CONTROL
+    ++turn_epoch;
+    #endif
     #endif
     c4_output_generation = 0;
     c4_output_setpoint = 0;
@@ -199,6 +210,56 @@ static int8_t progress_sign(int32_t linear, int32_t angular, unsigned wheel) {
     return (scaled_target >= threshold) - (scaled_target <= -threshold);
 }
 
+#if OPENMBOT_MOTION
+static void wheel_mix(float linear_mm_s, float yaw_mrad_s, float *left, float *right) {
+    const float differential = yaw_mrad_s * (HALF_TRACK_MM / 1000.0f);
+    const float to_rpm = (60.0f / 6.2831853f) / WHEEL_RADIUS_MM;
+    *left = (linear_mm_s - differential) * to_rpm;
+    *right = (linear_mm_s + differential) * to_rpm;
+    const float peak = fmaxf(fabsf(*left), fabsf(*right));
+    if (peak > MAX_WHEEL_RPM) {
+        const float scale = MAX_WHEEL_RPM / peak;
+        *left *= scale;
+        *right *= scale;
+    }
+}
+#endif
+
+#if OPENMBOT_TURN_CONTROL
+static void turn_update(openmbot_turn_t *turn, uint32_t request, uint32_t sequence, float dt_s) {
+    if (sequence == 0) {
+        turn->tracking = false;
+        return;
+    }
+    const float linear = (int16_t)(request & 0xFFFF);
+    const float yaw = (int16_t)(request >> 16) * 0.001f;
+    const openmbot_attitude_t pose = openmbot_attitude_read();
+    const openmbot_imu_t imu = openmbot_imu_read();
+    const int64_t now = esp_timer_get_time();
+    float corrected = yaw;
+    if ((fabsf(linear) >= 80.0f || fabsf(yaw) >= 0.15f)
+        && pose.valid && imu.ok && imu.gyro_valid && imu.gyro_lsb_per_dps > 0.0f
+        && imu.sample_us > 0 && now - imu.sample_us >= 0 && now - imu.sample_us <= 40000) {
+        const openmbot_fusion_t fusion = openmbot_fusion_read();
+        const float rad = 0.017453293f / imu.gyro_lsb_per_dps;
+        corrected = openmbot_turn_step(turn, yaw, dt_s, pose.q, imu.gy * rad,
+            GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps, (now - pose.time_us) * 1.0e-6f);
+        corrected = openmbot_turn_bound(linear, yaw, corrected, HALF_TRACK_MM, STALL_CHECK_MIN_MM_S);
+    } else {
+        turn->tracking = false;
+    }
+    float left, right;
+    wheel_mix(linear, corrected * 1000.0f, &left, &right);
+    portENTER_CRITICAL(&motion_lock);
+    // A concurrent stop, expiry or renewal always wins.
+    if (c4_output_generation == sequence && now < authority.deadline_us) {
+        wheel_left_rpm = left;
+        wheel_right_rpm = right;
+    }
+    portEXIT_CRITICAL(&motion_lock);
+}
+#endif
+
 bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular, uint32_t lifetime) {
     if (linear < -MAX_LINEAR_MM_S || linear > MAX_LINEAR_MM_S
             || angular < -MAX_ANGULAR_MRAD_S || angular > MAX_ANGULAR_MRAD_S
@@ -207,13 +268,8 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
     }
 
     #if OPENMBOT_MOTION
-    float left_rpm = (linear - angular * HALF_TRACK_MM / 1000) / WHEEL_RADIUS_MM * (60.0f / 6.2831853f);
-    float right_rpm = (linear + angular * HALF_TRACK_MM / 1000) / WHEEL_RADIUS_MM * (60.0f / 6.2831853f);
-    float peak = fmaxf(fabsf(left_rpm), fabsf(right_rpm));
-    if (peak > MAX_WHEEL_RPM) {
-        left_rpm *= MAX_WHEEL_RPM / peak;
-        right_rpm *= MAX_WHEEL_RPM / peak;
-    }
+    float left_rpm, right_rpm;
+    wheel_mix(linear, angular, &left_rpm, &right_rpm);
     #endif
     core_sample_t wheels[2];
     openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
@@ -299,6 +355,10 @@ static void control(void *arg) {
 
     TickType_t release = xTaskGetTickCount();
     int64_t last_us = esp_timer_get_time();
+    #if OPENMBOT_TURN_CONTROL
+    openmbot_turn_t turn = {0};
+    uint32_t last_epoch = 0;
+    #endif
     for (;;) {
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
@@ -326,7 +386,19 @@ static void control(void *arg) {
             disarm_locked(reason);
         }
         bool watchdog_test = authority.watchdog_test;
+        #if OPENMBOT_TURN_CONTROL
+        const uint32_t turn_request = c4_output_setpoint;
+        const uint32_t turn_sequence = c4_output_generation;
+        const uint32_t epoch = turn_epoch;
+        #endif
         portEXIT_CRITICAL(&motion_lock);
+        #if OPENMBOT_TURN_CONTROL
+        if (epoch != last_epoch) {
+            turn.tracking = false;
+            last_epoch = epoch;
+        }
+        turn_update(&turn, turn_request, turn_sequence, elapsed_us * 1.0e-6f);
+        #endif
 
         if (!watchdog_test && esp_task_wdt_reset() != ESP_OK) {
             portENTER_CRITICAL(&motion_lock);

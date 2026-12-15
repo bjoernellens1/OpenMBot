@@ -14,6 +14,7 @@ MANOEUVRES = {
     "spin_360": ((-0.25, -0.10, 0), ((0, 4.0, 3.2), (0, 0, 0.45))),
     "hard_corners": ((-0.65, -0.02, 0), ((0.76, 0, 0.44), (0.60, 3.5, 0.51),
                                         (0.60, -3.5, 0.60), (0.55, -1.7, 0.25), (0, 0, 0.65))),
+    "constant_arc": ((-1.11, -0.61, 0), ((0.55, 0.95, 2.2), (0, 0, 0.45))),
     "split_traction": ((-0.95, 0.49, 0), ((0.78, 0, 1.0), (0, 0, 0.85))),
     "small_obstacles": ((-0.62, -0.42, 0), ((0.66, 0, 1.65), (0, 0, 0.55))),
     "left_wheel_chock": ((0.85, 0.20, 0), ((0.64, 0, 0.72), (0, 0, 0.6))),
@@ -70,8 +71,20 @@ def score_segment(samples):
         active = np.searchsorted(command_stamps, stamps, side="right") - 1
         requested_yaw = np.where(active >= 0, command_yaw[active], 0.0)
         results["yaw_rate_rms_error_rad_s"] = round(float(np.sqrt(np.mean((requested_yaw - yaw_rate)**2))), 3)
+        changes = np.concatenate(([0.0], np.cumsum(np.diff(command_stamps) * command_yaw[:-1])))
+        index = np.maximum(0, active)
+        reference = np.where(active >= 0, changes[index] + requested_yaw * (stamps - command_stamps[index]), 0.0)
+        error = yaw - yaw[0] - reference
+        results["heading_rms_error_deg"] = round(float(np.degrees(np.sqrt(np.mean(error**2)))), 2)
         if commands[-1][1] == [0, 0]:
             stop = min(np.searchsorted(stamps, commands[-1][0]), len(stamps) - 1)
+            if len(commands) == 2 and all(commands[0][1]):
+                speed, rate = commands[0][1]
+                start = min(np.searchsorted(stamps, commands[0][0]), stop)
+                radius = speed / rate
+                center = pose[start, :2] + radius * np.array([-np.sin(yaw[start]), np.cos(yaw[start])])
+                radial_error = np.linalg.norm(pose[start:stop + 1, :2] - center, axis=1) - abs(radius)
+                results["arc_radius_rms_error_m"] = round(float(np.sqrt(np.mean(radial_error**2))), 4)
             distance = np.dot(pose[-1, :3] - pose[stop, :3], heading[stop])
             results["forward_travel_after_stop_m"] = round(float(distance), 4)
 

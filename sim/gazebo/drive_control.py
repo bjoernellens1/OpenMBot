@@ -57,8 +57,9 @@ class DriveController:
 
     period_s = 0.020
 
-    def __init__(self, tuning):
+    def __init__(self, tuning, *, turn=None):
         self.tuning = tuning
+        self.turn = turn
         self.last = None
         self.linear = self.acceleration = self.yaw = 0.0
         self.pitch = 0.0
@@ -87,6 +88,8 @@ class DriveController:
                 self.wheel_t = None
                 self.pitch_ready = False
                 self.heading_error = 0.0
+                if self.turn is not None:
+                    self.turn.reset()
                 self.body_acceleration = 0.0
                 # A stale stream cannot justify accelerating the next burst.
                 if tuning.adaptive_grip:
@@ -142,7 +145,9 @@ class DriveController:
                 else:
                     self.grip_cap = min(target_cap, self.grip_cap + 0.90 * dt)
             linear *= 1.0 - 0.32 * self.slip - 0.48 * tip
-            if yaw_rate == 0.0 and abs(linear) >= 0.08:
+            if self.turn is not None:
+                yaw_rate = self.turn.update(now, linear, yaw_rate, dt, imu, wheel_speed)
+            elif yaw_rate == 0.0 and abs(linear) >= 0.08:
                 self.heading_error = clamp(self.heading_error + gyro[2] * dt, -0.45, 0.45)
                 yaw_rate = clamp(tuning.yaw_gain * yaw_error - tuning.heading_gain * self.heading_error,
                                  -0.65, 0.65)

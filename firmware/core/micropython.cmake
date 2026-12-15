@@ -43,6 +43,15 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1" AND "$ENV{OPENMBOT_SIM_MOTION}" STREQUAL
     message(FATAL_ERROR "OPENMBOT_MOTION and OPENMBOT_SIM_MOTION are mutually exclusive")
 endif()
 
+if("$ENV{OPENMBOT_TURN_CONTROL}" STREQUAL "1")
+    if(NOT "$ENV{OPENMBOT_MOTION}" STREQUAL "1"
+        OR "$ENV{OPENMBOT_ESTIMATION}" STREQUAL "0" OR "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
+        message(FATAL_ERROR "OPENMBOT_TURN_CONTROL requires physical motion and the onboard pose and IMU")
+    endif()
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_TURN_CONTROL=1)
+    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/turn_logic.c)
+endif()
+
 # Physical profile: motion.c drives the shield through the UART2 acquisition task.
 if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_MOTION=1)

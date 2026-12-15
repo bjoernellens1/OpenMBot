@@ -73,7 +73,7 @@ def echo(scan, rng):
 
 
 class Bench:
-    def __init__(self, trace, *, wheel_contacts=False, tuning=None):
+    def __init__(self, trace, *, wheel_contacts=False, tuning=None, turn=None):
         import gz.msgs10  # installs the generated gz.msgs package alias
         from gz.msgs import (contacts_pb2, double_pb2, double_v_pb2, image_pb2, imu_pb2,
                                laserscan_pb2, model_pb2, pose_v_pb2)
@@ -84,7 +84,7 @@ class Bench:
         self.trace = trace
         self.rng = np.random.default_rng(42)
         self.samples = {}
-        self.controller = DriveController(tuning) if tuning is not None else None
+        self.controller = DriveController(tuning, turn=turn) if tuning is not None else None
         self.last_contact = {}
         self.ground = {}
         self.clock = 0.0
@@ -167,8 +167,11 @@ class Bench:
             self.send(linear, yaw_rate)
             return
         with self.lock:
-            data = [self.samples.get(kind, [None])[-1] for kind in ("imu", "wheels", "sonar")]
             now = self.clock
+            # The transport callbacks may receive a sensor packet before the
+            # pose-clock packet for that timestamp. Use only causal samples.
+            data = [next((sample for sample in reversed(self.samples.get(kind, ())) if sample[0] <= now), None)
+                    for kind in ("imu", "wheels", "sonar")]
         command = self.controller.update(now, linear, yaw_rate, *data)
         if command is not None:
             linear_out, yaw_out, diagnostics = command
@@ -363,6 +366,7 @@ def main():
     parser.add_argument("--manoeuvre", help="run one named --limits manoeuvre")
     parser.add_argument("--control-profile", default="direct",
                         help="direct, profile, compensated, adaptive-grip, or a JSON tuning file")
+    parser.add_argument("--native-turn-library", type=Path, help="opt-in shared library for gyro/quaternion turn feedback")
     parser.add_argument("--surface-label", default="office", choices=("office", "gravel", "sand", "carpet"),
                         help="record the world generator's surface choice for the limit suite")
     parser.add_argument("--transient-speed-scale", type=float, default=1.0,
@@ -381,16 +385,24 @@ def main():
         fit = json.loads(args.drive_fit.read_text())
         response = dict(delay=fit["delay_s"], gain=fit["gain"], tau=fit["tau_s"])
     tuning = load_profile(args.control_profile)
+    turn = None
+    if args.native_turn_library:
+        if tuning is None or not tuning.feedback:
+            parser.error("--native-turn-library needs a control profile with sensor feedback")
+        from sim.gazebo.native_turn import NativeTurn
+        turn = NativeTurn(args.native_turn_library.resolve())
     with args.out.open("x") as trace:
         if args.ramp:
             place(0, -0.85)
-        bench = Bench(trace, wheel_contacts=args.limits, tuning=tuning)
+        bench = Bench(trace, wheel_contacts=args.limits, tuning=tuning, turn=turn)
         deadline = time.monotonic() + 45
         while bench.clock <= 0.0:
             if time.monotonic() > deadline:
                 raise TimeoutError("no world pose received on the selected Gazebo partition")
             time.sleep(0.02)
         bench.record(bench.clock, "drive_tuning", asdict(tuning) if tuning is not None else None)
+        if turn is not None:
+            bench.record(bench.clock, "native_turn", args.native_turn_library.name)
         try:
             if args.limits:
                 from sim.gazebo.limits import run_limits
