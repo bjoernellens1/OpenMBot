@@ -335,8 +335,8 @@ the objects before firmware linking. The 53,624 B static allocation exceeds
 the 32 KiB budget. Compacting overlapping sweep scratch arrays and reducing
 or packing the landmark covariance are possible ways to close the gap.
 
-Firmware integration still needs measured step timing, a short critical
-section for concurrent producers, and a real-robot replay. The full planner
+Firmware integration still needs timing under normal task scheduling, a short
+critical section for concurrent producers, and a replay of real sonar data. The full planner
 is checked by a straight-drive spot test, while the recorded-drive comparison
 uses identical sweep boundaries in C and Python. The three sanitizer tests
 passed in the Jazzy container with its bundled GCC 13 runtime.
@@ -356,8 +356,36 @@ startup and text parsing (session `mxp6mg7l-941f92b8d5`). The batch timed
 reproduced the digest `237f4699c0b8ba8a3d463c8845d52025`. The two workloads
 cover different work. The Python run includes the simulated sensor
 raycasts and generates the trajectory, while the C run reads the recorded
-samples. Target timing still needs per-phase cycle measurements on the
-ESP32.
+samples. The on-device timing below uses a separate frozen sweep fixture.
+
+
+### ESP32 replay timing
+
+An app-only build from benchmark commit `18f9856` ran once on the CyberPi
+from a pending OTA slot. The build used the standard connected profile,
+the verified MicroPython source tree and the bench-only PSRAM settings.
+The replay used 810 frozen records, including three simulated sonar sweeps.
+The CPU ran at 160 MHz on core 1. Cycle timing excluded logging and task
+preemption inside each call. The median timer overhead was two cycles.
+
+| Measured work | Calls | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| `slam_step`, all phases | 1,366 | 116 µs | 904 µs | 3.49 ms |
+| Fit phase of `slam_step` | 478 | 590 µs | 1.13 ms | 1.70 ms |
+
+The start-candidate search produced the slowest step. Measured calls totalled
+413.4 ms, including input ingestion. The sweep windows contributed 306.3,
+45.7 and 46.0 ms. No timing samples or sonar records were dropped. The wall
+digest was `7e71abfc`. Three walls, three sweeps and 61 forward updates
+matched the host reference, and the final pose differed by less than 0.1 mm
+and 0.0001 rad. The largest free internal heap block remained 76 KiB, and
+the bench task had 3,480 bytes of its 6,144-byte stack free at its low-water
+mark.
+
+The benchmark covers frozen-input execution with PSRAM-backed state.
+Live scheduling and real sonar remain separate qualification steps. After
+the result was saved, the robot rebooted into its original confirmed OTA
+slot and dashboard telemetry resumed with the chassis off.
 
 ### Integration on the robot (for the integration session)
 1. Run the C pipeline (`slam_pipeline.c`, ported and qualified above) in the estimator task fed by the existing fused odometry (100 Hz) and the sonar (32 Hz); call `slam_step()` from a low-priority task. Time-stamp each sonar sample with the odometry pose and 6D attitude of the same instant (needs the sonar pose history, as `PoseTrack` does).
