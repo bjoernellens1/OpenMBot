@@ -5,6 +5,7 @@ Compiles firmware/core/history_codec.h with the host C compiler through tests/hi
 
 import argparse
 import ctypes
+import os
 import math
 import pathlib
 import random
@@ -24,8 +25,9 @@ def compile_host(directory=None):
     if cc is None:
         raise RuntimeError("no host C compiler")
     directory = pathlib.Path(directory or tempfile.mkdtemp())
-    library = directory / "history_host.so"
-    subprocess.run([cc, "-O2", "-std=gnu99", "-Wall", "-Wextra", "-shared", "-fPIC",
+    library = directory / ("history_host.dll" if os.name == "nt" else "history_host.so")
+    library_flags = ["-static-libgcc"] if os.name == "nt" else ["-fPIC"]
+    subprocess.run([cc, "-O2", "-std=gnu99", "-Wall", "-Wextra", "-shared", *library_flags,
                     "-I", str(ROOT / "firmware/core"), "-o", str(library), str(ROOT / "tests/history_host.c")], check=True)
     lib = ctypes.CDLL(str(library))
     lib.ht_reset.argtypes = [ctypes.c_uint32, ctypes.c_uint32]

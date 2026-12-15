@@ -1,6 +1,7 @@
 """Tests for the 3D teleop page: static assets, PWA, TLS, backends/modes, telemetry, sparse map, JS modules."""
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -157,7 +158,9 @@ def test_make_certificate_in_tmp_dir(tmp_path):
     if shutil.which("openssl") is None:
         pytest.importorskip("cryptography")
     cert, key = teleop_web.make_certificate(tmp_path / "tls", ["localhost", "robotpc"], ["127.0.0.1", "192.168.1.20"])
-    assert cert.read_text().startswith("-----BEGIN CERTIFICATE-----") and key.stat().st_mode & 0o077 == 0
+    assert cert.read_text().startswith("-----BEGIN CERTIFICATE-----")
+    if os.name == "posix":
+        assert key.stat().st_mode & 0o077 == 0
     if shutil.which("openssl"):
         text = subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-text"], capture_output=True, text=True).stdout
         assert "192.168.1.20" in text and "robotpc" in text

@@ -260,7 +260,8 @@ def monitor(argv=None, out=None):
                 timeout = min(timeout, deadline - now)
             try:
                 msg = mav.recv_match(blocking=True, timeout=timeout)
-            except mavlink2.MAVError:
+            except (mavlink2.MAVError, ConnectionResetError):
+                # Windows can report an unreachable UDP telemetry peer on a subsequent receive.
                 msg = None
             if timesync is not None and now - last_sync_request >= 1.0:
                 last_sync_request = now
