@@ -48,6 +48,7 @@
 #include "estimation.h"
 #if OPENMBOT_IMU
 #include "imu.h"
+#include "stuck.h"
 #endif
 #endif
 #if OPENMBOT_GAMEPAD
@@ -531,10 +532,18 @@ static void send_state(int64_t now_us, int64_t *last_sent_us, uint8_t *last_key)
     gyro_valid = fusion.gyro_valid && fusion.gyro_fresh && gyro_healthy();
     yaw_gyro = gyro_valid ? -fusion.gyaw_rad : 0.0f;  // FRD: clockwise positive
     #endif
+    uint8_t stuck_flags = 0;
+    #if OPENMBOT_ESTIMATION && OPENMBOT_IMU
+    {
+        // bit5 stuck, bit6 lifted (docs/STUCK.md); slipping is not flagged here, see health()['motion']
+        const stuck_state_t st = openmbot_stuck_read().state;
+        stuck_flags = (uint8_t)((st == STUCK_STUCK ? 32 : 0) | (st == STUCK_LIFTED ? 64 : 0));
+    }
+    #endif
     const uint8_t flags = (motion.driving ? 1 : 0) | (motion.owner != 0 ? 2 : 0) | (colour_valid ? 4 : 0)
-        | (gyro_valid ? 8 : 0) | (motion.maintenance ? 16 : 0)
+        | (gyro_valid ? 8 : 0) | (motion.maintenance ? 16 : 0) | stuck_flags
         #if OPENMBOT_EDGE
-        | (openmbot_edge_blocked() ? 128 : 0)  // bit7: edge guard, forward refused (bits 5/6: feat/stuck-detect)
+        | (openmbot_edge_blocked() ? 128 : 0)  // bit7: edge guard, forward refused (bits 5/6: stuck/lifted)
         #endif
         ;
     // Change key: gyro yaw at 0.1 degree, colour, light, stop reason, flags. Packed for a memcmp.

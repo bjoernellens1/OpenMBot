@@ -128,7 +128,8 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
     if(NOT "$ENV{OPENMBOT_ESTIMATION}" STREQUAL "0" AND NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_IMU=1)
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_IMU=1)
-        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/imu.c)
+        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/imu.c
+            ${CMAKE_CURRENT_LIST_DIR}/stuck.c ${CMAKE_CURRENT_LIST_DIR}/stuck_logic.c)
     endif()
     # Power manager (docs/POWER.md): 100 ms policy loop applying ACTIVE/IDLE/STANDBY/DEEP.
     # On by default for the hardware profile; OPENMBOT_POWER=0 disables it.
