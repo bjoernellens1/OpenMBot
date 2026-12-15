@@ -41,6 +41,8 @@ class Pose(ctypes.Structure):
 def lib():
     if cc is None:
         pytest.skip("no C compiler")
+    if sys.platform == "win32":
+        pytest.skip("uses the POSIX shared-library and clock_gettime host harness")
     out = pathlib.Path(tempfile.mkdtemp()) / "att.so"
     subprocess.run([cc, "-O2", "-shared", "-fPIC", "-I", str(CORE), str(CORE / "attitude_logic.c"),
                     str(ROOT / "tests/attitude_bench.c"), "-o", str(out), "-lm"], check=True, timeout=60)
