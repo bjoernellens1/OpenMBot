@@ -30,8 +30,8 @@ Freeze new features while draining the stacked PRs. Use fresh branches from curr
 | Native acquisition, Link, maintenance and LittleFS A/B (#94, #100, #122) | One primary build and one combined acquisition, Link and maintenance demonstration. Reuse A/B evidence for equivalent code. |
 | Managed motion and local safety (#69 and later fixes) | One authority for SDK and on-device commands. Demonstrate expiry, host-stall and disconnect stop, stale-command rejection and disarmed reconnect on raised wheels. Measure stopping before floor trials. |
 | Native odometry, telemetry and RAM recording | Carry over wheel-age, rollover and rejected-sample fixes. Demonstrate fresh odometry and telemetry alongside sensing, bounded drive and stop, then export and replay the recorded run. |
-| Wi-Fi Link (standard build) | The hardware image is Wi-Fi + physical motion + Link TCP ([docs/LINK-TCP.md](docs/LINK-TCP.md)), provisioned with `scripts/provision_wifi.py` and driven with `scripts/teleop.py`. The USB-only build (`OPENMBOT_USB_ONLY=1`) is the named fallback. |
-| Board services | Defer ESP-NOW, optional mBlock and board services to v0.3 or later. Each earns its own demonstration. |
+| Wi-Fi Link and MAVLink (standard build) | Demonstrate the connected hardware image with physical motion, MAVLink telemetry and teleop, and [Link TCP](docs/LINK-TCP.md). Retain the USB-only build as the fallback. |
+| Board services | Qualify services such as ESP-NOW, audio and optional mBlock in their own demonstrations. |
 
 Afterward keep at most two substantive implementation PRs/workstreams: the current delivery goal and one bounded independent task. Avoid long stacks or test-only PRs for every added case. A passing acceptance criterion ends the task.
 
@@ -49,7 +49,7 @@ Timebox investigation of blockers. If a nonessential feature fails, isolate or d
 
 ## USB communication and native protocol
 
-Keep stock F3 for unmodified robots and OpenMBot Link for native operation. Use scheduled acquisition and cached snapshots, explicit validity, bounded requests and native operation independent of MicroPython. See [stock contract](docs/STOCK-F3-CONTRACT.md), [Link protocol](docs/USB-LINK-SPIKE.md) and [Core](docs/CORE.md).
+Keep stock F3 for unmodified robots. MAVLink 2 is the primary protocol for the Wi-Fi dashboard. OpenMBot Link remains available for maintenance, recovery and migration. Use scheduled acquisition and cached snapshots, explicit validity, bounded requests and native operation independent of MicroPython. See [stock contract](docs/STOCK-F3-CONTRACT.md), [Link protocol](docs/USB-LINK-SPIKE.md) and [Core](docs/CORE.md).
 
 ### Order of work
 
@@ -57,9 +57,16 @@ Keep stock F3 for unmodified robots and OpenMBot Link for native operation. Use 
 2. Install and demonstrate read-only native Core on the approved bench. Record unsupported readings in #61.
 3. Qualify managed physical motion, then demonstrate odometry, telemetry and bounded RAM recording.
 
-### OpenMBot Link proposal
+### MAVLink 2 — selected primary protocol
 
-COBS/CRC, session identity, correlation and bounded frames. Retain upstream mpremote/REPL maintenance. The existing 10,000-exchange and 20-reconnect witnesses are useful integration/regression evidence, not required for every edit. Re-run them for relevant transport changes and the release candidate.
+Use MAVLink 2 for native robot messaging, telemetry and management. Keep the existing OpenMBot Link v1 and mpremote/REPL path as the working migration baseline and recovery path until replacement parity. Do not interrupt the current physical motion/odometry work (#61) or requalify unchanged drivers, bootloader or filesystem merely to change messaging.
+
+- First communication increment after the current physical bring-up: generated upstream MAVLink 2 C library, minimal common-dialect messages, bounded native RX/TX, asynchronous read-only USB telemetry, and a `pymavlink`-backed host SDK adapter. Demonstrate heartbeat, battery, range and local odometry where available; compare the relevant Link baseline at the same baud/rates. Use existing acquisition and state services.
+- Then replace normal Link command and management paths with the same native authority and explicit maintenance handover. Add only needed standard command/acknowledgement, parameter, time-sync and file-transfer services. Keep finite command leases, safe reconnect and local stop independent of messaging; an acknowledgement is not proof of motion. Existing Link remains a maintenance/fallback mode until equivalent SDK, file transfer and recovery work; retire its normal production protocol after parity rather than maintain two evolving stacks. Preserve legacy software fixtures and recovery tooling.
+- Connected adds the same MAVLink messages over Wi-Fi and, where complete frames fit, ESP-NOW. Use one bounded transport service per active link and explicit peer/session ownership; no competing UART0 parsers. MAVLink signing/authentication and transport encryption are distinct; authorize remote control/configuration/update requests, reject stale/replayed commands, and keep recovery local. ESP-NOW broadcast is not an authenticated control channel.
+- Later, optional micro-ROS or direct Micro XRCE-DDS may expose ROS 2 topics from the same native state over a separate transport. No mandatory ROS agent, second estimator or parallel command authority. The host ROS bridge remains sufficient for the first physical release.
+
+See [communication architecture](docs/ARCHITECTURE.md#mavlink-2-communication-target). The prior [Link protocol and witnesses](docs/USB-LINK-SPIKE.md) remain historical evidence. One focused build/demo and affected regression tests per increment; no new multi-protocol research matrix.
 
 ### Visualization: browser dashboard first, ROS digital twin for research (decided 2026-12-14)
 
@@ -107,7 +114,7 @@ After physical Core works, add explicitly enabled F3/mBlock connection and thin 
 
 ## Virtual mBot2
 
-Keep one deterministic world model and SDK. Fast simulation for daily tests, QEMU for actual firmware/UART2 and recovery, real hardware for physical behavior and timing. QEMU UART2 works; the ESP Emulator UART2 gap remains. Reuse the current witnesses. Defer advanced 3D, browser MCU emulation and rich accessories until needed.
+Keep one deterministic world model and SDK. Fast simulation for daily tests, QEMU for actual firmware/UART2 and recovery, real hardware for physical behavior and timing. QEMU UART2 works; the ESP Emulator UART2 gap remains. Reuse the current witnesses. Defer advanced 3D, browser MCU emulation and rich accessories until needed. After physical Core, add one optional host-side [digital twin dashboard](docs/ARCHITECTURE.md#digital-twin-live-emulated-simulated-and-replayed) using an existing browser viewer, standard ROS message schemas and one URDF. A small optional no-ROS adapter and the existing ROS driver share data conversion, model and layout; comprehensive Gazebo simulation is a research extension. No custom renderer, duplicate frontend, new active milestone or research dependencies for ordinary users.
 
 ## OpenMBot Core qualification
 
@@ -119,19 +126,25 @@ Keep one deterministic world model and SDK. Fast simulation for daily tests, QEM
 | C4 | Managed motion and local safety |
 | C5 | Calibrated wheel/gyro baseline and staged [adaptive ground-constrained 3D estimation](docs/ARCHITECTURE.md#adaptive-ground-constrained-3d-estimation) |
 | C6 | Bounded RAM recorder, telemetry and export |
-| C7 | Wi-Fi Link (standard hardware build); optional ESP-NOW |
+| C7 | MAVLink 2 migration on the standard Wi-Fi build, with Link fallback and optional ESP-NOW |
 | C8 | Onboard display, inputs, audio and power features |
 | P/F/O | Profiling and estimator/numerical investigations support these increments, not separate release gates |
 
 Use the latest qualified primary stack, one production affinity mapping once measured, existing host/emulator tests and one physical end-to-end pass per affected increment. Keep critical state native and motion authority independent. Defer optional features behind capability flags. No new speculative test branches before the existing stack is integrated.
 
-### C5 adaptive sensor fusion
+## Adaptive multimodal fusion (C5 follow-up)
 
-1. Stabilize timestamped position and quaternion delivery and expose tracking quality in MAVLink, ROS and teleop. Record synchronized native sensor data with motion capture.
-2. Replay the current Mahony and wheel baseline, benchmark VQF on the same IMU input, and prototype static nine-state ground-constrained ESKF propagation and gyro bias updates.
-3. Validate slip and pickup behavior before enabling bounded adaptive covariance. Add gated associations for the existing ultrasonic sonar.
-4. Evaluate microphone and ground-colour context for traction and contact confidence through held-out ablations. Profile acquisition and end-to-end pose latency with live teleop running.
-5. Promote a backend when it improves on the baseline within the measured budget. Consider additional sensors and learned reliability once the analytical baseline and dataset are qualified.
+Adaptive fusion is a core architectural and research target, not an additional active release gate. Complete the existing physical sense/drive/stop/odometry and RAM-replay baseline in #61 first; reuse the C5 planar estimator and frozen recordings landed in #129. #127 is the existing follow-up queue for this work, with #126 retaining board-service qualification. No separate estimator project or sensor purchase prerequisite.
+
+| Order | Useful outcome |
+| --- | --- |
+| C5 foundation | Preserve qualified planar fallback; timestamp, calibrate and record the actual wheel encoders, 6-axis IMU, ultrasonic sonar, Quad RGB and microphone features as capabilities become available. Verify access, sample rate, age and availability on the original ESP32. |
+| C5 3D | One ground-constrained quaternion ESKF; fixed-size FP32 kernel with 9-dimensional initial error state, full local 6DoF pose and covariance, compared to existing planar odometry and a tilt-plus-3D-wheel reference. Demonstrate ramp/turn/stop replay and shared 3D pose visualization. |
+| C5 adaptive | Innovation gating, bounded adaptive process/measurement covariance, stationary/bias and slip cues, asynchronous updates and explicit health/degraded modes. Demonstrate robustness to surface changes and dropouts on held-out motion-capture recordings. |
+| C5 multimodal | Add informative sonar/RGB geometric corrections and microphone/RGB/IMU contextual reliability cues individually when held-out evidence warrants; no camera/ToF/LiDAR required. |
+| Research | Optional learned uncertainty from synchronized ground-truth recordings; compare against analytical adaptation at matched inputs and processing budget. No ML dependency in Core. |
+
+Use [Core's estimator contract](docs/CORE.md#one-authoritative-multisensor-state-estimate) as the sole detailed design, and the [C5 replay evidence](docs/ODOMETRY-QUALIFICATION.md) as the benchmark baseline. Follow MAVLink 2 migration (#132, #134) and the shared digital twin (#133) using one native state, not new wire formats, renderers or estimators. Keep mode changes and confidence visible; a 6DoF output does not imply observable unconstrained 3D position. Promote the adaptive estimator only after the physical baseline and held-out comparisons; retain the simpler fallback where useful.
 
 ## Release gate
 

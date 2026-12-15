@@ -132,6 +132,10 @@ Build with `OPENMBOT_SIM_RECORDING_TEST_DELAY=1` and pass `--expect-gap` to veri
 
 The normal ESP-IDF 5.5.6 QEMU trial recorded 4,151 samples by the export fence and reported a slow reader's 14 retired records. The host replayed 4,092 contiguous retained records spanning 81.82 simulated seconds and all 32 retained fault records after the tail wrapped. The ordinary run skipped zero scheduler slots. A forced recorder delay produced six skipped slots, and guest and replay counters agreed. Under forced PSRAM allocation failure, Link still answered and sonar acquisition advanced with the recorder disabled. With the recorder enabled, the existing native Link witness passed 10,000 tagged pings, 20 reconnects, and acquisition during VM compute, garbage collection and a scheduler hold.
 
+## Driver layout
+
+Hardware drivers live in `firmware/core/drivers/`. The CMake include path keeps existing `#include "mbuild.h"` lines working. The Wi-Fi patch follows the native-link and motion-reset patches in the build sequence.
+
 ## Wi-Fi Link (standard hardware build, LAN only)
 
 The standard hardware build (Wi-Fi + physical motion + Link TCP) adds Wi-Fi and lwIP sockets and serves OpenMBot Link over TCP port 7447 ([protocol and safety rules](../../docs/LINK-TCP.md)). Bluetooth (except the opt-in gamepad build below), ESP-NOW, WebSocket and WebREPL stay off. The USB-only build is the named fallback (below). QEMU profiles (`OPENMBOT_SIM_*`, no Wi-Fi patch) are unchanged.

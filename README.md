@@ -4,6 +4,8 @@
 
 OpenMBot starts with Makeblock mBot2 and CyberPi. Our aim is to make existing robots programmable without proprietary desktop software, with reliable hardware access, approachable Python programming and research interoperability.
 
+A core research objective is **resource-efficient adaptive multimodal sensor fusion**: estimate a local 6DoF pose and its uncertainty using the standard mBot2 sensors, adapting to changes in terrain, motion and sensor health. See [the C5 estimator architecture](docs/CORE.md#one-authoritative-multisensor-state-estimate) and [roadmap](ROADMAP.md#adaptive-multimodal-fusion-c5-follow-up). This is a target, not a claim of qualified 3D localization.
+
 This is an independent project, not affiliated with Makeblock. We want existing projects to consume shared drivers, protocol tests and tooling, not abandon their own applications.
 
 ## Status
