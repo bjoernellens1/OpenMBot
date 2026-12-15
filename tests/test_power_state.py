@@ -10,6 +10,7 @@ import json
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -365,9 +366,12 @@ def test_dialect_pack_parse_roundtrip():
 def test_c_header_matches_the_xml():
     header = (CORE / "mavlink/mavlink_msg_openmbot_power.h").read_text()
     assert "#define MAVLINK_MSG_ID_OPENMBOT_POWER 42220" in header
-    xml = (CORE / "mavlink/openmbot.xml").read_text()
-    for field in re.findall(r'<field type="[^"]+" name="([a-z_0-9]+)"', xml.split('name="OPENMBOT_POWER"')[1]):
-        assert field in header, field
+    dialect = ET.parse(CORE / "mavlink/openmbot.xml")
+    message = dialect.find("./messages/message[@name='OPENMBOT_POWER']")
+    assert message is not None
+    for field in message.findall("field"):
+        assert field.attrib["name"] in header
+
 
 
 # ---- host consumers: telemetry, MavlinkRobot.status_flags, power_watch, the web view ----------------------------------

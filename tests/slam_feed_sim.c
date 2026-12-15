@@ -17,6 +17,7 @@ typedef struct { int16_t x_mm, y_mm, yaw_e4; uint16_t range_mm; } slam_bench_rec
 #define NREC (sizeof slam_bench_data / sizeof slam_bench_data[0])
 #define MARK 0xFFFFu
 #define POSE_US 20000
+#define PI 3.14159265358979323846
 
 static atomic_llong vnow;
 static atomic_int producer_done, consumer_stop;
@@ -68,7 +69,7 @@ static void pose_at(const double *tx, const double *ty, const double *tyaw, cons
     if (f < 0.0) f = 0.0;
     if (f > 1.0) f = 1.0;
     double dy = tyaw[j + 1] - tyaw[j];
-    dy -= 2.0 * M_PI * floor((dy + M_PI) / (2.0 * M_PI));
+    dy -= 2.0 * PI * floor((dy + PI) / (2.0 * PI));
     *x = tx[j] + f * (tx[j + 1] - tx[j]); *y = ty[j] + f * (ty[j + 1] - ty[j]); *yaw = tyaw[j] + f * dy;
 }
 

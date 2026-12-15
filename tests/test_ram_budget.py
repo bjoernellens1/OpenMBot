@@ -51,6 +51,7 @@ def _evaluate(expression, constants, depth=0):
         if replaced == expression:
             break
         expression = replaced
+    expression = re.sub(r"\b(\d+)[uUlL]+\b", r"\1", expression)
     if re.search(r"[A-Za-z_]", expression):
         return None
     try:

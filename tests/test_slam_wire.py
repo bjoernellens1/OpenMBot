@@ -3,7 +3,9 @@ release"): packets packed by the firmware's generated C headers decode to the do
 rebooted datagrams are handled, and a concurrent reader never sees a mixed cycle or generation."""
 import shutil
 import subprocess
+import sys
 import threading
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -46,6 +48,17 @@ def feed(robot, *frames):
         robot._read_slam(frame, 102.0)
 
 
+def test_slam_messages_use_their_reserved_ids():
+    nodes = ET.parse(ROOT / "firmware/core/mavlink/openmbot.xml").findall("./messages/message")
+    ids = [int(message.attrib["id"]) for message in nodes]
+    assert len(set(ids)) == len(ids)
+    assert all(42000 <= ident <= 42279 for ident in ids)
+    assert {message.attrib["name"]: int(message.attrib["id"]) for message in nodes if "_SLAM_" in message.attrib["name"]} == {
+        "OPENMBOT_SLAM_STATE": 42260, "OPENMBOT_SLAM_WALL": 42261,
+    }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="C header witness uses the POSIX host compiler")
 def test_c_headers_and_python_decoder_agree(tmp_path):
     cc = shutil.which("cc") or shutil.which("gcc")
     if cc is None:

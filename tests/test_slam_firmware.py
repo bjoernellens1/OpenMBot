@@ -16,7 +16,7 @@ CORE = ROOT / "firmware" / "core"
 SLAM = CORE / "slam"
 sys.path.insert(0, str(Path(__file__).parent))
 
-pytestmark = pytest.mark.skipif(shutil.which("gcc") is None, reason="needs gcc")
+pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("gcc") is None, reason="needs a POSIX host with gcc")
 STRICT = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion", "-Wdouble-promotion", "-Wfloat-equal", "-Wvla"]
 POSIX = ["-D_POSIX_C_SOURCE=200809L", "-D_DEFAULT_SOURCE"]
 FEED_SOURCES = [str(SLAM / n) for n in ("slam_core.c", "slam_pipeline.c", "slam_feed.c", "slam_svc.c")]
