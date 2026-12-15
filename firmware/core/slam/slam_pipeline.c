@@ -79,7 +79,10 @@ static float wrapf(float a) { return a - 2.0f * PI_F * floorf((a + PI_F) / (2.0f
 static float sigma_range(float r) { return 0.004f + 0.006f * r; }
 static float maxf(float a, float b) { return a > b ? a : b; }
 static float minf(float a, float b) { return a < b ? a : b; }
-static int kof(float v) { int k = (int)rintf(v) % 4; return k < 0 ? k + 4 : k; }
+static int kof(float v) {                                                    // side index of a bearing in quarter turns; NaN-safe (fmaxf/fminf drop a NaN operand)
+    int k = (int)rintf(fminf(1e6f, fmaxf(-1e6f, v))) % 4;
+    return k < 0 ? k + 4 : k;
+}
 
 static void fsort(float *a, int n) {
     for (int i = 1; i < n; i++) {
@@ -107,6 +110,9 @@ void slam_init(void) {
 
 // -- producer side -------------------------------------------------------------------------------------------------------------
 void slam_add_odometry(uint32_t t_us, float x, float y, float z, const float quat[4], int jolt) {
+    int ok = fabsf(x) < 1e5f && fabsf(y) < 1e5f && fabsf(z) < 1e5f;       // false for NaN too; a corrupt pose is ignored (the previous one stays)
+    for (int i = 0; i < 4; i++) ok = ok && fabsf(quat[i]) < 1e5f;
+    if (!ok) { SLAM_LOCK(); G.st.gated++; SLAM_UNLOCK(); return; }
     SLAM_LOCK();
     G.lo_ok = 1; G.lo_t = t_us; G.lo_x = x; G.lo_y = y; G.lo_z = z; G.lo_jolt = jolt;
     for (int i = 0; i < 4; i++) G.lo_q[i] = quat[i];
@@ -114,7 +120,10 @@ void slam_add_odometry(uint32_t t_us, float x, float y, float z, const float qua
 }
 
 static void push(const rec_t *r) {                                          // caller holds the lock
-    if (G.head - G.tail >= SLAM_RING) { G.tail++; G.st.dropped++; }
+    if (G.head - G.tail >= SLAM_RING) {                                     // full: drop the oldest; a dropped BEGIN must not stay pending
+        if (G.ring[G.tail % SLAM_RING].type == REC_BEGIN && G.begin_pending > 0) G.begin_pending--;
+        G.tail++; G.st.dropped++;
+    }
     G.ring[G.head % SLAM_RING] = *r;
     G.head++;
 }
@@ -344,12 +353,13 @@ static void ph_starts(void) {
         }
         if (m >= 8) {
             float st = dmin - 0.03f;
-            int nb = (int)ceilf((dmax + 0.06f - st) / 0.03f) - 1;
-            if (nb > MAX_BINS) nb = MAX_BINS;
+            float span = ceilf((dmax + 0.06f - st) / 0.03f) - 1.0f;           // bins of the numpy histogram; clamp before the cast (no float->int UB)
+            int nb = 2;                                                       // NaN-safe: anything not >= 2 stays 2
+            if (span >= 2.0f) nb = span < (float)MAX_BINS ? (int)span : MAX_BINS;
             memset(cnt, 0, sizeof cnt); memset(pk, 0, sizeof pk);
             for (int i = 0; i < m; i++) {
-                int b = (int)floorf((D[i] - st) / 0.03f);
-                cnt[b < 0 ? 0 : (b >= nb ? nb - 1 : b)]++;
+                float fb = floorf((D[i] - st) / 0.03f);                       // clamp both sides in float, then cast
+                cnt[fb >= 0.0f ? (fb < (float)(nb - 1) ? (int)fb : nb - 1) : 0]++;
             }
             for (int j = 0; j < nb; j++) sm[j] = (int16_t)(cnt[j] + (j + 1 < nb ? cnt[j + 1] : 0) + (j > 0 ? cnt[j - 1] : 0));
             for (int pass = 0; pass < 6; pass++) {
@@ -386,7 +396,7 @@ static void cand_finish(void) {
         float e = maxf(fabsf(wrapf(sw_t[i] - G.al)) - HALF, 0.0f);
         float res = (sw_r[i] - D / cosf(minf(e, 1.5f))) / sigma_range(sw_r[i]);
         ss += res * res; nin++;
-        if (e == 0.0f) npl++;
+        if (!(e > 0.0f)) npl++;                                            // on the plateau (no shoulder)
         if (e > D2R(3.0f)) nsh++;
     }
     int prior = G.frame_set;
@@ -482,7 +492,7 @@ static void set_frame(void) {                                              // fi
     for (int i = 0; i < G.nwall; i++) {
         float v = ang_off(G.x[2] + walls[i].al);
         int j = i - 1;
-        while (j >= 0 && (o[j] > v || (o[j] == v && nn[j] > walls[i].n))) { o[j + 1] = o[j]; nn[j + 1] = nn[j]; j--; }
+        while (j >= 0 && (o[j] > v || (!(o[j] < v) && nn[j] > walls[i].n))) { o[j + 1] = o[j]; nn[j + 1] = nn[j]; j--; }
         o[j + 1] = v; nn[j + 1] = walls[i].n;
         tot += (float)walls[i].n;
     }
