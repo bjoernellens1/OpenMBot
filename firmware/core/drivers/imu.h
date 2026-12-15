@@ -16,6 +16,8 @@ enum { IMU_MODE_NONE = 0, IMU_MODE_FIFO = 1, IMU_MODE_DIRECT = 2 };
 typedef struct {
     bool ok;                // configured and delivering
     bool burst;             // multi-byte reads verified; false = byte-wise reads
+    bool gyro_valid;        // gyro delivers plausible data (imu_gyro_check.h); false while off/stuck/saturated
+    uint32_t gyro_bad;      // cumulative samples taken while the gyro was not valid (window rejection)
     uint8_t mode;
     uint8_t who_am_i;
     uint8_t gyro_cfg, accel_cfg;  // read back after configuration

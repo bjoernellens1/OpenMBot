@@ -129,6 +129,16 @@ static void send_heartbeat(void) {
     send_message();
 }
 
+// Gyro health for SYS_STATUS / SCALED_IMU / ATTITUDE: the driver sees plausible data (not off, stuck
+// or saturated) and the estimator is not holding yaw while it re-measures the bias.
+static bool gyro_healthy(void) {
+    #if OPENMBOT_ESTIMATION && OPENMBOT_IMU
+    return openmbot_imu_read().gyro_valid && !openmbot_fusion_read().hold;
+    #else
+    return false;
+    #endif
+}
+
 static void send_battery(int64_t now_us, bool sys_status, bool battery_status) {
     core_sample_t battery;
     openmbot_core_snapshot(MBUILD_BATTERY, 1, &battery);
@@ -136,9 +146,14 @@ static void send_battery(int64_t now_us, bool sys_status, bool battery_status) {
         && battery.result == MBUILD_SAMPLE;
     int32_t mv = fresh ? battery.wire_value : 0;
     uint32_t sensors = fresh ? MAV_SYS_STATUS_SENSOR_BATTERY : 0;
+    uint32_t present = sensors, health = sensors;
+    #if OPENMBOT_ESTIMATION && OPENMBOT_IMU
+    present |= MAV_SYS_STATUS_SENSOR_3D_GYRO;
+    health |= gyro_healthy() ? MAV_SYS_STATUS_SENSOR_3D_GYRO : 0;
+    #endif
     if (sys_status) {
         mavlink_msg_sys_status_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
-            sensors, sensors, sensors, 0, fresh ? (uint16_t)mv : UINT16_MAX, -1,
+            present, present, health, 0, fresh ? (uint16_t)mv : UINT16_MAX, -1,
             fresh ? battery_percent(mv) : -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         send_message();
     }
@@ -220,18 +235,22 @@ static void send_imu(int64_t now_us) {
     const float rad = 0.017453292519943295f / imu.gyro_lsb_per_dps;
     const float ag = 1.0f / imu.accel_lsb_per_g;
     const float ax = imu.ax * ag, ay = imu.ay * ag, az = imu.az * ag;  // g, chip = FLU
-    const float gz_ccw = GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps;                 // rad/s, CCW positive
+    // An invalid gyro (off, stuck, saturated, bias being re-measured) is published as zero rates;
+    // SYS_STATUS carries the health bit, so zeros are never mistaken for a real standstill.
+    const bool gyro_ok = imu.gyro_valid && !fusion.hold;
+    const float gx = gyro_ok ? imu.gx * rad : 0.0f, gy = gyro_ok ? imu.gy * rad : 0.0f;
+    const float gz_ccw = gyro_ok ? GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps : 0.0f;  // rad/s, CCW positive
     const uint32_t boot_ms = (uint32_t)(imu.sample_us / 1000);  // acquisition time of the newest sample
     mavlink_msg_scaled_imu_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
         (int16_t)(ax * 1000.0f), (int16_t)(-ay * 1000.0f), (int16_t)(-az * 1000.0f),
-        (int16_t)(imu.gx * rad * 1000.0f), (int16_t)(-imu.gy * rad * 1000.0f), (int16_t)(-gz_ccw * 1000.0f),
+        (int16_t)(gx * 1000.0f), (int16_t)(-gy * 1000.0f), (int16_t)(-gz_ccw * 1000.0f),
         0, 0, 0, 0);
     send_message();
     const float roll = atan2f(ay, az);
     const float pitch = atan2f(-ax, sqrtf(ay * ay + az * az));  // nose-up positive (FRD): forward accel reads -sin(pitch)
-    const float yaw = fusion.gyro_valid ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
+    const float yaw = fusion.gyro_valid && gyro_ok ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
     mavlink_msg_attitude_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
-        roll, pitch, yaw, imu.gx * rad, -imu.gy * rad, -gz_ccw);
+        roll, pitch, yaw, gx, -gy, -gz_ccw);
     send_message();
 }
 #endif
@@ -377,7 +396,7 @@ static void send_state(int64_t now_us, int64_t *last_sent_us, uint8_t *last_key)
     bool gyro_valid = false;
     #if OPENMBOT_ESTIMATION
     const openmbot_fusion_t fusion = openmbot_fusion_read();
-    gyro_valid = fusion.gyro_valid;
+    gyro_valid = fusion.gyro_valid && fusion.gyro_fresh && gyro_healthy();
     yaw_gyro = gyro_valid ? -fusion.gyaw_rad : 0.0f;  // FRD: clockwise positive
     #endif
     const uint8_t flags = (motion.driving ? 1 : 0) | (motion.owner != 0 ? 2 : 0) | (colour_valid ? 4 : 0)

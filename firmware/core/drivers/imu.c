@@ -19,6 +19,7 @@
 #include "board_io.h"
 #include "imu.h"
 #include "imu_clock.h"
+#include "imu_gyro_check.h"
 #include "imu_wom.h"
 #include "../stamp.h"
 
@@ -75,6 +76,10 @@ static volatile bool low_power_req;
 static volatile bool low_power_dirty;
 static bool low_power;               // chip is in low power (task-owned)
 static uint32_t low_power_failures;  // failed writes / PWR_MGMT_2 read-back mismatches (health)
+static imu_gyro_check_t gyro_chk;    // task-owned gyro validity detector
+static bool reset_req;               // next configure() soft-resets the chip first (gyro recovery)
+#define GYRO_RECOVER_AFTER_US 1000000   // gyro invalid this long while delivering: reset + reconfigure
+#define GYRO_RECOVER_GAP_US 5000000     // at most one recovery attempt per this interval
 
 static esp_err_t read_raw(uint8_t reg, uint8_t *out, size_t length) {
     return i2c_master_transmit_receive(dev, &reg, 1, out, length, I2C_TIMEOUT_MS);
@@ -164,8 +169,25 @@ static esp_err_t configure(void) {
     if ((error = read_raw(REG_WHO_AM_I, &who, 1)) != ESP_OK) {
         return error;
     }
+    if (reset_req) {  // DEVICE_RESET restores every register, including the gyro standby bits
+        reset_req = false;
+        write_reg(REG_PWR_MGMT_1, 0x80);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
     if ((error = write_reg(REG_PWR_MGMT_1, 0x01)) != ESP_OK) {  // wake, clock = PLL gyro X
         return error;
+    }
+    // PWR_MGMT_2 must be cleared explicitly: the chip stays powered across the ESP32 deep sleep and
+    // keeps the low-power value 0x07 (gyro in standby) written by the power manager's quiesce, so
+    // after the reboot the gyro delivered a constant full-scale triple (and PLL gyro X had no clock).
+    {
+        uint8_t pwr2 = 0xFF;
+        if ((error = write_reg(REG_PWR_MGMT_2, 0x00)) != ESP_OK) {
+            return error;
+        }
+        if (read_raw(REG_PWR_MGMT_2, &pwr2, 1) != ESP_OK || pwr2 != 0x00) {
+            ++low_power_failures;  // visible in health; the gyro validity check still guards the data
+        }
     }
     vTaskDelay(pdMS_TO_TICKS(50));
     if ((error = write_reg(REG_SMPLRT_DIV, SMPLRT_DIV_200HZ)) != ESP_OK
@@ -200,6 +222,7 @@ static esp_err_t configure(void) {
     }
     // FIFO: accel + gyro XYZ (FIFO_EN 0x78). Expect ~200 Hz * 14 B = 2800 B/s.
     mode = IMU_MODE_DIRECT;
+    imu_gyro_check_reset(&gyro_chk);
     if (write_reg(REG_FIFO_EN, 0x78) == ESP_OK && fifo_reset() == ESP_OK) {
         vTaskDelay(pdMS_TO_TICKS(100));
         uint16_t count = 0;
@@ -249,6 +272,7 @@ static inline void add(batch_t *b, const sample_t *s) {
     b->ax += s->a[0]; b->ay += s->a[1]; b->az += s->a[2];
     b->gx += s->g[0]; b->gy += s->g[1]; b->gz += s->g[2];
     b->last = *s;
+    imu_gyro_check_feed(&gyro_chk, s->a, s->g);
 }
 
 static void imu_task(void *arg) {
@@ -262,6 +286,7 @@ static void imu_task(void *arg) {
     uint32_t errors_in_row = 0;
     uint32_t window_count = 0;
     int64_t window_start = 0;
+    int64_t gyro_invalid_since = 0, last_recover = -GYRO_RECOVER_GAP_US;
     openmbot_imu_t state = {0};
     imu_clock_t clock;
     imu_clock_init(&clock, 1000000000 / 200);
@@ -285,6 +310,7 @@ static void imu_task(void *arg) {
         if (configure() != ESP_OK) {
             ++state.i2c_errors;
             state.ok = false;
+            state.gyro_valid = false;
             portENTER_CRITICAL(&lock);
             published = state;
             portEXIT_CRITICAL(&lock);
@@ -446,6 +472,27 @@ static void imu_task(void *arg) {
                 ++state.i2c_errors;
             }
             const int64_t now = esp_timer_get_time();
+            if (low_power) {  // gyro is off: nothing it reports is valid
+                imu_gyro_check_reset(&gyro_chk);
+            }
+            state.gyro_valid = gyro_chk.valid && !low_power;
+            state.gyro_bad = gyro_chk.bad_total;
+            if (state.gyro_valid || low_power) {
+                gyro_invalid_since = 0;
+            } else if (batch.n > 0 && gyro_invalid_since == 0) {
+                gyro_invalid_since = now;
+            }
+            if (gyro_invalid_since != 0 && now - gyro_invalid_since >= GYRO_RECOVER_AFTER_US
+                && now - last_recover >= GYRO_RECOVER_GAP_US) {
+                last_recover = now;
+                gyro_invalid_since = 0;
+                reset_req = true;
+                state.gyro_valid = false;
+                portENTER_CRITICAL(&lock);
+                published = state;
+                portEXIT_CRITICAL(&lock);
+                break;  // outer loop: reset and reconfigure
+            }
             if (batch.n > 0) {
                 state.count += (uint32_t)batch.n;
                 state.sum_ax += batch.ax; state.sum_ay += batch.ay; state.sum_az += batch.az;
@@ -475,6 +522,7 @@ static void imu_task(void *arg) {
         }
         ++state.reinits;
         state.ok = false;
+        state.gyro_valid = false;
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
