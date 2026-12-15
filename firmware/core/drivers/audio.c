@@ -14,6 +14,7 @@
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
@@ -24,6 +25,7 @@
 
 #include "audio.h"
 #include "presentation.h"
+#include "motion.h"
 #include "audio_synth.h"
 
 enum {
@@ -302,6 +304,61 @@ static void audio_task(void *arg) {
     }
 }
 
+/* ---- saved speaker pin (NVS) and remote test (MAV_CMD_USER_4, hw_command.h) ---- */
+
+static void sleep_ms(uint32_t ms) {  // usable from a non-VM task (mp_hal_delay_ms is not)
+    TickType_t ticks = pdMS_TO_TICKS(ms);
+    vTaskDelay(ticks > 0 ? ticks : 1);
+}
+
+static bool dout_allowed(int pin) {  // the only pins the remote test and the saved setting accept
+    return pin == 5 || pin == 25 || pin == 26 || pin == 27;
+}
+
+static int saved_pin_read(void) {
+    nvs_handle_t handle;
+    int8_t value = -1;
+    if (nvs_open("openmbot", NVS_READONLY, &handle) == ESP_OK) {
+        if (nvs_get_i8(handle, "spkpin", &value) != ESP_OK) {
+            value = -1;
+        }
+        nvs_close(handle);
+    }
+    return value;
+}
+
+static void saved_pin_write(int pin) {
+    nvs_handle_t handle;
+    if (nvs_open("openmbot", NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    if (pin < 0) {
+        nvs_erase_key(handle, "spkpin");
+    } else {
+        nvs_set_i8(handle, "spkpin", (int8_t)pin);
+    }
+    nvs_commit(handle);
+    nvs_close(handle);
+}
+
+// Applies the saved data-out pin once (first audio use or first query), unless something set a pin already.
+static void load_saved_pin(void) {
+    static volatile bool loaded;
+    if (loaded) {
+        return;
+    }
+    loaded = true;
+    int pin = saved_pin_read();
+    if (dout_allowed(pin)) {
+        portENTER_CRITICAL(&pins_mux);
+        if (pins.dout == PIN_NONE) {
+            pins.dout = pin;
+            ++pins_gen;
+        }
+        portEXIT_CRITICAL(&pins_mux);
+    }
+}
+
 /* ---- lifecycle (MicroPython or stream task context) ---- */
 
 static bool ensure(void) {
@@ -313,6 +370,7 @@ static bool ensure(void) {
         return init_state == 2;
     }
     audio_synth_init();
+    load_saved_pin();
     pcm_storage = heap_caps_malloc(PCM_RING_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     mic_storage = heap_caps_malloc(MIC_RING_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     E = heap_caps_calloc(1, sizeof(*E), MALLOC_CAP_8BIT);
@@ -367,7 +425,7 @@ static void touch_mic(void) {
 
 static void wait_applied(uint32_t timeout_ms) {
     for (uint32_t waited = 0; applied_gen != pins_gen && waited < timeout_ms; waited += 5) {
-        mp_hal_delay_ms(5);
+        sleep_ms(5);
     }
 }
 
@@ -649,7 +707,7 @@ static void clear_sync(void) {
     atomic_store(&engine.clear_req, true);
     wake();
     for (int waited = 0; atomic_load(&engine.clear_req) && waited < 200; waited += 2) {
-        mp_hal_delay_ms(2);
+        sleep_ms(2);
     }
 }
 
@@ -692,7 +750,7 @@ MP_DEFINE_CONST_FUN_OBJ_0(openmbot_audio_status_obj, audio_status_fn);
 
 static void wait_idle(uint32_t timeout_ms) {
     for (uint32_t waited = 0; !openmbot_audio_idle() && waited < timeout_ms; waited += 10) {
-        mp_hal_delay_ms(10);
+        sleep_ms(10);
     }
 }
 
@@ -705,6 +763,37 @@ static bool pin_in_use(int pin) {
         }
     }
     return false;
+}
+
+// Plays one tone on `pin` (tone skipped when ms == 0). With `keep` the pin stays configured, otherwise the previous
+// one is restored. Releases the hardware afterwards. Callable from a non-VM task. Assumes ensure() succeeded.
+static void run_probe(int pin, int hz, int ms, bool keep) {
+    pins_t saved = pins_get();
+    portENTER_CRITICAL(&pins_mux);
+    pins.dout = pin;
+    ++pins_gen;
+    portEXIT_CRITICAL(&pins_mux);
+    if (ms > 0) {
+        wake();
+        wait_applied(300);
+        clear_sync();
+        audio_note_t note = {.hz0 = (uint16_t)hz, .ms = (uint16_t)ms, .amp = 100, .wave = AUDIO_WAVE_SINE};
+        if (producer_take()) {
+            audio_notes_push(&engine.notes, &note);
+            xSemaphoreGive(producer_lock);
+        }
+        wake();
+        sleep_ms(20);
+        wait_idle((uint32_t)ms + 500);
+        sleep_ms(120);  // DMA tail
+    }
+    if (!keep) {
+        portENTER_CRITICAL(&pins_mux);
+        pins = saved;
+        portEXIT_CRITICAL(&pins_mux);
+    }
+    request_release();
+    wait_applied(300);
 }
 
 // audio_probe_tone(dout_pin, hz=1000, ms=600, force=False): sound a tone on one candidate data-out
@@ -724,28 +813,7 @@ static mp_obj_t audio_probe_tone_fn(size_t n_args, const mp_obj_t *args) {
     if (pin == pins_get().bck || pin == pins_get().ws) {
         mp_raise_ValueError(MP_ERROR_TEXT("pin is the I2S clock"));
     }
-    pins_t saved = pins_get();
-    portENTER_CRITICAL(&pins_mux);
-    pins.dout = pin;
-    ++pins_gen;
-    portEXIT_CRITICAL(&pins_mux);
-    wake();
-    wait_applied(300);
-    clear_sync();
-    audio_note_t note = {.hz0 = (uint16_t)hz, .ms = (uint16_t)ms, .amp = 100, .wave = AUDIO_WAVE_SINE};
-    if (producer_take()) {
-        audio_notes_push(&engine.notes, &note);
-        xSemaphoreGive(producer_lock);
-    }
-    wake();
-    mp_hal_delay_ms(20);
-    wait_idle((uint32_t)ms + 500);
-    mp_hal_delay_ms(120);  // DMA tail
-    portENTER_CRITICAL(&pins_mux);
-    pins = saved;
-    portEXIT_CRITICAL(&pins_mux);
-    request_release();
-    wait_applied(300);
+    run_probe(pin, (int)hz, (int)ms, false);
     return mp_const_none;
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(openmbot_audio_probe_tone_obj, 1, 4, audio_probe_tone_fn);
@@ -829,3 +897,77 @@ static mp_obj_t mic_probe_fn(size_t n_args, const mp_obj_t *args) {
     return mp_obj_new_tuple((size_t)windows, items);
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(openmbot_mic_probe_obj, 1, 3, mic_probe_fn);
+
+/* ---- remote speaker-pin test (MAV_CMD_USER_4) ---- */
+
+static volatile int test_state;  // 0 never run, 1 running, 2 finished
+static volatile int test_err;    // I2S error of the last finished test (0 = ok)
+static struct {
+    int pin, hz, ms;
+    bool keep;
+} test_args;
+
+static void test_task(void *arg) {
+    (void)arg;
+    int pin = test_args.pin;
+    if (pin < 0) {
+        portENTER_CRITICAL(&pins_mux);
+        pins.dout = PIN_NONE;
+        ++pins_gen;
+        portEXIT_CRITICAL(&pins_mux);
+        request_release();
+        saved_pin_write(-1);
+        test_err = 0;
+    } else {
+        last_err = 0;
+        run_probe(pin, test_args.hz, test_args.ms, test_args.keep);
+        if (test_args.keep) {
+            saved_pin_write(pin);
+        }
+        test_err = last_err;
+    }
+    test_state = 2;
+    vTaskDelete(NULL);
+}
+
+int openmbot_audio_test_request(int pin, int hz, int ms, bool keep) {
+    const bool clear = pin < 0;
+    if ((!clear && !dout_allowed(pin)) || (clear && (!keep || ms != 0))
+            || (ms != 0 && (hz < 50 || hz > 8000 || ms < 50 || ms > 5000))
+            || (ms == 0 && !keep)) {
+        return 3;
+    }
+    openmbot_motion_status_t motion = openmbot_motion_status();
+    if (motion.owner != 0 || motion.driving) {
+        return 1;
+    }
+    if (!ensure()) {
+        return 2;
+    }
+    int expected = test_state;
+    if (expected == 1 || !__atomic_compare_exchange_n(&test_state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return 1;
+    }
+    test_args.pin = pin;
+    test_args.hz = hz;
+    test_args.ms = ms;
+    test_args.keep = keep;
+    if (xTaskCreate(test_task, "audio_test", 4096, NULL, 2, NULL) != pdPASS) {
+        test_state = 2;
+        return 2;
+    }
+    return 0;
+}
+
+int openmbot_audio_dout(void) {
+    load_saved_pin();
+    return pins_get().dout;
+}
+
+int openmbot_audio_last_error(void) {
+    return last_err;
+}
+
+int openmbot_audio_test_result(void) {
+    return test_state == 1 ? -1 : test_err;
+}

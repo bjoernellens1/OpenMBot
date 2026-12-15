@@ -507,6 +507,35 @@ class MavlinkRobot:
             raise RuntimeError("robot is armed; reboot refused" if ack.result_param2 == 13 else f"reboot refused: {reason}")
         self.close()
 
+    AUDIO_TEST_COMMAND = 31013     # MAV_CMD_USER_4, firmware/core/hw_command.h
+    AUDIO_RESULT_TIMEOUT_S = 3.0
+
+    def audio_test(self, pin: int, hz: int = 1000, ms: int = 600, keep: bool = False) -> dict:
+        """Play a tone on one speaker data pin (5, 25, 27; 26 is the LCD SPI MISO and is sent with the explicit
+        override). Signed, disarmed only. `keep` makes the pin the active, saved speaker pin (applied after
+        every boot); otherwise the previous pin is restored after the tone. `ms=0` with `keep` only stores the
+        pin; `pin=-1` with `keep` clears it. Returns {"pin": active speaker pin, "error": I2S error or None}.
+        Raises RuntimeError when the robot refuses (armed, bad parameters, ...)."""
+        pin, hz, ms = int(pin), int(hz), int(ms)
+        ack = self._command(self.AUDIO_TEST_COMMAND, float(pin), float(hz if ms else 0), float(ms),
+                            1.0 if pin == 26 else 0.0, 1.0 if keep else 0.0)
+        if ack.result != mavlink.MAV_RESULT_ACCEPTED:
+            raise RuntimeError(f"robot refused the audio test: {self._reason(ack)}")
+        time.sleep(ms / 1000.0 + 0.3)   # the firmware plays on its own task: wait for the tone to end
+        with self._state:
+            self._values.pop("om_spkerr", None)   # drop the value from before the test: need a fresh sample
+        deadline = self._clock() + self.AUDIO_RESULT_TIMEOUT_S
+        with self._state:
+            while self._clock() < deadline:
+                error = self._values.get("om_spkerr")
+                if error is not None and error != -1:
+                    break
+                self._state.wait(0.1)
+            error = self._values.get("om_spkerr")
+            active = self._values.get("om_spkpin")
+        return {"pin": None if active is None or active < 0 else active,
+                "error": None if error is None or error == -1 else error}
+
     def say(self, text: str, **_) -> float:
         raise NotImplementedError("speech streaming uses Link TCP; connect with protocol='link' for say()")
 

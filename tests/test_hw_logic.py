@@ -93,6 +93,8 @@ def lib(tmp_path_factory):
     lib.periph_table_step.restype = ctypes.c_uint32
     lib.periph_table_invalidate.argtypes = [ctypes.POINTER(Table)]
     lib.t_command.argtypes = [ctypes.c_uint16] + [ctypes.c_float] * 4
+    lib.t_command5.argtypes = [ctypes.c_uint16] + [ctypes.c_float] * 5
+    lib.t_audio_last.argtypes = [ctypes.POINTER(ctypes.c_int)]
     lib.t_known.argtypes = [ctypes.c_uint16]
     lib.t_last.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
     lib.t_pack_hw.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
@@ -440,6 +442,61 @@ def test_peripheral_command_validation(lib):
         lib.t_set_result(0)
         assert lib.t_command(cmd, *bad) == 1, bad  # HWCMD_BAD_PARAMS
         assert lib.t_calls() == 0
+
+
+AUDIO = 31013
+
+
+def audio_cmd(lib, p1, p2=1000, p3=600, p4=0, p5=0, result=0):
+    lib.t_audio_result(result)
+    return lib.t_command5(AUDIO, p1, p2, p3, p4, p5)
+
+
+def test_audio_test_command_allow_list_and_parameters(lib):
+    assert lib.t_known(AUDIO) == 1
+    out = (ctypes.c_int * 4)()
+    for pin in (5, 25, 27):
+        assert audio_cmd(lib, pin) == 0
+        assert lib.t_audio_last(out) == 1 and list(out) == [pin, 1000, 600, 0]
+    assert audio_cmd(lib, 27, 800, 300, 0, 1) == 0
+    lib.t_audio_last(out)
+    assert list(out) == [27, 800, 300, 1]  # keep
+    # GPIO26 (LCD SPI MISO) only with the explicit override, and the override only for 26
+    assert audio_cmd(lib, 26, p4=1) == 0
+    for bad in (dict(p1=26), dict(p1=5, p4=1), dict(p1=13), dict(p1=14), dict(p1=0), dict(p1=35), dict(p1=2),
+                dict(p1=5.5), dict(p1=float("nan")), dict(p1=-2), dict(p1=5, p2=49), dict(p1=5, p2=8001),
+                dict(p1=5, p3=49), dict(p1=5, p3=5001), dict(p1=5, p5=2), dict(p1=5, p4=2),
+                dict(p1=5, p3=0), dict(p1=5, p2=1000, p3=0, p5=1),  # no tone: keep only, Hz must be 0
+                dict(p1=-1, p2=0, p3=0, p5=0), dict(p1=-1, p2=0, p3=600, p5=1)):
+        assert audio_cmd(lib, **bad) == 1, bad  # HWCMD_BAD_PARAMS
+        assert lib.t_audio_last(out) == 0, bad  # never forwarded to audio.c
+
+
+def test_audio_test_command_save_only_and_clear(lib):
+    out = (ctypes.c_int * 4)()
+    assert audio_cmd(lib, 27, 0, 0, 0, 1) == 0
+    assert lib.t_audio_last(out) == 1 and list(out) == [27, 0, 0, 1]
+    assert audio_cmd(lib, -1, 0, 0, 0, 1) == 0
+    lib.t_audio_last(out)
+    assert list(out) == [-1, 0, 0, 1]
+
+
+def test_audio_test_command_disarmed_only_and_unavailable(lib):
+    assert audio_cmd(lib, 5, result=1) == 3   # HWCMD_BUSY: armed, driving or a test is running
+    assert audio_cmd(lib, 5, result=2) == 2   # HWCMD_REFUSED: no audio in the image
+    assert audio_cmd(lib, 5, result=3) == 1
+
+
+def test_audio_test_is_signed_only_and_disarmed_in_the_firmware_sources():
+    mav = (CORE / "native_mavlink.c").read_text()
+    start = mav.index("static bool hw_handle(const mavlink_message_t *message) {")
+    handler = mav[start:start + 2600]
+    assert handler.index("MAVCMD_UNSIGNED") < handler.index("openmbot_hw_command(")  # unsigned never reaches it
+    audio = (CORE / "drivers/audio.c").read_text()
+    request = audio[audio.index("int openmbot_audio_test_request"):]
+    assert request.index("motion.owner != 0 || motion.driving") < request.index("xTaskCreate")
+    assert "dout_allowed(pin)" in request and "om_spkpin" in mav and "om_spkerr" in mav
+    assert "nvs_set_i8" in audio and "load_saved_pin();" in audio[audio.index("static bool ensure"):audio.index("static void ensure_raise")]
 
 
 def test_wifi_off_is_refused_over_the_air(lib):

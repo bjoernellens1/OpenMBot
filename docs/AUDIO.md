@@ -74,6 +74,19 @@ robot afterwards). Never run it while someone is driving.
 4. Record the result in `/main.py` (or the startup script): `native_core.audio_pins(dout=27, mic_mode='i2s')`.
    Defaults can be changed in `audio.c` once confirmed.
 
+### Over Wi-Fi (MAVLink, no USB)
+
+`python scripts/audio_probe.py speaker --wifi HOST` runs the same listening flow with the signed command
+`MAV_CMD_USER_4` (31013): param1 = data pin (5, 25, 27; 26 only with param4 = 1, the explicit LCD-MISO override;
+-1 clears the saved pin), param2 = Hz (50..8000), param3 = ms (50..5000, or 0 = no tone, store/clear only),
+param5 = 1 keeps the pin active and stores it in NVS (`openmbot/spkpin`), 0 restores the previous pin after the tone.
+Unsigned: refused; armed, driving or a test already running: refused (busy). The ack comes when the test starts
+(the tone plays on its own task, so the MAVLink task never stalls); the outcome is `om_spkerr` (-1 while running,
+else the I2S error, 0 ok) and the active pin is `om_spkpin` (NAMED_VALUE_INT, 1 Hz) and
+`native_core.health()['audio']` (`dout`, `error`, `test`). The stored pin is applied at the first audio use after
+boot (before any `audio_pins` call), so emoji sounds and `beep` work after a reboot with no startup script.
+`--save PIN` stores a pin without playing. `MavlinkRobot.audio_test(pin, hz, ms, keep=False)` is the host method.
+
 ## Python API (`/audio.py`)
 
 | Call | Meaning |

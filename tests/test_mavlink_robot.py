@@ -38,6 +38,17 @@ class FakeRobot:
         self.setpoint_times = []     # host receipt times of SET_POSITION_TARGET_LOCAL_NED
         self.heartbeat_rx = 0        # heartbeats from the host
         self.answer_timesync = True  # False: a lost TIMESYNC reply (Wi-Fi), which used to stall the control loop
+        self.audio_commands = []     # (params) of MAV_CMD_USER_4 received
+        self.audio_result = mav2.MAV_RESULT_ACCEPTED
+        self.audio_reason = 0
+        self.audio_pin = -1          # om_spkpin the fake reports
+        self.audio_error = 0         # om_spkerr the fake reports once a test finished
+        self.audio_reporting = False  # the 1 Hz named values start after the first test (here 10 Hz)
+        self.signer = mav2.MAVLink(None, 1, 1)
+        self.signer.signing.secret_key = KEY
+        self.signer.signing.sign_outgoing = True
+        self.signer.signing.link_id = 0
+        self.signer.signing.timestamp = int((time.time() - 1420070400) * 1e5)
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
 
@@ -76,8 +87,13 @@ class FakeRobot:
             with self.lock:
                 if data is not None:
                     self.peer = address
-                    self.lib.t_feed(data, len(data), self.device_us())
-                    for message in self.parser.parse_buffer(data) or []:
+                    messages = self.parser.parse_buffer(data) or []
+                    audio = [m for m in messages if m.get_type() == "COMMAND_LONG" and m.command == 31013]
+                    if audio:
+                        self.answer_audio(audio[0])  # MAV_CMD_USER_4 is hw_command.c: not in the M3 logic library
+                    else:
+                        self.lib.t_feed(data, len(data), self.device_us())
+                    for message in messages:
                         if message.get_type() == "SET_POSITION_TARGET_LOCAL_NED":
                             self.setpoint_times.append((self.clock or time.monotonic)())
                         elif message.get_type() == "HEARTBEAT":
@@ -98,11 +114,23 @@ class FakeRobot:
                                                                 base, values[0], 4 if armed else 3))
                     if now >= next_stream and self.streaming:
                         next_stream = now + 0.05
+                        if self.audio_reporting and int(now * 20) % 2 == 0:
+                            self.send(self.encoder.named_value_int_encode(1, b"om_spkpin", self.audio_pin))
+                            self.send(self.encoder.named_value_int_encode(1, b"om_spkerr", self.audio_error))
                         stamp = self.device_us() - 1000
                         distance = [self.wheel_angle * 0.0325, -self.wheel_angle * 0.0325] + [0.0] * 14
                         self.send(self.encoder.wheel_distance_encode(stamp, 2, distance))
                         self.send(self.encoder.distance_sensor_encode(stamp // 1000 % (1 << 32), 3, 300, self.sonar_cm,
                                   mav2.MAV_DISTANCE_SENSOR_ULTRASOUND, 0, mav2.MAV_SENSOR_ROTATION_NONE, 0))
+
+    def answer_audio(self, command):
+        self.audio_commands.append((command.param1, command.param2, command.param3, command.param4, command.param5))
+        ack = self.signer.command_ack_encode(31013, self.audio_result, 0, self.audio_reason, 255, 190)
+        self.sock.sendto(ack.pack(self.signer), self.peer)
+        if self.audio_result == mav2.MAV_RESULT_ACCEPTED:
+            if command.param5 == 1.0:
+                self.audio_pin = int(command.param1)
+            self.audio_reporting = True
 
     def send(self, message):
         self.sock.sendto(message.pack(self.encoder), self.peer)
@@ -340,6 +368,33 @@ def test_reboot_needs_a_disarmed_robot(peer, robot):
     assert peer.motion()["restarts"] == 1
     with pytest.raises(ConnectionError):
         robot.status_flags()
+
+
+def test_audio_test_sends_the_signed_command_and_reports_the_outcome(peer, robot):
+    assert robot.audio_test(27, 800, 100, keep=True) == {"pin": 27, "error": 0}
+    assert peer.audio_commands == [(27.0, 800.0, 100.0, 0.0, 1.0)]
+    assert robot.audio_test(5, 1000, 100) == {"pin": 27, "error": 0}      # not kept: the active pin is unchanged
+    assert peer.audio_commands[-1] == (5.0, 1000.0, 100.0, 0.0, 0.0)
+
+
+def test_audio_test_26_sends_the_lcd_override_and_save_only_has_no_tone(peer, robot):
+    robot.audio_test(26, 1000, 100)
+    assert peer.audio_commands[-1] == (26.0, 1000.0, 100.0, 1.0, 0.0)
+    robot.audio_test(25, 1000, 0, keep=True)
+    assert peer.audio_commands[-1] == (25.0, 0.0, 0.0, 0.0, 1.0)
+
+
+def test_audio_test_refusal_is_raised_with_the_reason(peer, robot):
+    peer.audio_result = mav2.MAV_RESULT_TEMPORARILY_REJECTED
+    peer.audio_reason = 13
+    with pytest.raises(RuntimeError, match="armed"):
+        robot.audio_test(5, 1000, 100)
+
+
+def test_audio_test_ignores_an_unsigned_acceptance(peer, robot):
+    peer.signer.signing.sign_outgoing = False
+    with pytest.raises(TimeoutError):
+        robot.audio_test(5, 1000, 100)
 
 
 def test_connect_times_out_without_a_robot():

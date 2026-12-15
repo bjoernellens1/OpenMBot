@@ -21,6 +21,15 @@ bool openmbot_audio_idle(void);
 // Optional board hook (weak): switch the amplifier enable (an expander pin once identified).
 void openmbot_audio_amp(bool on);
 
+// Remote speaker-pin test and saved pin (MAV_CMD_USER_4, hw_command.h). Starts a short task and returns at once:
+// 0 started, 1 busy (armed, driving or a test is running), 2 audio unavailable, 3 bad arguments. pin must be 5, 25, 26
+// or 27; ms == 0 only stores/keeps the pin (keep required); pin -1 with keep and ms == 0 clears the saved pin.
+// keep applies the pin and stores it in NVS; otherwise the previous pin is restored after the tone.
+int openmbot_audio_test_request(int pin, int hz, int ms, bool keep);
+int openmbot_audio_dout(void);          // active speaker data pin (-1 unset); applies the saved pin first
+int openmbot_audio_last_error(void);    // I2S error of the last hardware bring-up
+int openmbot_audio_test_result(void);   // -1 while a test runs, else the I2S error of the last test (0 ok)
+
 // Peripheral power (docs/POWER.md): `blocked` releases the I2S channels and keeps them down (tones and
 // capture then run without hardware); the release alone lets the next request bring them back.
 void openmbot_audio_power(bool speaker, bool blocked);  // speaker = true: I2S TX, false: the microphone
