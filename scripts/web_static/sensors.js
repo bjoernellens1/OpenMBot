@@ -31,7 +31,9 @@ const beamMat = new THREE.ShaderMaterial({
 });
 const sonar = { root: new THREE.Group(), r: NOECHO_LEN, pulse: 0, lastT: 0, txt: '', was: false, filt: new RangeFilter(TAU_S) };
 function buildSonar() {
-  const cg = new THREE.ConeGeometry(TH, 1, 32, 1, true); cg.rotateZ(-Math.PI / 2); cg.translate(0.5, 0, 0);
+  const cg = new THREE.ConeGeometry(TH, 1, 32, 1, true);
+  cg.rotateZ(Math.PI / 2);  // Three.js puts the tip at +Y. It belongs at the sonar origin.
+  cg.translate(0.5, 0, 0);  // Tip x=0, far rim x=1 before scaling by range.
   sonar.cone = new THREE.Mesh(cg, beamMat);
   const dg = new THREE.PlaneGeometry(2, 2); dg.rotateY(Math.PI / 2);           // unit-radius patch facing the sensor (+x normal)
   sonar.disc = new THREE.Mesh(dg, new THREE.MeshBasicMaterial({ map: HALO, color: 0x4cc9f0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 }));
