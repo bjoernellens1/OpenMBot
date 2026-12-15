@@ -1,8 +1,8 @@
 # OpenMBot in Gazebo Harmonic
 
 This optional physics bench uses DART rigid-body dynamics and the procedural mBot2
-model from `openmbot/model/mbot2_spec.py`. The two driven wheel joints apply
-bounded torque, and the caster rolls in a ball joint. The world has a flat lane,
+model from `openmbot/model/mbot2_spec.py`. A sampled motor controller
+applies torque to the two driven wheel joints, and the caster rolls in a ball joint. The world has a flat lane,
 colour stripes, an 8° ramp, a low-friction lane and an angled reflector. There
 are no robot network or USB dependencies.
 
@@ -25,11 +25,14 @@ podman run --name openmbot-gazebo -d --device /dev/dri/renderD128 \
     exec gz sim -s -r --headless-rendering --seed 42 /data/bench.sdf'
 ```
 
-With a native Harmonic installation, including the Gazebo Python bindings and
-NumPy, set a private `GZ_PARTITION` and generate the SDF from the repository root.
-Run `gz sim -r --seed 42 /path/to/bench.sdf` for the desktop view. Paths to the
-shared meshes are resolved when the SDF is generated. The verified runtime was
-Gazebo Sim 8.15.0 in the Jazzy container.
+For a native Harmonic installation, build the wheel-drive plugin with
+`cmake -S sim/gazebo -B /tmp/openmbot-gazebo-build -DCMAKE_BUILD_TYPE=Release`
+and `cmake --build /tmp/openmbot-gazebo-build`. Add the build directory to
+`GZ_SIM_SYSTEM_PLUGIN_PATH`, set a private `GZ_PARTITION` and generate the SDF
+from the repository root. Run `gz sim -r --seed 42 /path/to/bench.sdf` for the
+desktop view. The bench and replay commands also use NumPy and the Gazebo Python
+transport bindings. Paths to shared meshes are resolved when the SDF is generated.
+The verified runtime was Gazebo Sim 8.15.0 in the Jazzy container.
 
 This sequence exercises straight motion, the colour stripe, front-wall range,
 turn-in-place and ramp motion. Use fresh trace filenames. Start the flat check
@@ -41,7 +44,8 @@ podman exec openmbot-gazebo bash -c '
   source /opt/ros/jazzy/setup.bash
   python3 -m sim.gazebo.bench --out /data/flat.jsonl &&
   python3 -m sim.gazebo.bench --ramp --out /data/ramp.jsonl &&
-  python3 -m sim.gazebo.replay /data/ramp.jsonl'
+  python3 -m sim.gazebo.replay /data/ramp.jsonl &&
+  python3 -m sim.gazebo.bench --transients --out /data/transients.jsonl'
 ```
 
 The optional ROS bridge publishes the simulation clock, IMU, wheel joints and
@@ -54,11 +58,60 @@ podman exec openmbot-gazebo bash -c '
     -p config_file:=/work/sim/gazebo/bridge.yaml'
 ```
 
-## Model and calibration
+## Mass and transient drive physics
+
+The model weighs **552 g assembled**, with two 31 g wheels and a 482 g chassis
+assembly. The component masses come from an [assembled mBot2
+teardown](https://www.gadgetexplained.com/2021/05/makeblock-mbot2-review-arduino.html).
+The 154 g shield includes the [44.6 g
+battery](https://support.makeblock.com/hc/en-us/articles/12739821665687-About-mBot2-Neo-Shield).
+The assembled envelope agrees with the [Makeblock product
+dimensions](https://www.makeblock.com/pages/mbot2-coding-robot) to within a few
+millimetres. The 8 g caster and remaining 4 g of fittings are estimated.
+Component positions use the procedural geometry. Summing the component box
+inertias with the parallel-axis theorem gives a center of mass about 18 mm
+forward of the axle and 44 mm above the floor, with chassis pitch inertia
+about 8.9 × 10⁻⁴ kg·m² about the chassis center of mass. These are geometry-based
+estimates from a reference unit. Measuring axle and caster loads on this robot
+would constrain the longitudinal center of mass.
+
+The native Gazebo plugin updates two wheel-speed PID loops every 5 ms, latches
+changed commands at 20 ms intervals and expires a command after 150 ms. The
+cadence and expiry come from `firmware/core/drivers/shield_motor.h`.
+The controller has anti-windup, finite torque rise time, speed-dependent drive
+torque and an active stop whose braking torque opposes the instantaneous wheel
+speed. The 0.145 N·m drive limit uses [Makeblock's 5 V motor
+specification](https://support.makeblock.com/hc/en-us/articles/12544873173783-About-180-Optical-Encoder-Motor)
+as a starting point. The shield's internal gains, current limits and braking
+mode remain estimates. Tune `--kp`, `--ki`, `--kd`, `--drive-torque`,
+`--brake-torque` and `--wheel-slip` when generating a world.
+
+`--transients` runs step acceleration, hard braking, backward-to-forward
+reversal and loss of setpoints on both level surfaces. The trace stores each
+motor's applied target, filtered speed and torque on the simulation clock.
+The summary measures longitudinal tread slip against axle motion, counts time
+with the caster clear of the ground, and separately checks drive-wheel and
+whole-body clearance. The report uses 2 mm clearance for all three checks.
+Pitch and lift come from the chassis dynamics and contact geometry. The two
+lanes start at separate poses, so split the trace at the lane reset for estimator replay.
+
+In the Jazzy/Harmonic bench the tuned 0.12 m/s step reached 63% of its steady
+wheel speed in 56–77 ms across two runs, compared with the archived fit's 100 ms time
+constant. The steady wheel speed was 0.118 m/s. In the 0.60 m/s stop test,
+chassis travel after the stop command was about 52 mm on the normal lane and
+201–205 mm on the slick lane. A hard reverse-to-forward command lifted the caster
+about 31 mm on the normal lane and produced greater tread slip on the slick
+lane. The normal-lane reversal briefly cleared both driven wheels while
+another part still provided contact. The bench detected no full-body airtime.
+The simulated shield stopped accepting the last moving target about 150 ms
+after the command stream ended. These results belong to the simulation model
+and its current surface parameters.
+
+## Sensor model and drive calibration
 
 | Signal | Model and evidence |
 | --- | --- |
-| Wheel drive | CAD radius 31.9 mm and track 106 mm. The fitted low-speed command response uses a 100 ms time constant and 0.9885 gain. On 15 held-out physical intervals the wheel-speed fit reduced RMS error from 35.7 to 33.0 mm/s. The archive used encoder distance encoded at the firmware nominal radius, so the fit converts it back to angular motion first. |
+| Wheel drive | CAD radius 31.9 mm and track 106 mm. The physical low-speed telemetry fit gave a 100 ms time constant and 0.9885 gain. On 15 held-out physical intervals the wheel-speed fit reduced RMS error from 35.7 to 33.0 mm/s. The archive used encoder distance encoded at the firmware nominal radius, so the fit converts it back to angular motion first. |
 | Encoders | Joint angles and speeds at 50 Hz in simulation time, independent of the 1 kHz dynamics. The angles are ideal at this stage. |
 | IMU | 200 Hz, Gazebo body axes forward/left/up. The noise prior is based on two quiet archived telemetry windows with constant encoders. Use 0.017/0.017/0.025 m/s² acceleration noise, 0.0006/0.0005/0.0003 rad/s gyro noise and a 0.0065 rad/s X gyro offset. The firmware telemetry is downsampled and its yaw rate is bias-corrected. |
 | Sonar | 20 Hz. A geometric cone generates potential reflections. The proxy estimates local surface normals, discards oblique returns and reports one slant range or a missing echo. It uses a 15° half-angle acceptance, 7 mm Gaussian noise and 1 cm reporting resolution. The quiet physical windows had 6.8 and 20.5 mm range standard deviations against different targets. |
@@ -68,8 +121,7 @@ podman exec openmbot-gazebo bash -c '
 The retained setpoints were nearly straight and between 0.055 and 0.18 m/s.
 The fit estimates effective response seen through telemetry, including any
 acquisition and transport effects. A zero best-fit delay does not establish zero
-physical latency. The chassis mass, inertia, friction and motor torque limit are
-simulation priors. An independent ground trajectory is needed to calibrate
+physical latency. An independent ground trajectory is needed to calibrate
 traction and absolute wheel scale. The ultrasonic proxy models direct echoes.
 Its incidence threshold is provisional and multipath is outside this model.
 
@@ -80,8 +132,10 @@ python3 -m sim.gazebo.fit_drive --train train-a.jsonl train-b.jsonl \
   --holdout holdout.jsonl > drive-fit.json
 ```
 
-Use `--drive-fit` on the simulation bench to load a fit. The bench otherwise
-uses the defaults above. When qualifying an estimator beyond these two lanes,
+The fit is an external reference for the model's low-speed response.
+The Gazebo bench sends speed steps by default so the simulated controller
+determines the response. `--drive-fit` adds optional host-side command shaping
+for the flat or ramp bench. When qualifying an estimator beyond these two lanes,
 derive noise and repeatability from stationary segments, then use independent
 motion-capture runs for bias drift, contact and slip. Preserve timing gaps,
 repeated readings and echo outliers as stress cases. Record the seeds and

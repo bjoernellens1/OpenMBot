@@ -6,6 +6,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from openmbot.model import mbot2_spec as spec
+from sim.gazebo import mass as rigid_body
 
 
 def element(parent, tag, value=None, **attributes):
@@ -47,14 +48,14 @@ def mesh_visual(link, name, uri):
     element(element(geometry, "mesh"), "uri", uri)
 
 
-def inertia(link, mass, moments, centre=None):
+def inertia(link, mass, tensor, centre=None):
     node = element(link, "inertial")
     if centre is not None:
         element(node, "pose", (*centre, 0, 0, 0))
     element(node, "mass", mass)
-    diagonal = element(node, "inertia")
-    for axis, value in zip(("ixx", "iyy", "izz"), moments):
-        element(diagonal, axis, value)
+    moments = element(node, "inertia")
+    for axis, value in tensor.items():
+        element(moments, axis, value)
 
 
 def box(size):
@@ -110,18 +111,16 @@ def sonar(link):
     element(ranges, "resolution", 0.001)
 
 
-def robot(world, kp, slip):
+def robot(world, gains, slip, drive_torque, brake_torque):
     model = element(world, "model", name="openmbot", canonical_link="base_link")
     radius = spec.WHEEL_RADIUS_M
     element(model, "pose", (0, 0, radius + 0.0005, 0, 0, 0))
     chassis = element(model, "link", name="base_link")
-    size = spec.BODY_BOX_M
-    mass = spec.BODY_MASS_KG
-    moments = tuple(mass * (size[(i+1) % 3]**2 + size[(i+2) % 3]**2) / 12 for i in range(3))
-    inertia(chassis, mass, moments, spec.BODY_BOX_CENTER_M)
-    # The outer envelope includes the wheels. Keep the aluminium deck above the contact plane.
-    shape(chassis, "chassis", box((size[0], 0.087, 0.081)),
-          (spec.BODY_BOX_CENTER_M[0], 0, 0.0216, 0, 0, 0), friction=0.55)
+    chassis_mass, centre, tensor = rigid_body.chassis_properties()
+    inertia(chassis, chassis_mass, tensor, centre)
+    # A thin deck and three envelopes preserve the front/rear strike heights.
+    for name, size, x, height in rigid_body.CHASSIS_COLLISIONS:
+        shape(chassis, name, box(size), (x, 0, height - radius, 0, 0, 0), friction=0.55)
     meshdir = Path(__file__).resolve().parents[2] / "ros/openmbot_ros/meshes"
     mesh_visual(chassis, "body", (meshdir / "mbot2_body.dae").as_uri())
     imu = element(sensor(chassis, "imu", "imu", 200, "imu"), "imu")
@@ -141,7 +140,8 @@ def robot(world, kp, slip):
     caster = element(model, "link", name="caster_link")
     r = spec.CASTER_RADIUS_M
     element(caster, "pose", (spec.CASTER_X_M, 0, r - radius, 0, 0, 0))
-    inertia(caster, spec.CASTER_MASS_KG, (0.4 * spec.CASTER_MASS_KG * r**2,) * 3)
+    inertia(caster, rigid_body.CASTER_MASS_KG,
+            dict.fromkeys(("ixx", "iyy", "izz"), 0.4 * rigid_body.CASTER_MASS_KG * r**2))
     shape(caster, "ball", {"sphere": {"radius": r}}, friction=0.5)
     shape(caster, "ball_visual", {"sphere": {"radius": r}}, color=(0.45, 0.48, 0.52, 1))
     joint = element(model, "joint", name="caster_joint", type="ball")
@@ -151,16 +151,23 @@ def robot(world, kp, slip):
     element(contact, "collision", "ball")
     element(contact, "topic", "/openmbot/contacts")
 
+    drive = element(model, "plugin", name="openmbot::WheelDrive", filename="openmbot-wheel-drive")
+    for tag, gain in zip(("kp", "ki", "kd"), gains):
+        element(drive, tag, gain)
+    element(drive, "drive_torque", drive_torque)
+    element(drive, "brake_torque", brake_torque)
     tires = plugin(model, "wheel-slip", "WheelSlip")
     publisher = plugin(model, "joint-state-publisher", "JointStatePublisher",
                        topic="/openmbot/joints", update_rate=50)
-    width, mass = spec.WHEEL_WIDTH_M, spec.WHEEL_MASS_KG
-    transverse = mass * (3 * radius**2 + width**2) / 12
+    width, mass = spec.WHEEL_WIDTH_M, rigid_body.WHEEL_MASS_KG
+    # The tyre is an annulus around the lighter hub. Approximate 60% in the tread.
+    spin = 0.5 * mass * (radius**2 + 0.6 * spec.WHEEL["bore_r"]**2)
+    transverse = 0.5 * spin + mass * width**2 / 12
     for side, sign in (("left", 1), ("right", -1)):
         name = f"{side}_wheel"
         link = element(model, "link", name=f"{name}_link")
         element(link, "pose", (0, sign * spec.HALF_TRACK_M, 0, 0, 0, 0))
-        inertia(link, mass, (transverse, 0.5 * mass * radius**2, transverse))
+        inertia(link, mass, {"ixx": transverse, "iyy": spin, "izz": transverse})
         shape(link, "tire", {"cylinder": {"radius": radius, "length": width}},
               (0, 0, 0, math.pi / 2, 0, 0), friction=0.86)
         mesh_visual(link, "wheel_mesh", (meshdir / "mbot2_wheel.dae").as_uri())
@@ -170,23 +177,19 @@ def robot(world, kp, slip):
         axis = element(joint, "axis")
         element(axis, "xyz", (0, 1, 0))
         limit = element(axis, "limit")
-        element(limit, "effort", 0.12)
+        element(limit, "effort", max(drive_torque, brake_torque))
         element(limit, "velocity", 250 * math.tau / 60)
         element(element(axis, "dynamics"), "damping", 0.00012)
-        plugin(model, "joint-controller", "JointController", joint_name=f"{name}_joint",
-               topic=f"/openmbot/{side}/cmd_rad_s", use_force_commands="true",
-               p_gain=kp, i_gain=0.035, d_gain=0, cmd_max=0.12, cmd_min=-0.12)
         wheel = element(tires, "wheel", link_name=f"{name}_link")
         element(wheel, "slip_compliance_lateral", 0.045)
         element(wheel, "slip_compliance_longitudinal", slip)
         element(wheel, "wheel_radius", radius)
-        normal_force = 9.81 * (spec.BODY_MASS_KG * (1 - spec.BODY_BOX_CENTER_M[0] / spec.CASTER_X_M)
-                               + 2 * spec.WHEEL_MASS_KG) / 2
+        normal_force = 9.81 * (chassis_mass * (1 - centre[0] / spec.CASTER_X_M) + 2 * mass) / 2
         element(wheel, "wheel_normal_force", normal_force)
         element(publisher, "joint_name", f"{name}_joint")
 
 
-def build(kp, slip):
+def build(gains, slip, drive_torque, brake_torque):
     sdf = ET.Element("sdf", version="1.10")
     world = element(sdf, "world", name="bench")
     physics = element(world, "physics", name="dart", type="dart")
@@ -222,7 +225,7 @@ def build(kp, slip):
     element(view, "static", "true")
     camera(element(view, "link", name="camera_link"), "overview", "overview",
            (-2.05, 0.02, 2.15, 0, 0.78, 0.0), (640, 480), 10, 1.12)
-    robot(world, kp, slip)
+    robot(world, gains, slip, drive_torque, brake_torque)
     ET.indent(sdf)
     return ET.ElementTree(sdf)
 
@@ -230,12 +233,19 @@ def build(kp, slip):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--kp", type=float, default=0.01)
+    parser.add_argument("--kp", type=float, default=0.0055)
+    parser.add_argument("--ki", type=float, default=0.012)
+    parser.add_argument("--kd", type=float, default=0.00006)
     parser.add_argument("--wheel-slip", type=float, default=0.01)
+    parser.add_argument("--drive-torque", type=float, default=0.145, help="per-wheel stall torque in N m")
+    parser.add_argument("--brake-torque", type=float, default=0.115, help="per-wheel braking torque limit in N m")
     args = parser.parse_args()
-    if not math.isfinite(args.kp) or args.kp <= 0 or not math.isfinite(args.wheel_slip) or args.wheel_slip < 0:
-        parser.error("kp must be positive and wheel-slip must be nonnegative; both must be finite")
-    build(args.kp, args.wheel_slip).write(args.out, encoding="utf-8", xml_declaration=True)
+    if any(not math.isfinite(v) or v <= 0 for v in (args.kp, args.drive_torque, args.brake_torque)):
+        parser.error("kp and torque limits must be positive and finite")
+    if any(not math.isfinite(v) or v < 0 for v in (args.ki, args.kd, args.wheel_slip)):
+        parser.error("ki, kd and wheel slip must be nonnegative and finite")
+    build((args.kp, args.ki, args.kd), args.wheel_slip, args.drive_torque, args.brake_torque).write(
+        args.out, encoding="utf-8", xml_declaration=True)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(openmbot_gazebo LANGUAGES CXX)
+find_package(gz-sim8 REQUIRED)
+find_package(gz-transport13 REQUIRED)
+add_library(openmbot-wheel-drive SHARED motor.cc)
+target_compile_features(openmbot-wheel-drive PRIVATE cxx_std_17)
+target_link_libraries(openmbot-wheel-drive PRIVATE gz-sim8::gz-sim8 gz-transport13::core)
+install(TARGETS openmbot-wheel-drive LIBRARY DESTINATION lib)

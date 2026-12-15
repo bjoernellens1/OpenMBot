@@ -11,14 +11,20 @@ import time
 
 import numpy as np
 
-from openmbot.model.mbot2_spec import WHEEL_RADIUS_M, WHEEL_TRACK_M
+from openmbot.model import mbot2_spec as spec
+from openmbot.model.mbot2_spec import WHEEL_RADIUS_M
+from sim.gazebo.mass import CHASSIS_COLLISIONS
 
 
 WORLD = "/world/bench"
 ROBOT = "/openmbot"
-JOINTS = ("left_wheel_joint", "right_wheel_joint")
+SIDES = ("left", "right")
+JOINTS = tuple(f"{side}_wheel_joint" for side in SIDES)
 CONTACT_TOPIC = f"{ROBOT}/contacts"
 RPM_LIMIT = 250 * math.tau / 60
+# The physical ESP32 uses nominal geometry to convert a body command to shield RPM.
+SHIELD_RADIUS_M = 0.0325
+SHIELD_HALF_TRACK_M = 0.056
 
 
 def stamp(message):
@@ -67,7 +73,7 @@ def echo(scan, rng):
 class Bench:
     def __init__(self, trace):
         import gz.msgs10  # installs the generated gz.msgs package alias
-        from gz.msgs import (contacts_pb2, double_pb2, image_pb2, imu_pb2,
+        from gz.msgs import (contacts_pb2, double_pb2, double_v_pb2, image_pb2, imu_pb2,
                                laserscan_pb2, model_pb2, pose_v_pb2)
         from gz.transport13 import Node
 
@@ -80,7 +86,10 @@ class Bench:
         self.clock = 0.0
         self.double = double_pb2.Double
         self.commands = [self.node.advertise(f"{ROBOT}/{side}/cmd_rad_s", self.double)
-                         for side in ("left", "right")]
+                         for side in SIDES]
+        for side in SIDES:
+            self.node.subscribe(double_v_pb2.Double_V, f"{ROBOT}/{side}/motor",
+                                lambda msg, side=side: self.record(msg.data[0], f"motor_{side}", list(msg.data[1:])))
         self.node.subscribe(pose_v_pb2.Pose_V, f"{WORLD}/pose/info", self.on_pose)
         self.node.subscribe(model_pb2.Model, f"{ROBOT}/joints", self.on_joints)
         self.node.subscribe(imu_pb2.IMU, f"{ROBOT}/imu", self.on_imu)
@@ -133,15 +142,15 @@ class Bench:
         self.record(stamp(message), "contact", bool(message.contact))
 
     def send(self, linear, yaw_rate):
-        differential = yaw_rate * WHEEL_TRACK_M / 2.0
+        differential = yaw_rate * SHIELD_HALF_TRACK_M
         speeds = (linear - differential, linear + differential)
-        limit = max(WHEEL_RADIUS_M, max(abs(v) for v in speeds) / RPM_LIMIT)
+        limit = max(SHIELD_RADIUS_M, max(abs(v) for v in speeds) / RPM_LIMIT)
         for pub, speed in zip(self.commands, speeds):
             pub.publish(self.double(data=speed / limit))
 
-    def drive(self, seconds, *, linear=0.0, yaw_rate=0.0, delay=0.0, gain=1.0, tau=0.0):
+    def drive(self, seconds, *, linear=0.0, yaw_rate=0.0, delay=0.0, gain=1.0, tau=0.0, publish=True):
         start = self.clock
-        self.record(start, "command", [linear, yaw_rate])
+        self.record(start, "command", [linear, yaw_rate] if publish else None)
         deadline = time.monotonic() + 50
         elapsed = 0.0
         while elapsed < seconds:
@@ -150,7 +159,8 @@ class Bench:
             response = 0.0 if elapsed < delay else gain
             if response and tau:
                 response *= -math.expm1(-(elapsed - delay) / tau)
-            self.send(response * linear, response * yaw_rate)
+            if publish:
+                self.send(response * linear, response * yaw_rate)
             time.sleep(0.006)
             elapsed = self.clock - start
         return start, self.clock
@@ -185,6 +195,12 @@ def summarize(bench, stationary, straight, turn):
     echoes = [z for _, z in window(samples["sonar"], stationary) if z is not None]
     late_wheels = window(samples["wheels"], (straight[1] - 0.45, straight[1] - 0.05))
     wheel_m_s = WHEEL_RADIUS_M * np.mean([[wheel[1] for wheel in pair] for _, pair in late_wheels], axis=0)
+    response = [(t, WHEEL_RADIUS_M * (pair[0][1] + pair[1][1]) / 2)
+                for t, pair in window(samples["wheels"], straight)]
+    rise = next((t - straight[0] for t, speed in response if speed >= 0.632 * np.mean(wheel_m_s)), math.inf)
+    overshoot = (max(speed for _, speed in response) - np.mean(wheel_m_s)) / np.mean(wheel_m_s)
+    if not 0.040 <= rise <= 0.175 or overshoot >= 0.20:
+        raise RuntimeError(f"unexpected low-speed step response: rise {rise:.3f} s, overshoot {overshoot:.1%}")
     # Check that the run proves model motion and sensing, with room for contact settling.
     if not (0.15 < dx < 0.40 and abs(dy) < 0.05 and 0.6 < heading < 1.5):
         raise RuntimeError(f"bad chassis motion: forward {dx:.3f}, lateral {dy:.3f}, yaw {heading:.3f}")
@@ -201,18 +217,21 @@ def summarize(bench, stationary, straight, turn):
             "idle_axle_z_m": round(idle[-1][1][2], 4), "yaw_rad": round(heading, 4),
             "wall_echo_m": round(float(np.median(echoes)), 3),
             "wheel_steady_m_s": wheel_m_s.round(4).tolist(),
+            "wheel_rise_63_ms": round(rise * 1000, 1),
+            "wheel_overshoot_pct": round(float(overshoot) * 100, 1),
             "rgb_example": samples["rgb"][0][1]}
 
 
-def place_at_ramp():
-    request = f'name: "openmbot" position {{ y: -0.85 z: {WHEEL_RADIUS_M + 0.001} }} orientation {{ w: 1 }}'
+def place(x, y):
+    request = (f'name: "openmbot" position {{ x: {x} y: {y} z: {WHEEL_RADIUS_M + 0.001} }} '
+               'orientation { w: 1 }')
     service = subprocess.run(
         ["gz", "service", "-s", f"{WORLD}/set_pose/blocking", "--reqtype", "gz.msgs.Pose",
          "--reptype", "gz.msgs.Boolean", "--timeout", "5000", "--req", request],
         capture_output=True, text=True, timeout=9, check=True,
     )
     if "data: true" not in service.stdout:
-        raise RuntimeError(f"Gazebo could not place the chassis in the ramp lane: {service.stdout.strip()}")
+        raise RuntimeError(f"Gazebo could not place the chassis: {service.stdout.strip()}")
 
 
 def check_ramp(bench, stationary, climbing):
@@ -229,19 +248,96 @@ def check_ramp(bench, stationary, climbing):
     return {"ramp_rise_m": round(rise, 4), "imu_pitch_deg": round(pitch, 2)}
 
 
+def measure_motion(truth, wheels):
+    """Measure slip and contact clearance on the level lanes using simulated truth."""
+    times = np.array([t for t, _ in truth])
+    pose = np.array([state for _, state in truth])
+    w, x, y, z = pose[:, 3:].T
+    up_x = 2 * (x*z - w*y)
+    up_y = 2 * (y*z + w*x)
+    up_z = 1 - 2 * (x*x + y*y)
+    pitch = np.arcsin(np.clip(up_x, -1.0, 1.0))  # nose-up positive
+    axle_z = pose[:, 2]
+    caster_clearance = axle_z + up_x * spec.CASTER_X_M + up_z * (spec.CASTER_RADIUS_M - WHEEL_RADIUS_M) - spec.CASTER_RADIUS_M
+    wheel_clearance = (axle_z - np.abs(up_y) * (spec.HALF_TRACK_M + spec.WHEEL_WIDTH_M / 2)
+                       - WHEEL_RADIUS_M * np.sqrt(np.maximum(0, 1 - up_y**2)))
+    body_clearance = np.minimum.reduce([
+        axle_z + up_x * cx + up_z * (height - WHEEL_RADIUS_M)
+        - (np.abs(up_x) * length + np.abs(up_y) * width + np.abs(up_z) * high) / 2
+        for _, (length, width, high), cx, height in CHASSIS_COLLISIONS
+    ])
+    airborne = np.minimum(np.minimum(wheel_clearance, caster_clearance), body_clearance) > 0.002
+    # In these straight tests the forward axis is approximately world X. Account
+    # for body pitch rate because the encoders measure wheel rotation relative to it.
+    axle_speed = np.gradient(pose[:, 0], times)
+    pitch_rate = np.gradient(pitch, times)
+    wheel_t = np.array([t for t, _ in wheels])
+    wheel_rate = np.array([motor for _, motor in wheels])[:, :, 1].mean(axis=1)
+    slip = np.interp(times, wheel_t, wheel_rate) * WHEEL_RADIUS_M
+    slip -= axle_speed + pitch_rate * WHEEL_RADIUS_M
+    dt = np.diff(times, prepend=times[0])
+    return {"peak_nose_up_deg": round(float(np.degrees(pitch.max())), 2),
+            "peak_nose_down_deg": round(float(np.degrees(-pitch.min())), 2),
+            "peak_caster_clearance_mm": round(float(caster_clearance.max() * 1000), 2),
+            "caster_clear_ms": round(float(dt[caster_clearance > 0.002].sum() * 1000), 1),
+            "drive_wheels_clear_ms": round(float(dt[wheel_clearance > 0.002].sum() * 1000), 1),
+            "airborne_ms": round(float(dt[airborne].sum() * 1000), 1),
+            "slip_p95_m_s": round(float(np.percentile(np.abs(slip), 95)), 4),
+            "chassis_travel_m": round(float(pose[-1, 0] - pose[0, 0]), 4)}
+
+
+def run_transients(bench):
+    results = {}
+    for surface, y in (("normal", 0.0), ("slick", 0.9)):
+        place(-0.4, y)
+        bench.drive(0.65)
+        forward = bench.drive(0.65, linear=0.60)
+        hard_stop = bench.drive(0.90)
+        reversing = bench.drive(0.75, linear=-0.52)
+        reversal = bench.drive(0.90, linear=0.65)
+        expiry = bench.drive(0.50, publish=False)
+        with bench.lock:
+            truth = list(bench.samples["truth"])
+            wheels = list(bench.samples["wheels"])
+            motors = [list(bench.samples[f"motor_{side}"]) for side in SIDES]
+        expiry_s = []
+        for motor in motors:
+            last = window(motor, reversal)[-1][1]
+            expired = next((t for t, state in window(motor, expiry) if state[0] == 0.0), math.inf)
+            delay = expired - expiry[0]
+            if last[0] <= 0 or not 0.11 <= delay <= 0.19:
+                raise RuntimeError(f"motor target did not expire after command loss: {delay:.3f} s")
+            expiry_s.append(round(delay, 3))
+        previous = window(truth, (reversing[1] - 0.15, reversing[1]))
+        back_speed = (previous[-1][1][0] - previous[0][1][0]) / (previous[-1][0] - previous[0][0])
+        ending = window(truth, (reversal[1] - 0.13, reversal[1]))
+        recovered_speed = (ending[-1][1][0] - ending[0][1][0]) / (ending[-1][0] - ending[0][0])
+        if back_speed >= -0.07 or recovered_speed <= 0.02:
+            raise RuntimeError(f"chassis did not reverse direction on {surface}: {back_speed:.3f} to {recovered_speed:.3f} m/s")
+        results[surface] = {
+            name: measure_motion(window(truth, period), window(wheels, period))
+            for name, period in (("start", forward), ("hard_stop", hard_stop), ("reverse_to_forward", reversal))
+        }
+        results[surface]["chassis_m_s_before_after_reversal"] = [round(back_speed, 3), round(recovered_speed, 3)]
+        results[surface]["expiry_s"] = expiry_s
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ramp", action="store_true", help="run the ramp lane instead of the flat sequence")
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--ramp", action="store_true", help="run the ramp lane instead of the flat sequence")
+    scenario.add_argument("--transients", action="store_true", help="run braking, reversal and expiry on both surfaces")
     parser.add_argument("--out", type=Path, required=True, help="new timestamped trace file")
     parser.add_argument("--drive-fit", type=Path, help="effective teleop delay, gain and time constant from fit_drive")
     args = parser.parse_args()
-    response = dict(delay=0.0, gain=0.9885, tau=0.10)
+    response = {}
     if args.drive_fit is not None:
         fit = json.loads(args.drive_fit.read_text())
         response = dict(delay=fit["delay_s"], gain=fit["gain"], tau=fit["tau_s"])
     with args.out.open("x") as trace:
         if args.ramp:
-            place_at_ramp()
+            place(0, -0.85)
         bench = Bench(trace)
         deadline = time.monotonic() + 45
         while bench.clock <= 0.0:
@@ -249,7 +345,9 @@ def main():
                 raise TimeoutError("no world pose received on the selected Gazebo partition")
             time.sleep(0.02)
         try:
-            if args.ramp:
+            if args.transients:
+                results = run_transients(bench)
+            elif args.ramp:
                 stationary = bench.drive(0.8)
                 climbing = bench.drive(3.9, linear=0.16, **response)
                 results = check_ramp(bench, stationary, climbing)
@@ -266,6 +364,7 @@ def main():
             # Finish callbacks before closing the trace.
             for topic in (f"{WORLD}/pose/info", f"{ROBOT}/joints", f"{ROBOT}/imu",
                           f"{ROBOT}/sonar/raw", CONTACT_TOPIC,
+                          *(f"{ROBOT}/{side}/motor" for side in SIDES),
                           *(f"{ROBOT}/ground/{i}" for i in range(4))):
                 bench.node.unsubscribe(topic)
 

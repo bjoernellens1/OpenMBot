@@ -1,3 +1,10 @@
 FROM docker.io/osrf/ros:jazzy-desktop
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-jazzy-ros-gz python3-numpy && rm -rf /var/lib/apt/lists/*
+COPY CMakeLists.txt motor.cc /tmp/openmbot-gazebo/
+RUN bash -c 'source /opt/ros/jazzy/setup.bash && \
+    cmake -S /tmp/openmbot-gazebo -B /tmp/openmbot-gazebo/build -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build /tmp/openmbot-gazebo/build --parallel 2 && \
+    cmake --install /tmp/openmbot-gazebo/build --prefix /opt/openmbot-gazebo && \
+    rm -rf /tmp/openmbot-gazebo'
+ENV GZ_SIM_SYSTEM_PLUGIN_PATH=/opt/openmbot-gazebo/lib
