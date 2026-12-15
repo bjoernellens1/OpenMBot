@@ -21,6 +21,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -258,6 +259,20 @@ _MODEL_PARTS = (  # (entity id, frame, GLB file)
     ("robot_wheel_right", "right_wheel", "mbot2_wheel.glb"),
 )
 _model_cache: dict = {}
+# Set when a viewer subscribes to /robot_model: the ~750 KB model is sent on demand, not periodically.
+_MODEL_WANTED = threading.Event()
+_MODEL_WANTED.set()
+MODEL_REFRESH_S = 60.0
+
+
+def _model_listener():
+    from foxglove.websocket import ServerListener
+
+    class _Listener(ServerListener):
+        def on_subscribe(self, client, channel):
+            if getattr(channel, "topic", "") == "/robot_model":
+                _MODEL_WANTED.set()
+    return _Listener()
 
 
 def robot_model_scene(timestamp_ns: int, mesh_dir=MESH_DIR) -> dict:
@@ -474,7 +489,7 @@ def open_sinks(port: int | None = None, record: str | None = None) -> list:
     if record:
         sinks.append(_Sink(foxglove.open_mcap(record), messages))
     if port is not None:
-        sinks.append(_Sink(foxglove.start_server(port=port), messages))
+        sinks.append(_Sink(foxglove.start_server(port=port, server_listener=_model_listener()), messages))
     if not sinks:
         raise SystemExit("Nothing to publish to: pass --port and/or --record")
     return sinks
@@ -558,6 +573,8 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
                        "left_rpm": left_rpm, "right_rpm": right_rpm}
         range_json = {"range_m": sample.range_m}
 
+        send_model = _MODEL_WANTED.is_set() or tick_count % max(1, int(MODEL_REFRESH_S / period_s)) == 0
+        _MODEL_WANTED.clear()
         for sink in sinks:
             sink.publish("/tf", {"_type": "FrameTransforms", "transforms": build_tf(
                 x, y, yaw, left, right, timestamp_ns)})
@@ -579,7 +596,7 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
             if description is None or tick_count % max(1, int(2.0 / period_s)) == 0:
                 description = description or load_robot_description()
                 sink.publish_json("/robot_description", {"data": description})
-            if model_ok and (tick_count % max(1, int(5.0 / period_s)) == 0):
+            if model_ok and send_model:
                 try:
                     sink.publish("/robot_model", robot_model_scene(timestamp_ns))
                 except Exception as exc:
