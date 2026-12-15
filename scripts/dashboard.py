@@ -34,6 +34,7 @@ from openmbot_ros.twin_core import (  # noqa: E402
 )
 
 from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
+from openmbot.model import mbot2_spec  # noqa: E402
 
 URDF_PATH = ROOT / "ros" / "openmbot_ros" / "urdf" / "mbot2.urdf.xacro"
 SIMPLE_URDF_PATH = ROOT / "ros" / "openmbot_ros" / "urdf" / "mbot2_simple.urdf"
@@ -163,7 +164,7 @@ def build_tf(x: float, y: float, yaw: float, left_rad, right_rad,
             "base_link", "right_wheel", timestamp_ns,
             0.0, -HALF_TRACK_M, 0.0, y_axis_quaternion(right_rad)))
     transforms += [
-        tf_entry("base_link", "sonar_link", timestamp_ns, 0.08, 0.0, 0.05),
+        tf_entry("base_link", "sonar_link", timestamp_ns, *mbot2_spec.FRAME["sonar_link"].xyz),
         tf_entry("base_link", "caster_link", timestamp_ns, -0.065, 0.0, 0.01 - WHEEL_RADIUS_M),
         tf_entry("base_link", "imu_link", timestamp_ns, 0.0, 0.0, 0.02),
     ]
@@ -215,8 +216,8 @@ def odom_message(x: float, y: float, yaw: float, timestamp_ns: int) -> dict:
     }
 
 
-# The sonar_link frame sits 0.05 m above the axle; the transducers of the model are lower.
-SONAR_BEAM_Z_M = -0.018
+# sonar_link is the midpoint between the two transducers, so the beam starts at its origin.
+SONAR_BEAM_Z_M = 0.0
 
 
 def sonar_scene(range_m: float, timestamp_ns: int) -> dict:

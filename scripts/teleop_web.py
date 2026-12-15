@@ -347,26 +347,10 @@ def manifest(start_url="/"):
     }
 
 
-# TEMPORARY: feature frames that the URDF does not define yet (nominal, unmeasured). Delete this table
-# when the single-source robot model generator provides them in frames.json.
-TEMPORARY_FRAMES = (
-    ("quad_color_link", "base_link", (0.075, 0.0, -0.02)),
-    *((f"color_spot_{k}", "quad_color_link", (0.0, y, 0.0)) for k, y in enumerate((0.045, 0.015, -0.015, -0.045))),
-)
-
-
 def robot_frames():
-    """Frame tree (joint origins) from the expanded URDF, via dashboard.load_robot_description."""
-    import dashboard
-    from openmbot.frames import frames_from_urdf
-    frames = frames_from_urdf(dashboard.load_robot_description())
-    have = {j["child"] for j in frames["joints"]}
-    for child, parent, xyz in TEMPORARY_FRAMES:
-        if child not in have:
-            frames["joints"].append({"name": child + "_joint", "type": "fixed", "parent": parent, "child": child,
-                                     "xyz": list(xyz), "rpy": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "temporary": True})
-            frames["links"].append(child)
-    return frames
+    """Frame tree (joint origins, kinds, metadata) from the one robot spec."""
+    from openmbot.frames import frames_from_spec
+    return frames_from_spec()
 
 
 class TelemetryHub:

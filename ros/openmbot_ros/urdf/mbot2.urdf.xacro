@@ -28,7 +28,7 @@
   </link>
   <joint name="caster_joint" type="fixed"><parent link="base_link"/><child link="caster_link"/><origin xyz="-0.065 0 -0.0225"/></joint>
   <link name="sonar_link"/>
-  <joint name="sonar_joint" type="fixed"><parent link="base_link"/><child link="sonar_link"/><origin xyz="0.08 0 0.05"/></joint>
+  <joint name="sonar_joint" type="fixed"><parent link="base_link"/><child link="sonar_link"/><origin xyz="0.0935 0 0.032"/></joint>
   <link name="imu_link"/>
   <joint name="imu_joint" type="fixed"><parent link="base_link"/><child link="imu_link"/><origin xyz="0 0 0.02"/></joint>
   <link name="sonar_left"/>
