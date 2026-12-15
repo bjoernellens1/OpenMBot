@@ -10,9 +10,9 @@
 //
 // Frame: IMU chip axes == robot FLU (x forward, y left, z up; accel Z = +1 g flat), the same
 // assumption as SCALED_IMU in native_mavlink.c. The state is the unit vector of "up" in that body
-// frame (what a resting accelerometer reads). Published angles keep the MAVLink FRD meaning:
-// roll = atan2(gy, gz) (positive = right side down), pitch = atan2(-gx, hypot(gy, gz)) (positive =
-// nose up). The accelerometer measures specific force f = up + a_lin, so a_lin (forward dv/dt,
+// frame (what a resting accelerometer reads). The filtered angles use rotation about the FLU body axes:
+// roll = atan2(gy, gz), pitch = atan2(-gx, hypot(gy, gz)) (negative when nose-up).
+// The accelerometer measures specific force f = up + a_lin, so a_lin (forward dv/dt,
 // centripetal v*w to the left for counter-clockwise w) is removed before the gravity correction.
 
 #define ATT_G_MPS2 9.80665f
