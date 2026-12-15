@@ -47,7 +47,7 @@ body[data-mode=sim] #badge{display:inline-block}
 .batic{width:28px;height:14px;border:2px solid var(--mut);border-radius:3px;position:relative;padding:1px}
 .batic::after{content:"";position:absolute;right:-5px;top:2px;width:3px;height:5px;background:var(--mut);border-radius:0 2px 2px 0}
 #batfill{height:100%;width:0;background:var(--ok);border-radius:1px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:#0006}
+.seg{flex-shrink:0;display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:#0006}
 .seg button{border:0;background:none;padding:5px 12px;cursor:pointer;font-weight:700;font-size:13px;color:var(--mut)}
 .seg button[aria-pressed=true]{background:var(--accent);color:#021a24}
 .hb{flex-shrink:0;border:1px solid var(--line);background:var(--glass2);border-radius:999px;padding:5px 12px;cursor:pointer;font-weight:600;font-size:13px;min-width:38px}
@@ -116,8 +116,9 @@ input[type=range]{width:100%;height:30px;accent-color:var(--cmd);touch-action:pa
 @media (min-width:1000px) and (min-height:560px) and (min-aspect-ratio:5/4) and (max-width:1179px){
  #panel{transform:translateX(120%);top:calc(var(--sat) + var(--gap)*2 + var(--hh))}body.drawer #panel{transform:none}#drawerbtn{display:block}
 }
+@media (pointer:coarse){.chips{display:none!important}}
 @media (max-width:899px){.brand,#age{display:none}}
-@media (max-width:699px){.brand,#age,#rtt,#ctext,#badge,#bat .batic{display:none}#state{font-size:clamp(15px,4.4vw,19px);padding:4px 12px;letter-spacing:.5px;margin:0 auto 0 0}.meta{gap:6px}header{gap:6px}.seg button{padding:5px 9px;font-size:12px}.hb{padding:5px 10px}#hud3d{top:calc(var(--sat) + var(--gap) + 52px);gap:0 10px}}
+@media (max-width:699px){.brand,#age,#rtt,#ctext,#bat .batic,body[data-mode=sim] #badge{display:none}#state{font-size:clamp(14px,4.2vw,18px);padding:4px 10px;letter-spacing:.3px;margin:0 auto 0 0}.meta{gap:6px}header{gap:5px;padding:5px 8px}.seg button{padding:5px 8px;font-size:12px}.hb{padding:5px 8px;font-size:12px;min-width:0}#hud3d{top:calc(var(--sat) + var(--gap) + 52px);gap:0 10px}}
 @media (max-height:559px) and (orientation:landscape){
  :root{--hh:40px;--js:min(calc(var(--vh)*64),34vw)}
  header{padding:3px 10px;border-radius:14px}.brand,#age,#rtt{display:none}#state{font-size:17px;padding:2px 14px}

@@ -74,8 +74,8 @@ function updateCamera(dt) {
   if (!cam.dragging && view !== 'orbit') { cam.dragYaw *= Math.exp(-dt * 2.5); cam.dragPitch *= Math.exp(-dt * 2.5); }
   let yaw = cam.yaw + cam.dragYaw, pitch = 0.62 + cam.dragPitch * 0.5;
   if (view === 'top') { yaw = 0; pitch = 1.5; } else if (view === 'orbit') { yaw = cam.dragYaw; pitch = 0.6 + cam.dragPitch; }
-  // distance: the robot (0.17 x 0.13 m) spans ~25 % of the free height, or of 1.5x the free width on a narrow screen
-  const span = (0.17 * Math.sin(pitch) + 0.07 * Math.cos(pitch)) / 0.25 * cam.zoom, eff = Math.min(free.h, free.w * 1.5);
+  // distance: the robot (0.17 x 0.13 m) spans ~25 % of the free height, or of 1.25x the free width on a narrow screen
+  const span = (0.17 * Math.sin(pitch) + 0.07 * Math.cos(pitch)) / 0.25 * cam.zoom, eff = Math.min(free.h, free.w * 1.25);
   cam.D += (span / (2 * TAN) * H_ / eff - cam.D) * k;
   const D = cam.D, cp = Math.cos(pitch), sp = Math.sin(pitch), fx_ = Math.cos(yaw), fz = -Math.sin(yaw), ahead = view === 'chase' ? 0.05 : 0;
   toThree(P3, cam.tx, cam.ty, 0.03); L3.set(P3.x + fx_ * ahead, P3.y, P3.z + fz * ahead);

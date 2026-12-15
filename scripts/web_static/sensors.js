@@ -39,7 +39,7 @@ function buildSonar() {
   const lgm = new THREE.BufferGeometry(); lgm.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
   sonar.dash = new THREE.LineSegments(lgm, new THREE.LineDashedMaterial({ color: 0x6fb8d6, dashSize: 0.03, gapSize: 0.025, transparent: true, opacity: 0.45 })); sonar.dash.computeLineDistances();
   const c = document.createElement('canvas'); c.width = 160; c.height = 64; sonar.ctx = c.getContext('2d'); sonar.tex = new THREE.CanvasTexture(c); sonar.tex.colorSpace = THREE.SRGBColorSpace;
-  sonar.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: sonar.tex, transparent: true, depthWrite: false, depthTest: false })); sonar.label.scale.set(0.11, 0.044, 1); sonar.label.renderOrder = 10;
+  sonar.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: sonar.tex, transparent: true, depthWrite: false, depthTest: false })); sonar.label.scale.set(0.08, 0.032, 1); sonar.label.renderOrder = 10;
   sonar.root.add(sonar.cone, sonar.disc, sonar.rim, sonar.dash, sonar.label, sonar.core, sonar.halo);
   N.sonar_link.add(sonar.root); odom.add(decal); decal.renderOrder = 1;
 }

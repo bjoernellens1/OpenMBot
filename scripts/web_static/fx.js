@@ -36,7 +36,7 @@ const mat = new THREE.ShaderMaterial({
   vertexShader: 'varying vec3 vW; void main(){vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w;}',
   fragmentShader: `uniform sampler2D uTex; uniform vec2 uRes; uniform vec3 uC; uniform float uK; varying vec3 vW;
     void main(){vec3 vd=cameraPosition-vW; float c=abs(vd.y)/length(vd), d=length(vW.xz-uC.xz);
-      float k=(0.06+0.8*pow(1.0-c,2.2))*(1.0-smoothstep(0.2,2.4,d))*uK; if(k<0.002){discard;}
+      float k=(0.06+0.8*pow(1.0-c,2.2))*(1.0-smoothstep(0.15,1.7,d))*uK; if(k<0.002){discard;}
       vec2 uv=gl_FragCoord.xy/uRes; float lod=0.8+d*1.8; vec3 s=vec3(0.0); float t=0.0;
       for(int i=-3;i<=3;i++){float w=1.0/(1.0+abs(float(i))); vec2 o=vec2(float(i)*0.3,float(i)*1.6)*lod/uRes*2.0; s+=textureLod(uTex,uv+o,lod).rgb*w; t+=w;}   // soft, streaked downwards
       gl_FragColor=vec4(s/t*k,1.0);\n${TONE}\n}`,

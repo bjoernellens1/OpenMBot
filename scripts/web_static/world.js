@@ -58,7 +58,7 @@ const B = 16, WALL_H = 0.15;
 let vox = null, cap = 0, top = 0, epoch = -1, busy = false;
 let hc, ht, fl, alive, ck, sx, sy;
 const slotOf = new Map(), freeSlots = [], tiles = new Map(), tileGroup = new THREE.Group(); odom.add(tileGroup);
-const wallMat = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.3, roughness: 0.3, metalness: 0.05, depthWrite: false });
+const wallMat = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.32, roughness: 0.45, metalness: 0, envMapIntensity: 0.3, depthWrite: false });
 const uRobot = { value: new THREE.Vector2() };
 wallMat.onBeforeCompile = (sh) => {      // distance ramp (warm near -> cool far), emissive top edge, flash, fresnel-frosted rim
   sh.uniforms.uRobot = uRobot;
@@ -67,7 +67,7 @@ wallMat.onBeforeCompile = (sh) => {      // distance ramp (warm near -> cool far
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
     varying float vTop; varying float vD; varying float vFl;
     vec3 ramp(float d){vec3 w=vec3(1.0,0.62,0.22),m=vec3(0.3,0.85,1.0),c=vec3(0.12,0.3,1.0);return mix(mix(w,m,clamp(d/1.2,0.0,1.0)),c,clamp((d-1.2)/1.8,0.0,1.0));}`)
-    .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(vec3(0.55,0.75,0.95),ramp(vD),0.45)*(0.10+0.14*vColor.r);')
+    .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(vec3(0.55,0.75,0.95),ramp(vD),0.5)*(0.05+0.10*vColor.r);')
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=ramp(vD)*(smoothstep(0.93,1.0,vTop)*(0.45+0.6*vColor.r)+vFl*1.6);')
     .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a=mix(gl_FragColor.a,0.95,pow(1.0-abs(dot(normalize(vNormal),normalize(vViewPosition))),2.0)*0.55+smoothstep(0.9,1.0,vTop)*0.4+vFl*0.4);');
 };

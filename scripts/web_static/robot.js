@@ -52,7 +52,7 @@ const lg = (v) => Math.pow(Math.max(0, Math.min(1, v / 255)), 0.6);          // 
 let lastLed = null;
 export function applyLed(led) {
   lastLed = led;
-  const gain = Q.bloom ? 2.6 : 1.1;                                          // above the bloom threshold only when lit
+  const gain = Q.bloom ? 1.6 : 1.0;                                          // above the bloom threshold only when lit
   for (let i = 0; i < leds.length; i++) {
     const r = lg(led[i * 3]), g = lg(led[i * 3 + 1]), b = lg(led[i * 3 + 2]), lum = Math.max(r, g, b), { m, sp } = leds[i];
     m.color.setRGB(lum ? r * gain : 0.02, lum ? g * gain : 0.02, lum ? b * gain : 0.02);
