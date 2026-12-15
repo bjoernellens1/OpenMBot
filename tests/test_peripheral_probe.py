@@ -166,7 +166,33 @@ def fake_device(alive=True):
     nc.aw_probe = lambda level: True
     sent = []
 
+    nc.modules = lambda: {"ultrasonic": 3, "quad_color": 4}
+    nc.sonar = lambda: (0.3, 1, 1, "fresh", 300)
+    nc.color_sensor = lambda: (1, 2, 3, 4)
+    nc.battery = lambda: (4067, 1, 1, "fresh")
+    nc.shield_state = lambda: {"state": "ok", "needs_power_cycle": False}
+    nc.imu_hold = lambda on: True
+    nc.imu_reg = lambda reg, n=1: bytes([104]) if reg == 0x75 else bytes([0, 1, 255, 254, 0, 2])
+    nc.chassis_sense = lambda *a: {"pin": 32, "raw": 540, "mv": 409, "errors": 0}
+    nc.peripherals = lambda: {"sonar": {"mode": "auto", "actual": "on"}}
+    nc.power_level = lambda: "active"
+    nc.hw_step = lambda name: True
+    nc.peripheral = lambda *a: {"mode": a[1]}
+    nc.system_reset = lambda level: True
+    nc.aw_probe = lambda level: True
+    sent = []
+
+    def brightness(pct=None, auto=True):
+        if pct is not None:
+            sent.append((pct, auto))
+        values = (127, 64, 0) if sent and sent[-1][0] == 100 else (0, 0, 0)
+        return (sent[-1][0] if sent else 100, auto, values, bytes([0xF0, 4, 0x63, 0x20, 0x11, *values, 0x15, 0xF7]))
+
+    nc.modules = lambda: {"quad_color": 4}
     nc.color_calls = sent
+    nc.color_light = lambda *a: sent.append(("light",) + a) or True
+    nc.report_mode = lambda *a: sent.append(("report",) + a) or True
+    nc.color_sensor = lambda: ([1, 2, 3, 4], 0, 7, "fresh")
     fake_time = types.SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda a, b: a - b, sleep_ms=lambda ms: None)
     machine = types.SimpleNamespace(Pin=type("Pin", (), {"OUT": 1, "IN": 0, "__init__": lambda self, *a: None,
                                                           "value": lambda self, v: None}))
@@ -265,3 +291,59 @@ def test_firmware_options_are_wired():
     native = (core / "native_core.c").read_text()
     assert native.index("openmbot_hw_early_init();") < native.index("acquisition_handle = xTaskCreate")
     assert "MP_QSTR_boot_options" in native and "MP_QSTR_mbuild_recover" in native
+
+
+def run_color(step, sleeps=None):
+    modules = fake_device()
+    if sleeps is not None:
+        modules["time"].sleep_ms = sleeps.append
+    nc = modules["native_core"]
+    saved = {k: sys.modules.get(k) for k in modules}
+    sys.modules.update(modules)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            exec(compile(pp.build_step_snippet(step), "snippet", "exec"), {})
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+    return nc.color_calls, pp.parse_records(out.getvalue())
+
+
+def test_color_probe_steps_validate():
+    for ok in ("color_mode_scan:0-15", "color_mode_scan:3-3", "color_mode_scan:0-127", "color_rgb_scan:5-9", "color_sleep"):
+        assert pp.valid_step(ok), ok
+    for bad in ("color_mode_scan:0-128", "color_mode_scan:9-3", "color_rgb_scan:a-b", "color_rgb_scan:1-", "color_light:1,2,3",
+                "color_brightness:20", "color_brightness:sweep"):
+        assert not pp.valid_step(bad), bad
+    assert pp.scan_range("") == (0, 15)
+    assert pp.step_timeout("color_mode_scan:0-127", 180.0) > 200 and pp.step_timeout("color_sleep", 180.0) == 180.0
+
+
+def test_color_mode_scan_sends_each_mode_with_pauses_and_restores_the_default_light():
+    sleeps = []
+    calls, records = run_color("color_mode_scan:2-4", sleeps)
+    assert [c[1] for c in calls if c[0] == "light"] == [2, 3, 4, 8]            # the scan, then the restore (white)
+    assert all(c[2:] == (4, 0x6320, False) for c in calls if c[0] == "light")
+    assert sleeps == [1500] * 3
+    assert [r["value"] for r in records if "sent" in r] == [2, 3, 4]
+    assert all(r["cmd"] == "set_light_color" for r in records if "cmd" in r) and "restore" in records[-1]
+
+
+def test_color_rgb_scan_uses_the_single_byte_set_rgb_color():
+    calls, records = run_color("color_rgb_scan:0-1")
+    assert [c[1:] for c in calls if c[0] == "light"] == [(0, 4, 0x6320, True), (1, 4, 0x6320, True), (8, 4, 0x6320, False)]
+    assert [r["cmd"] for r in records if "cmd" in r] == ["set_rgb_color"] * 2
+
+
+def test_color_sleep_stops_the_report_mode_then_restores_it_and_the_light():
+    sleeps = []
+    calls, records = run_color("color_sleep", sleeps)
+    assert [c for c in calls if c[0] == "report"] == [("report", "quad_color", 0, 0), ("report", "quad_color", 1, 100)]
+    assert 3000 in sleeps
+    during = next(r["during"] for r in records if "during" in r)
+    assert during["readings_stopped"] is True                                # the stub's sequence never advances
+    assert calls[-1][:2] == ("light", 8)

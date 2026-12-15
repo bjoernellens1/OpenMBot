@@ -26,6 +26,15 @@ expander_5b|lcd|audio|mic_adc|radio> (one step of the full reset on its own; 'ra
 use USB), reset:full (system_reset(3), the robot restarts, the second snapshot is taken after it came back) and
 periph:<name>:<on|off|auto>.
 
+Colour sensor LEDs. The module has NO brightness control: a gamma-scaled set_rgb_color triple changed the LED colour
+(docs/DRIVERS.md), and the firmware sends no light frame on its own. These steps look for a real off or dim method while
+the user watches the sensor: `step color_mode_scan:<from>-<to>` sends set_light_color for each mode in the range
+(default 0-15, at most 0-127) and `step color_rgb_scan:<from>-<to>` the same for the single-byte set_rgb_color, 1.5 s each,
+printing the value before each one so the user can say which looked off or dim; `step color_sleep` switches the colour
+report mode off (the only stop command the firmware knows), waits 3 s and restores it, printing whether readings stopped.
+Every step restores the default light (set_light_color 8, white; an assumption, the stock table) at the end. No flashing
+is needed: they use color_light() and report_mode() of the installed image.
+
 `reboot-test` and `recover` address the field finding that a plain CyberPi reboot (esp_restart, e.g. after an OTA
 install) can leave the shield silent until USB is unplugged and the chassis is cycled. The mBuild UART2 TX pin is
 GPIO15, a strapping pin that floats while the chip resets and boots. `reboot-test --variant V` takes a snapshot, stores
@@ -239,6 +248,49 @@ if STEP != 'reset:full':
     emit(snapshot('after'))
 '''
 
+COLOR_CODE = r'''
+STEP = '__STEP__'
+kind, _, arg = STEP.partition(':')
+RESTORE_MODE = 8          # assumed default light: set_light_color 8 (white in the stock table)
+def sensor():
+    try:
+        return list(nc.color_sensor()[0] or [])
+    except Exception as e:
+        return repr(e)
+try:
+    BLOCK = nc.modules().get('quad_color') or 1
+except Exception:
+    BLOCK = 1
+def restore():
+    emit({'restore': repr(safe(nc.color_light, RESTORE_MODE, BLOCK, 0x6320, False))})
+if kind in ('color_mode_scan', 'color_rgb_scan'):
+    low, _, high = (arg or '0-15').partition('-')
+    low, high = int(low), int(high or low)
+    rgb = kind == 'color_rgb_scan'
+    for value in range(low, high + 1):
+        emit({'cmd': 'set_rgb_color' if rgb else 'set_light_color', 'value': value, 'sent': repr(safe(nc.color_light, value, BLOCK, 0x6320, rgb))})
+        time.sleep_ms(1500)                            # look at the sensor LEDs now
+        emit({'value': value, 'sensor_values': sensor()})
+    restore()
+elif kind == 'color_sleep':
+    def seq():
+        try:
+            return nc.color_sensor()[2]
+        except Exception as e:
+            return repr(e)
+    emit({'before': {'seq': seq(), 'values': sensor()}})
+    emit({'sent': 'report_mode(quad_color, 0)', 'result': repr(safe(nc.report_mode, 'quad_color', 0, 0))})
+    time.sleep_ms(500)
+    s0 = seq()
+    time.sleep_ms(3000)
+    s1 = seq()
+    emit({'during': {'seq_start': s0, 'seq_end': s1, 'readings_stopped': s0 == s1, 'values': sensor()}})
+    emit({'sent': 'report_mode(quad_color, 1, 100)', 'result': repr(safe(nc.report_mode, 'quad_color', 1, 100))})
+    time.sleep_ms(1000)
+    emit({'after': {'seq': seq(), 'values': sensor()}})
+    restore()
+'''
+
 FIND_CODE = r'''
 import machine
 CAND = __GPIO__
@@ -300,6 +352,26 @@ def build_snapshot_snippet(label="snapshot"):
     return _fill(SNAPSHOT_CODE, LABEL=label)
 
 
+def scan_range(text):
+    """(low, high) of a "<from>-<to>" scan range (0..127, default 0-15), or None when malformed."""
+    if text == "":
+        return (0, 15)
+    low, sep, high = text.partition("-")
+    if not low.isdigit() or (sep and not high.isdigit()):
+        return None
+    low, high = int(low), int(high or low)
+    return (low, high) if 0 <= low <= high <= 127 else None
+
+
+def step_timeout(step, default):
+    """Seconds a step needs: scans pause 1.5 s per value, so a long range outgrows the default timeout."""
+    kind, _, arg = step.partition(":")
+    if kind in ("color_mode_scan", "color_rgb_scan"):
+        low, high = scan_range(arg) or (0, 0)
+        return max(default, (high - low + 1) * 1.6 + 30)
+    return default
+
+
 def valid_step(step):
     """True for reset:<step>, reset:full and periph:<name>:<mode>."""
     parts = step.split(":")
@@ -307,12 +379,18 @@ def valid_step(step):
         return parts[1] in STEPS or parts[1] == "full"
     if parts[0] == "periph" and len(parts) == 3:
         return parts[1] in PERIPHERALS and parts[2] in PERIPH_MODES
+    if parts[0] in ("color_mode_scan", "color_rgb_scan") and len(parts) in (1, 2):
+        return scan_range(parts[1] if len(parts) == 2 else "") is not None
+    if step == "color_sleep":
+        return True
     return False
 
 
 def build_step_snippet(step):
     if not valid_step(step):
         raise ValueError("unknown step %r" % step)
+    if step.startswith("color_"):
+        return _fill(COLOR_CODE, STEP=step)
     return _fill(STEP_CODE, STEP=step)
 
 
@@ -484,10 +562,11 @@ def cmd_snapshot(args):
 
 def cmd_step(args):
     if not valid_step(args.step):
-        sys.stderr.write("unknown step %r (reset:<%s|full>, periph:<name>:<on|off|auto>)\n"
+        sys.stderr.write("unknown step %r (reset:<%s|full>, periph:<name>:<on|off|auto>, "
+                         "color_mode_scan:<from>-<to>, color_rgb_scan:<from>-<to> or color_sleep)\n"
                          % (args.step, "|".join(STEPS)))
         return 2
-    out, err = run_snippet(args.device, build_step_snippet(args.step), args.timeout)
+    out, err = run_snippet(args.device, build_step_snippet(args.step), step_timeout(args.step, args.timeout))
     records = parse_records(out)
     if args.step.startswith("color_"):
         for record in records:
