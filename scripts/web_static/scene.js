@@ -185,11 +185,11 @@ function ramp(r) {       // cyan -> amber -> red under 0.3 / 0.15 m
 }
 function buildSonar() {
   const mCone = glow('#4cc9f0', 0.9); sonar.cone = new THREE.Mesh(coneGeo(), mCone);
-  const discMat = glow('#4cc9f0', 0.55);
+  const discMat = glow('#4cc9f0', 0.22);
   const dg = new THREE.CircleGeometry(Math.tan(HALF), 40); dg.rotateY(Math.PI / 2);
   { const n = dg.attributes.position.count; dg.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(n).fill(0.9), 1)); dg.setAttribute('aU', new THREE.BufferAttribute(new Float32Array(n).fill(0.0), 1)); }
   sonar.disc = new THREE.Mesh(dg, discMat);
-  const rg = new THREE.RingGeometry(Math.tan(HALF) * 0.93, Math.tan(HALF), 48); rg.rotateY(Math.PI / 2);
+  const rg = new THREE.RingGeometry(Math.tan(HALF) * 0.975, Math.tan(HALF), 64); rg.rotateY(Math.PI / 2);
   { const n = rg.attributes.position.count; rg.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1)); rg.setAttribute('aU', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1)); }
   sonar.rim = new THREE.Mesh(rg, glow('#4cc9f0', 1.0));
   // no-echo dashed outline: four generatrices of a short cone
@@ -223,7 +223,7 @@ function updateSonar(range, nowMs, newSample) {
   sonar.disc.visible = sonar.rim.visible = echo;
   sonar.disc.position.x = sonar.rim.position.x = rr; sonar.disc.scale.setScalar(rr * p); sonar.rim.scale.setScalar(rr * p);
   sonar.disc.material.uniforms.uColor.value.copy(col); sonar.rim.material.uniforms.uColor.value.copy(col);
-  sonar.rim.material.uniforms.uOpacity.value = 0.8 + 0.4 * sonar.pulse;
+  sonar.rim.material.uniforms.uOpacity.value = 0.55 + 0.5 * sonar.pulse;
   sonar.dash.visible = !echo; sonar.dash.scale.set(0.6, 0.6, 0.6);
   sonar.label.visible = echo; sonar.label.position.set(rr, 0, Math.tan(HALF) * rr + 0.035);
   if (echo && nowMs - sonar.lastT > 100) {
@@ -267,7 +267,7 @@ beamGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPOT
 beamGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(SPOT * 6), 3));
 const beams = new THREE.LineSegments(beamGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
 beams.frustumCulled = false;
-const STAMPS = 160, stampMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.011, 16), new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), STAMPS);
+const STAMPS = 160, stampMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.008, 12), new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), STAMPS);
 stampMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); stampMesh.frustumCulled = false;
 const stampT = new Float64Array(STAMPS).fill(-1e9), stampRGB = new Float32Array(STAMPS * 3); let stampHead = 0, stampX = 1e9, stampY = 1e9;
 const SM = new THREE.Matrix4();
@@ -311,7 +311,7 @@ function updateColor(cols, sampled, nowMs, tMs, pose) {
   }
   const arr = stampMesh.instanceColor.array;
   for (let i = 0; i < STAMPS; i++) {
-    const age = (nowMs - stampT[i]) / 2000, f = age < 0 || age >= 1 ? 0 : (1 - age) * 0.8;
+    const age = (nowMs - stampT[i]) / 2000, f = age < 0 || age >= 1 ? 0 : (1 - age) * 0.35;
     arr[i * 3] = stampRGB[i * 3] * f; arr[i * 3 + 1] = stampRGB[i * 3 + 1] * f; arr[i * 3 + 2] = stampRGB[i * 3 + 2] * f;
   }
   stampMesh.instanceColor.needsUpdate = true;
@@ -445,7 +445,7 @@ function rebuildVox() {
       m[o] = s; m[o + 1] = 0; m[o + 2] = 0; m[o + 3] = 0; m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0; m[o + 8] = 0; m[o + 9] = 0; m[o + 10] = h; m[o + 11] = 0;
       m[o + 12] = x; m[o + 13] = y; m[o + 14] = h / 2; m[o + 15] = 1;
       const d = Math.min(1, Math.hypot(x - rx, y - ry) / 2.5);
-      TMPC.copy(COOL).lerp(d < 0.5 ? MIDC : WARM, d < 0.5 ? 1 - d * 2 : (d - 0.5) * 2).multiplyScalar(0.55 + 0.6 * conf);
+      TMPC.copy(WARM).lerp(MIDC, Math.min(1, d * 2)).lerp(COOL, Math.max(0, d * 2 - 1)).multiplyScalar(0.5 + 0.6 * conf);
       col[k * 3] = TMPC.r; col[k * 3 + 1] = TMPC.g; col[k * 3 + 2] = TMPC.b; k++;
     }
   }
@@ -580,7 +580,7 @@ function updateCamera(dt) {
   cam.tx += (disp.x - cam.tx) * (1 - Math.exp(-dt * 12)); cam.ty += (disp.y - cam.ty) * (1 - Math.exp(-dt * 12));
   cam.yaw += wrapA(disp.yaw - cam.yaw) * (1 - Math.exp(-dt * 4));
   if (!cam.dragging && view !== 'orbit') { cam.dragYaw *= Math.exp(-dt * 2.5); cam.dragPitch *= Math.exp(-dt * 2.5); }
-  const portrait = H > W, R = (view === 'top' ? 0.9 : portrait ? 0.46 : 0.52) * cam.zoom;
+  const portrait = H > W, R = (view === 'top' ? 0.8 : portrait ? 0.36 : 0.34) * cam.zoom;
   const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), fit = H / Math.min(free.h, free.w);
   cam.D += (R / tanH * fit - cam.D) * k;
   const D = cam.D;
