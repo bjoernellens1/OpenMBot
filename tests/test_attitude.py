@@ -29,7 +29,7 @@ class In(ctypes.Structure):
 
 class Att(ctypes.Structure):
     _fields_ = [("valid", ctypes.c_bool)] + [(n, ctypes.c_float) for n in (
-        "gx", "gy", "gz", "bx", "by", "roll", "pitch", "raw_roll", "raw_pitch", "weight", "v_f", "dvdt",
+        "gx", "gy", "gz", "bx", "by", "roll", "pitch", "weight", "v_f", "dvdt",
         "lp_x", "lp_y", "lp_z", "hf2", "prev_x", "prev_y", "prev_z", "jolt_s", "age_s", "starve_s")] + [("q", ctypes.c_float * 4)]
 
 
@@ -118,7 +118,9 @@ def run(lib, seconds, truth, *, bumps=False, bias=(0.0, 0.0), drive=None, comp=T
                 truth_xy[1] += ds_true_z
                 track.append((t, ds_acc and pose.z, pose.corr_x, truth_xy[0], truth_xy[1], pose.path))
                 ds_acc = ds_true_h = ds_true_z = 0.0
-            out.append((t, att.raw_roll, att.raw_pitch, att.roll, att.pitch, roll, pitch, att.weight))
+            raw_roll = math.atan2(inp.ay, inp.az)
+            raw_pitch = math.atan2(-inp.ax, math.hypot(inp.ay, inp.az))
+            out.append((t, raw_roll, raw_pitch, att.roll, att.pitch, roll, pitch, att.weight))
     return out
 
 

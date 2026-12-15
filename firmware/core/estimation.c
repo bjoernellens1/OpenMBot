@@ -329,7 +329,7 @@ static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_
     }
     const openmbot_attitude_t out = {
         .valid = att->valid, .roll_rad = att->roll_rad, .pitch_rad = att->pitch_rad,
-        .raw_roll_rad = att->raw_roll_rad, .raw_pitch_rad = att->raw_pitch_rad, .weight = att->weight,
+        .weight = att->weight,
         .time_us = imu.sample_us, .up_x = att->valid ? att->gx : 0.0f,
         .roll_rate_rps = in.gx_rps - att->bx, .pitch_rate_rps = in.gy_rps - att->by,
         .q = {att->q[0], att->q[1], att->q[2], att->q[3]},

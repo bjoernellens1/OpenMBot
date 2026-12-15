@@ -54,7 +54,7 @@ class In(ctypes.Structure):
 
 class Att(ctypes.Structure):
     _fields_ = [("valid", ctypes.c_bool)] + [(n, ctypes.c_float) for n in (
-        "gx", "gy", "gz", "bx", "by", "roll", "pitch", "raw_roll", "raw_pitch", "weight", "v_f", "dvdt",
+        "gx", "gy", "gz", "bx", "by", "roll", "pitch", "weight", "v_f", "dvdt",
         "lp_x", "lp_y", "lp_z", "hf2", "prev_x", "prev_y", "prev_z", "jolt_s", "age_s", "starve_s")] + \
         [("q", ctypes.c_float * 4)]
 

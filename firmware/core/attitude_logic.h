@@ -33,7 +33,6 @@ typedef struct {
     float gx, gy, gz;           // unit "up" vector in the body frame
     float bx, by;               // gyro x/y bias estimate, rad/s
     float roll_rad, pitch_rad;  // rotation about the body FLU x and y axes
-    float raw_roll_rad, raw_pitch_rad;  // accelerometer-only tilt of the same window (debug)
     float weight;               // accelerometer weight 0..1 of the last step (0 = gyro only)
     // Internals.
     float v_f, dvdt, lp_x, lp_y, lp_z, hf2, prev_x, prev_y, prev_z, jolt_s, age_s, starve_s;

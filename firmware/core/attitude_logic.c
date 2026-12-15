@@ -89,8 +89,6 @@ static void init_from(attitude_t *a, float x, float y, float z, bool keep_bias) 
     a->lp_y = a->prev_y = y;
     a->lp_z = a->prev_z = z;
     publish(a);
-    a->raw_roll_rad = a->roll_rad;
-    a->raw_pitch_rad = a->pitch_rad;
     a->weight = 1.0f;
 }
 
@@ -100,9 +98,6 @@ void attitude_step(attitude_t *a, const attitude_in_t *in) {
         init_from(a, in->ax_g, in->ay_g, in->az_g, true);
         return;
     }
-    // Accelerometer-only tilt of this window (debug, what the old ATTITUDE showed).
-    a->raw_roll_rad = atan2f(in->ay_g, in->az_g);
-    a->raw_pitch_rad = atan2f(-in->ax_g, sqrtf(in->ay_g * in->ay_g + in->az_g * in->az_g));
     // Linear acceleration from the wheels: forward dv/dt and centripetal v*w.
     float v = 0.0f;
     if (in->v_valid) {

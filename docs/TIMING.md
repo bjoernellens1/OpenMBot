@@ -132,3 +132,16 @@ This capture establishes the timing split in this bench condition. The long Idle
 The longer stationary trace contained three pose gaps of roughly 0.86 seconds, spaced 120.6–120.7 seconds apart. IMU and attitude messages still arrived during those gaps. The spacing matched the optional FIFO reconfiguration schedule while the IMU was in direct-read fallback.
 
 After deferring planned FIFO retries during healthy direct reads with an active MAVLink peer, the rebuilt image was installed and confirmed by Wi-Fi OTA. With the robot stopped, chassis off, and the same dashboard receiving, the next 255-second trace delivered 6,137 pose packets at 24.07 Hz. The device interval p99 was 59.54 ms and its maximum was 94.94 ms. The host receive interval p99 was 120.0 ms and its maximum was 249.3 ms. Estimated pose age at the host was 48.4 ms median and 111.7 ms p95. This capture spans two of the former retry periods. Network and host receive variation remains, and moving setpoint and command-to-motor latency still require an attended drive.
+
+## Host mapping and ESP32 estimator benchmarks
+
+Fast Anything 3.0.0 compared the complete synthetic workloads interleaved with an unchanged control. The SLAM replay used 1,800 sonar samples across five seeds and compared sampled poses, uncertainty, final weights and map contents. The sparse-map replay used 64 sweeps with translated viewpoints, echoes and missing returns. Both runs compared exact output digests.
+
+| Workload | Median before | Median after | 95% speedup interval |
+| --- | ---: | ---: | ---: |
+| Host SLAM scan scoring and particle map reads | 796 ms | 721 ms | 1.055–1.116× |
+| Host sparse sonar map integration | 813 ms | 685 ms | 1.160–1.222× |
+
+Targeted direct comparisons also matched 120 scan-score inputs, 120 particle-grid reads, and the encoded maps and deltas from 2,000 sonar observations. The synthetic MAVLink receiver measurement attributed 1.2% of profile self time to its receive method, so this pass kept the packet and control paths intact.
+
+In the ESP32 attitude loop, an unused accelerometer-only roll and pitch projection was removed. The fused pose and accelerometer weighting still use the same FP32 math. With ESP-IDF 5.5.6 at the CyberPi build's size-optimization setting, a QEMU ESP32 benchmark ran 4,096 steps in each scenario with five alternating baseline and candidate repetitions. Fused quaternion, angles and weight produced matching checksums for every run. The median emulated counter fell by 14.8% at rest, 12.1% with bumps and heading alignment, and 8.7% in gyro-only rotation. These are emulated counter measurements. Physical computation time and end-to-end teleop latency require separate measurements.

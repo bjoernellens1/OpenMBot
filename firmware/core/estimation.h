@@ -54,12 +54,11 @@ typedef struct {
 } openmbot_pose_fixed_t;
 
 // Gyro-aided roll/pitch of the fused estimate (attitude_logic.h): published with the same estimator
-// task, in body FLU axes. valid = the filter runs on a healthy gyro; the raw
-// accelerometer-only tilt of the same window and the accelerometer weight (0 = gyro only) are
-// diagnostics.
+// task, in body FLU axes. valid = the filter runs on a healthy gyro.
+// The accelerometer weight (0 = gyro only) is diagnostic.
 typedef struct {
     bool valid;
-    float roll_rad, pitch_rad, raw_roll_rad, raw_pitch_rad, weight;
+    float roll_rad, pitch_rad, weight;
     int64_t time_us;  // esp_timer time of the IMU window end
     float up_x;               // world-vertical component of the body x-axis (attitude_logic.h)
     float roll_rate_rps, pitch_rate_rps;  // bias-corrected body rates in the published angle convention
