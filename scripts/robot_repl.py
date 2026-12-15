@@ -30,6 +30,36 @@ def read_until(port, marker, timeout):
     return bytes(data)
 
 
+def _raw_paste(port, data):
+    """Send code with MicroPython's flow-controlled raw-paste mode (plain raw REPL drops bytes
+    of long snippets); falls back to plain raw mode on firmware without raw-paste."""
+    port.write(b"\x05A\x01")
+    reply = port.read(2)
+    if reply != b"R\x01":
+        if reply == b"R\x00" or reply[:1] == b"R":
+            pass
+        read_until(port, b">", 5)
+        port.write(data + b"\x04")
+        read_until(port, b"OK", 10)
+        return
+    window = int.from_bytes(port.read(2), "little")
+    remaining = window
+    i = 0
+    while i < len(data):
+        while remaining == 0 or port.in_waiting:
+            flag = port.read(1)
+            if flag == b"\x01":
+                remaining += window
+            elif flag == b"\x04":
+                raise RuntimeError("robot ended raw-paste early")
+        n = min(remaining, len(data) - i)
+        port.write(data[i:i + n])
+        i += n
+        remaining -= n
+    port.write(b"\x04")
+    read_until(port, b"\x04", 10)  # device acknowledges end of data
+
+
 def run(device, code, timeout=30.0):
     port = open_port(device, 10.0)
     try:
@@ -40,8 +70,7 @@ def run(device, code, timeout=30.0):
         client.wait_for(b">>> ")
         port.write(b"\r\x01")
         read_until(port, b"raw REPL; CTRL-B to exit\r\n>", 10)
-        port.write(code.encode() + b"\x04")
-        read_until(port, b"OK", 10)
+        _raw_paste(port, code.encode())
         out = read_until(port, b"\x04", timeout)[:-1].decode(errors="replace")
         err = read_until(port, b"\x04", timeout)[:-1].decode(errors="replace")
         return out, err

@@ -89,7 +89,7 @@ def ver(b):
 def getter(c):
     return [0xF0, 1, 0x67, 0x07, c, (1 + 0x67 + 7 + c) & 0x7F, 0xF7]
 t_start = tms()
-up0 = nc.health()['uptime_us']
+up0 = time.ticks_us()
 R['power_level'] = nc.power_level()
 sec('status', nc.status)
 sec('modules', nc.modules)
