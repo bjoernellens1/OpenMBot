@@ -560,12 +560,16 @@ class MavlinkRobot:
         # Fit the clock before taking the snapshot so the sample is as fresh as the stamp conversion.
         if not self.clock_sync.ready:
             self.sync_clock(self.SYNC_ROUNDS)
-        # No periodic blocking resync here: the sender thread already sends a TIMESYNC every second, and a
-        # lost reply made this call (the teleop loop) wait up to a second, longer than the 300 ms lease.
         deadline = self._clock() + self._timeout_s
         with self._state:
             while self._wheels is None and self._range is None and self._clock() < deadline:
                 self._state.wait(0.05)
+        return self.read_cached_sensors()
+
+    def read_cached_sensors(self) -> SensorSample:
+        """Snapshot received samples without waiting for radio traffic or clock synchronization."""
+        self._require_open()
+        with self._state:
             wheels, ranged = self._wheels, self._range
         now = self._clock()
         left = right = range_m = None

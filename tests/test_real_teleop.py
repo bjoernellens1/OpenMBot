@@ -322,6 +322,23 @@ def test_not_armed_rearms_in_the_same_tick_without_a_refusal_or_pause():
     assert time.monotonic() - t0 < 0.5
 
 
+@pytest.mark.parametrize("rearming", [False, True])
+def test_releasing_input_during_an_arm_ack_never_sends_the_stale_command(rearming):
+    robot = _LeaseLoss()
+    tp = teleop.Teleop(robot)
+    tp.held = {(1, 0): math.inf}
+    tp.armed = rearming
+
+    def delayed_arm():
+        robot.calls.append("arm")
+        tp.halt()  # released while the transport was waiting for acknowledgement
+
+    robot.arm = delayed_arm
+    tp.step(time.monotonic())
+    assert robot.calls == (["cmd"] if rearming else []) + ["arm", "stop"]
+    assert tp.status == "STOPPED" and not tp.armed
+
+
 # ---- peer re-assertion, clock sync, debug log -----------------------------------------------------------
 def test_stream_going_quiet_makes_the_host_reassert_itself(peer):
     from openmbot.mavlink_robot import MavlinkRobot
