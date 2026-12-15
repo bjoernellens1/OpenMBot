@@ -212,7 +212,6 @@ void openmbot_hw_start(void) {
     woke_from_reset = rtc_wake_flag == RTC_WAKE_MAGIC && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
     rtc_wake_flag = 0;
     xTaskCreatePinnedToCore(reset_task, "hw_reset", RESET_STACK_BYTES, NULL, 3, &reset_handle, 1);
-    openmbot_chassis_sense_start();
 }
 
 bool openmbot_hw_reset_request(hw_reset_level_t level, uint8_t source) {

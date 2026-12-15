@@ -18,7 +18,7 @@
 
 #include "core_state.h"
 #include "hw_reset.h"
-#include "chassis_sense.h"
+#include "power_state.h"
 #include "motion.h"
 #include "shield_supervisor.h"
 #if OPENMBOT_BOARD_IO
@@ -232,33 +232,24 @@ static void imu_window(uint32_t window_ms, imu_window_t *out) {
 }
 #endif
 
-static bool battery_mv(int *mv) {
-    core_sample_t sample;
-    openmbot_core_snapshot(MBUILD_BATTERY, 1, &sample);
-    const bool fresh = sample.receipt_us && esp_timer_get_time() - sample.receipt_us < 3000000
-        && sample.result == MBUILD_SAMPLE;
-    *mv = fresh ? sample.wire_value : 0;
-    return fresh;
-}
-
-// The one place POST reads the power situation from: shield supervisor state, chassis-rail sense and battery mV.
-// When the unified power-state model (operating_state) lands, only this function changes.
+// The one place POST reads the power situation from: the unified power-state model (power_state.h) for the chassis
+// verdict and the battery voltage, the shield supervisor for the shield state itself.
 typedef struct {
     shield_state_t shield;
     bool needs_power_cycle;
-    bool chassis_on;   // the chassis rail is on (sense when trusted, else implied by the shield state)
+    bool chassis_on;   // the chassis rail is on (power-state verdict; unknown falls back to the shield state)
     int battery_mv;    // <= 0 unknown
 } power_view_t;
 
 static power_view_t power_view(void) {
     const shield_status_t shield = openmbot_shield_status();
-    const chassis_sense_t sense = openmbot_chassis_sense();
+    const openmbot_power_state_t power = openmbot_power_state();
     power_view_t view = {.shield = shield.state, .needs_power_cycle = shield.needs_power_cycle};
     view.chassis_on = shield.state != SHIELD_CHASSIS_OFF;
-    if (sense.use && sense.valid) {
-        view.chassis_on = sense.high_is_on ? sense.mv >= sense.threshold_mv : sense.mv < sense.threshold_mv;
+    if (power.valid && power.result.chassis != PS_CHASSIS_UNKNOWN) {
+        view.chassis_on = power.result.chassis == PS_CHASSIS_ON;
     }
-    battery_mv(&view.battery_mv);
+    view.battery_mv = power.valid && power.result.battery_mv > 0 ? power.result.battery_mv : 0;
     return view;
 }
 

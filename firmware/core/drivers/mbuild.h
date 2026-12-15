@@ -52,6 +52,24 @@ typedef struct {
     uint8_t block;
 } mbuild_module_t;
 
+// Shield power getters (docs/POWER.md "Power state"): block 1 (0x6707) commands 117, 118, 119, 120, 121 and 123 are
+// polled in rotation by one engine slot (about 1 Hz for the whole set) and kept raw. Command 113 (battery) is
+// the MBUILD_BATTERY sensor. Meaning of 119/120/121/123 is tentative.
+enum { MBUILD_POWER_GETTERS = 6, MBUILD_POWER_VALUE_MAX = 5 };
+typedef struct {
+    uint8_t cmd;                              // 117, 118, 119, 120, 121, 123
+    uint8_t length;                           // payload bytes expected
+    uint8_t value[MBUILD_POWER_VALUE_MAX];    // last reply payload (after the command byte)
+    int64_t receipt_us;                       // 0 = never answered
+    uint32_t replies, misses;
+} mbuild_power_getter_t;
+typedef struct {
+    mbuild_power_getter_t getter[MBUILD_POWER_GETTERS];
+} mbuild_power_raw_t;
+// Non-blocking copy of the last raw replies (any task).
+void mbuild_power_raw(mbuild_power_raw_t *out);
+void mbuild_set_power_polled(bool polled);
+
 esp_err_t mbuild_init(void);
 // Write one complete motor frame; only the acquisition task (UART2 owner) may call this.
 bool mbuild_write_motor(const uint8_t *frame, size_t length);

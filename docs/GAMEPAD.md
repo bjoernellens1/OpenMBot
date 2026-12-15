@@ -97,8 +97,10 @@ needs both sticks centred so the robot never launches on arming.
   `l2 r2` (0..1023) and `age_ms` since the latest report.
 - `native_core.gamepad_mode(on=None)` returns, or with `on` sets, gamepad mode. Off (the default,
   persisted in NVS `openmbot`/`gpmode`): the BTstack HCI is powered off (`hci_power_control`; the
-  ESP VHCI transport then disables the controller, memory stays allocated) and the coexistence
-  preference is Wi-Fi. On: HCI powered and the radio policy below. Auto-off after
+  ESP VHCI transport then disables the controller) and the coexistence preference is Wi-Fi. With the
+  mode off at boot the BTstack task is not started and the Bluetooth DRAM is returned to the heap
+  (`esp_bt_controller_mem_release`, docs/MEMORY.md): turning the mode on (or pairing) then only persists it and
+  takes effect after the next reboot (`health()['mem']['bt_released']` shows the state). On: HCI powered and the radio policy below. Auto-off after
   `GAMEPAD_IDLE_OFF_MS` (10 min) without a connected controller.
 - `native_core.gamepad_pair(on)` turns gamepad mode on, then opens or closes the pairing window (auto-closes after 60 s);
   `native_core.gamepad_pairing()` returns the seconds left, 0 when closed.

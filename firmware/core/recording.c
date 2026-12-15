@@ -40,9 +40,12 @@ _Static_assert(MBUILD_SENSOR_COUNT == 4 && sizeof(record_t) == 64, "recording fo
 
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static StaticTask_t task;
-static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
+// The stack lives in PSRAM (internal-RAM audit, docs/MEMORY.md): this task only copies snapshots into the PSRAM
+// ring, calls no flash, NVS or OTA code and owns no DMA buffer, so it may run while the cache is busy.
+// Needs CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM (boards/sdkconfig.openmbot-connected).
+static StackType_t *stack;
 static record_t *records;
-static record_t faults[FAULTS];
+static record_t *faults;  // the FAULTS records behind the ring, same PSRAM allocation
 static uint64_t written;
 static uint64_t missed;
 static uint64_t faults_written;
@@ -121,7 +124,7 @@ static void record_task(void *arg) {
 }
 
 void openmbot_recording_start(void) {
-    size_t bytes = RECORDS * sizeof(record_t);
+    size_t bytes = (RECORDS + FAULTS) * sizeof(record_t);
     #if OPENMBOT_SIM_RECORDING_ALLOC_FAIL
     bytes = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) + 1;
     #endif
@@ -129,9 +132,14 @@ void openmbot_recording_start(void) {
     if (records == NULL) {
         return;
     }
+    faults = records + RECORDS;
     openmbot_history_start();
-    if (xTaskCreateStaticPinnedToCore(record_task, "core_record", sizeof(stack), NULL,
-            2, stack, &task, 0) == NULL) {
+    stack = heap_caps_malloc(STACK_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (stack == NULL) {
+        stack = heap_caps_malloc(STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    if (stack == NULL || xTaskCreateStaticPinnedToCore(record_task, "core_record", STACK_BYTES / sizeof(StackType_t),
+            NULL, 2, stack, &task, 0) == NULL) {
         heap_caps_free(records);
         records = NULL;
         return;

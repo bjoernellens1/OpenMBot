@@ -23,6 +23,8 @@ class Config(ctypes.Structure):
         ("checkin_interval_s", ctypes.c_uint32),
         ("low_battery_checkin_s", ctypes.c_uint32),
         ("low_battery_percent", ctypes.c_uint8),
+        ("critical_deep_after_ms", ctypes.c_uint32),
+        ("charge_deep_after_ms", ctypes.c_uint32),
     ]
 
 
@@ -49,6 +51,8 @@ class Inputs(ctypes.Structure):
         ("motion_detected", ctypes.c_bool),
         ("battery_percent", ctypes.c_uint8),
         ("now_ms", ctypes.c_uint32),
+        ("battery_critical_ms", ctypes.c_uint32),
+        ("chassis_off_usb", ctypes.c_bool),
     ]
 
 
@@ -293,3 +297,30 @@ def test_source_is_pure_c99_without_esp_idf():
                            r"heap_caps_\w+|float|double)\b")
     body = re.sub(r"//[^\n]*", "", text)
     assert not forbidden.search(body)
+
+
+def test_critical_battery_sleeps_through_every_hold_except_ota(lib):
+    config = make_config(lib)
+    assert config.critical_deep_after_ms == 30000 and config.charge_deep_after_ms == 300000
+    state = State()
+    lib.power_state_init(ctypes.byref(state), 0)
+    assert step(lib, state, config, make_inputs(1000, armed=True, usb_link_active=True,
+                                                battery_critical_ms=29_000)).level == ACTIVE  # warning period
+    assert step(lib, state, config, make_inputs(2000, armed=True, usb_link_active=True,
+                                                battery_critical_ms=30_000)).level == DEEP
+    assert step(lib, state, config, make_inputs(3000, ota_in_progress=True, battery_critical_ms=60_000)).level == ACTIVE
+    config.critical_deep_after_ms = 0  # disabled
+    assert step(lib, state, config, make_inputs(4000, armed=True, battery_critical_ms=60_000)).level == ACTIVE
+
+
+def test_charging_with_the_chassis_off_deep_sleeps_sooner(lib):
+    config = make_config(lib)
+    for chassis_off, expected in ((False, STANDBY), (True, DEEP)):
+        state = State()
+        lib.power_state_init(ctypes.byref(state), 0)
+        decision = step(lib, state, config, make_inputs(400_000, chassis_off_usb=chassis_off))
+        assert decision.level == expected
+    # a hold still wins: a computer talking over USB keeps the robot awake while it charges
+    state = State()
+    lib.power_state_init(ctypes.byref(state), 0)
+    assert step(lib, state, config, make_inputs(400_000, chassis_off_usb=True, usb_link_active=True)).level == ACTIVE

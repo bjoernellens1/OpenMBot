@@ -115,3 +115,34 @@ new file mode 100644
 +CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
 +# 1 ms scheduler tick: shortens UART/notify timeouts and delays (measured 100 Hz before).
 +CONFIG_FREERTOS_HZ=1000
+
+diff --git a/ports/esp32/boards/sdkconfig.openmbot-ram b/ports/esp32/boards/sdkconfig.openmbot-ram
+new file mode 100644
+--- /dev/null
++++ b/ports/esp32/boards/sdkconfig.openmbot-ram
+@@ -0,0 +1,10 @@
++# Internal-RAM budget (docs/MEMORY.md): default malloc() above 512 B goes to PSRAM (lwIP, mbedTLS, pbufs),
++# explicit INTERNAL/DMA requests, FreeRTOS stacks and Wi-Fi RX DMA buffers stay internal.
++CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
++# xTaskCreateStatic with a PSRAM stack, used only by tasks that never touch flash (recording.c).
++CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
++# Fewer Wi-Fi buffers (the AMPDU RX window of 6 still fits): about 3 KB of static RX buffers and the dynamic caps.
++CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
++CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
++CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
++CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=16
+diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigvariant_SPIRAM.cmake b/ports/esp32/boards/ESP32_GENERIC/mpconfigvariant_SPIRAM.cmake
+--- a/ports/esp32/boards/ESP32_GENERIC/mpconfigvariant_SPIRAM.cmake
++++ b/ports/esp32/boards/ESP32_GENERIC/mpconfigvariant_SPIRAM.cmake
+@@ -2,6 +2,11 @@
+     boards/sdkconfig.spiram_esp32
+ )
+ 
++# OpenMBot robot: internal-RAM budget, after the generic SPIRAM defaults it overrides (docs/MEMORY.md).
++if("$ENV{OPENMBOT_CONNECTED}" STREQUAL "1")
++    list(APPEND SDKCONFIG_DEFAULTS boards/sdkconfig.openmbot-ram)
++endif()
++
+ list(APPEND MICROPY_DEF_BOARD
+     MICROPY_HW_BOARD_NAME="Generic ESP32 module with SPIRAM"
+ )

@@ -261,6 +261,7 @@ static void periph_task(void *arg) {
     (void)arg;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(PERIPH_PERIOD_MS));
+        openmbot_chassis_sense_poll(esp_timer_get_time());
         periph_context_t ctx;
         build_context(&ctx);
         uint32_t changed;
@@ -283,6 +284,12 @@ static void periph_task(void *arg) {
         portENTER_CRITICAL(&lock);
         memcpy(table.actual, actual, sizeof(actual));
         portEXIT_CRITICAL(&lock);
+    }
+}
+
+void openmbot_peripherals_wake(void) {
+    if (task_handle != NULL) {
+        xTaskNotifyGive(task_handle);
     }
 }
 

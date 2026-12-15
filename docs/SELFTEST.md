@@ -1,9 +1,13 @@
 # Power-on self-test (POST)
 
-On boot the robot checks its devices, twitches each wheel a little, then plays a sound and shows a light state. It
-runs in its own thread after Link and MAVLink are up; it never delays them, and the maintenance and recovery paths
-(USB REPL, OTA, reset) work throughout. Install `/selftest.py` next to `/main.py` (`firmware/core/main_wifi.py`
-starts it); without the file nothing changes.
+On boot the robot checks its devices, twitches each wheel a little, then plays a sound and shows a light state. The
+boot run is synchronous in `main.py` right after Link TCP and MAVLink are up (about 2-4 s; it needs no thread, so it
+also runs when internal RAM is too short for one). A re-run request (`MAV_CMD_USER_3`) is polled by the display loop
+(`selftest.poll()`) and runs in a one-shot thread (stack 8192, 6144, 4096; a failure to create it is reported, not
+swallowed). Install `/selftest.py` and `/visibility.py` next to `/main.py` (`firmware/core/main_wifi.py` starts it);
+without the file nothing changes. Every stage is visible: `selftest.stage` (start, `<check> n/14`, `done <outcome>`,
+`failed <where>`), the POST row of the boot list, an event per warning or failing check, and the exception text of a
+failed run (docs/STATUS.md "Visibility").
 
 ## Checks (in this order, about 3 s with the motor twitch)
 
@@ -68,6 +72,6 @@ radio (wifi, mavlink, sonar, color), 5 right wheel. A shield needing a power cyc
 - `native_core.health()['post']` and `native_selftest.record()`: outcome, trigger, motors, running, seq, counts, per-check result and reason.
 - MAVLink: STATUSTEXT `POST ok 14/14` / `POST warn: sonar missing` / `POST fail: ...` (INFO / WARNING / CRITICAL; repeated every 5 s, at most 12 times, until a peer has received it), and `OPENMBOT_POST` (id 42200, ids 42200..42219 reserved, [MAVLINK.md](MAVLINK.md)) on change and every 5 s. Host: `MavlinkTelemetry.snapshot()['post']`.
 - Rerun: signed `MAV_CMD_USER_3` (31012), param1 = 0 checks only, 1 includes the motor twitch; refused while a motion owner holds the authority. Python: `selftest.run(demand=True, demand_motors=True)`, `selftest.last()`.
-- Power inputs come from one function (`power_view()` in `selftest.c`: shield supervisor state, chassis sense, battery), so a unified power-state model can replace it in one place.
+- Power inputs come from one function (`power_view()` in `selftest.c`): the unified power-state model (`openmbot_power_state()`: chassis verdict, fresh plausible battery voltage) plus the shield supervisor state.
 
 Safety: [SECURITY.md](../SECURITY.md) "Power-on self-test". See also [POWER.md](POWER.md), [LED.md](LED.md), [AUDIO.md](AUDIO.md).

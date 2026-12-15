@@ -350,3 +350,109 @@ pin 0x5B P1_7 high then low for 300 ms and reports where the shield or the mBuil
 (prints exactly what would be toggled). There is no current sensor; the battery mV trend is the power proxy.
 
 The power-on self-test that checks the shield, battery and chassis state at boot is described in [SELFTEST.md](SELFTEST.md).
+
+## 14. Power state
+
+One authoritative model on the device answers "what is the robot powered by, and is it safe to move". It is derived
+in `power_state_logic.c` (pure, host-tested by `tests/test_power_state.py`) and published by `power_state.c`; every
+consumer reads that one snapshot. Everything below marked *tentative* is not confirmed on hardware.
+
+### Hardware facts
+
+- There is one USB-C port, on the CyberPi. It powers the CyberPi **and charges the chassis battery**. "USB present"
+  therefore means an external supply exists and charging is possible.
+- The chassis has a mechanical power switch. Switch off + USB: the shield MCU is back-fed and still answers on mBuild,
+  but the motor stage and the mBuild chain (sonar, colour) are unpowered; what they answer is frozen data.
+- Chassis-rail sense: ADC1 GPIO33 reads about 3070 mV (raw ~4060) with the chassis on and about 1650 mV (raw 2181) off
+  (`chassis_sense.c`, 1 Hz, threshold 2400 mV, GPIO32 is unreliable).
+
+### Signals
+
+| Signal | Source | Used for |
+|---|---|---|
+| battery voltage | shield (block 1, 0x6707) getter 113 (existing 1 Hz battery slot) | battery mV, %, level, trend |
+| 117 (0x75), 118 (0x76) | shield getters, one byte: 0 chassis off, 1 on (A/B2 measurement) | chassis vote |
+| 119 (0x77), 120 (0x78) | shield getters, one byte: A (chassis off + USB) = 2, B2 (chassis on + USB) = 1 | charge state, **tentative table** |
+| 121 (0x79), 123 (0x7B) | shield getters, logged raw only (121 = 0x30 in both; 123 = 00 02 04 vs 01 01 04) | meaning unknown |
+| GPIO33 | `chassis_sense` ADC | chassis vote |
+| module presence | mBuild enumeration (`modules_now`) | chassis vote (modules answer = on) |
+| USB Link frame age | CRC-valid Link frame on UART0 (`openmbot_link_usb_frame_age_ms`) | computer connected |
+
+The getters are polled by one pipelined engine slot (`MBUILD_ENGINE_SLOTS` 5, `mbuild.c` `POWER_SLOT`): 117, 118, 119,
+120, 121, 123 in rotation, one request every 167 ms (the set about once per second), 50 ms timeout, non-blocking, no
+allocation, the engine's PM lock covers the transfer like every other UART2 request. The raw reply bytes and receipt
+times are kept in `mbuild_power_raw()`. Debug mode closes this slot together with the battery gate.
+
+### Derivation (`ps_step`, 4 Hz)
+
+- **chassis** {on, off, unknown}: each of GPIO33 (threshold and polarity from `chassis_sense`), 117, 118 (fresh within
+  5 s) and module presence (only once modules were seen) votes; the majority wins. Votes against the verdict are
+  reported as `conflicts` and `chassis_conflict`; a tie is `unknown`.
+- **battery**: mV is fresh only when the reply is at most 2.5 s old **and** plausible (2.8..4.6 V). Percent is 3.3..4.2 V
+  linear. Level: `critical` below 3.4 V, `low` below 3.6 V (40 mV hysteresis to leave), `full` at 4.15 V or charge
+  complete, else `ok`. Trend: mV per minute over up to 8 samples taken every 15 s (valid after 30 s, a gap over 60 s
+  drops the window); rising (>= +2 mV/min) confirms charging, falling (<= -2) contradicts it.
+- **supply** {usb_charging, usb_full, battery, unknown}: the 119/120 table (`ps_config_t.map119/map120`, default
+  *tentative*: 2 = charging, 1 = not charging or charged) is cross-checked with the voltage. Charging is claimed only
+  with evidence (a getter says charging and the trend does not fall, or the trend rises); a getter that says "not
+  charging" while the cell is above 4.23 V means a charger holds it there (`usb_full`); "not charging" under 4.2 V
+  means on battery; running with the chassis off proves USB supplies the CyberPi. Getters that disagree with each other
+  or with the trend raise the `PS_CF_CHARGE` conflict and give `unknown`. **Measurements A and B2 were both
+  charging according to the user, yet read 2 and 1: the table may be wrong. The state of B2 is therefore reported as
+  `on_usb_full` only through the 4.27 V rule and must be re-checked** with `scripts/power_watch.py` (states still to
+  record: chassis on with USB unplugged, a battery charging to full, a low battery).
+- **usb** {none, power_only, host_active, unknown}: there is no VBUS or D+ sense on the CyberPi. The CH340 USB-serial
+  bridge drives UART0; its DTR/RTS lines only go to EN/IO0 through the auto-reset transistors and no GPIO input reads
+  them, so a plugged-in computer cannot be seen without traffic. A computer counts as connected (`host_active`) only
+  while a valid Link frame arrived on UART0 within 10 s. External supply without such traffic is `power_only`
+  ("USB power (charger or idle computer)": a PC with no port open is indistinguishable from a charger). `none` needs
+  evidence (supply = battery). No evidence at all is `unknown`. Host tools that hold the port may send a periodic Link
+  frame to be seen as `host_active`; that is optional.
+- **operating_state**: `shield_fault` (needs power cycle) > `usb_only_chassis_off` > `on_usb_charging` / `on_usb_full` >
+  `battery_critical` > `battery_low` > `on_battery` > `unknown`. Low and critical are operating states only without an
+  external supply (on a charger the robot is supplied; `battery_level` still reports them).
+- **evidence / conflicts** bitmasks name the signals behind and against the verdict (bits in
+  `power_state_logic.h`, decoded by `openmbot/power_state.py`); `confidence` is 0..100.
+
+Transitions are announced by STATUSTEXT after the state held 2 s: `power: chassis on, battery 4.21 V`,
+`power: charging`, `power: charge complete`, `power: battery low`, `power: battery critical`,
+`power: chassis off, USB power`.
+
+### Stale data
+
+With the chassis off encoders, sonar and colour are **unavailable** (never stale-but-fresh): `openmbot_core_sample_current`
+returns false for them, `native_core.encoders()/sonar()/color_sensor()` report `unavailable` with no value, the MAVLink
+WHEEL_DISTANCE, DISTANCE_SENSOR and colour streams stop. The battery is fresh only when the reply is new and
+plausible. With the chassis state unknown the old reply-age rules apply.
+
+### Behaviour
+
+- **Motion**: arming is refused with an explicit reason instead of "wheel stalled": `MOTION_CHASSIS_OFF` (10) and
+  `MOTION_BATTERY_CRITICAL` (11) in `motion_stop_t` (visible in the Link status, `native_core.status()['stop_reason']`,
+  OPENMBOT_STATE.stop_reason), MAVLink M3 refusal codes `MAVCMD_CHASSIS_OFF` (15) and `MAVCMD_BATTERY_CRITICAL` (16)
+  (temporarily rejected, with a `M3 refuse:` STATUSTEXT). A drive or arm stops at once (control task, 10 ms) with
+  `MOTION_CHASSIS_OFF` when the chassis goes off. Critical battery refuses arming only while no external supply is proven.
+- **Power manager** (decision): charging with the chassis off **allows deep sleep and makes it sooner** (nothing can
+  move, the charger works without the MCU): STANDBY -> DEEP after `charge_deep_after_ms` (default 5 min) instead of 10.
+  Every hard hold still wins, so a computer talking over USB keeps the robot awake. `BATTERY_CRITICAL` warns (STATUSTEXT
+  CRITICAL, red LED blink, screen card) and after `critical_deep_after_ms` (default 30 s) deep sleeps through every hold
+  except an OTA write, to protect the cell. The battery percent that drives the low-battery check-in period is the
+  model's.
+- **Screen / LEDs** (`status_display.py`, map in `docs/status-display.md`): charging bolt next to `BAT %`, `USB` colour
+  (grey none, white USB power, green computer), a `CHASSIS OFF` card, a `BAT CRITICAL` card. LEDs: chassis off + charging =
+  slow green pulse on LED 3 (4 s), low = amber blink on LED 5, critical (not charging) = whole bar red at 1 Hz.
+
+### Exposure
+
+- `native_core.health()['power_state']` and `native_core.power_state()` (same dict): `operating_state`, `supply`,
+  `chassis`, `usb`, `battery_mv`, `battery_percent`, `battery_level`, `trend_mv_min`, `evidence`, `conflicts`,
+  `confidence`, `motion_block`, `raw` (`g113_mv`, `g117`..`g121`, `g123_bytes`, each with `_age_ms`, `chassis_mv`,
+  `usb_link_age_ms`). C API for firmware readers: `power_state.h` (`openmbot_power_state()`, `openmbot_power_chassis_off()`,
+  `openmbot_power_motion_block()`).
+- MAVLink: BATTERY_STATUS `charge_state` (CHARGING / OK / LOW / CRITICAL, UNDEFINED without a fresh battery),
+  `battery_remaining`, `voltages[0]`; SYS_STATUS sensors BATTERY, PROPULSION and PROXIMITY (present always, healthy only
+  while the chassis is powered); `OPENMBOT_POWER` (42220, `firmware/core/mavlink/openmbot.xml`, on change at most 5 Hz,
+  1 Hz keep-alive) with the state, evidence and the raw getter bytes.
+- Host: `openmbot/power_state.py` decodes it; `MavlinkTelemetry.snapshot()['power']`, `MavlinkRobot.status_flags()['power']`
+  (None when older than 3 s), the web top bar pill (battery %, charging bolt, `USB` / `USB+PC`, `CHASSIS OFF` warning).
+- `python3 scripts/power_watch.py ROBOT_HOST [--raw] [--log FILE]` prints every change live over Wi-Fi.

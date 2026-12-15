@@ -319,7 +319,7 @@ def test_telemetry_snapshot_carries_post():
 def test_rerun_command_dialect_range_and_files():
     xml = (CORE / "mavlink/openmbot.xml").read_text()
     ids = [int(i) for i in re.findall(r'<message id="(\d+)"', xml)]
-    assert 42200 in ids and all(42000 <= i <= 42219 for i in ids)
+    assert 42200 in ids and all(42000 <= i <= 42239 for i in ids)
     assert (CORE / "mavlink/mavlink_msg_openmbot_post.h").exists()
     assert "#define OPENMBOT_CMD_SELFTEST 31012" in (CORE / "hw_command.h").read_text()
 
@@ -532,7 +532,8 @@ def test_post_is_never_started_by_the_native_boot_path_and_is_in_the_build():
 
 def test_power_view_is_the_single_power_input():
     text = (CORE / "selftest.c").read_text()
-    assert text.count("openmbot_shield_status()") == 1 and text.count("openmbot_chassis_sense()") == 1
+    assert text.count("openmbot_shield_status()") == 1 and text.count("openmbot_power_state()") == 1
+    assert "openmbot_chassis_sense" not in text
     assert "static power_view_t power_view(void)" in text
 
 

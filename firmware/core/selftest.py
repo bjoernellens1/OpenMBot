@@ -16,6 +16,11 @@ except ImportError:  # host tests
     _thread = None
 
 try:
+    import visibility as _vis
+except ImportError:  # image without visibility.py: console output only
+    _vis = None
+
+try:
     _ticks = time.ticks_ms
     _tdiff = time.ticks_diff
     _sleep_ms = time.sleep_ms
@@ -252,7 +257,9 @@ def _hold_check(fn):
     """Runs one check; an exception inside the check itself is a warning, never a failure of the robot."""
     try:
         return fn()
-    except Exception:
+    except Exception as e:
+        _note_error("check: %r" % (e,))
+        _event(("POST check error: %r" % (e,))[:50], 4)
         return (WARN, R_OTHER, None)
 
 
@@ -356,6 +363,58 @@ def _eyes_resume():
         pass
 
 
+# ---------------------------------------------------------------- stages (visibility.py)
+
+stage = "idle"  # the latest stage of the latest run: start, '<check> n/14', done, or the failure
+_sync = True
+
+
+def _event(text, severity=6):
+    if _vis is not None:
+        _vis.event(text, severity)
+
+
+def _stage(text, report=False):
+    global stage
+    stage = text
+    if _vis is not None:
+        _vis.service("post", "run", text[:16], report)
+
+
+def _finish(outcome, results, reasons, text):
+    """The boot list and the shield row show the outcome; the summary STATUSTEXT is sent by the firmware."""
+    global stage
+    stage = "done " + OUTCOME_NAMES[outcome]
+    if _vis is None:
+        return
+    counts = counts_of(results)
+    detail = ("%d/%d" % (counts["ok"], counts["ok"] + counts["warn"] + counts["fail"])) if outcome == OUT_OK \
+        else OUTCOME_NAMES[outcome]
+    state = {OUT_OK: "ok", OUT_WARN: "warn", OUT_FAIL: "fail"}.get(outcome, "warn")
+    _vis.service("post", state, detail, False)
+    shield = results[SHIELD]
+    word = {OK: "ok", WARN: "warn", FAIL: "fail"}.get(shield)
+    if word:
+        reason = REASON_WORDS[reasons[SHIELD]] if reasons[SHIELD] < len(REASON_WORDS) else ""
+        _vis.service("shield", word, "chassis off" if shield == WARN and reasons[SHIELD] == R_PREREQ else reason, False)
+
+
+def _fail(where, exc):
+    """A failed stage: remembered, printed, in the event ring (STATUSTEXT) and on the screen."""
+    global stage
+    stage = "failed " + where
+    _note_error("%s: %r" % (where, exc))
+    if _vis is not None:
+        _vis.error("POST " + where, exc)
+        _vis.service("post", "fail", where[:16], False)
+    try:
+        import status_display
+
+        status_display.post_clear()
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------- the run
 
 _last = None
@@ -380,6 +439,9 @@ def run(demand=False, demand_motors=False, present=True):
     _running = True
     try:
         return _run(demand, demand_motors, present)
+    except Exception as e:  # the run itself failed: show and report where, never silently
+        _fail("run", e)
+        return _last
     finally:
         _running = False
 
@@ -416,13 +478,22 @@ def _run(demand, demand_motors, present):
     def put(index, triple):
         results[index], reasons[index], values[CHECKS[index]] = triple[0], triple[1], triple[2]
         publish()
+        done = sum(1 for value in results[:len(CHECKS)] if value != NOT_RUN)
+        _stage("%s %d/%d" % (CHECKS[index], done, len(CHECKS)))
+        if triple[0] in (WARN, FAIL):
+            _event("POST %s %s %s" % (CHECKS[index], RESULT_NAMES[triple[0]], REASON_NAMES[triple[1]]),
+                   3 if triple[0] == FAIL else 4)
         _sleep_ms(50)  # the screen ticks the checks off as they complete
 
+    _stage("start", True)
+    _event("POST start (%s)" % ("sync" if _sync else "rerun"), 6)
     publish()
     try:
         hw = nst.hw()  # CPU, I2C, IMU (250 ms window), shield, battery
-    except Exception:
+    except Exception as e:
         hw = {}
+        _note_error("hw: %r" % (e,))
+        _event(("POST hw error: %r" % (e,))[:50], 3)
 
     def from_hw(name):
         return hw.get(name, (WARN, R_OTHER, None))
@@ -466,6 +537,7 @@ def _run(demand, demand_motors, present):
               "checks": {name: {"result": RESULT_NAMES[results[i]], "reason": REASON_NAMES[reasons[i]],
                                 "value": values.get(name)} for i, name in enumerate(CHECKS)}}
     _last = report
+    _finish(outcome, results, reasons, text)
     if present:
         _play_tones(outcome)
         _eyes(outcome)
@@ -493,50 +565,79 @@ def _note_error(text):
         pass
 
 
-def _boot_run(nst):
+def _thread_start(fn):
+    """One-shot thread with the largest stack internal RAM allows; raises the last error when none can start."""
+    last = None
+    for stack in (8192, 6144, 4096):
+        try:
+            _thread.stack_size(stack)
+            _thread.start_new_thread(fn, ())
+            return stack
+        except Exception as e:  # usually too little internal RAM for the thread stack
+            last = e
+            _note_error("thread %d: %r" % (stack, e))
+    raise last
+
+
+def start(wlan=None, configured=False):
+    """Runs the boot POST synchronously (about 2-4 s, called by main.py after Link and MAVLink are up) and returns
+    True when it ran. There is no permanent thread: re-run requests are served by poll(), which the display
+    loop calls, and which runs them in a one-shot thread.
+
+    `configured` says the robot has Wi-Fi credentials: without them the Wi-Fi and MAVLink checks are skipped."""
+    global _wlan, _configured, _sync
+    _wlan, _configured = wlan, configured
+    try:
+        import native_selftest as nst
+    except ImportError as e:
+        _fail("import native_selftest", e)
+        return False
     try:
         boot = nst.boot()
-        if settings()["post"] and not boot.get("deep_wake"):
-            run()
+        if not settings()["post"] or boot.get("deep_wake"):
+            _stage("skipped", True)
+            if _vis is not None:
+                _vis.service("post", "warn", "off", False)
+            return False
     except Exception as e:
-        _note_error("boot run: %r" % (e,))
+        _fail("boot", e)
+        return False
+    _sync = True
+    run()
+    return _last is not None
 
 
-def _main():
+_rerun = False
+
+
+def _rerun_main(demand_motors):
+    global _rerun, _sync
+    try:
+        _sync = False
+        run(demand=True, demand_motors=demand_motors)
+    finally:
+        _rerun = False
+
+
+def poll():
+    """Serves a MAV_CMD_USER_3 re-run request (disarmed only, checked by the firmware). Cheap: one native call.
+    Called by the display loop twice a second."""
+    global _rerun
+    if _rerun or _running:
+        return
     try:
         import native_selftest as nst
     except ImportError:
         return
-    _boot_run(nst)
-    while True:  # serve MAV_CMD_USER_3 (rerun) requests: disarmed only, checked by the firmware
-        try:
-            request = nst.request()
-            if request:
-                run(demand=True, demand_motors=request == 2)
-        except Exception:
-            pass
-        _sleep_ms(500)
-
-
-def start(wlan=None, configured=False):
-    """Starts the POST thread (boot run, then the rerun-request loop). Returns False instead of raising.
-
-    `configured` says the robot has Wi-Fi credentials: without them the Wi-Fi and MAVLink checks are skipped."""
-    global _wlan, _configured
-    _wlan, _configured = wlan, configured
+    request = nst.request()
+    if not request:
+        return
     if _thread is None:
-        return False
-    for stack in (12288, 8192):
-        try:
-            _thread.stack_size(stack)
-            _thread.start_new_thread(_main, ())
-            return True
-        except Exception as e:  # usually too little internal RAM for the thread stack
-            _note_error("thread %d: %r" % (stack, e))
-    # No thread: run the boot POST synchronously (bounded, ~2 s) so it still happens; no rerun loop.
+        _fail("rerun without threads", "no _thread")
+        return
+    _rerun = True
     try:
-        import native_selftest as nst
-        _boot_run(nst)
+        _thread_start(lambda: _rerun_main(request == 2))
     except Exception as e:
-        _note_error("sync: %r" % (e,))
-    return False
+        _rerun = False
+        _fail("rerun thread", e)

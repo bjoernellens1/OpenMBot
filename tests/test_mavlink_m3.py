@@ -17,7 +17,7 @@ KEY = hashlib.sha256(b"openmbot-mavlink-sign" + PSK).digest()
 EPOCH_2015 = 1420070400
 MOTION_MAVLINK, MOTION_LINK_TCP = 5, 3
 (OK, UNSIGNED, BAD_PARAMS, BUSY, MAINT, NOT_READY, NOT_ARMED, BAD_FRAME, BAD_MASK, OUT_OF_RANGE, NOT_OWNER,
- NO_KEY, MOTION_REFUSED, ARMED, UNSUPPORTED) = range(15)
+ NO_KEY, MOTION_REFUSED, ARMED, UNSUPPORTED, CHASSIS_OFF, BATTERY_CRITICAL) = range(17)
 STOP_REQUESTED, STOP_EXPIRED, STOP_LINK_LOST = 1, 2, 9
 MASK = 0x5F7  # vx and yaw_rate only
 FRD = mav2.MAV_FRAME_BODY_FRD
@@ -41,6 +41,7 @@ def lib(tmp_path_factory):
     dll.t_reply.argtypes = [ctypes.c_uint, ctypes.c_char_p]
     dll.t_set.argtypes = [ctypes.c_int] * 4
     dll.t_motion_end.argtypes = [ctypes.c_int]
+    dll.t_set_block.argtypes = [ctypes.c_int]
     dll.t_lease.argtypes = [ctypes.c_int]
     dll.t_stay_awake_calls.restype = dll.t_stay_awake_seconds.restype = ctypes.c_uint32
     dll.t_derive.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
@@ -435,3 +436,18 @@ def test_mavlink_owner_counts_as_armed_for_the_power_manager():
     power = (ROOT / "firmware/core/power.c").read_text()
     assert "inputs->armed = motion.owner != 0;" in power  # any owner, including MOTION_MAVLINK (5)
     assert "inputs->driving = motion.driving;" in power
+
+
+def test_arm_refused_while_the_chassis_is_off_or_the_battery_critical(robot):
+    sender = Sender()
+    for block, reason in ((10, CHASSIS_OFF), (11, BATTERY_CRITICAL)):
+        robot.lib.t_set_block(block)
+        robot.feed(sender.arm())
+        ack = robot.ack()
+        assert (ack.result, ack.result_param2) == (mav2.MAV_RESULT_TEMPORARILY_REJECTED, reason)
+        texts = [m.text for m in robot.replies() if m.get_type() == "STATUSTEXT"]
+        assert robot.health()["last_reason"] == reason and robot.motion()["arms"] == 0
+        robot.poll(1_000_000)
+    robot.lib.t_set_block(0)
+    robot.feed(sender.arm())
+    assert robot.ack().result == mav2.MAV_RESULT_ACCEPTED

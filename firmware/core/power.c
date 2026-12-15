@@ -36,6 +36,7 @@
 #endif
 #if OPENMBOT_HW
 #include "hw_reset.h"
+#include "power_state.h"
 #endif
 #include "mbuild.h"
 #include "mbuild_frames.h"
@@ -155,6 +156,19 @@ static void power_gather(power_inputs_t *inputs) {
     inputs->now_ms = now;
     inputs->host_keep_awake = power_keep_awake_active(now);
     inputs->battery_percent = power_battery_percent(now_us);
+    #if OPENMBOT_HW
+    {
+        // The power-state model is authoritative (docs/POWER.md "Power state").
+        const openmbot_power_state_t model = openmbot_power_state();
+        if (model.valid) {
+            if (model.result.battery_percent >= 0) {
+                inputs->battery_percent = (uint8_t)model.result.battery_percent;
+            }
+            inputs->battery_critical_ms = model.critical_ms;
+            inputs->chassis_off_usb = model.result.op == PS_OP_USB_ONLY_CHASSIS_OFF;
+        }
+    }
+    #endif
     inputs->wifi_connected = esp_wifi_sta_get_ap_info(NULL) == ESP_OK;
     uint32_t usb_age = openmbot_link_usb_frame_age_ms();
     inputs->usb_link_active = usb_age != UINT32_MAX && usb_age < POWER_USB_ACTIVE_MS;
@@ -251,6 +265,14 @@ static void power_enter_deep(uint32_t deep_sleep_s) {
     char label[OPENMBOT_OTA_LABEL_MAX + 1];
     openmbot_ota_state(label, &pending_verify);
     #endif
+    power_config_t config;
+    power_config_snapshot(&config);
+    // A critical battery overrides every hold except the OTA verify (protects the cell, docs/POWER.md "Power state").
+    const bool critical = config.critical_deep_after_ms != 0 && inputs.battery_critical_ms >= config.critical_deep_after_ms;
+    if (critical) {
+        inputs.armed = inputs.driving = inputs.teleop_client = inputs.gamepad_mode = inputs.maintenance = false;
+        inputs.usb_link_active = inputs.host_keep_awake = false;
+    }
     if (power_hard_hold(&inputs) || pending_verify) {
         return;
     }

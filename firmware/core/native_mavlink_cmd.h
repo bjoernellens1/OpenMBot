@@ -34,6 +34,8 @@ typedef enum {
     MAVCMD_MOTION_REFUSED = 12, // motion.c refused the drive (stale encoders, expired lease)
     MAVCMD_ARMED = 13,          // reboot refused while armed or driving
     MAVCMD_UNSUPPORTED = 14,
+    MAVCMD_CHASSIS_OFF = 15,    // arm refused: the chassis power switch is off (power-state model)
+    MAVCMD_BATTERY_CRITICAL = 16, // arm refused: battery critical
     MAVCMD_REASON_COUNT
 } mavcmd_reason_t;
 

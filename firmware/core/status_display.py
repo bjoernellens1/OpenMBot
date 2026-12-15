@@ -91,6 +91,18 @@ _ARMED_RGB, _TAIL_RED = (90, 55, 0), (60, 0, 0)
 _FAULT_LED = {2: 1, 3: 3, 4: 2, 9: 4}
 
 
+_CHARGE_PERIOD_MS = 4000
+_CHARGE_PEAK = (0, 120, 30)
+
+
+def _charge_pulse(t_ms):
+    """Slow green pulse (4 s triangle, 10..100 %) for 'charging with the chassis off'; pure."""
+    phase = (t_ms % _CHARGE_PERIOD_MS) / _CHARGE_PERIOD_MS
+    tri = 2 * phase if phase < 0.5 else 2 * (1 - phase)
+    frac = 0.1 + 0.9 * tri
+    return tuple(int(c * frac) for c in _CHARGE_PEAK)
+
+
 def led_frame(st, car, t_ms, booting=False):
     """One LED-bar frame: 15 ints (R, G, B for LEDs 1..5, 0..255) at time `t_ms`; pure.
 
@@ -107,6 +119,11 @@ def led_frame(st, car, t_ms, booting=False):
     elif st.get("maintenance"):
         pos = (t_ms // 120) % 8  # chases 1..5..1..2, one step every 120 ms
         leds[pos if pos < 5 else 8 - pos] = _PURPLE
+    elif st.get("level") == "critical" and not st.get("charging"):
+        if (t_ms // 500) % 2 == 0:  # 1 Hz red blink on the whole bar: critical battery, not charging
+            leds = [_RED] * 5
+    elif st.get("chassis") == "off" and st.get("charging") and not st.get("owner", OWNER_NONE):
+        leds[2] = _charge_pulse(t_ms)  # chassis off on USB, charging: slow green pulse on LED 3
     elif st.get("stop", STOP_IDLE) in _FAULT_STOPS:
         if (t_ms // 125) % 2 == 0:  # 4 Hz blink; the reason LED is white while lit
             leds = [_RED] * 5
@@ -138,7 +155,10 @@ def led_frame(st, car, t_ms, booting=False):
         leds[2] = (level, level, level)
     if low_battery_row:
         battery = st.get("battery")
-        if battery is not None and battery < 20 and (t_ms // 500) % 2 == 0:
+        if st.get("level") == "low" and not st.get("charging"):
+            if (t_ms // 500) % 2 == 0:
+                leds[4] = _AMBER  # low battery (power-state model, below 3.6 V): amber
+        elif battery is not None and battery < 20 and (t_ms // 500) % 2 == 0:
             leds[4] = _ORANGE  # 1 Hz low-battery warning
     return tuple(channel for colour in leds for channel in colour)
 
@@ -256,7 +276,7 @@ STOP_IDLE = 0
 _FAULT_STOPS = (3, 4, 8)  # ENCODER_STALE, WHEEL_STALLED, WATCHDOG_FAILURE
 _STOP_TEXT = (
     "", "REQUEST", "EXPIRED", "ENC OLD", "STALLED", "SESSION",
-    "VM RESET", "MAINT", "WATCHDOG", "LINKLOST",
+    "VM RESET", "MAINT", "WATCHDOG", "LINKLOST", "SW OFF", "BAT CRIT",
 )  # index = motion_stop_t
 
 
@@ -327,6 +347,13 @@ def guidance(st):
     if st.get("shield") == "needs_power_cycle":
         # Shield stuck half-powered (USB 5 V back-feeds it): only a real power cycle recovers it.
         return ["UNPLUG", "USB, OFF", "10 S, ON"]
+    if st.get("chassis") == "off":
+        # Chassis switch off: motors, sonar and colour are unpowered; USB (or nothing) keeps the CyberPi alive.
+        battery = st.get("battery")
+        return ["CHASSIS", "OFF", "CHARGING" if st.get("charging") else "USB PWR",
+                ("BAT %d%%" % battery) if battery is not None else ""]
+    if st.get("level") == "critical" and not st.get("charging"):
+        return ["BAT", "CRITICAL", "CHARGE", "NOW"]
     if st.get("gamepad_pairing"):
         left = st.get("pair_s")
         return ["PAIR PAD", "HOLD", "SHARE+PS", ("%ds" % left) if left else ""]
@@ -350,8 +377,68 @@ def guidance(st):
     return None
 
 
+def _bolt(canvas, x, y, color):
+    """Charging bolt, 12 x 16 px, drawn from four rectangles (no font glyph needed)."""
+    canvas.rect(x + 6, y, 4, 4, color)
+    canvas.rect(x + 4, y + 4, 4, 4, color)
+    canvas.rect(x + 2, y + 8, 8, 2, color)
+    canvas.rect(x + 4, y + 10, 4, 3, color)
+    canvas.rect(x + 2, y + 13, 4, 3, color)
+
+
+def _report(where, exc):
+    """A failure of the display itself: console and event ring, never silent."""
+    try:
+        print("status_display:", where, repr(exc))
+        import native_core
+
+        native_core.event(3, ("display %s: %r" % (where, exc))[:50])
+    except Exception:
+        pass
+
+
+_FOOTER_Y = 119
+
+
+def _footer(canvas, st):
+    """Bottom line (1x text): the last unacknowledged error in red, else the compact services line
+    (W wifi, L link, M mavlink, S shield, P post: green ok, amber warn, red failed, grey not up yet)."""
+    err = st.get("err")
+    svc = st.get("svc")
+    if err is None and not svc:
+        return
+    colours = {"green": GREEN, "amber": AMBER, "red": RED, "blue": BLUE, "grey": GREY}
+    canvas.rect(0, _FOOTER_Y, WIDTH, HEIGHT - _FOOTER_Y, BLACK)
+    if err:
+        canvas.text(err[:16], 0, _FOOTER_Y + 1, 1, RED)
+        return
+    for index, (letter, key) in enumerate(svc):
+        canvas.text(letter, 4 + 24 * index, _FOOTER_Y + 1, 1, colours.get(key, GREY))
+
+
+def render_boot(canvas, model):
+    """The boot list (visibility.boot_model): banner, then label, mark and detail of every service."""
+    colours = {"blue": BLUE, "green": GREEN, "amber": AMBER, "red": RED, "grey": GREY}
+    canvas.clear()
+    word, key = model["banner"]
+    bg = colours[key]
+    canvas.rect(0, 0, WIDTH, 18, bg)
+    canvas.text(word, (WIDTH - 16 * len(word)) // 2, 1, 2, WHITE)
+    for index, (label, mark, key, detail) in enumerate(model["rows"]):
+        y = 22 + 20 * index
+        canvas.text(label, 0, y, 1, WHITE)
+        canvas.text(mark, 104, y, 1, colours[key])
+        if detail:
+            canvas.text(detail[:15], 8, y + 10, 1, GREY if key == "grey" else colours[key])
+
+
 def render(canvas, st):
     """Draws one frame for state dict `st` (see collect()). Pure layout; no hardware."""
+    _render_status(canvas, st)
+    _footer(canvas, st)
+
+
+def _render_status(canvas, st):
     canvas.clear()
     word, bg, reason = mode_of(st)
     fg = BLACK if bg == AMBER else WHITE
@@ -380,7 +467,11 @@ def render(canvas, st):
 
     tcp_color = (AMBER if st.get("tcp_armed") else GREEN) if st.get("tcp_open") else GREY
     canvas.text("TCP", 0, 70, 2, tcp_color)
-    canvas.text("USB", 64, 70, 2, GREEN if st.get("usb") else GREY)
+    # USB: grey = nothing, white = USB power only (a charger or an idle computer), green = a computer talking
+    # over the Link (no VBUS sense exists, docs/POWER.md "USB").
+    usbp = st.get("usbp")
+    canvas.text("USB", 64, 70, 2, GREEN if usbp == "host_active" or (usbp is None and st.get("usb"))
+                else WHITE if usbp == "power_only" else GREY)
 
     battery = st.get("battery")
     if battery is None:
@@ -388,6 +479,8 @@ def render(canvas, st):
     else:
         color = RED if battery < 20 else AMBER if battery < 40 else GREEN
         canvas.text("BAT %d%%" % battery, 0, 88, 2, color)
+        if st.get("charging"):
+            _bolt(canvas, 114, 88, AMBER)
 
     speed = st.get("speed")
     enc = st.get("enc")
@@ -452,6 +545,20 @@ def collect(speed=None, wlan=None):
             st["speed"], st["enc"] = speed.update(native_core.encoders())
     except Exception:
         pass
+    try:  # power-state model (docs/POWER.md "Power state"); absent on older images
+        import native_core
+        power = native_core.power_state()
+        if power.get("valid"):
+            st["chassis"] = power.get("chassis")
+            st["charging"] = power.get("supply") == "usb_charging"
+            st["level"] = power.get("battery_level")
+            st["usbp"] = power.get("usb")
+            if power.get("battery_percent") is not None:
+                st["battery"] = power["battery_percent"]
+            elif "battery" in st:
+                del st["battery"]  # a value the model does not trust is not shown
+    except Exception:
+        pass
     try:  # guidance inputs (see guidance()): every hook is optional on older images
         import native_core
         pairing = _call(getattr(native_core, "gamepad_pairing", None))
@@ -487,6 +594,14 @@ def collect(speed=None, wlan=None):
             st["ip"] = wlan.ifconfig()[0]
     except Exception:
         pass
+    try:  # services line and the last error (visibility.py)
+        import visibility
+
+        st.update(visibility.screen_fields())
+    except ImportError:
+        pass
+    except Exception as e:
+        _report("visibility", e)
     return st
 
 
@@ -742,6 +857,19 @@ def _display_open():
         return True
 
 
+def _poll_selftest():
+    """Serves a MAV_CMD_USER_3 rerun request: selftest.poll() starts a one-shot thread for it (the display thread
+    itself must keep drawing the self-test screen)."""
+    try:
+        import selftest
+
+        selftest.poll()
+    except ImportError:
+        pass
+    except Exception as e:
+        _report("selftest poll", e)
+
+
 def _present_screen(mode):
     """Tell native_core a redraw happened (counter + 16-bit content tag in the MAVLink presentation)."""
     try:
@@ -784,6 +912,7 @@ def _run():
     frame_leds = isinstance(leds, NativeLeds)
     last_led = None
     post_shown = None
+    boot_shown = None
     while _running:
         post = _post
         if post is not None:  # power-on self-test owns the screen and the LEDs (selftest.py)
@@ -807,6 +936,25 @@ def _run():
         if post_shown is not None:  # self-test finished: redraw the normal status at once
             post_shown = None
             shown = None
+        try:
+            import visibility
+
+            if visibility.boot_active() and not panel_asleep:  # boot list: what has started, what failed
+                model = visibility.boot_model()
+                if model != boot_shown:
+                    render_boot(canvas, model)
+                    lcd.flush(canvas.buffer)
+                    _present_screen("BOOT")
+                    boot_shown = model
+                time.sleep_ms(100)
+                continue
+            if boot_shown is not None:
+                boot_shown = None
+                shown = None
+        except ImportError:
+            pass
+        except Exception as e:
+            _report("boot screen", e)
         if not _display_open():  # debug mode (docs/DEBUG.md): display and LED bar off the bus
             tick += 1
             time.sleep_ms(100)
@@ -825,6 +973,8 @@ def _run():
                     shown = None  # redraw after SLPOUT
             except Exception:
                 pass
+            if tick % 5 == 0:
+                _poll_selftest()
             if tick % 5 == 0 and not standby and not panel_asleep:  # LCD at 2 Hz; standby keeps the backlight off
                 st = collect(speed, _wlan)
                 if "speed" in st and st["speed"] is not None:
@@ -863,28 +1013,41 @@ def _run():
 
 
 def start():
-    """Starts the 2 Hz display thread. Returns False instead of raising."""
+    """Starts the 2 Hz display thread (stack 8192, then smaller when internal RAM is short). Returns False and
+    reports the error (console, event ring, boot list) instead of raising."""
     global _running
     if _running:
         return True
     try:
         import _thread
-
-        _thread.stack_size(8192)
-        _running = True
-        _thread.start_new_thread(_guarded, ())
-        return True
-    except Exception:
-        _running = False
+    except ImportError:
         return False
+    last = None
+    for stack in (8192, 6144, 4096):
+        try:
+            _thread.stack_size(stack)
+            _running = True
+            _thread.start_new_thread(_guarded, ())
+            return True
+        except Exception as e:
+            _running = False
+            last = e
+            _report("thread %d" % stack, e)
+    try:
+        import visibility
+
+        visibility.error("display thread", last)
+    except Exception as e:
+        print("status_display: cannot report:", repr(e))
+    return False
 
 
 def _guarded():
     global _running
     try:
         _run()
-    except Exception:
-        pass
+    except Exception as e:
+        _report("stopped", e)
     _running = False
 
 

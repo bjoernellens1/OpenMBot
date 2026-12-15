@@ -2,6 +2,7 @@
 // Controls and panels: keys, joystick, gamepad, STOP, the 50 ms /cmd loop (deadman), status, chart, drawer,
 // backend switch, PWA install and wake lock. The 3D scene (scene.js) only reads TELE.
 import { TELE, TOKEN, $, postJson } from './lib/tele.js';
+import { powerPill } from './lib/power.js';
 
 const keys=new Set(), K={ArrowUp:[1,0],w:[1,0],ArrowDown:[-1,0],s:[-1,0],ArrowLeft:[0,1],a:[0,1],ArrowRight:[0,-1],d:[0,-1]};
 let joy=null,gp=null,stopHeld=false;
@@ -155,6 +156,10 @@ function sourceText(){
   if(gp&&gp.active)return'gamepad: '+gp.id;
   if(keys.size)return'keys';
   return'none'}
+function renderPower(power){
+  const v=powerPill(power),pw=$('pw');pw.hidden=!v.show;if(!v.show)return;
+  $('pwbolt').hidden=!v.bolt;const u=$('pwusb');u.textContent=v.usbText;u.dataset.u=v.usb;u.title=v.usbTitle;
+  const w=$('pwwarn');w.hidden=!v.warn;w.textContent=v.warn;w.dataset.l=v.level;pw.title=v.title}
 function renderConn(d){
   if(!d)return;
   ctext.textContent=d.state==='sim'?'sim/fake':d.state;
@@ -162,6 +167,7 @@ function renderConn(d){
   $('rtt').textContent=d.rtt_ms==null?'':d.rtt_ms.toFixed(0)+' ms';
   const p=d.battery_percent;$('batpct').textContent=p==null?'--':p+'%';
   const f=$('batfill');f.style.width=(p==null?0:Math.max(0,Math.min(100,p)))+'%';f.style.background=p==null?'#5b6877':p<20?'#ef4444':p<40?'#f59e0b':'#2fbf71';
+  renderPower(TELE.tel&&TELE.tel.power);
   $('age').textContent=d.sample_age_ms==null?'':'sample '+d.sample_age_ms.toFixed(0)+' ms';
   if(!dbgEl.open)return;
   const reach=performance.now()-lastGood>500?'<b style="color:#ef4444">NO SERVER</b>':'ok';
