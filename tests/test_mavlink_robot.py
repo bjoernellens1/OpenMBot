@@ -338,6 +338,19 @@ def test_robot_without_a_key_refuses_to_arm(lib):
         fake.close()
 
 
+def test_cached_sensor_read_does_not_wait_for_clock_sync(peer, robot, monkeypatch):
+    from openmbot.clock_sync import ClockSync
+
+    robot.clock_sync = ClockSync()
+
+    def unexpected_sync(*args):
+        pytest.fail("cached read tried to synchronize the clock")
+
+    monkeypatch.setattr(robot, "sync_clock", unexpected_sync)
+    sample = robot.read_cached_sensors()
+    assert sample.clock_domain == "host_receipt"
+
+
 def test_read_sensors_are_device_synced(peer, robot):
     peer.wheel_angle = 1.25
     assert wait_for(lambda: robot._wheels is not None and abs(robot._wheels[2] - 1.25) < 1e-3)

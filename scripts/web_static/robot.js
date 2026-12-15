@@ -36,7 +36,7 @@ function buildLights() {
   for (let k = 0; k < 5; k++) {
     const f = N['cyberpi_led_' + k]; if (!f) continue;
     const m = new THREE.MeshBasicMaterial({ color: 0x050607 });
-    mesh(f, new THREE.SphereGeometry(0.0034, 12, 8), m).castShadow = false;
+    mesh(f, new THREE.SphereGeometry(0.0027, 12, 8), m).castShadow = false;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: HALO, color: 0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     sp.position.z = 0.004; sp.scale.setScalar(0.04); sp.visible = false; f.add(sp); leds.push({ m, sp });
   }
@@ -60,8 +60,13 @@ export function applyLed(led) {
   }
 }
 export const refreshLed = () => lastLed && applyLed(lastLed);
-// eye segments (8 x rgb 0-255) when a backend provides them; otherwise they stay dark, never invented
-export function applyEyes(a) { for (let i = 0; i < eyes.length; i++) eyes[i].color.setRGB(0.04 + lg(a[i * 3]) * 2, 0.05 + lg(a[i * 3 + 1]) * 2, 0.07 + lg(a[i * 3 + 2]) * 2); }
+// The sonar board reports one brightness value (0–100) for each of its eight blue segments.
+export function applyEyes(levels) {
+  for (let i = 0; i < eyes.length; i++) {
+    const intensity = lg(levels[i] * 2.55);
+    eyes[i].color.setRGB(0.04 + intensity * 0.20, 0.05 + intensity * 0.85, 0.07 + intensity * 2);
+  }
+}
 
 // ---- bodies
 function procedural() {

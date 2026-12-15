@@ -223,8 +223,7 @@ class ModeRobot:
 
     def drain_events(self):
         """Sim: every sensor sample since the last call; real: none (its samples arrive via read_sensors)."""
-        with self._lock:
-            return self.sim.drain_events() if self.mode == "sim" else []
+        return self.sim.drain_events() if self.mode == "sim" else []
 
     def set_mode(self, mode):
         if mode not in self.MODES:
@@ -242,8 +241,8 @@ class ModeRobot:
             self.mode = mode
 
     def telemetry(self):
-        with self._lock:
-            return self.sim.telemetry() if self.mode == "sim" else self.real.telemetry()
+        # Both backends take their own snapshot lock. Never hold up the viewer for a radio ACK.
+        return self._active().telemetry()
 
     def reset_sim(self):
         with self._lock:
@@ -303,7 +302,10 @@ class ReconnectingRobot:
 
     def _call(self, name, *args):
         try:
-            return getattr(self._get(), name)(*args)
+            robot = self._get()
+            if name == "read_sensors" and hasattr(robot, "read_cached_sensors"):
+                return robot.read_cached_sensors()
+            return getattr(robot, name)(*args)
         except (ConnectionError, OSError, TimeoutError) as error:
             if self.diagnostics is not None:
                 self.diagnostics.note_error(f"{type(error).__name__}: {error}")
@@ -477,6 +479,8 @@ class TelemetryHub:
             self.reset()
         led, screen = None, 0
         tel = robot.telemetry() if hasattr(robot, "telemetry") else {}
+        if mode != getattr(robot, "mode", "sim"):
+            return False
         if self.mirror is not None:
             from openmbot.robot_mirror import state_from
             led, screen = self.mirror.step(

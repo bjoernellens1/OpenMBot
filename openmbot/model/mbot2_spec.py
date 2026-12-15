@@ -32,36 +32,48 @@ CASTER_MASS_KG = 0.01
 CASTER_X_M = 0.063              # ball caster under the FRONT, ahead of the axle
 SONAR_MAX_RANGE_M = 3.0
 
+def _z(mm_above_ground):
+    """Height above the ground in mm -> z in base_link (the axle is one wheel radius up)."""
+    return mm_above_ground / 1000.0 - WHEEL_RADIUS_M
+
+
+# Part dimensions below are measured from product photos and a reference model (bounding boxes
+# only; all geometry here is original). Sizes in mm in the part builders, metres in the constants.
+
 # ----------------------------------------------------- CyberPi layout (base_link, metres)
-PLATE_Z0, PLATE_Z1 = -0.0125, -0.0090      # anodised chassis plate
-BOX_TOP_Z = PLATE_Z1 + 0.0595              # shield/shell top = CyberPi board bottom (CyberPi top 92 mm above ground, measured)
-BOARD_TOP_Z = BOX_TOP_Z + 0.0095           # CyberPi board top surface
-SCREEN_X = 0.010                           # screen centre
+# A dark bar lying crosswise at the rear-top (x -28..6, y -44..42, 76..91 mm above ground):
+# buttons at the robot-right end, the screen next to them, five LEDs along the rear long edge,
+# the joystick at the robot-left end.
+PI_X0, PI_X1, PI_Y0, PI_Y1 = -0.028, 0.006, -0.044, 0.042
+PI_Z0, PI_Z1 = _z(76.0), _z(91.0)
+BOARD_TOP_Z = PI_Z1                        # CyberPi top surface
+SCREEN_X, SCREEN_Y = -0.011, -0.016        # screen centre
 SCREEN_SIZE_M = 0.030                      # square 1.44 inch panel, visible area
 SCREEN_PX = 128
 SCREEN_Z = BOARD_TOP_Z + 0.0015            # emissive surface height
-LED_X = -0.0425
-LED_Y = tuple(-0.0136 + k * 0.0068 for k in range(5))
+LED_X = -0.0245
+LED_Y = tuple(0.003 + k * 0.006 for k in range(5))
 LED_NAMES = ("led_red", "led_orange", "led_green", "led_cyan", "led_purple")
 LED_COLORS = ((1.0, 0.1, 0.1), (1.0, 0.5, 0.1), (0.1, 1.0, 0.3), (0.1, 0.9, 1.0), (0.7, 0.2, 1.0))
-JOY_X = -0.0345
-SPEAKER_XY = (SCREEN_X, -0.0225)           # estimated; grille on the board top
+JOY_XY = (-0.011, 0.034)
+SPEAKER_XY = (-0.005, 0.010)               # estimated; grille on the top
+SHELL_X0, SHELL_X1, SHELL_HALF_Y = -0.029, 0.079, 0.042  # smoked shield shell, 50..88 mm above ground
 
 # ------------------------------------------------- ultrasonic module (front) and eyes
-SONAR_X = 0.0900                           # housing centre plane (measured)
-SONAR_FACE_X = SONAR_X + 0.0035            # housing front face (eye LEDs sit here)
-SONAR_TUBE_FRONT_X = SONAR_X + 0.0165      # transducer mesh face (measured front at 0.1065)
-SONAR_EYE_Y = 0.0170                       # transducer centre offset from the centreline
-SONAR_EYE_Z = 0.0240                       # eye centres ~56 mm above ground (measured)
-EYE_RING_R = 0.0125
+SONAR_X = 0.0860                           # housing back face (housing is 11 mm deep)
+SONAR_TUBE_FRONT_X = 0.1065                # transducer front (measured)
+SONAR_FACE_X = SONAR_TUBE_FRONT_X - 0.0007  # eye LEDs sit on the blue ring around the transducer
+SONAR_EYE_Y = 0.0160                       # transducer centre offset from the centreline
+SONAR_EYE_Z = _z(60.5)                     # transducer centres 60.5 mm above ground
+EYE_RING_R = 0.0097                        # radius of the blue LED ring (mid of the annulus)
 # Segment order matches firmware/core/lights.py EYE_SEGMENTS: 0-3 the robot's right eye, 4-7 the
 # left; per eye clockwise seen from the front starting at the upper-left quarter.
 _EYE_QUARTERS = ((-1, 1), (1, 1), (1, -1), (-1, -1))  # (viewer-right sign, up sign)
 
 # ----------------------------------------------------------- quad colour sensor
-QUAD_X, QUAD_Z = 0.0820, -0.0165           # board centre (measured)
+QUAD_X, QUAD_Z = 0.0820, _z(16.0)          # board centre (measured x 70..94, y +-40, 11..19.5 mm)
 QUAD_SPOT_Y = tuple(-0.0225 + k * 0.0150 for k in range(4))
-QUAD_SPOT_Z = QUAD_Z - 0.0020 - 0.0006     # underside of the sensor patches
+QUAD_SPOT_Z = _z(11.0)                     # underside of the sensor patches
 
 
 @dataclass(frozen=True)
@@ -110,7 +122,7 @@ def _build_frames():
     ]
     f += _eye_frames()
     f.append(Frame(
-        "cyberpi_screen", (SCREEN_X, 0.0, SCREEN_Z), (0.0, 0.0, -math.pi / 2), kind="screen",
+        "cyberpi_screen", (SCREEN_X, SCREEN_Y, SCREEN_Z), (0.0, 0.0, -math.pi / 2), kind="screen",
         meta={"width_px": SCREEN_PX, "height_px": SCREEN_PX,
               "size_m": [SCREEN_SIZE_M, SCREEN_SIZE_M],
               "pixel_pitch_m": SCREEN_SIZE_M / SCREEN_PX,
@@ -161,22 +173,26 @@ MESH_BASENAMES = {"base_link": "mbot2_body", "left_wheel": "mbot2_wheel", "right
 
 # --------------------------------------------------------------------- materials
 MATERIALS = {
-    "alu_blue": dict(color=(0.0, 0.35, 0.68), metallic=0.6, rough=0.3),   # bright anodised blue, sRGB ~(0,159,215)
-    "alu_edge": dict(color=(0.10, 0.38, 0.88), metallic=0.7, rough=0.28),
+    "alu_blue": dict(color=(0.0, 0.35, 0.68), metallic=0.15, rough=0.4),   # bright anodised blue, sRGB ~(0,159,215)
+    "alu_edge": dict(color=(0.04, 0.30, 0.62), metallic=0.4, rough=0.4),
     "plastic": dict(color=(0.045, 0.05, 0.06), metallic=0.0, rough=0.5),
+    "sonar_body": dict(color=(0.035, 0.038, 0.045), metallic=0.0, rough=0.45),  # dark ultrasonic housing
+    "pi_body": dict(color=(0.07, 0.075, 0.085), metallic=0.0, rough=0.6),      # dark CyberPi shell
     "shell_smoke": dict(color=(0.55, 0.62, 0.66), metallic=0.0, rough=0.08, alpha=0.32),  # smoked clear shell
     "pcb": dict(color=(0.03, 0.034, 0.042), metallic=0.1, rough=0.38),
-    "rubber": dict(color=(0.025, 0.025, 0.028), metallic=0.0, rough=0.92),
-    "hub": dict(color=(0.03, 0.03, 0.035), metallic=0.0, rough=0.55),      # black wheel hub (photos)
+    "rubber": dict(color=(0.09, 0.093, 0.10), metallic=0.0, rough=0.8),     # dark grey tyre
+    "hub": dict(color=(0.13, 0.135, 0.145), metallic=0.0, rough=0.55),      # grey wheel face with the hole grid
+    "motor": dict(color=(0.10, 0.50, 0.80), metallic=0.1, rough=0.5),       # blue encoder motor gearbox
     "steel": dict(color=(0.78, 0.8, 0.83), metallic=1.0, rough=0.28),
-    "mesh": dict(color=(0.08, 0.085, 0.09), metallic=0.8, rough=0.55),
-    "sonar_pcb": dict(color=(0.1, 0.34, 0.8), metallic=0.1, rough=0.45),
+    "mesh": dict(color=(0.16, 0.17, 0.18), metallic=0.8, rough=0.55),
     "white": dict(color=(0.9, 0.92, 0.95), metallic=0.0, rough=0.45),
+    "plate_hole": dict(color=(0.02, 0.08, 0.16), metallic=0.0, rough=0.8),   # holes in the blue bracket
     "hole": dict(color=(0.01, 0.012, 0.015), metallic=0.0, rough=0.8),
     "screen_bg": dict(color=(0.01, 0.02, 0.035), metallic=0.0, rough=0.2,
                       emissive=(0.02, 0.1, 0.2)),
     "screen_ui": dict(color=(0.1, 0.5, 0.8), metallic=0.0, rough=0.2, emissive=(0.25, 0.85, 1.0)),
     "screen_ui2": dict(color=(0.9, 0.55, 0.1), metallic=0.0, rough=0.2, emissive=(1.0, 0.65, 0.15)),
+    "eye_ring": dict(color=(0.05, 0.25, 0.9), metallic=0.0, rough=0.3, emissive=(0.05, 0.25, 0.9)),  # blue LED ring
     "eye_led": dict(color=(0.55, 0.75, 1.0), metallic=0.0, rough=0.3, emissive=(0.15, 0.3, 0.6)),
     "button": dict(color=(0.75, 0.78, 0.82), metallic=0.3, rough=0.4),
 }
@@ -189,142 +205,187 @@ for _n, _c in zip(LED_NAMES, LED_COLORS):
 #   rbox(size, radius, center, n)   prism_rrect(x0, x1, y0, y1, r, arc, z0, z1)
 #   cyl(radius, length, segs, bevel, center, axis)   ring(r, center, axis, segs)
 #   dome(radius, center, axis, segs)       axis is the cylinder / dome axis: x, y or z
+#   extrude(poly, plane, a0, a1, arc)      polygon (u, v[, corner radius]) in plane xz / yz, extruded a0..a1
+#   disc(radius, center, axis, segs, flip) flat decal (cheap hole / mark)
+#   lathe(profile, center, axis, segs)     closed (r, t) profile revolved about the axis
 def _p(material, kind, **params):
     return (material, kind, params)
 
 
 def _wheel_dims():
-    return {"radius": WHEEL_RADIUS_M, "width": WHEEL_WIDTH_M, "bore_r": 0.0215, "lugs": 30,
-            "tread_depth": 0.0014}
+    return {"radius": WHEEL_RADIUS_M, "width": WHEEL_WIDTH_M, "bore_r": 0.0215,
+            "hub_r": 0.0214, "hub_half_width": 0.0070, "hole_r": 0.0018, "hole_pitch": 0.0044,
+            "hole_rings": 4}
 
 
 WHEEL = _wheel_dims()
 
 
+def wheel_hole_centres():
+    """Hexagonal grid of small round holes in the wheel face, (x, z) in the wheel plane."""
+    pitch = WHEEL["hole_pitch"]
+    out = [(0.0, 0.0)]
+    for ring in range(1, WHEEL["hole_rings"] + 1):
+        for k in range(6 * ring):
+            side, j = divmod(k, ring)
+            a0 = math.radians(60 * side)
+            a1 = math.radians(60 * (side + 1))
+            c0 = (ring * pitch * math.cos(a0), ring * pitch * math.sin(a0))
+            c1 = (ring * pitch * math.cos(a1), ring * pitch * math.sin(a1))
+            out.append((c0[0] + (c1[0] - c0[0]) * j / ring, c0[1] + (c1[1] - c0[1]) * j / ring))
+    return out
+
+
+def _mm(*v):
+    return tuple(x / 1000.0 for x in v)
+
+
+# Side plate of the U-shaped aluminium bracket: (x, z above ground, corner radius) in mm.
+_SIDE_PLATE = [(-28, 20, 0), (-64, 31, 4), (-66, 38, 2), (-66, 56, 5), (-61, 62, 5), (-54, 58, 3),
+               (-38, 50, 3), (84, 50, 4), (96, 46, 3), (106, 42, 4), (110, 33, 6),
+               (106, 24, 4), (100, 20, 3)]
+_PLATE_Y0, _PLATE_Y1 = 0.044, 0.046
+_HOLE_ROWS = (41.5, 33.0, 24.5)
+_HOLE_XS = tuple(22 + 8.5 * k for k in range(8))
+# larger holes in the two ears and the axle: (x, z, radius) in mm
+_EAR_HOLES = [(-60, 53, 2.2), (-60, 45, 2.2), (-60, 37, 2.2), (-52, 53, 1.8), (-52, 45, 1.8), (-52, 37, 1.8),
+              (-44, 40, 1.8), (0, 32, 4.5), (97, 33, 3.6)] + [
+    (97 + 8 * math.cos(math.radians(45 * k)), 33 + 8 * math.sin(math.radians(45 * k)), 1.8) for k in range(8)]
+
+
+def _side_plate_parts(P):
+    poly = [(x / 1000.0, _z(z), r / 1000.0) for x, z, r in _SIDE_PLATE]
+    for side in (-1, 1):
+        y0, y1 = sorted((side * _PLATE_Y0, side * _PLATE_Y1))
+        P.append(_p("alu_blue", "extrude", poly=poly, plane="xz", a0=y0, a1=y1, arc=4))
+        holes = [(x, z, 1.8) for z in _HOLE_ROWS for x in _HOLE_XS if not (x > 80 and z > 40)] + _EAR_HOLES
+        for x, z, r in holes:
+            for face in (1, -1):
+                yy = side * (_PLATE_Y1 + 0.0002) if face == 1 else side * (_PLATE_Y0 - 0.0002)
+                P.append(_p("plate_hole", "disc", radius=r / 1000.0, segs=14, flip=(face * side < 0),
+                            center=(x / 1000.0, yy, _z(z)), axis="y"))
+
+
 def body_parts():
     P = []
-    z0, z1, zb, zt = PLATE_Z0, PLATE_Z1, BOX_TOP_Z, BOARD_TOP_Z
-    # anodised chassis plate with bent side rails, slots and mounting holes
-    P.append(_p("alu_blue", "prism_rrect", x0=-0.065, x1=0.110, y0=-0.046, y1=0.046, r=0.014,
-                arc=6, z0=z0, z1=z1))
-    for sx in (-0.062, -0.02, 0.022):
-        for sy in (-0.032, 0.032):
-            P.append(_p("hole", "prism_rrect", x0=sx - 0.0095, x1=sx + 0.0095, y0=sy - 0.0045,
-                        y1=sy + 0.0045, r=0.0044, arc=4, z0=z1, z1=z1 + 0.0003))
-    for hx in (-0.078, -0.052, 0.052, 0.078):
-        for hy in (-0.016, 0.016):
-            P.append(_p("hole", "cyl", radius=0.0034, length=0.0003, segs=20, bevel=0,
-                        center=(hx, hy, z1 + 0.00015), axis="z"))
-    for side in (-1, 1):
-        P.append(_p("alu_edge", "rbox", size=(0.175, 0.0032, 0.0300), radius=0.0014,
-                    center=(0.0225, side * 0.0445, z0 + 0.0150), n=2))
-    P.append(_p("alu_edge", "rbox", size=(0.0032, 0.083, 0.014), radius=0.0012,
-                center=(-0.0635, 0, z0 + 0.0070), n=2))
-    P.append(_p("alu_edge", "rbox", size=(0.0032, 0.083, 0.010), radius=0.0012,
-                center=(0.1085, 0, z0 + 0.0050), n=2))
-    # motors / gearboxes between rails and wheels
-    for side in (-1, 1):
-        P.append(_p("plastic", "cyl", radius=0.0125, length=0.020, segs=32, bevel=0.0012,
-                    center=(0, side * 0.0385, 0), axis="y"))
-        P.append(_p("steel", "cyl", radius=0.0045, length=0.0045, segs=24, bevel=0,
-                    center=(0, side * 0.0470, 0), axis="y"))
-        P.append(_p("steel", "cyl", radius=0.0030, length=0.006, segs=24, bevel=0,
-                    center=(0, side * 0.0488, 0), axis="y"))
-        P.append(_p("alu_edge", "rbox", size=(0.020, 0.004, 0.012), radius=0.0012,
-                    center=(0, side * 0.0390, -0.0055), n=2))
-    # battery / shield box with vent ribs and a terminal block
-    P.append(_p("plastic", "rbox", size=(0.108, 0.084, 0.0200), radius=0.0035,
-                center=(0.025, 0, z1 + 0.0100), n=3))
-    # smoked transparent shell over the shield (measured x -0.029..+0.079, y ±0.042, 50-88 mm above ground)
-    P.append(_p("shell_smoke", "rbox", size=(0.110, 0.086, 0.040), radius=0.006,
-                center=(0.025, 0, 0.0371), n=3))
-    for k in range(7):
-        for side in (-1, 1):
-            P.append(_p("pcb", "rbox", size=(0.0045, 0.0010, 0.016), radius=0.0004,
-                        center=(-0.040 + k * 0.0085, side * 0.0332, 0.0060), n=1))
-    P.append(_p("pcb", "rbox", size=(0.012, 0.030, 0.010), radius=0.0015,
-                center=(-0.058, 0, 0.0035), n=2))
-    # CyberPi controller: board, bezel, square 128x128 screen with a stylised UI
-    P.append(_p("pcb", "rbox", size=(0.034, 0.086, 0.0095), radius=0.0030,
-                center=(-0.011, 0, zb + 0.00475), n=3))
-    P.append(_p("plastic", "rbox", size=(0.0375, 0.0345, 0.0016), radius=0.0020,
-                center=(SCREEN_X, 0, zt + 0.0004), n=2))
+    # ---- U-shaped bent aluminium bracket: bottom plate, front web with the smile, rear lip, side plates
+    P.append(_p("alu_blue", "rbox", size=(0.123, 0.088, 0.002), radius=0.0008,
+                center=(0.0245, 0, _z(19.0)), n=1))
+    P.append(_p("alu_blue", "rbox", size=(0.002, 0.088, 0.033), radius=0.0008,
+                center=(0.085, 0, _z(34.5)), n=1))                 # front web x 84..86, 18..51 mm
+    P.append(_p("alu_blue", "rbox", size=(0.002, 0.088, 0.022), radius=0.0008,
+                center=(-0.037, 0, _z(29.0)), n=1))                # rear lip
+    _side_plate_parts(P)
+    # smile and holes on the front web (front face x = 86 mm)
+    smile = []
+    for k in range(13):
+        a = math.radians(205 + 130 * k / 12)
+        smile.append((0.0112 * math.cos(a), _z(35.5) + 0.0112 * math.sin(a)))
+    inner = [(0.0094 * math.cos(math.radians(205 + 130 * k / 12)), _z(35.5) + 0.0094 * math.sin(math.radians(205 + 130 * k / 12)))
+             for k in range(13)]
+    P.append(_p("hole", "extrude", poly=smile + inner[::-1], plane="yz", a0=0.0860, a1=0.0864, arc=1))
+    for hy, hz in ((-0.0245, 42.0), (0.0245, 42.0), (-0.0245, 26.0), (0.0245, 26.0)):
+        P.append(_p("hole", "disc", radius=0.0017, segs=12, center=(0.0861, hy, _z(hz)), axis="x"))
+    # bottom plate slots / holes
+    for hx in (-0.025, 0.0, 0.025, 0.05):
+        for hy in (-0.030, 0.030):
+            P.append(_p("hole", "disc", radius=0.003, segs=14, center=(hx, hy, _z(20.05)), axis="z"))
+    # ---- blue encoder motors (point-symmetric as on the real robot), shaft to the wheel hub
+    for side, cx in ((1, -0.0085), (-1, 0.0125)):
+        y_out = side * 0.044
+        P.append(_p("motor", "rbox", size=(0.040, 0.024, 0.026), radius=0.003,
+                    center=(cx, side * 0.032, _z(32.0)), n=2))              # gearbox next to the plate
+        P.append(_p("motor", "rbox", size=(0.030, 0.034, 0.022), radius=0.004,
+                    center=(cx, side * 0.003, _z(32.0)), n=2))              # motor body towards the middle
+        P.append(_p("steel", "cyl", radius=0.0030, length=0.0090, segs=20, bevel=0,
+                    center=(0.0, side * 0.0485, 0.0), axis="y"))
+        P.append(_p("steel", "cyl", radius=0.0048, length=0.0030, segs=20, bevel=0,
+                    center=(0.0, side * 0.0475, 0.0), axis="y"))
+    # ---- smoked transparent shield shell over the electronics (x -29..79, y +-42, 50..88 mm)
+    shell = [(-29, 50, 3), (79, 50, 3), (79, 70, 3), (72, 77, 4), (62, 88, 5), (7, 88, 5),
+             (7, 78, 3), (-29, 78, 4)]
+    P.append(_p("shell_smoke", "extrude", poly=[(x / 1000.0, _z(z), r / 1000.0) for x, z, r in shell],
+                plane="xz", a0=-SHELL_HALF_Y, a1=SHELL_HALF_Y, arc=4))
+    # inside the shell: logic board and a small battery pack, only partly visible
+    P.append(_p("pcb", "rbox", size=(0.100, 0.074, 0.002), radius=0.0008, center=(0.025, 0, _z(52.0)), n=1))
+    P.append(_p("plastic", "rbox", size=(0.034, 0.040, 0.014), radius=0.002, center=(0.040, 0, _z(60.0)), n=2))
+    # ---- CyberPi: dark bar crosswise at the rear-top
+    pw, pl = PI_X1 - PI_X0, PI_Y1 - PI_Y0
+    P.append(_p("pi_body", "rbox", size=(pw, pl, PI_Z1 - PI_Z0), radius=0.0040,
+                center=((PI_X0 + PI_X1) / 2, (PI_Y0 + PI_Y1) / 2, (PI_Z0 + PI_Z1) / 2), n=3))
+    zt = BOARD_TOP_Z
     h = SCREEN_SIZE_M / 2
-    sx0, sx1 = SCREEN_X - h, SCREEN_X + h
-    P.append(_p("screen_bg", "prism_rrect", x0=sx0, x1=sx1, y0=-h, y1=h, r=0.0018, arc=4,
-                z0=zt + 0.0012, z1=zt + 0.0015))
-    P.append(_p("screen_ui", "prism_rrect", x0=sx0 + 0.0015, x1=sx1 - 0.0015, y0=0.0100, y1=0.0128,
-                r=0.0008, arc=2, z0=zt + 0.0015, z1=zt + 0.0018))
+    sx0, sx1, sy0, sy1 = SCREEN_X - h, SCREEN_X + h, SCREEN_Y - h, SCREEN_Y + h
+    P.append(_p("plastic", "rbox", size=(0.0325, 0.0325, 0.0010), radius=0.0020,
+                center=(SCREEN_X, SCREEN_Y, zt + 0.0003), n=2))
+    P.append(_p("screen_bg", "prism_rrect", x0=sx0, x1=sx1, y0=sy0, y1=sy1, r=0.0018, arc=4,
+                z0=zt + 0.0006, z1=zt + 0.0015))
+    P.append(_p("screen_ui", "prism_rrect", x0=sx0 + 0.0015, x1=sx1 - 0.0015, y0=SCREEN_Y + 0.0100,
+                y1=SCREEN_Y + 0.0128, r=0.0008, arc=2, z0=zt + 0.0015, z1=zt + 0.0018))
     for k, hgt in enumerate((0.006, 0.010, 0.0075, 0.013, 0.009, 0.0115)):
         bx = sx0 + 0.0020 + k * 0.0042
-        P.append(_p("screen_ui", "prism_rrect", x0=bx, x1=bx + 0.0030, y0=-0.0125,
-                    y1=-0.0125 + hgt, r=0.0006, arc=2, z0=zt + 0.0015, z1=zt + 0.0018))
-    P.append(_p("screen_ui2", "prism_rrect", x0=sx1 - 0.0070, x1=sx1 - 0.0030, y0=0.0040,
-                y1=0.0080, r=0.0019, arc=6, z0=zt + 0.0015, z1=zt + 0.0018))
-    # joystick and four buttons
-    P.append(_p("steel", "cyl", radius=0.0070, length=0.0016, segs=28, bevel=0,
-                center=(JOY_X, 0, zt + 0.0008), axis="z"))
-    P.append(_p("plastic", "cyl", radius=0.0026, length=0.0045, segs=20, bevel=0.0008,
-                center=(JOY_X, 0, zt + 0.0038), axis="z"))
-    P.append(_p("button", "cyl", radius=0.0050, length=0.0016, segs=24, bevel=0,
-                center=(JOY_X, 0, zt + 0.0062), axis="z"))
-    for by in (-0.0185, 0.0185):
-        P.append(_p("button", "cyl", radius=0.0042, length=0.0026, segs=24, bevel=0.0006,
-                    center=(JOY_X, by, zt + 0.0013), axis="z"))
-    for by in (-0.0235, 0.0235):
-        P.append(_p("button", "cyl", radius=0.0033, length=0.0022, segs=24, bevel=0.0006,
-                    center=(-0.0200, by, zt + 0.0011), axis="z"))
-    # five RGB LED domes along the rear edge, at their frames
+        P.append(_p("screen_ui", "prism_rrect", x0=bx, x1=bx + 0.0030, y0=SCREEN_Y - 0.0125,
+                    y1=SCREEN_Y - 0.0125 + hgt, r=0.0006, arc=2, z0=zt + 0.0015, z1=zt + 0.0018))
+    P.append(_p("screen_ui2", "prism_rrect", x0=sx1 - 0.0070, x1=sx1 - 0.0030, y0=SCREEN_Y + 0.0040,
+                y1=SCREEN_Y + 0.0080, r=0.0019, arc=6, z0=zt + 0.0015, z1=zt + 0.0018))
+    # joystick (to 94 mm above ground) and buttons
+    jx, jy = JOY_XY
+    P.append(_p("steel", "cyl", radius=0.0070, length=0.0014, segs=28, bevel=0,
+                center=(jx, jy, zt + 0.0007), axis="z"))
+    P.append(_p("plastic", "cyl", radius=0.0026, length=0.0020, segs=20, bevel=0.0008,
+                center=(jx, jy, zt + 0.0024), axis="z"))
+    P.append(_p("button", "cyl", radius=0.0054, length=0.0016, segs=24, bevel=0.0004,
+                center=(jx, jy, zt + 0.0022), axis="z"))
+    for bx, by in ((-0.019, -0.038), (-0.003, -0.038)):
+        P.append(_p("button", "cyl", radius=0.0033, length=0.0016, segs=20, bevel=0.0005,
+                    center=(bx, by, zt + 0.0008), axis="z"))
+    P.append(_p("button", "cyl", radius=0.0025, length=0.0016, segs=20, bevel=0.0005,
+                center=(-0.003, 0.022, zt + 0.0008), axis="z"))
+    # five RGB LED domes along the rear long edge, at their frames
     for k, key in enumerate(LED_NAMES):
-        P.append(_p(key, "dome", radius=0.0030, center=(LED_X, LED_Y[k], zt), axis="z", segs=20))
+        P.append(_p(key, "dome", radius=0.0024, center=(LED_X, LED_Y[k], zt), axis="z", segs=16))
     # speaker grille
-    P.append(_p("hole", "cyl", radius=0.0040, length=0.0006, segs=24, bevel=0,
-                center=(SPEAKER_XY[0], SPEAKER_XY[1], zt + 0.0003), axis="z"))
+    P.append(_p("hole", "disc", radius=0.0040, segs=20, center=(SPEAKER_XY[0], SPEAKER_XY[1], zt + 0.0002), axis="z"))
     for rr in (0.0015, 0.0028):
-        P.append(_p("steel", "ring", r=rr, center=(SPEAKER_XY[0], SPEAKER_XY[1], zt + 0.0006),
+        P.append(_p("steel", "ring", r=rr, center=(SPEAKER_XY[0], SPEAKER_XY[1], zt + 0.0004),
                     axis="z", segs=24))
-    P.append(_p("steel", "rbox", size=(0.0034, 0.0090, 0.0036), radius=0.0010,
-                center=(0.0382, 0, zb + 0.0035), n=2))  # USB-C
-    # ultrasonic module: blue housing, two silver transducers with mesh, eye LED domes
-    xs = SONAR_X
-    P.append(_p("sonar_pcb", "rbox", size=(0.0070, 0.0680, 0.0300), radius=0.0022,
-                center=(xs, 0, 0.0310), n=3))
-    P.append(_p("white", "rbox", size=(0.0020, 0.0300, 0.0040), radius=0.0008,
-                center=(xs - 0.0042, 0, 0.0180), n=2))
+    # ---- ultrasonic module: dark housing with a tab below, two tubes with blue LED rings
+    housing = [(-29.3, 74.2, 3.5), (29.3, 74.2, 3.5), (29.3, 49.0, 3.0), (12.0, 45.5, 1.5),
+               (11.2, 40.0, 1.0), (7.0, 37.0, 2.0), (-7.0, 37.0, 2.0), (-11.2, 40.0, 1.0),
+               (-12.0, 45.5, 1.5), (-29.3, 49.0, 3.0)]
+    P.append(_p("sonar_body", "extrude", poly=[(y / 1000.0, _z(z), r / 1000.0) for y, z, r in housing],
+                plane="yz", a0=SONAR_X, a1=SONAR_X + 0.0110, arc=4))
     for side in (-1, 1):
         ey, ez = side * SONAR_EYE_Y, SONAR_EYE_Z
-        P.append(_p("steel", "cyl", radius=0.0090, length=0.0140, segs=40, bevel=0.0006,
-                    center=(xs + 0.0130, ey, ez), axis="x"))
-        P.append(_p("mesh", "cyl", radius=0.0074, length=0.0004, segs=40, bevel=0,
-                    center=(xs + 0.0198, ey, ez), axis="x"))
-        for rr in (0.0030, 0.0053):
-            P.append(_p("steel", "ring", r=rr, center=(xs + 0.0202, ey, ez), axis="x", segs=32))
-        P.append(_p("steel", "cyl", radius=0.0010, length=0.0008, segs=12, bevel=0,
-                    center=(xs + 0.0204, ey, ez), axis="x"))
+        P.append(_p("sonar_body", "cyl", radius=0.0112, length=0.0086, segs=40, bevel=0.0006,
+                    center=(0.0970 + 0.0043, ey, ez), axis="x"))
+        P.append(_p("eye_ring", "lathe", profile=[(0.0083, 0.0), (0.0112, 0.0), (0.0112, 0.0009), (0.0083, 0.0009)],
+                    segs=40, center=(SONAR_TUBE_FRONT_X - 0.0009, ey, ez), axis="x"))
+        P.append(_p("mesh", "cyl", radius=0.0083, length=0.0006, segs=40, bevel=0,
+                    center=(SONAR_TUBE_FRONT_X - 0.0014, ey, ez), axis="x"))
+        P.append(_p("steel", "ring", r=0.0045, center=(SONAR_TUBE_FRONT_X - 0.0010, ey, ez), axis="x", segs=32))
+        P.append(_p("steel", "cyl", radius=0.0012, length=0.0006, segs=12, bevel=0,
+                    center=(SONAR_TUBE_FRONT_X - 0.0010, ey, ez), axis="x"))
     for fr in FRAMES:
         if fr.kind == "eye":
-            P.append(_p("eye_led", "dome", radius=0.0022, center=fr.xyz, axis="x", segs=14))
-    P.append(_p("pcb", "rbox", size=(0.0050, 0.0100, 0.0050), radius=0.0010,
-                center=(xs - 0.0055, 0, 0.0300), n=2))
+            P.append(_p("eye_led", "dome", radius=0.0015, center=fr.xyz, axis="x", segs=12))
+    # ---- quad colour sensor: dark board under the front with four sensor pods
+    P.append(_p("pcb", "rbox", size=(0.024, 0.080, 0.0040), radius=0.0012,
+                center=(QUAD_X, 0, _z(16.5)), n=2))
+    for iy in range(4):
+        P.append(_p("sonar_body", "rbox", size=(0.014, 0.010, 0.0036), radius=0.0010,
+                    center=(QUAD_X, QUAD_SPOT_Y[iy], _z(13.0)), n=1))
+        P.append(_p("white", "rbox", size=(0.0058, 0.0070, 0.0006), radius=0.0002,
+                    center=(QUAD_X, QUAD_SPOT_Y[iy], QUAD_SPOT_Z + 0.0003), n=1))
     for side in (-1, 1):
-        P.append(_p("alu_edge", "cyl", radius=0.0035, length=0.0250, segs=20, bevel=0,
-                    center=(xs, side * 0.0280, 0.0035), axis="z"))
-    # quad colour sensor board under the front, four emitter/sensor pairs
-    P.append(_p("pcb", "rbox", size=(0.0300, 0.0620, 0.0030), radius=0.0010,
-                center=(QUAD_X, 0, QUAD_Z), n=2))
-    for ix in (0, 1):
-        for iy in range(4):
-            P.append(_p("white", "rbox", size=(0.0058, 0.0100, 0.0012), radius=0.0003,
-                        center=(0.0560 + ix * 0.0140, QUAD_SPOT_Y[iy], QUAD_Z - 0.0020), n=1))
-    for side in (-1, 1):
-        P.append(_p("steel", "cyl", radius=0.0020, length=0.0040, segs=12, bevel=0,
-                    center=(QUAD_X, side * 0.0285, QUAD_Z + 0.0035), axis="z"))
-    # ball caster at the rear
+        P.append(_p("steel", "cyl", radius=0.0020, length=0.0090, segs=12, bevel=0,
+                    center=(QUAD_X, side * 0.0330, _z(23.0)), axis="z"))
+    # ---- ball caster on a small bracket under the front (ball centre x 63 mm)
     cx, cz = CASTER_X_M, CASTER_RADIUS_M - WHEEL_RADIUS_M
-    P.append(_p("steel", "rbox", size=(0.0198, 0.0198, 0.0198), radius=0.0099,
+    P.append(_p("plastic", "rbox", size=(0.0160, 0.0160, 0.0160), radius=0.0080,
                 center=(cx, 0, cz), n=6))
-    P.append(_p("alu_edge", "cyl", radius=0.0075, length=0.0058, segs=24, bevel=0,
-                center=(cx, 0, -0.0165), axis="z"))
-    P.append(_p("plastic", "cyl", radius=0.0050, length=0.0045, segs=20, bevel=0,
-                center=(cx, 0, -0.0106), axis="z"))
+    P.append(_p("white", "rbox", size=(0.0240, 0.0280, 0.0040), radius=0.0012,
+                center=(0.071, 0, _z(17.0)), n=1))
+    P.append(_p("sonar_body", "lathe", profile=[(0.0, 0.0), (0.0040, 0.0), (0.0105, 0.0100), (0.0, 0.0100)],
+                segs=24, center=(0.071, 0, _z(5.0)), axis="z"))
     return P

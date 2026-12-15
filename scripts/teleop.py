@@ -156,38 +156,48 @@ class Teleop:
         self.status = f"REFUSED by robot x{self.refusals} - re-arming while held"
         time.sleep(0.2)
 
+    def _stop_motion(self):
+        if self.armed:
+            self.robot.stop()
+            self.armed = False
+        self.status = "STOPPED" if not self.refusals else f"STOPPED (robot refused {self.refusals}x)"
+
+    def _arm_for(self, target, clock_offset):
+        self.robot.arm()
+        self.armed = True
+        current = self.target(time.monotonic() + clock_offset)
+        if current == (0.0, 0.0):
+            with self.lock:
+                self.linear = self.angular = 0.0
+            self._stop_motion()
+        return current == target
+
     def step(self, start):
         """One control tick at time `start` (the clock of target()); loop() calls it at TICK_S."""
-        linear, angular = self.target(start)
+        clock_offset = start - time.monotonic()
+        target = self.target(start)
+        linear, angular = target
         with self.lock:
             self.linear = approach(self.linear, linear, ACCEL * TICK_S) if linear else 0.0
             self.angular = approach(self.angular, angular, ANGULAR_ACCEL * TICK_S) if angular else 0.0
             command = (self.linear, self.angular)
         try:
             if command == (0.0, 0.0):
-                if self.armed:
-                    self.robot.stop()  # release = immediate stop, no ramp down
-                    self.armed = False
-                self.status = "STOPPED" if not self.refusals else f"STOPPED (robot refused {self.refusals}x)"
-            else:
-                if not self.armed:
-                    self.robot.arm()
-                    self.armed = True
+                self._stop_motion()
+            elif self.armed or self._arm_for(target, clock_offset):
                 try:
                     self.robot.command_velocity(command[0], command[1], LEASE_S)
                     self.status = "DRIVING"
                 except RuntimeError as refusal:
                     self.armed = False
                     if "not armed" in str(refusal):
-                        # The lease ran out (a gap in the loop or the link) and the robot disarmed itself:
-                        # arm again and resend in this very tick. The motion authority still decides.
+                        # Re-arm after an expired lease. Check the current input after the acknowledgement.
                         self.rearms += 1
                         log("REARM", f"{command[0]:+.3f}", f"{command[1]:+.3f}")
                         try:
-                            self.robot.arm()
-                            self.armed = True
-                            self.robot.command_velocity(command[0], command[1], LEASE_S)
-                            self.status = "DRIVING"
+                            if self._arm_for(target, clock_offset):
+                                self.robot.command_velocity(command[0], command[1], LEASE_S)
+                                self.status = "DRIVING"
                         except RuntimeError as again:
                             self._refused(command, again)
                     else:

@@ -370,6 +370,70 @@ def test_js_modules_match_python(tmp_path):
     assert "js ok" in result.stdout
 
 
+def test_real_sonar_renders_an_open_forward_beam_and_finite_eyes():
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = shutil.which("google-chrome")
+    if chrome is None:
+        pytest.skip("google-chrome is needed for the WebGL regression")
+    robot, teleop, worker, server, base = _serve()
+    try:
+        with playwright.sync_playwright() as runtime:
+            browser = runtime.chromium.launch(executable_path=chrome, args=[
+                "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+            ])
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.add_init_script("""
+                window.EventSource = class TestStream {
+                    constructor() {
+                        window.testSample = (data) => this.onmessage({data: JSON.stringify(data)});
+                    }
+                };
+            """)
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(base)
+            try:
+                page.wait_for_function("() => !!window.__scene && !!window.testSample", timeout=8000)
+            except playwright.TimeoutError:
+                pytest.fail(f"WebGL scene did not start: {errors}")
+            page.evaluate("""
+                () => window.testSample({
+                    mode: 'real', range_m: 0.6, t_dev_us: 10000,
+                    pose: {x: 0, y: 0, yaw: 0},
+                    eyes: [0, 20, 40, 60, 80, 90, 100, 0],
+                })
+            """)
+            data = page.evaluate("""
+                () => {
+                    const { N } = window.__scene;
+                    const cone = N.sonar_link.children.flatMap(n => n.children)
+                        .find(n => n.geometry?.type === 'ConeGeometry');
+                    const geometry = cone.geometry, points = geometry.attributes.position;
+                    let near = 0, far = 0, min = Infinity, max = -Infinity;
+                    for (let i = 0; i < points.count; i++) {
+                        const x = points.getX(i), r = Math.hypot(points.getY(i), points.getZ(i));
+                        min = Math.min(min, x); max = Math.max(max, x);
+                        if (Math.abs(x) < 1e-6) near = Math.max(near, r);
+                        if (Math.abs(x - 1) < 1e-6) far = Math.max(far, r);
+                    }
+                    const eyes = Array.from({length: 8}, (_, i) =>
+                        N['sonar_eye_' + i].children[0].material.color.toArray());
+                    return { min, max, near, far, open: geometry.parameters.openEnded, eyes };
+                }
+            """)
+            assert data["min"] == pytest.approx(0)
+            assert data["max"] == pytest.approx(1)
+            assert data["near"] == pytest.approx(0)
+            assert data["far"] == pytest.approx(math.tan(math.radians(15)))
+            assert data["open"]
+            assert all(math.isfinite(channel) for eye in data["eyes"] for channel in eye)
+            assert data["eyes"][0] == data["eyes"][-1]
+            assert data["eyes"][6][2] > data["eyes"][1][2] > data["eyes"][0][2]
+            browser.close()
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
 # ---- robot LED / display mirror ----------------------------------------------------------------
 def test_mirror_led_frame_png_and_change_only():
     from openmbot.robot_mirror import Mirror, png_bytes
