@@ -367,6 +367,8 @@ def main():
     parser.add_argument("--control-profile", default="direct",
                         help="direct, profile, compensated, adaptive-grip, or a JSON tuning file")
     parser.add_argument("--native-turn-library", type=Path, help="opt-in shared library for gyro/quaternion turn feedback")
+    parser.add_argument("--warmup", type=float, default=0.0,
+                        help="simulate this many seconds stopped before recording the first scenario")
     parser.add_argument("--surface-label", default="office", choices=("office", "gravel", "sand", "carpet"),
                         help="record the world generator's surface choice for the limit suite")
     parser.add_argument("--transient-speed-scale", type=float, default=1.0,
@@ -375,9 +377,12 @@ def main():
     parser.add_argument("--drive-fit", type=Path, help="effective teleop delay, gain and time constant from fit_drive")
     args = parser.parse_args()
     if args.manoeuvre:
-        from sim.gazebo.limits import MANOEUVRES
-        if not args.limits or args.manoeuvre not in MANOEUVRES:
-            parser.error("--manoeuvre needs --limits and one of: " + ", ".join(MANOEUVRES))
+        from sim.gazebo.limits import EXTRA_MANOEUVRES, MANOEUVRES
+        choices = {**MANOEUVRES, **EXTRA_MANOEUVRES}
+        if not args.limits or args.manoeuvre not in choices:
+            parser.error("--manoeuvre needs --limits and one of: " + ", ".join(choices))
+    if not math.isfinite(args.warmup) or args.warmup < 0.0:
+        parser.error("--warmup must be a finite nonnegative duration")
     if not 0.65 <= args.transient_speed_scale <= 1.0:
         parser.error("--transient-speed-scale must be between 0.65 and 1")
     response = {}
@@ -404,6 +409,9 @@ def main():
         if turn is not None:
             bench.record(bench.clock, "native_turn", args.native_turn_library.name)
         try:
+            if args.warmup > 0.0:
+                bench.record(bench.clock, "warmup_s", args.warmup)
+                bench.drive(args.warmup)
             if args.limits:
                 from sim.gazebo.limits import run_limits
                 results = run_limits(bench, args.surface_label, args.manoeuvre)

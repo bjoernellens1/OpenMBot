@@ -319,3 +319,46 @@ The constant-arc comparison used seed 1107, 0.55 m/s and 0.95 rad/s. Peak
 speed stayed within 0.002 m/s of the comparator on each surface. Arc
 heading improved while path radius error increased. This profile stays
 opt-in pending further work on curved paths and physical validation.
+
+## Repeated traction-control trials
+
+A 2.5 s stopped warm-up gives the IMU and encoder streams time to come up
+and the acceleration ceiling time to recover before launch. The original
+seed 953 runs started between about 1.7 and 2.6 m/s² depending on when the
+first valid samples arrived. The sand split-traction comparison started
+at a lower ceiling in the adaptive run, so that comparison overstates
+the evidence for slip feedback by itself.
+
+The repeat campaign ran five trials for each surface, controller and
+manoeuvre, using seeds 1301 and 2027. On split-traction sand, average
+absolute final heading error went from 27.0° with the fixed ceiling to
+24.3° with the adaptive ceiling. Mean p95 wheel slip rose from 0.528 to
+0.571 m/s. In the sand reversal, average travel fell from 0.495 to
+0.364 m. The single-run office slip difference was inside the observed
+run-to-run spread.
+
+Gravel traces showed 8–13 bursts per launch where the acceleration
+disagreement exceeded 2 m/s². Between bursts, wheel and chassis speed
+agreed within about 0.03 m/s. The disagreement during impact bursts
+lowered the adaptive ceiling. On the split surface, the large yaw
+error developed in the first 0.4 s while the simulated wheels were
+torque-limited.
+
+The experimental shock-gated controller reduced some slip measurements,
+but hurt the reversal cases. Mean travel fell by about 20–36% versus the
+fixed comparator across the three surfaces, with mean absolute heading
+error reaching 50–57°. Gravel launch pitch rose from 1.7° with the
+adaptive profile to 5.3°. The experiment supports keeping the existing
+adaptive profile opt-in.
+
+Run from the repository root. Start with a fresh output directory so each
+run keeps its original trace. The matrix launches one isolated server at
+a time and applies the same 2.5 s warm-up to every controller.
+
+```bash
+sim/gazebo/grip_matrix.sh "$HOME/.cache/openmbot-gazebo/grip" "1301 2027" "office gravel sand"   "fixed1 adaptive1 fixed2 adaptive2" "full_throttle split_traction reversal_split tip_recovery"
+python3 -m sim.gazebo.grip_compare "$HOME/.cache/openmbot-gazebo/grip" --candidate adaptive
+```
+
+The optional `reversal_split` and `reverse_split_traction` manoeuvres
+are available individually through `--manoeuvre`.
