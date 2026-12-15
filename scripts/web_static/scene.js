@@ -76,8 +76,17 @@ const gridMat = new THREE.ShaderMaterial({
   fragmentShader: `varying vec2 vW; uniform vec2 uC; uniform vec3 uColor; uniform float uK;
     float g(vec2 p,float s){vec2 c=p/s; vec2 w=fwidth(c); vec2 a=abs(fract(c-0.5)-0.5)/max(w,1e-4); return 1.0-min(min(a.x,a.y),1.0);}
     void main(){float d=length(vW-uC); float f=1.0-smoothstep(0.5,4.2,d);
-      float v=g(vW,0.1)*0.28+g(vW,0.5)*0.5; gl_FragColor=vec4(uColor,v*f*0.55*uK);}`,
+      float v=g(vW,0.1)*0.28+g(vW,0.5)*0.5; gl_FragColor=vec4(uColor,v*f*0.36*uK);}`,
 });
+// satin ground: tiny noise texture drives roughness; a radial alpha fades it into the background
+function noiseTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), d = x.createImageData(128, 128);
+  for (let i = 0; i < 128 * 128; i++) { const v = 215 + ((Math.sin(i * 12.9898) * 43758.5453) % 1) * 25; d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = v; d.data[i * 4 + 3] = 255; }
+  x.putImageData(d, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(12, 12); return t;
+}
+const floorAlpha = radialTex('rgba(255,255,255,1)', 'rgba(0,0,0,1)');
+const ground = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), new THREE.MeshStandardMaterial({ color: 0x0a0f15, metalness: 0.35, roughness: 0.7, roughnessMap: noiseTex(), alphaMap: floorAlpha, transparent: true, opacity: 0.9, depthWrite: false }));
+ground.renderOrder = -3; ground.position.z = -0.001; world.add(ground);
 const grid = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), gridMat); grid.renderOrder = -2; world.add(grid);
 const floorCatch = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.ShadowMaterial({ opacity: 0.45 }));
 floorCatch.receiveShadow = true; floorCatch.position.z = 0.0005; world.add(floorCatch);
@@ -130,7 +139,7 @@ const wheels = {};
 // robot lights/screen mirror (the robot's own LED + display code evaluated on the server)
 const ledRig = [];
 let screenMesh = null; const screenImg = new Image(), screenTex = new THREE.Texture(screenImg);
-screenTex.colorSpace = THREE.SRGBColorSpace; screenTex.magFilter = screenTex.minFilter = THREE.NearestFilter; screenTex.generateMipmaps = false;
+screenTex.colorSpace = THREE.SRGBColorSpace; screenTex.flipY = false; screenTex.repeat.x = -1; screenTex.offset.x = 1; screenTex.magFilter = screenTex.minFilter = THREE.NearestFilter; screenTex.generateMipmaps = false;
 screenImg.onload = () => { screenTex.needsUpdate = true; };
 let haloTex = null;
 function registerLed(mat, x, y, z, size = 0.05) {
@@ -147,7 +156,7 @@ function applyLed(led) {
   for (let i = 0; i < ledRig.length && i < 5; i++) {
     const r = lg(led[i * 3]), g = lg(led[i * 3 + 1]), b = lg(led[i * 3 + 2]), lum = Math.max(r, g, b), m = ledRig[i].mat;
     if (m.emissive) { m.emissive.setRGB(r, g, b); m.emissiveIntensity = lum ? 1.2 : 0; m.color.setRGB(r * 0.3 + 0.03, g * 0.3 + 0.03, b * 0.3 + 0.03); } else m.color.setRGB(r * 0.9 + 0.05, g * 0.9 + 0.05, b * 0.9 + 0.05);
-    const sp = ledRig[i].sp; sp.visible = lum > 0.02; sp.material.color.setRGB(r, g, b); sp.material.opacity = Math.min(1, 0.3 + lum * 0.7);
+    const sp = ledRig[i].sp; sp.visible = lum > 0.02; sp.material.color.setRGB(r, g, b); sp.material.opacity = Math.min(1, 0.1 + lum * 0.35);
   }
 }
 function addMesh(parent, geo, mat, x = 0, y = 0, z = 0, cast = true) {
@@ -160,7 +169,7 @@ function buildProcedural() {
   makeScreen(0.0, 0, 0.0356, 0.04, 0.04);
   for (let i = 0; i < 5; i++) {      // RGB LED strip along the front edge of the top board
     const m = new THREE.MeshBasicMaterial({ color: 0x4cc9f0 });
-    addMesh(body, new THREE.SphereGeometry(0.0055, 10, 8), m, 0.066, -0.04 + i * 0.02, 0.0365, false); registerLed(m, 0.066, -0.04 + i * 0.02, 0.0365, 0.07);
+    addMesh(body, new THREE.SphereGeometry(0.0055, 10, 8), m, 0.066, -0.04 + i * 0.02, 0.0365, false); registerLed(m, 0.066, -0.04 + i * 0.02, 0.0365, 0.04);
   }
   const caster = N.caster_link; if (caster) addMesh(caster, new THREE.SphereGeometry(0.01, 14, 10), mats.hub);
   for (const side of ['left_wheel', 'right_wheel']) {
@@ -203,7 +212,7 @@ async function tryMeshes() {
     for (const nm of ['led_red', 'led_orange', 'led_green', 'led_cyan', 'led_purple']) {
       const o = byName[nm]; if (!o) continue;
       bb.setFromObject(o); bb.getCenter(cc); N.base_link.worldToLocal(cc);    // link-frame centre of the LED
-      o.material = o.material.clone(); registerLed(o.material, cc.x, cc.y, cc.z + 0.004, 0.07);
+      o.material = o.material.clone(); registerLed(o.material, cc.x, cc.y, cc.z + 0.004, 0.035);
     }
     if (byName.screen_bg) {
       bb.setFromObject(byName.screen_bg); const mn = N.base_link.worldToLocal(bb.min.clone()), mx = N.base_link.worldToLocal(bb.max.clone());
@@ -476,17 +485,17 @@ function buildArena(a) {
 // ---------------------------------------------------------------- live map: voxels | tsdf | off
 const cache = new BlockCache();
 let mapStyle = localStorage.getItem('mapStyle') || 'voxels';
-const MAXV0 = 4096;
+const MAXV0 = 4096, WALL_H = 0.15;   // wall blocks extruded to a fixed height, scaled by confidence
 let vox = null, voxCount = 0, voxDirty = true;
 const tiles = new Map();
 const tileGroup = new THREE.Group(); odom.add(tileGroup);
 const VM = new THREE.Matrix4();
 function makeVox(cap) {
   if (vox) { odom.remove(vox); vox.dispose(); }
-  vox = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.82 }), cap);
+  vox = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.78, roughness: 0.3, metalness: 0.15, emissive: 0x0a1c30 }), cap);
   vox.instanceMatrix.setUsage(THREE.DynamicDrawUsage); vox.frustumCulled = false; vox.count = 0; vox.setColorAt(0, TMPC.set(0)); odom.add(vox); vox.userData.cap = cap;
 }
-const COOL = new THREE.Color('#3b82f6'), WARM = new THREE.Color('#ff7a45'), MIDC = new THREE.Color('#9be7ff');
+const COOL = new THREE.Color('#3b82f6'), WARM = new THREE.Color('#ffa066'), MIDC = new THREE.Color('#9be7ff');
 let rx = 0, ry = 0;      // robot position for map colouring
 function rebuildVox() {
   voxDirty = false;
@@ -500,7 +509,7 @@ function rebuildVox() {
       if (b.occ[i] < 6) continue;
       const cx = b.bx * B + (i % B), cy = b.by * B + ((i / B) | 0);
       if (step > 1 && ((cx + cy) & 1)) continue;
-      const conf = Math.min(1, b.w[i] / 40), h = 0.03 + 0.07 * conf, s = res * 0.92 * (step > 1 ? 1.4 : 1);
+      const conf = Math.min(1, b.w[i] / 40), h = WALL_H * (0.45 + 0.55 * conf), s = res * 0.92 * (step > 1 ? 1.4 : 1);
       const x = (cx + 0.5) * res, y = (cy + 0.5) * res, o = k * 16;
       m[o] = s; m[o + 1] = 0; m[o + 2] = 0; m[o + 3] = 0; m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0; m[o + 8] = 0; m[o + 9] = 0; m[o + 10] = h; m[o + 11] = 0;
       m[o + 12] = x; m[o + 13] = y; m[o + 14] = h / 2; m[o + 15] = 1;
@@ -766,6 +775,22 @@ function updateHudDom(nowMs) {
   const poseSrc = $('tpose'); if (poseSrc && TELE.tel) poseSrc.textContent = TELE.tel.pose_source || 'none';
 }
 let last = performance.now();
+// adaptive quality: drop pixel ratio, then shadows, when frames are slow; restore with hysteresis
+const perf = { ema: 16, slow: 0, fast: 0, level: 0, n: 0, t: 0 };
+TELE.perf = { fps: 0, ms: 0, calls: 0, tris: 0 };
+function adapt(ms, now) {
+  perf.ema += (ms - perf.ema) * 0.1;
+  if (perf.ema > 22) { perf.slow++; perf.fast = 0; } else if (perf.ema < 13) { perf.fast++; perf.slow = 0; } else perf.slow = perf.fast = 0;
+  if (perf.slow > 45 && perf.level < 2) { perf.level++; perf.slow = 0; applyQuality(); }
+  if (perf.fast > 240 && perf.level > 0) { perf.level--; perf.fast = 0; applyQuality(); }
+  perf.n++; if (now - perf.t > 1000) { const i = renderer.info.render; TELE.perf.fps = perf.n; TELE.perf.ms = +perf.ema.toFixed(1); TELE.perf.calls = i.calls; TELE.perf.tris = i.triangles; perf.n = 0; perf.t = now; }
+}
+function applyQuality() {
+  const base = Math.min(window.devicePixelRatio || 1, small() ? 1.5 : 2);
+  renderer.setPixelRatio(perf.level === 0 ? base : perf.level === 1 ? Math.min(base, 1.25) : 1);
+  const sh = perf.level === 0 && !small() && !xrActive; renderer.shadowMap.enabled = sh; key.castShadow = sh;
+  renderer.setSize(W, H, false);
+}
 function frame(time, xrFrame) {
   const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (document.hidden && !xrActive) return;
@@ -785,7 +810,7 @@ function frame(time, xrFrame) {
   bl.rotation.set(disp.roll, disp.pitch, 0, 'ZYX');
   if (N.left_wheel) N.left_wheel.rotation.y = disp.left; if (N.right_wheel) N.right_wheel.rotation.y = disp.right;
   gridMat.uniforms.uC.value.set(disp.x, disp.y); grid.position.set(disp.x, disp.y, 0); gridMat.uniforms.uC.value.set(disp.x, disp.y);
-  floorCatch.position.set(disp.x, disp.y, 0.0005); blob.position.set(0, 0, 0.001);
+  floorCatch.position.set(disp.x, disp.y, 0.0005); ground.position.set(disp.x, disp.y, -0.001); ground.visible = !(xrActive && xrMode === 'ar'); blob.position.set(0, 0, 0.001);
   updatePath(dt); ringGroup.position.set(disp.x, disp.y, 0); yawArm.rotation.z = disp.yaw;
   imuArm.visible = cur.yawImu != null; imuArm.rotation.z = cur.yawImu || 0;
   pushTrail(disp.x, disp.y);
@@ -799,6 +824,7 @@ function frame(time, xrFrame) {
   if (xrActive) { xrPlace(); drawHud(now); } else { updateCamera(dt); }
   updateHudDom(now);
   renderer.render(scene, camera);
+  adapt(dt * 1000, now);
 }
 let lastCompute = 0;
 document.addEventListener('visibilitychange', () => { last = performance.now(); });

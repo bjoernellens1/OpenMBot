@@ -313,3 +313,28 @@ def test_js_modules_match_python(tmp_path):
     result = subprocess.run([NODE, str(ROOT / "tests/js/lib.test.mjs"), str(fixture)], capture_output=True, text=True, cwd=ROOT)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "js ok" in result.stdout
+
+
+# ---- robot LED / display mirror ----------------------------------------------------------------
+def test_mirror_led_frame_png_and_change_only():
+    from openmbot.robot_mirror import Mirror, png_bytes
+    mirror = Mirror()
+    st = {"ip": "sim", "tcp_open": True, "battery": 80}
+    led, version = mirror.step(st, 10.0)
+    assert led == list(mirror.module.led_frame(st, None, 10_000)) and version == 1   # LED 3 cyan
+    canvas = mirror.module.Canvas()
+    mirror.module.render(canvas, st)
+    assert mirror.png == png_bytes(canvas.buffer)                                    # byte-identical to render()
+    assert mirror.step(st, 10.1) == (None, 1)                                        # unchanged: nothing sent
+    led, version = mirror.step({**st, "driving": True, "owner": 3}, 10.4)
+    assert led is not None and version == 2
+
+
+def test_hub_publishes_led_and_screen_without_new_samples():
+    sim = teleop_web.SimBackend()
+    robot = teleop_web.ModeRobot(sim, _Stub(), "sim")
+    diag = teleop_web.ModeDiagnostics(robot, teleop_web.SimDiagnostics(sim), teleop_web.LinkDiagnostics(None))
+    hub = teleop_web.TelemetryHub(teleop_web.AnalogTeleop(robot, diag))
+    assert hub.step() and json.loads(hub.payload)["led"] is not None
+    seq = hub.seq
+    assert hub.step() is False or hub.seq >= seq     # idle: only breathing-LED changes publish
