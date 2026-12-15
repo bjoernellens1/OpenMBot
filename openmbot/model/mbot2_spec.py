@@ -161,12 +161,12 @@ MESH_BASENAMES = {"base_link": "mbot2_body", "left_wheel": "mbot2_wheel", "right
 
 # --------------------------------------------------------------------- materials
 MATERIALS = {
-    "alu_blue": dict(color=(0.07, 0.30, 0.78), metallic=0.65, rough=0.34),
+    "alu_blue": dict(color=(0.0, 0.35, 0.68), metallic=0.6, rough=0.3),   # bright anodised blue, sRGB ~(0,159,215)
     "alu_edge": dict(color=(0.10, 0.38, 0.88), metallic=0.7, rough=0.28),
     "plastic": dict(color=(0.045, 0.05, 0.06), metallic=0.0, rough=0.5),
     "pcb": dict(color=(0.03, 0.034, 0.042), metallic=0.1, rough=0.38),
     "rubber": dict(color=(0.025, 0.025, 0.028), metallic=0.0, rough=0.92),
-    "hub": dict(color=(0.86, 0.88, 0.9), metallic=0.0, rough=0.4),
+    "hub": dict(color=(0.03, 0.03, 0.035), metallic=0.0, rough=0.55),      # black wheel hub (photos)
     "steel": dict(color=(0.78, 0.8, 0.83), metallic=1.0, rough=0.28),
     "mesh": dict(color=(0.08, 0.085, 0.09), metallic=0.8, rough=0.55),
     "sonar_pcb": dict(color=(0.1, 0.34, 0.8), metallic=0.1, rough=0.45),
