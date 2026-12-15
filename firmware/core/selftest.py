@@ -481,17 +481,33 @@ def _run(demand, demand_motors, present):
 
 # ---------------------------------------------------------------- boot entry
 
+last_error = None
+
+
+def _note_error(text):
+    global last_error
+    last_error = text
+    try:
+        print("selftest:", text)
+    except Exception:
+        pass
+
+
+def _boot_run(nst):
+    try:
+        boot = nst.boot()
+        if settings()["post"] and not boot.get("deep_wake"):
+            run()
+    except Exception as e:
+        _note_error("boot run: %r" % (e,))
+
+
 def _main():
     try:
         import native_selftest as nst
     except ImportError:
         return
-    try:
-        boot = nst.boot()
-        if settings()["post"] and not boot.get("deep_wake"):
-            run()
-    except Exception:
-        pass
+    _boot_run(nst)
     while True:  # serve MAV_CMD_USER_3 (rerun) requests: disarmed only, checked by the firmware
         try:
             request = nst.request()
@@ -510,9 +526,17 @@ def start(wlan=None, configured=False):
     _wlan, _configured = wlan, configured
     if _thread is None:
         return False
+    for stack in (12288, 8192):
+        try:
+            _thread.stack_size(stack)
+            _thread.start_new_thread(_main, ())
+            return True
+        except Exception as e:  # usually too little internal RAM for the thread stack
+            _note_error("thread %d: %r" % (stack, e))
+    # No thread: run the boot POST synchronously (bounded, ~2 s) so it still happens; no rerun loop.
     try:
-        _thread.stack_size(12288)
-        _thread.start_new_thread(_main, ())
-        return True
-    except Exception:
-        return False
+        import native_selftest as nst
+        _boot_run(nst)
+    except Exception as e:
+        _note_error("sync: %r" % (e,))
+    return False
