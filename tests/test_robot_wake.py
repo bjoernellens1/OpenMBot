@@ -135,9 +135,12 @@ def test_firmware_listen_window_bounded_and_done():
 
 def test_firmware_keep_awake_on_command():
     text = _firmware()
-    handler = text.split("static void handle_command_long")[1].split("\nstatic ")[0]
-    assert "openmbot_power_keep_awake(seconds)" in handler and "mavlink_msg_command_ack_pack(" in handler
-    assert "MAVLINK_MSG_ID_COMMAND_LONG" in text
+    cmd = (ROOT / "firmware/core/native_mavlink_cmd.c").read_text()
+    handler = cmd.split("if (command.command == OPENMBOT_CMD_STAY_AWAKE)")[1].split("MAV_CMD_COMPONENT_ARM_DISARM")[0]
+    assert "openmbot_mavlink_cmd_stay_awake(seconds)" in handler and "ack(" in handler and "return;" in handler
+    hook = text.split("void openmbot_mavlink_cmd_stay_awake")[1].split("\n}")[0]
+    assert "openmbot_power_keep_awake(seconds)" in hook
+    assert "openmbot_mavlink_cmd_handle(" in text.split("static bool receive")[1]
     assert re.search(r"OPENMBOT_CMD_STAY_AWAKE\s+31010", (ROOT / "firmware/core/checkin.h").read_text())
     assert "openmbot_checkin_remember(" in text and "openmbot_checkin_recall(" in text
     assert "checkin.c" in (ROOT / "firmware/core/micropython.cmake").read_text()

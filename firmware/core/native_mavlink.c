@@ -54,11 +54,12 @@ static void openmbot_power_checkin_done(void) {}
 static void openmbot_power_keep_awake(uint32_t seconds) { (void)seconds; }
 static uint32_t openmbot_power_deep_sleep_count(void) { return 0; }
 #endif
+#include "native_mavlink_cmd.h"
 
 enum {
     MAV_CORE = 1,
     MAV_PRIORITY = 3,
-    STACK_BYTES = 4096,
+    STACK_BYTES = 6144,  // M3: signature check and command handling run on this stack
     SYSTEM_ID = 1,
     TICK_MS = 10,
 };
@@ -282,52 +283,53 @@ static int32_t battery_mv_now(int64_t now_us) {
     return fresh ? battery.wire_value : 0;
 }
 
-// MAV_CMD_USER_1 (31010) is the OpenMBot stay-awake command, param1 = seconds (docs/CHECKIN.md).
-static void handle_command_long(void) {
-    mavlink_command_long_t command;
-    mavlink_msg_command_long_decode(&in_message, &command);
-    if (command.command != OPENMBOT_CMD_STAY_AWAKE
-            || (command.target_system != 0 && command.target_system != SYSTEM_ID)) {
-        return;
+// Sends a message prepared by the M3 command handler (acks, status text, counters) to the peer.
+static void send_prepared(const mavlink_message_t *message) {
+    uint16_t length = mavlink_msg_to_send_buffer(out_buffer, message);
+    if (length > 0 && sendto(sock, out_buffer, length, 0, (struct sockaddr *)&peer, sizeof(peer)) == (ssize_t)length) {
+        ++tx_count;
     }
-    uint32_t seconds = command.param1 >= 1.0f && command.param1 <= 86400.0f
-        ? (uint32_t)command.param1 : OPENMBOT_STAY_AWAKE_DEFAULT_S;
-    openmbot_power_keep_awake(seconds);
-    mavlink_msg_command_ack_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
-        OPENMBOT_CMD_STAY_AWAKE, MAV_RESULT_ACCEPTED, 100, (int32_t)seconds,
-        in_message.sysid, in_message.compid);
-    send_message();
 }
 
-// Reads at most one datagram; learns the peer from any valid packet, answers TIMESYNC and the
-// stay-awake command. Returns true when a valid packet from a peer arrived.
+// Stay-awake command (MAV_CMD_USER_1 = 31010, docs/CHECKIN.md): the M3 handler validates and
+// acknowledges it unsigned (it only prevents sleep) and calls this hook.
+void openmbot_mavlink_cmd_stay_awake(uint32_t seconds) {
+    openmbot_power_keep_awake(seconds);
+}
+
+// Drains up to 4 datagrams; learns the peer from any valid packet, remembers it for the check-in,
+// answers TIMESYNC and hands every valid message to the M3 command handler (stay-awake, signing
+// verdict and motion commands, native_mavlink_cmd.c). Returns true when a valid packet arrived.
 static bool receive(void) {
     uint8_t datagram[MAVLINK_MAX_PACKET_LEN];
-    struct sockaddr_in from;
-    socklen_t from_length = sizeof(from);
     bool seen = false;
-    ssize_t received = recvfrom(sock, datagram, sizeof(datagram), 0, (struct sockaddr *)&from, &from_length);
-    for (ssize_t i = 0; i < received; ++i) {
-        if (mavlink_parse_char(MAVLINK_COMM_0, datagram[i], &in_message, &in_status) != MAVLINK_FRAMING_OK) {
-            continue;
+    for (unsigned n = 0; n < 4; ++n) {
+        struct sockaddr_in from;
+        socklen_t from_length = sizeof(from);
+        ssize_t received = recvfrom(sock, datagram, sizeof(datagram), 0, (struct sockaddr *)&from, &from_length);
+        if (received <= 0) {
+            break;
         }
-        ++rx_count;
-        peer = from;
-        have_peer = true;
-        last_peer_us = esp_timer_get_time();
-        seen = true;
-        openmbot_checkin_remember(from.sin_addr.s_addr, ntohs(from.sin_port));
-        if (in_message.msgid == MAVLINK_MSG_ID_COMMAND_LONG) {
-            handle_command_long();
-        }
-        if (in_message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
-            mavlink_timesync_t request;
-            mavlink_msg_timesync_decode(&in_message, &request);
-            if (request.tc1 == 0) {
-                mavlink_msg_timesync_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
-                    esp_timer_get_time() * 1000, request.ts1, in_message.sysid, in_message.compid);
-                send_message();
+        for (ssize_t i = 0; i < received; ++i) {
+            if (mavlink_parse_char(MAVLINK_COMM_0, datagram[i], &in_message, &in_status) != MAVLINK_FRAMING_OK) {
+                continue;
             }
+            ++rx_count;
+            peer = from;
+            have_peer = true;
+            last_peer_us = esp_timer_get_time();
+            seen = true;
+            openmbot_checkin_remember(from.sin_addr.s_addr, ntohs(from.sin_port));
+            if (in_message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
+                mavlink_timesync_t request;
+                mavlink_msg_timesync_decode(&in_message, &request);
+                if (request.tc1 == 0) {
+                    mavlink_msg_timesync_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+                        esp_timer_get_time() * 1000, request.ts1, in_message.sysid, in_message.compid);
+                    send_message();
+                }
+            }
+            openmbot_mavlink_cmd_handle(&in_message, last_peer_us);
         }
     }
     return seen;
@@ -523,6 +525,7 @@ static void serve(void *arg) {
         }
         receive();
         int64_t now_us = esp_timer_get_time();
+        openmbot_mavlink_cmd_poll(now_us);  // M3 silence watchdog, before any early continue
         #if OPENMBOT_GAMEPAD
         bool want_bt = MAV_BT_PROFILE && openmbot_gamepad_radio_busy();
         if (want_bt != bt_profile) {
@@ -559,6 +562,7 @@ static void serve(void *arg) {
         }
         if (due(&status, now_us)) {
             send_battery(now_us, true, true);
+            openmbot_mavlink_cmd_telemetry(now_us);
         }
         if (due(&wheels, now_us)) {
             send_wheels(now_us);
@@ -582,11 +586,14 @@ static void serve(void *arg) {
     }
 }
 
-void openmbot_mavlink_start(uint16_t port) {
+void openmbot_mavlink_start(uint16_t port, const uint8_t *psk) {
     if (started) {
         return;
     }
     udp_port = port;
+    // Without the Link key (psk NULL) only stop is accepted; arm, drive and reboot are refused.
+    openmbot_mavlink_cmd_init(send_prepared, psk);
+    openmbot_mavlink_cmd_attach(mavlink_get_channel_status(MAVLINK_COMM_0));  // this translation unit's parser state
     // Until a peer speaks, telemetry goes to the limited broadcast address on the same port.
     peer = (struct sockaddr_in){
         .sin_family = AF_INET,

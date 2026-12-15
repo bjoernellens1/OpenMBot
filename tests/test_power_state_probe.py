@@ -162,6 +162,9 @@ def _run_snippet(scan, mem32_ok=True):
         def ticks_ms(self):
             return state["t"]
 
+        def ticks_us(self):
+            return state["t"] * 1000
+
         def ticks_diff(self, a, b):
             return a - b
 

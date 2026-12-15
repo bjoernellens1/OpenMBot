@@ -111,7 +111,8 @@ if("$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_MAVLINK=1)
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_MAVLINK=1)
         target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/native_mavlink.c
-            ${CMAKE_CURRENT_LIST_DIR}/checkin.c)
+            ${CMAKE_CURRENT_LIST_DIR}/checkin.c
+            ${CMAKE_CURRENT_LIST_DIR}/native_mavlink_cmd.c)
     endif()
 endif()
 

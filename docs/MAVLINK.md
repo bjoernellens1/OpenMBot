@@ -55,7 +55,7 @@ Built with `OPENMBOT_ESTIMATION` (on by default with `OPENMBOT_MOTION`; `OPENMBO
 
 ## Messages received
 
-Any valid MAVLink packet makes its sender the destination. TIMESYNC with `tc1 == 0` is answered with `tc1` = robot time in nanoseconds and `ts1` echoed. `COMMAND_LONG` with `MAV_CMD_USER_1` (31010, the OpenMBot stay-awake command, see Check-in) is executed and acknowledged. Everything else is ignored.
+Any valid MAVLink packet makes its sender the destination. TIMESYNC with `tc1 == 0` is answered with `tc1` = robot time in nanoseconds and `ts1` echoed. `COMMAND_LONG` with `MAV_CMD_USER_1` (31010, the OpenMBot stay-awake command, see Check-in) is executed and acknowledged without a signature (it only prevents sleep); the other commands are handled by stage M3 (below). Every other message is ignored.
 
 ## Health
 
@@ -77,3 +77,82 @@ Full protocol and power interaction: [CHECKIN.md](CHECKIN.md).
 - `COMMAND_LONG` with `command = MAV_CMD_USER_1` (31010, OpenMBot stay-awake, `param1` = seconds, 0 or out of range = 600) calls `openmbot_power_keep_awake()` and is answered with `COMMAND_ACK` (`result_param2` = seconds). It is accepted at any time. Any other valid packet from a peer during the check-in window also holds the robot awake for 600 s.
 - `python scripts/robot_wake.py --watch` prints check-ins; `--wake [seconds]` answers the next check-in (or an awake robot) with the stay-awake command and waits for the ACK.
 - Only one process can bind UDP 14550: stop `mavlink_monitor.py` or QGroundControl first, or give one of them another port (`robot_wake.py --port`, `mavlink_monitor.py --listen udpin:0.0.0.0:<port>`).
+
+# Stage M3: managed motion, acknowledgements and signing
+
+M3 moves the Link motion semantics onto MAVLink with no new authority: `firmware/core/native_mavlink_cmd.c` only validates and calls `motion.c`. Host client: `openmbot/mavlink_robot.py` (`MavlinkRobot`, same public API as `NativeRobot`); apps choose the protocol with `openmbot.robot_factory.connect_robot(host, protocol="mavlink"|"link")`, default `mavlink`. USB Link stays as the maintenance fallback until M4.
+
+## Messages (host to robot)
+
+| Message | Use | Signed? | Answer |
+| --- | --- | --- | --- |
+| `COMMAND_LONG` `MAV_CMD_COMPONENT_ARM_DISARM`, param1 = 1 | arm managed motion for this system/component (param2 must be 0: no force-arm) | required | `COMMAND_ACK` |
+| same, param1 = 0 | disarm whoever holds motion (Link STOP) | no (stopping is always safe) | `COMMAND_ACK` |
+| `SET_POSITION_TARGET_LOCAL_NED` | velocity setpoint, see below | required, except a zero setpoint (a stop) | none; refusals are reported (below) |
+| `MANUAL_CONTROL` with x = y = z = r = 0 and no buttons | immediate stop (any non-zero value is ignored) | no | none |
+| `COMMAND_LONG` `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 1 | restart into the confirmed slot, only while disarmed (Link REBOOT) | required | `COMMAND_ACK`, restart after 200 ms |
+| any other `COMMAND_LONG` addressed to system 1 | not implemented | no | `COMMAND_ACK` `MAV_RESULT_UNSUPPORTED` |
+| `HEARTBEAT` (signed) | keep-alive for the silence watchdog while armed and idle | optional | none |
+
+Maintenance mode stays USB-only (as on Link TCP); it arrives with M4. Messages for another system id are ignored.
+
+### Velocity setpoint
+
+- `coordinate_frame` = `MAV_FRAME_BODY_FRD` (or the deprecated alias `MAV_FRAME_BODY_OFFSET_NED`); anything else is refused (`bad frame`).
+- `type_mask` = `0x5F7` (bit 9, the force flag, is don't-care): only `vx` (bit 3) and `yaw_rate` (bit 11) are used, everything else ignored. Another mask is refused (`bad mask`).
+- `vx` in m/s forward (limit 0.85), `yaw_rate` in rad/s in FRD, so clockwise positive (limit 4.0). The firmware converts to the motion authority's counter-clockwise mrad/s, the same value `NativeRobot.command_velocity(linear, angular, duration)` takes. NaN, infinity or a value beyond the limits is refused (`out of range`). Both zero is a stop.
+- Lease: fixed **300 ms**, renewed by every accepted setpoint (below the 500 ms `motion.c` maximum; the message has no duration field). The host streams at 20 Hz for the requested duration, then sends a zero setpoint, which disarms exactly like the Link lease expiry.
+- Setpoints are accepted only from the system/component that armed (`not owner` otherwise), only while that arm is held (`not armed`), and `target_system` must be 1 or 0.
+
+## Safety semantics
+
+- One owner at a time across all protocols: `MOTION_MAVLINK` is a new `motion.c` owner. While Link (USB or TCP), the gamepad or Python holds motion, a MAVLink arm is refused (`busy`, `MAV_RESULT_TEMPORARILY_REJECTED`) and the other way round. Maintenance and a failed motion watchdog refuse the arm (`maintenance`, `not ready`).
+- Independent expiry is unchanged: the `motion.c` lease (arm 500 ms, then 300 ms per setpoint), stall watchdog, encoder staleness, and the control task all run without this module.
+- Silence watchdog: while MAVLink holds motion, any authenticated (valid signature, fresh timestamp) message from the arming source must arrive at most every **250 ms** (same limit as Link TCP), otherwise the owner is disarmed with stop reason `link lost`. Unsigned, replayed and other-source traffic does not count as activity.
+- Stopping is always possible: unsigned disarm, zero setpoint and zero `MANUAL_CONTROL` are honoured and, like Link STOP, disarm whoever holds motion.
+- Re-arming from the source that already holds the arm is acknowledged again (a lost ack); it grants nothing new.
+- No key provisioned (firmware started without the Link key): arm, setpoints and reboot are refused with `no key`; stop still works.
+
+## Signing
+
+MAVLink 2 message signing with the library's own implementation (`mavlink_signature_check`, 16 streams, per-stream monotonic timestamp, 60 s window for a new stream).
+
+- Key: `SHA-256("openmbot-mavlink-sign" || link key)`, 32 bytes. The robot takes the Link key from `/link.key` (`main_wifi.py` passes it to `native_core.mavlink_start(14550, key)`); the host derives the same key from `~/.config/openmbot/link.key`. One secret serves both protocols and the same provisioning.
+- Host: system 255, component 190, link id 0, timestamp from the wall clock in 10 microsecond units since 2015-01-01, so it grows across restarts. Replays are rejected per stream; a stale capture from a new stream older than 60 s is rejected too.
+- The signature verdict is read from the library state after each parse (`last_status == OK` on a message flagged signed). The library's unsigned-accept callback returns true for every message so that stop and telemetry work unsigned, which also lets a badly signed packet through the parser; the handler therefore never trusts the flag alone and counts bad signatures.
+- Acknowledgements of authenticated requests are signed by the robot; the host client only accepts an `ACCEPTED` ack that verified (a stop ack is believed unsigned, since an unsigned stop is acked unsigned). Telemetry is unsigned.
+- Residual risk: the robot has no clock or stored counter, so after a reboot a capture from the previous boot that is less than 60 s old can be replayed once per stream until a newer message arrives. Replays cannot exceed one 500 ms arm and 300 ms setpoints, and the silence and lease limits still apply. A persistent counter or a challenge is an M4 candidate.
+
+## Acknowledgements, refusal codes and status
+
+`COMMAND_ACK.result` is `ACCEPTED`, `DENIED` (will not work as sent: unsigned, bad parameters, no key), `TEMPORARILY_REJECTED` (busy, maintenance, not ready, armed for reboot) or `UNSUPPORTED`. `result_param2` carries the reason, which is also the code in the `om_lastref` value and in the rate-limited (2 per second) `STATUSTEXT` `M3 refuse: <name>` that reports refused setpoints (setpoints have no ack):
+
+| Code | Name | Code | Name |
+| --- | --- | --- | --- |
+| 0 | ok | 8 | bad mask |
+| 1 | unsigned (missing, wrong key, replay or old timestamp) | 9 | out of range |
+| 2 | bad params | 10 | not owner |
+| 3 | busy (another owner holds motion) | 11 | no key |
+| 4 | maintenance | 12 | motion refused (stale encoders, expired lease) |
+| 5 | not ready (watchdog or debug gate) | 13 | armed (reboot refused) |
+| 6 | not armed | 14 | unsupported |
+| 7 | bad frame | | |
+
+Robot to host, in addition to the M1 stream: `HEARTBEAT` safety-armed flag and `custom_mode` = owner (1 Link USB, 2 Python, 3 Link TCP, 4 gamepad, 5 MAVLink); `NAMED_VALUE_INT` at 1 Hz: `om_refused` (count), `om_lastref` (last refusal code), `om_stop` (latest `motion_stop_t`: 0 idle, 1 requested, 2 expired, 3 encoder stale, 4 wheel stalled, 5 session changed, 6 vm reset, 7 maintenance, 8 watchdog, 9 link lost), `om_badsig` (bad signatures), `om_owner`; and, once when MAVLink loses its arm, `STATUSTEXT` `M3 stop: <reason>` plus an immediate `om_stop`. All of this uses the standard `common` dialect, no OpenMBot dialect messages.
+
+## Host client
+
+```python
+from openmbot.robot_factory import connect_robot
+with connect_robot("10.42.0.230") as robot:          # protocol="mavlink" by default; "link" for the TCP Link
+    robot.arm()
+    robot.command_velocity(0.2, 0.0, 0.3)            # m/s, rad/s counter-clockwise, seconds (<= 0.5)
+    sample = robot.read_sensors()                    # device_synced timestamps through TIMESYNC
+    robot.stop()
+```
+
+`MavlinkRobot` mirrors `NativeRobot`: `arm`, `command_velocity` (returns after the first setpoint; a refusal from the robot raises on the next call), `stop` (waits for the ack), `status_flags` (armed, driving, owner, stop reason; `maintenance` is always false until M4), `read_sensors` (`SensorSample` from `WHEEL_DISTANCE` and `DISTANCE_SENSOR`, wheel angle = distance / 0.0325 m), `reboot`, `sync_clock`, `close`. Connection loss raises `ConnectionError` after 3 s without robot traffic, `TimeoutError` when the robot never answers, as the Link client does. `say()` stays Link-only.
+
+## Tests
+
+`tests/test_mavlink_m3.py` compiles `native_mavlink_cmd.c` on the host against a fake motion authority (`tests/mavlink_cmd_host.c`) and drives it with pymavlink-signed packets: signing gate, replay, frames and masks, owner exclusion, silence watchdog, reboot, no-key mode, a static guard (no allocation, blocking calls or data-dependent loops on the command path) and a per-message cost pin. `tests/test_mavlink_robot.py` runs `MavlinkRobot` over UDP against a fake robot that executes the same C logic, including lease expiry when the sender goes silent.
