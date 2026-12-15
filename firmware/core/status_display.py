@@ -675,6 +675,45 @@ _leds = None
 _boot_ms = None  # display-thread start (set by _run), ages the "modules missing" guidance check
 
 
+_post = None  # power-on self-test state while selftest.run() is active (selftest.py)
+_lcd_ok = False
+
+
+def post_set(state):
+    """Hands the display and LEDs to the power-on self-test (selftest.screen_model / led_frame)."""
+    global _post
+    _post = state
+
+
+def post_clear():
+    global _post
+    _post = None
+
+
+def lcd_ok():
+    """True once the LCD init sequence completed (self-test check)."""
+    return _lcd_ok
+
+
+def render_post(canvas, model):
+    """Draws the self-test screen: banner, 14 checks in two columns with their marks, then up to 3 lines."""
+    colours = {"blue": BLUE, "green": GREEN, "amber": AMBER, "red": RED, "grey": GREY}
+    canvas.clear()
+    word, key = model["banner"]
+    bg = colours[key]
+    canvas.rect(0, 0, WIDTH, 18, bg)
+    canvas.text(word, (WIDTH - 16 * len(word)) // 2, 1, 2, BLACK if bg == AMBER else WHITE)
+    for index, (label, mark, key) in enumerate(model["cells"]):
+        x = 4 + 64 * (index // 7)
+        y = 22 + 10 * (index % 7)
+        canvas.text(label, x, y, 1, WHITE)
+        canvas.text(mark, x + 40, y, 1, colours[key])
+    y = 96
+    for line in model["lines"][:3]:
+        canvas.text(line[:16], 0, y, 1, WHITE)
+        y += 10
+
+
 def set_wlan(wlan):
     """Hands over the STA interface; the display never constructs it (avoids a driver-init race)."""
     global _wlan
@@ -719,9 +758,11 @@ def _run():
     global _running, _leds, _boot_ms
     import time
 
+    global _lcd_ok
     canvas = Canvas()
     lcd = Lcd()
     lcd.init()
+    _lcd_ok = True
     leds = None
     try:
         leds = _leds = make_leds(lcd)
@@ -742,7 +783,30 @@ def _run():
         pass
     frame_leds = isinstance(leds, NativeLeds)
     last_led = None
+    post_shown = None
     while _running:
+        post = _post
+        if post is not None:  # power-on self-test owns the screen and the LEDs (selftest.py)
+            try:
+                import selftest
+
+                t_ms = time.ticks_diff(time.ticks_ms(), post["t0"])
+                key = (post.get("phase"), tuple(post["results"]), post.get("needs_power_cycle"))
+                if key != post_shown and not panel_asleep:
+                    render_post(canvas, selftest.screen_model(post))
+                    lcd.flush(canvas.buffer)
+                    _present_screen("POST")
+                    post_shown = key
+                if leds is not None and frame_leds:
+                    leds.show_frame(selftest.led_frame(post, t_ms))
+                    last_led = None
+            except Exception:
+                post_shown = None
+            time.sleep_ms(100)
+            continue
+        if post_shown is not None:  # self-test finished: redraw the normal status at once
+            post_shown = None
+            shown = None
         if not _display_open():  # debug mode (docs/DEBUG.md): display and LED bar off the bus
             tick += 1
             time.sleep_ms(100)

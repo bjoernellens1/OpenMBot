@@ -11,6 +11,7 @@ typedef enum {
     MOTION_LINK_TCP,
     MOTION_GAMEPAD,
     MOTION_MAVLINK,  // MAVLink 2 stage M3 (docs/MAVLINK.md)
+    MOTION_SELFTEST, // power-on self-test motor twitch (docs/SELFTEST.md, SECURITY.md)
 } motion_owner_t;
 
 typedef enum {

@@ -348,3 +348,5 @@ sense means, peripheral states), `step reset:<step>` and `step periph:<name>:<mo
 the differences), `find-power-switch` (dry run by default; `--execute` drives every unused GPIO and the unused expander
 pin 0x5B P1_7 high then low for 300 ms and reports where the shield or the mBuild modules dropped out) and `plan`
 (prints exactly what would be toggled). There is no current sensor; the battery mV trend is the power proxy.
+
+The power-on self-test that checks the shield, battery and chassis state at boot is described in [SELFTEST.md](SELFTEST.md).

@@ -4,7 +4,7 @@
 #include <math.h>
 
 bool openmbot_hw_command_known(uint16_t command) {
-    return command == OPENMBOT_CMD_PERIPHERAL;
+    return command == OPENMBOT_CMD_PERIPHERAL || command == OPENMBOT_CMD_SELFTEST;
 }
 
 static bool whole(float value, float low, float high) {
@@ -12,6 +12,12 @@ static bool whole(float value, float low, float high) {
 }
 
 hwcmd_result_t openmbot_hw_command(uint16_t command, float p1, float p2, float p3, float p4) {
+    if (command == OPENMBOT_CMD_SELFTEST) {
+        if (!whole(p1, 0, 1) || p2 != 0.0f || p3 != 0.0f || p4 != 0.0f) {
+            return HWCMD_BAD_PARAMS;
+        }
+        return openmbot_selftest_request(p1 == 1.0f) ? HWCMD_OK : HWCMD_BUSY;
+    }
     if (command != OPENMBOT_CMD_PERIPHERAL) {
         return HWCMD_BAD_PARAMS;
     }

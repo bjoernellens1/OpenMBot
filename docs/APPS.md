@@ -15,6 +15,7 @@ doc; this page only links to them.
 | Watch MAVLink / QGroundControl | `python scripts/mavlink_monitor.py` (UDP 14550), or QGroundControl with a UDP comm link on port 14550 |
 | Update firmware over Wi-Fi | `python scripts/ota_wifi.py out/micropython.bin --host 10.42.0.230` |
 | Update firmware over USB | `python scripts/usb_install.py --device /dev/ttyUSB0 --image micropython.bin` |
+| Power-on self-test | automatic at boot ([Self-test](SELFTEST.md)); rerun with `selftest.run(demand=True)` or signed MAVLink command 31012 |
 | Recover a stuck robot | `python scripts/robot_recover.py --host 10.42.0.230` (Link REBOOT) or `--usb /dev/ttyUSB0` (RTS reset) |
 | Provision Wi-Fi + Link key | `python scripts/provision_wifi.py --device /dev/ttyUSB0 --ssid MYWIFI --password-file wifi.txt --key-file ~/.config/openmbot/link.key --generate-key` |
 | ROS 2 digital twin | `scripts/twin.sh backend:=sim` (or `backend:=robot host:=10.42.0.230`) |

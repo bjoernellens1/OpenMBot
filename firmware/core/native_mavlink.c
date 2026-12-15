@@ -24,6 +24,7 @@
 #pragma GCC diagnostic pop
 
 #include "mavlink/mavlink_msg_openmbot_hw.h"
+#include "mavlink/mavlink_msg_openmbot_post.h"
 #include "mavlink/mavlink_msg_openmbot_presentation.h"  // private dialect, mavlink/openmbot.xml
 #include "mavlink/mavlink_msg_openmbot_state.h"
 
@@ -48,6 +49,7 @@
 #include "hw_command.h"
 #include "hw_reset.h"
 #include "peripherals.h"
+#include "selftest.h"
 #include "shield_supervisor.h"
 #endif
 #include "native_mavlink.h"
@@ -490,7 +492,8 @@ static bool hw_handle(const mavlink_message_t *message) {
     } else {
         const hwcmd_result_t result = openmbot_hw_command(command.command, command.param1, command.param2,
             command.param3, command.param4);
-        reason = result == HWCMD_OK ? MAVCMD_OK : result == HWCMD_BAD_PARAMS ? MAVCMD_BAD_PARAMS : MAVCMD_UNSUPPORTED;
+        reason = result == HWCMD_OK ? MAVCMD_OK : result == HWCMD_BAD_PARAMS ? MAVCMD_BAD_PARAMS
+            : result == HWCMD_BUSY ? MAVCMD_ARMED : MAVCMD_UNSUPPORTED;
     }
     hw_ack(&command, message, reason == MAVCMD_OK ? MAV_RESULT_ACCEPTED
         : reason == MAVCMD_ARMED ? MAV_RESULT_TEMPORARILY_REJECTED : MAV_RESULT_DENIED, reason, authentic);
@@ -536,6 +539,42 @@ static void send_hw(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key, i
         have_record ? hw_reset_mask(&record, HW_RES_OK) : 0, have_record ? hw_reset_mask(&record, HW_RES_FAILED) : 0,
         shield.since_ms, (int16_t)shield.chassis_mv, periph.cpu_mhz, (uint8_t)shield.state, flags, shield.attempts,
         have_record ? record.level : 0, have_record ? record.seq : 0, power_level, actual, mode);
+    send_message();
+}
+
+// OPENMBOT_POST (docs/SELFTEST.md): the power-on self-test record, on change and every 5 s, plus its one-line summary
+// as STATUSTEXT. The summary goes out at once (broadcast until a peer speaks) and again every 5 s, at most 12 times,
+// until a peer has received it, so a ground station that joins late still sees it.
+static void send_post(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key, int64_t *last_text_us,
+        unsigned *text_tries) {
+    selftest_record_t record;
+    if (!openmbot_selftest_record(&record)) {
+        return;
+    }
+    char text[51];
+    uint8_t severity;
+    if (openmbot_selftest_text(text, &severity)) {
+        if (have_peer ? true : (*text_tries < 12 && now_us - *last_text_us >= 5000000)) {
+            mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, severity, text, 0, 0);
+            send_message();
+            *last_text_us = now_us;
+            ++*text_tries;
+            if (have_peer || *text_tries >= 12) {
+                openmbot_selftest_text_sent();
+                *text_tries = 0;
+            }
+        }
+    }
+    const uint32_t key = record.time_ms ^ ((uint32_t)record.seq << 24) ^ (record.running ? 1u : 0u);
+    const int64_t since = now_us - *last_sent_us;
+    if (key == *last_key && since < 5000000) {
+        return;
+    }
+    *last_key = key;
+    *last_sent_us = now_us;
+    mavlink_msg_openmbot_post_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, record.time_ms, record.outcome,
+        record.trigger, (record.motors ? 1 : 0) | (record.running ? 2 : 0), record.seq, record.counts.ok,
+        record.counts.warn, record.counts.fail, record.counts.skipped, record.result, record.reason);
     send_message();
 }
 #endif
@@ -628,8 +667,9 @@ static void serve(void *arg) {
     #endif
     int64_t state_sent_us = 0, present_sent_us = 0;
     #if OPENMBOT_HW
-    int64_t hw_sent_us = 0, hw_text_us = 0;
-    uint32_t hw_key = 0;
+    int64_t hw_sent_us = 0, hw_text_us = 0, post_sent_us = 0, post_text_us = 0;
+    uint32_t hw_key = 0, post_key = 0;
+    unsigned post_tries = 0;
     #endif
     uint32_t heartbeat_owner = 0;
     uint8_t state_key[12] = {0};
@@ -711,6 +751,7 @@ static void serve(void *arg) {
         send_presentation(now_us, &present_sent_us, &present_key);
         #if OPENMBOT_HW
         send_hw(now_us, &hw_sent_us, &hw_key, &hw_text_us);
+        send_post(now_us, &post_sent_us, &post_key, &post_text_us, &post_tries);
         #endif
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
     }

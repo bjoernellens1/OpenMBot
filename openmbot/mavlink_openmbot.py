@@ -364,6 +364,7 @@ MAVLINK_MSG_ID_UNKNOWN = -2
 MAVLINK_MSG_ID_OPENMBOT_STATE = 42000
 MAVLINK_MSG_ID_OPENMBOT_PRESENTATION = 42001
 MAVLINK_MSG_ID_OPENMBOT_HW = 42150
+MAVLINK_MSG_ID_OPENMBOT_POST = 42200
 
 
 class MAVLink_openmbot_state_message(MAVLink_message):
@@ -516,10 +517,61 @@ class MAVLink_openmbot_hw_message(MAVLink_message):
 setattr(MAVLink_openmbot_hw_message, "name", mavlink_msg_deprecated_name_property())
 
 
+class MAVLink_openmbot_post_message(MAVLink_message):
+    """
+    Power-on self-test (docs/SELFTEST.md): outcome and the result of
+    every check. Sent when a run changes the record and every 5 s
+    while a record exists.
+    """
+
+    id = MAVLINK_MSG_ID_OPENMBOT_POST
+    msgname = "OPENMBOT_POST"
+    fieldnames = ["time_boot_ms", "outcome", "trigger", "flags", "seq", "count_ok", "count_warn", "count_fail", "count_skipped", "results", "reasons"]
+    ordered_fieldnames = ["time_boot_ms", "outcome", "trigger", "flags", "seq", "count_ok", "count_warn", "count_fail", "count_skipped", "results", "reasons"]
+    fieldtypes = ["uint32_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t"]
+    fielddisplays_by_name: Dict[str, str] = {}
+    fieldenums_by_name: Dict[str, str] = {}
+    fieldunits_by_name: Dict[str, str] = {"time_boot_ms": "ms"}
+    native_format = bytearray(b"<IBBBBBBBBBB")
+    orders = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    lengths = [1, 1, 1, 1, 1, 1, 1, 1, 1, 16, 16]
+    array_lengths = [0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16]
+    crc_extra = 20
+    unpacker = struct.Struct("<IBBBBBBBB16B16B")
+    instance_field = None
+    instance_offset = -1
+
+    def __init__(self, time_boot_ms: int, outcome: int, trigger: int, flags: int, seq: int, count_ok: int, count_warn: int, count_fail: int, count_skipped: int, results: Sequence[int], reasons: Sequence[int]):
+        MAVLink_message.__init__(self, MAVLink_openmbot_post_message.id, MAVLink_openmbot_post_message.msgname)
+        self._fieldnames = MAVLink_openmbot_post_message.fieldnames
+        self._instance_field = MAVLink_openmbot_post_message.instance_field
+        self._instance_offset = MAVLink_openmbot_post_message.instance_offset
+        self.time_boot_ms = time_boot_ms
+        self.outcome = outcome
+        self.trigger = trigger
+        self.flags = flags
+        self.seq = seq
+        self.count_ok = count_ok
+        self.count_warn = count_warn
+        self.count_fail = count_fail
+        self.count_skipped = count_skipped
+        self.results = results
+        self.reasons = reasons
+
+    def pack(self, mav: "MAVLink", force_mavlink1: bool = False) -> bytes:
+        return self._pack(mav, self.crc_extra, self.unpacker.pack(self.time_boot_ms, self.outcome, self.trigger, self.flags, self.seq, self.count_ok, self.count_warn, self.count_fail, self.count_skipped, self.results[0], self.results[1], self.results[2], self.results[3], self.results[4], self.results[5], self.results[6], self.results[7], self.results[8], self.results[9], self.results[10], self.results[11], self.results[12], self.results[13], self.results[14], self.results[15], self.reasons[0], self.reasons[1], self.reasons[2], self.reasons[3], self.reasons[4], self.reasons[5], self.reasons[6], self.reasons[7], self.reasons[8], self.reasons[9], self.reasons[10], self.reasons[11], self.reasons[12], self.reasons[13], self.reasons[14], self.reasons[15]), force_mavlink1=force_mavlink1)
+
+
+# Define name on the class for backwards compatibility (it is now msgname).
+# Done with setattr to hide the class variable from mypy.
+setattr(MAVLink_openmbot_post_message, "name", mavlink_msg_deprecated_name_property())
+
+
 mavlink_map: Dict[int, Type[MAVLink_message]] = {
     MAVLINK_MSG_ID_OPENMBOT_STATE: MAVLink_openmbot_state_message,
     MAVLINK_MSG_ID_OPENMBOT_PRESENTATION: MAVLink_openmbot_presentation_message,
     MAVLINK_MSG_ID_OPENMBOT_HW: MAVLink_openmbot_hw_message,
+    MAVLINK_MSG_ID_OPENMBOT_POST: MAVLink_openmbot_post_message,
 }
 
 
@@ -1041,3 +1093,45 @@ class MAVLink(object):
 
         """
         self.send(self.openmbot_hw_encode(time_boot_ms, reset_ok_mask, reset_failed_mask, shield_since_ms, chassis_mv, cpu_mhz, shield_state, shield_flags, shield_attempts, reset_level, reset_seq, power_level, periph_actual, periph_mode), force_mavlink1=force_mavlink1)
+
+    def openmbot_post_encode(self, time_boot_ms: int, outcome: int, trigger: int, flags: int, seq: int, count_ok: int, count_warn: int, count_fail: int, count_skipped: int, results: Sequence[int], reasons: Sequence[int]) -> MAVLink_openmbot_post_message:
+        """
+        Power-on self-test (docs/SELFTEST.md): outcome and the result of every
+        check. Sent when a run changes the record and every 5 s while
+        a record exists.
+
+        time_boot_ms              : Robot clock of the last record update. [ms] (type:uint32_t)
+        outcome                   : 0 none, 1 ok, 2 warn, 3 fail. (type:uint8_t)
+        trigger                   : 0 power-on, 1 first boot after an install, 2 plain boot, 3 on demand. (type:uint8_t)
+        flags                     : bit0 the motor twitch was part of the run, bit1 running (results still arriving). (type:uint8_t)
+        seq                       : Runs since power-on. (type:uint8_t)
+        count_ok                  : Checks with result ok. (type:uint8_t)
+        count_warn                : Checks with result warn. (type:uint8_t)
+        count_fail                : Checks with result fail. (type:uint8_t)
+        count_skipped             : Checks skipped. (type:uint8_t)
+        results                   : Per check (cpu, i2c, imu, wifi, mavlink, shield, battery, sonar, color, lcd, leds, motor_left, motor_right, audio, 2 unused): 0 not run, 1 ok, 2 warn, 3 fail, 4 skipped. (type:uint8_t)
+        reasons                   : Per check reason code: 0 none, 1 absent, 2 out of range, 3 wrong identity, 4 no movement, 5 wrong direction, 6 aborted, 7 busy, 8 prerequisite, 9 battery, 10 tilt, 11 moving, 12 switched off, 13 weak, 14 net displacement, 15 stale, 16 other. (type:uint8_t)
+
+        """
+        return MAVLink_openmbot_post_message(time_boot_ms, outcome, trigger, flags, seq, count_ok, count_warn, count_fail, count_skipped, results, reasons)
+
+    def openmbot_post_send(self, time_boot_ms: int, outcome: int, trigger: int, flags: int, seq: int, count_ok: int, count_warn: int, count_fail: int, count_skipped: int, results: Sequence[int], reasons: Sequence[int], force_mavlink1: bool = False) -> None:
+        """
+        Power-on self-test (docs/SELFTEST.md): outcome and the result of every
+        check. Sent when a run changes the record and every 5 s while
+        a record exists.
+
+        time_boot_ms              : Robot clock of the last record update. [ms] (type:uint32_t)
+        outcome                   : 0 none, 1 ok, 2 warn, 3 fail. (type:uint8_t)
+        trigger                   : 0 power-on, 1 first boot after an install, 2 plain boot, 3 on demand. (type:uint8_t)
+        flags                     : bit0 the motor twitch was part of the run, bit1 running (results still arriving). (type:uint8_t)
+        seq                       : Runs since power-on. (type:uint8_t)
+        count_ok                  : Checks with result ok. (type:uint8_t)
+        count_warn                : Checks with result warn. (type:uint8_t)
+        count_fail                : Checks with result fail. (type:uint8_t)
+        count_skipped             : Checks skipped. (type:uint8_t)
+        results                   : Per check (cpu, i2c, imu, wifi, mavlink, shield, battery, sonar, color, lcd, leds, motor_left, motor_right, audio, 2 unused): 0 not run, 1 ok, 2 warn, 3 fail, 4 skipped. (type:uint8_t)
+        reasons                   : Per check reason code: 0 none, 1 absent, 2 out of range, 3 wrong identity, 4 no movement, 5 wrong direction, 6 aborted, 7 busy, 8 prerequisite, 9 battery, 10 tilt, 11 moving, 12 switched off, 13 weak, 14 net displacement, 15 stale, 16 other. (type:uint8_t)
+
+        """
+        self.send(self.openmbot_post_encode(time_boot_ms, outcome, trigger, flags, seq, count_ok, count_warn, count_fail, count_skipped, results, reasons), force_mavlink1=force_mavlink1)

@@ -96,6 +96,8 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
             ${CMAKE_CURRENT_LIST_DIR}/hw_logic.c
             ${CMAKE_CURRENT_LIST_DIR}/hw_command.c
             ${CMAKE_CURRENT_LIST_DIR}/hw_reset.c
+            ${CMAKE_CURRENT_LIST_DIR}/selftest_logic.c
+            ${CMAKE_CURRENT_LIST_DIR}/selftest.c
             ${CMAKE_CURRENT_LIST_DIR}/peripherals.c
             ${CMAKE_CURRENT_LIST_DIR}/shield_supervisor.c
             ${CMAKE_CURRENT_LIST_DIR}/chassis_sense.c)

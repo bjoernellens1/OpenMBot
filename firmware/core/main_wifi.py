@@ -1,7 +1,12 @@
 # OpenMBot Wi-Fi Link startup script (Connected profile). Install as /main.py.
 # Silent no-op without /wifi.json and /link.key; never blocks USB Link.
-# Also starts the LCD status display when /status_display.py is installed.
+# Also starts the LCD status display when /status_display.py is installed, and the power-on self-test
+# (docs/SELFTEST.md) when /selftest.py is installed: it runs in its own thread after Link and MAVLink are up.
+_wlan = None
+
+
 def _start():
+    global _wlan
     import json
     import time
 
@@ -14,6 +19,7 @@ def _start():
     if len(key) != 32:
         return
     wlan = network.WLAN(network.STA_IF)
+    _wlan = wlan
     try:
         import status_display
 
@@ -63,5 +69,13 @@ except Exception:
 
 try:
     _start()
+except Exception:
+    pass
+
+try:
+    # Optional /selftest.py: power-on self-test; its thread never blocks Link, MAVLink or the REPL.
+    import selftest
+
+    selftest.start(_wlan, _wlan is not None)
 except Exception:
     pass

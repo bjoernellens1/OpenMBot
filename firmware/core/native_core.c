@@ -1392,6 +1392,10 @@ static uint32_t task_runtime(TaskHandle_t task) {
 }
 #endif
 
+#if OPENMBOT_HW
+extern mp_obj_t openmbot_selftest_health_dict(void);  // selftest.c
+#endif
+
 static mp_obj_t core_health(void) {
     portENTER_CRITICAL(&snapshot_lock);
     esp_err_t error = startup_error;
@@ -1405,6 +1409,9 @@ static mp_obj_t core_health(void) {
     #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
     #define UINT(key, value) STORE(key, mp_obj_new_int_from_uint(value))
     UINT(MP_QSTR_startup_error, error);
+    #if OPENMBOT_HW
+    dict_put(dict, "post", openmbot_selftest_health_dict());  // power-on self-test record (docs/SELFTEST.md)
+    #endif
     STORE(MP_QSTR_debug_mode, mp_obj_new_bool(debug_mode_active()));
     UINT(MP_QSTR_debug_gates_open, debug_gates_mask());
     STORE(MP_QSTR_acquisition_core, MP_OBJ_NEW_SMALL_INT(core));

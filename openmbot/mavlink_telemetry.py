@@ -22,7 +22,16 @@ except ImportError:  # pymavlink is optional on the host
 PORT = 14550
 STALE_S = 1.5
 GCS_SYSTEM, GCS_COMPONENT = 255, 190
-PRIVATE_IDS = {42000: "OPENMBOT_STATE", 42001: "OPENMBOT_PRESENTATION"}
+PRIVATE_IDS = {42000: "OPENMBOT_STATE", 42001: "OPENMBOT_PRESENTATION", 42200: "OPENMBOT_POST"}
+POST_STALE_S = 15.0  # the firmware repeats the record every 5 s
+# Power-on self-test vocabulary (firmware/core/selftest_logic.h, docs/SELFTEST.md); index = wire value.
+POST_CHECKS = ("cpu", "i2c", "imu", "wifi", "mavlink", "shield", "battery", "sonar", "color", "lcd", "leds",
+               "motor_left", "motor_right", "audio")
+POST_RESULTS = ("not_run", "ok", "warn", "fail", "skipped")
+POST_REASONS = ("none", "absent", "range", "wrong_id", "no_movement", "wrong_direction", "aborted", "busy",
+                "prerequisite", "battery", "tilt", "moving", "off", "weak", "net_displacement", "stale", "other")
+POST_OUTCOMES = ("none", "ok", "warn", "fail")
+POST_TRIGGERS = ("power_on", "install", "boot", "demand")
 STOP_REASONS = ("idle", "requested", "expired", "encoder_stale", "wheel_stalled", "session_changed",
                 "vm_reset", "maintenance", "watchdog_failure", "link_lost")
 _NO_VOLTAGE = 0xFFFF
@@ -37,6 +46,24 @@ def _message_id(datagram):
     if len(datagram) >= 10 and datagram[0] == 0xFD:
         return datagram[7] | datagram[8] << 8 | datagram[9] << 16
     return None
+
+
+def _name(names, index):
+    return names[index] if index < len(names) else str(index)
+
+
+def decode_post(message):
+    """OPENMBOT_POST -> {'outcome', 'trigger', 'motors', 'running', 'seq', 'counts', 'checks'}."""
+    checks = {}
+    for index, name in enumerate(POST_CHECKS):
+        checks[name] = {"result": _name(POST_RESULTS, message.results[index]),
+                        "reason": _name(POST_REASONS, message.reasons[index])}
+    return {"outcome": _name(POST_OUTCOMES, message.outcome), "trigger": _name(POST_TRIGGERS, message.trigger),
+            "motors": bool(message.flags & 1), "running": bool(message.flags & 2), "seq": message.seq,
+            "time_boot_ms": message.time_boot_ms,
+            "counts": {"ok": message.count_ok, "warn": message.count_warn, "fail": message.count_fail,
+                       "skipped": message.count_skipped},
+            "checks": checks}
 
 
 class MavlinkTelemetry:
@@ -143,10 +170,10 @@ class MavlinkTelemetry:
         return (device_ms * 1_000_000 - self.clock_offset_ns) / 1e9
 
     # ---- output ----
-    def _get(self, name, now):
+    def _get(self, name, now, stale_s=STALE_S):
         with self._lock:
             entry = self._latest.get(name)
-        if entry is None or now - entry[0] > STALE_S:
+        if entry is None or now - entry[0] > stale_s:
             return None
         return entry[1]
 
@@ -155,7 +182,7 @@ class MavlinkTelemetry:
         now = self._clock() if now is None else now
         tel = {"tilt": None, "imu_yaw": None, "yaw_gyro": None, "pose": None, "pose_source": None,
                "battery_v": None, "colors": None, "colors_raw": None, "stop_reason": None, "stop_code": None,
-               "led": None, "eyes": None, "screen_counter": None, "sound": None,
+               "led": None, "eyes": None, "screen_counter": None, "sound": None, "post": None,
                "range_m": None, "range_device_ms": None, "mavlink": bool(self._latest)}
         attitude = self._get("ATTITUDE", now)
         if attitude is not None and all(math.isfinite(v) for v in (attitude.roll, attitude.pitch, attitude.yaw)):
@@ -187,6 +214,9 @@ class MavlinkTelemetry:
             code = state.stop_reason
             tel["stop_code"] = code
             tel["stop_reason"] = STOP_REASONS[code] if code < len(STOP_REASONS) else str(code)
+        post = self._get("OPENMBOT_POST", now, POST_STALE_S)
+        if post is not None:
+            tel["post"] = decode_post(post)
         present = self._get("OPENMBOT_PRESENTATION", now)
         if present is not None:
             if present.flags & 1:

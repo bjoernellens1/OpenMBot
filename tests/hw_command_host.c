@@ -23,6 +23,16 @@ int openmbot_hw_peripheral_set(int id, int mode, uint32_t value, bool force) {
 
 bool openmbot_hw_reset_request_level(int level) { return level == 3; }
 
+static int selftest_calls, selftest_motors;
+static bool selftest_accept = true;
+bool openmbot_selftest_request(bool motors) {
+    ++selftest_calls;
+    selftest_motors = motors;
+    return selftest_accept;
+}
+void t_selftest(int accept) { selftest_accept = accept != 0; selftest_calls = 0; }
+int t_selftest_calls(int *motors) { *motors = selftest_motors; return selftest_calls; }
+
 void t_set_result(int code) { result_code = code; calls = 0; }
 int t_calls(void) { return calls; }
 int t_last(uint32_t *out) {
