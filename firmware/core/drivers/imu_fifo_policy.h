@@ -17,6 +17,7 @@ enum {
     IMU_FIFO_RETRY_FIRST_US = 10000000,     // first retry while in polling mode
     IMU_FIFO_RETRY_SECOND_US = 30000000,
     IMU_FIFO_RETRY_LATER_US = 120000000,    // every later retry
+    IMU_FIFO_PEER_RECHECK_US = 1000000,    // check an active pose consumer at most once a second
 };
 
 typedef enum {
@@ -52,8 +53,9 @@ static inline int64_t imu_fifo_retry_interval_us(unsigned retries) {
 
 // A task in polling mode retries the FIFO bring-up once the interval has passed (never in low power or under a probe hold).
 static inline bool imu_fifo_background_retry_due(bool fifo_active, bool low_power, bool held, int64_t now_us,
-                                                 int64_t last_attempt_us, unsigned retries) {
-    return !fifo_active && imu_fifo_wanted(low_power) && !held
+                                                 int64_t last_attempt_us, unsigned retries,
+                                                 int64_t retry_not_before_us) {
+    return !fifo_active && imu_fifo_wanted(low_power) && !held && now_us >= retry_not_before_us
         && now_us - last_attempt_us >= imu_fifo_retry_interval_us(retries);
 }
 

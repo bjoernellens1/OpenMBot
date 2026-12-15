@@ -26,8 +26,8 @@ def lib(tmp_path_factory):
         "int resets(unsigned a, int r) { return imu_fifo_attempt_resets(a, r); }\n"
         "int another(unsigned d, int fifo, int lp) { return imu_fifo_another_attempt(d, fifo, lp); }\n"
         "long long interval(unsigned n) { return imu_fifo_retry_interval_us(n); }\n"
-        "int due(int fifo, int lp, int held, long long now, long long last, unsigned n) {\n"
-        "  return imu_fifo_background_retry_due(fifo, lp, held, now, last, n); }\n"
+        "int due(int fifo, int lp, int held, long long now, long long last, unsigned n, long long not_before) {\n"
+        "  return imu_fifo_background_retry_due(fifo, lp, held, now, last, n, not_before); }\n"
         "unsigned chunk(unsigned rem, unsigned bp) { return (unsigned)imu_fifo_chunk(rem, (uint8_t)bp); }\n"
         "unsigned txn(unsigned n, unsigned bp) { return imu_fifo_transactions(n, (uint8_t)bp, 14); }\n"
         "unsigned in_use(unsigned v, int tripped) { return imu_fifo_burst_in_use((uint8_t)v, tripped); }\n"
@@ -37,7 +37,7 @@ def lib(tmp_path_factory):
     dll = ctypes.CDLL(str(so))
     dll.interval.restype = ctypes.c_longlong
     dll.interval.argtypes = [ctypes.c_uint]
-    dll.due.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong, ctypes.c_uint]
+    dll.due.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong, ctypes.c_uint, ctypes.c_longlong]
     for name in ("chunk", "txn", "in_use"):
         getattr(dll, name).restype = ctypes.c_uint
     return dll
@@ -77,18 +77,23 @@ def test_every_configure_path_ends_in_fifo_when_the_chip_cooperates(lib):
 
 def test_polling_mode_retries_in_the_background_with_a_growing_interval(lib):
     assert [lib.interval(n) for n in range(4)] == [10 * S, 30 * S, 120 * S, 120 * S]
-    assert lib.due(0, 0, 0, 9 * S, 0, 0) == 0
-    assert lib.due(0, 0, 0, 10 * S, 0, 0) == 1
-    assert lib.due(0, 0, 0, 29 * S, 0, 1) == 0
-    assert lib.due(0, 0, 0, 30 * S, 0, 1) == 1
-    assert lib.due(0, 0, 0, 119 * S, 0, 5) == 0
-    assert lib.due(0, 0, 0, 120 * S, 0, 5) == 1
+    assert lib.due(0, 0, 0, 9 * S, 0, 0, 0) == 0
+    assert lib.due(0, 0, 0, 10 * S, 0, 0, 0) == 1
+    assert lib.due(0, 0, 0, 29 * S, 0, 1, 0) == 0
+    assert lib.due(0, 0, 0, 30 * S, 0, 1, 0) == 1
+    assert lib.due(0, 0, 0, 119 * S, 0, 5, 0) == 0
+    assert lib.due(0, 0, 0, 120 * S, 0, 5, 0) == 1
 
 
 def test_background_retry_never_runs_with_fifo_active_in_low_power_or_under_a_probe_hold(lib):
-    assert lib.due(1, 0, 0, 1000 * S, 0, 0) == 0
-    assert lib.due(0, 1, 0, 1000 * S, 0, 0) == 0
-    assert lib.due(0, 0, 1, 1000 * S, 0, 0) == 0
+    assert lib.due(1, 0, 0, 1000 * S, 0, 0, 0) == 0
+    assert lib.due(0, 1, 0, 1000 * S, 0, 0, 0) == 0
+    assert lib.due(0, 0, 1, 1000 * S, 0, 0, 0) == 0
+
+
+def test_peer_deferral_preserves_an_overdue_retry(lib):
+    assert lib.due(0, 0, 0, 120 * S, 0, 5, 121 * S) == 0
+    assert lib.due(0, 0, 0, 121 * S, 0, 5, 121 * S) == 1
 
 
 @pytest.mark.parametrize("remaining,bp,expected", [(8, 4, 4), (3, 4, 3), (1, 4, 1), (8, 2, 2), (8, 1, 1), (8, 0, 8)])
@@ -120,6 +125,8 @@ def test_driver_wiring():
     assert text.index("IMU_WOM_INTEL_CTRL, 0x00") < text.index("fifo_bring_up();")
     # background retry and burst chunking go through the policy
     assert "imu_fifo_background_retry_due(" in text and "imu_fifo_chunk(" in text
+    assert "state.gyro_valid && openmbot_mavlink_health().peer" in text
+    assert "retry_not_before_us = retry_now_us + IMU_FIFO_PEER_RECHECK_US" in text
     # read cost is measured for byte-wise and burst reads (inside read_fifo) and published
     assert "state.read_us = " in text and "state.read_us_max = " in text and "state.burst_guard_trips = " in text
     assert "state.fifo_count_max = " in text

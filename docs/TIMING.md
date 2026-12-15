@@ -128,3 +128,7 @@ One stationary CyberPi check used the quaternion image with the chassis off on U
 | Active | 23.88 | 58.1 / 62 ms | 133.3 / 188 ms | 90.0 ms |
 
 This capture establishes the timing split in this bench condition. The long Idle gap also appears in device timestamps, and host arrival remains bursty in both windows. The captured hardware summary did not include Wi-Fi modem settings, and there were no motor commands in these windows. Repeat with an attended drive to measure moving control and distinguish power-state effects from run-to-run variation.
+
+The longer stationary trace contained three pose gaps of roughly 0.86 seconds, spaced 120.6–120.7 seconds apart. IMU and attitude messages still arrived during those gaps. The spacing matched the optional FIFO reconfiguration schedule while the IMU was in direct-read fallback.
+
+After deferring planned FIFO retries during healthy direct reads with an active MAVLink peer, the rebuilt image was installed and confirmed by Wi-Fi OTA. With the robot stopped, chassis off, and the same dashboard receiving, the next 255-second trace delivered 6,137 pose packets at 24.07 Hz. The device interval p99 was 59.54 ms and its maximum was 94.94 ms. The host receive interval p99 was 120.0 ms and its maximum was 249.3 ms. Estimated pose age at the host was 48.4 ms median and 111.7 ms p95. This capture spans two of the former retry periods. Network and host receive variation remains, and moving setpoint and command-to-motor latency still require an attended drive.

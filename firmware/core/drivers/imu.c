@@ -24,6 +24,9 @@
 #include "imu_gyro_check.h"
 #include "imu_wom.h"
 #include "../stamp.h"
+#if OPENMBOT_MAVLINK
+#include "../native_mavlink.h"
+#endif
 
 #define ADDR_IMU 0x69
 #define I2C_HZ 400000
@@ -445,6 +448,7 @@ static void imu_task(void *arg) {
     int64_t window_start = 0;
     int64_t gyro_invalid_since = 0, last_recover = -GYRO_RECOVER_GAP_US;
     bool soft_retry = false;
+    int64_t retry_not_before_us = 0;
     openmbot_imu_t state = {0};
     imu_clock_t clock;
     imu_clock_init(&clock, 1000000000 / 200);
@@ -540,12 +544,24 @@ static void imu_task(void *arg) {
                     }
                 }
             }
-            if (imu_fifo_background_retry_due(mode == IMU_MODE_FIFO, low_power, hold_request, esp_timer_get_time(),
-                                              last_fifo_attempt_us, fifo_retries)) {
-                ++fifo_retries;  // stuck in register polling: bring-up again after a DEVICE_RESET
-                reset_req = true;
-                soft_retry = true;
-                break;
+            const int64_t retry_now_us = esp_timer_get_time();
+            if (imu_fifo_background_retry_due(mode == IMU_MODE_FIFO, low_power, hold_request, retry_now_us,
+                                              last_fifo_attempt_us, fifo_retries, retry_not_before_us)) {
+                #if OPENMBOT_MAVLINK
+                // A healthy direct-read stream is more useful than a planned reset while
+                // someone is receiving pose data. Actual gyro recovery still runs below.
+                const bool preserve_stream = state.gyro_valid && openmbot_mavlink_health().peer;
+                #else
+                const bool preserve_stream = false;
+                #endif
+                if (preserve_stream) {
+                    retry_not_before_us = retry_now_us + IMU_FIFO_PEER_RECHECK_US;
+                } else {
+                    ++fifo_retries;
+                    reset_req = true;
+                    soft_retry = true;
+                    break;
+                }
             }
             const TickType_t period = pdMS_TO_TICKS(low_power ? LOW_POWER_POLL_MS
                 : (mode == IMU_MODE_FIFO ? POLL_MS : DIRECT_POLL_MS));
