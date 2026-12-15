@@ -22,14 +22,23 @@ class ClockSync:
         self._min = min_samples
         self._fit = None  # (host_ref_s, offset_at_ref_s, drift, residual_rms_s)
         self.best_rtt_s = None
+        self._last_send_s = self._last_device_s = self._epoch_start_s = None
 
     def add(self, host_send_s, host_recv_s, device_rx_us, device_tx_us):
         """Add one exchange (host times in seconds, device times in microseconds)."""
         t0, t3 = host_send_s, host_recv_s
         t1, t2 = device_rx_us * 1e-6, device_tx_us * 1e-6
         rtt = (t3 - t0) - (t2 - t1)
-        if rtt < 0:
+        if rtt < 0 or (self._epoch_start_s is not None and t0 < self._epoch_start_s):
             return False
+        if self._last_send_s is None or t0 > self._last_send_s:
+            if self._last_device_s is not None and t1 < self._last_device_s - 1.0:
+                # The device clock restarted. Mixing old and new points creates a
+                # fictitious drift and can make a fresh sensor reading look stale.
+                self._samples.clear()
+                self.best_rtt_s = None
+                self._epoch_start_s = t0
+            self._last_send_s, self._last_device_s = t0, t1
         offset = ((t1 - t0) + (t2 - t3)) / 2  # device_time - host_time at the exchange midpoint
         self._samples.append(((t0 + t3) / 2, offset, rtt))
         self._refit()

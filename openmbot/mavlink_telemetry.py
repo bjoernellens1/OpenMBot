@@ -73,6 +73,9 @@ class MavlinkTelemetry:
         self.clock_offset_ns = None  # device minus host clock (wall time_ns): median of the low-RTT TIMESYNC samples, slew-limited
         self._sync = []              # recent (rtt_ns, offset_ns), newest last
         self._sync_at = None         # host monotonic s of the last accepted sample
+        self._last_device_sync_ns = None
+        self._last_sync_request_ns = None
+        self._sync_epoch_request_ns = None
         self.debug = None            # optional callable(kind, **fields), e.g. DebugLog.log: every parsed message
         self.rx_window = []          # (receipt time) of the last second of datagrams, for the stream rate
         self.pose_ready = threading.Event()
@@ -181,6 +184,15 @@ class MavlinkTelemetry:
         rtt = now_ns - message.ts1
         if rtt <= 0 or rtt > 2_000_000_000:
             return
+        if self._sync_epoch_request_ns is not None and message.ts1 < self._sync_epoch_request_ns:
+            return
+        if self._last_sync_request_ns is None or message.ts1 > self._last_sync_request_ns:
+            if self._last_device_sync_ns is not None and message.tc1 < self._last_device_sync_ns - 1_000_000_000:
+                self._sync.clear()
+                self.clock_offset_ns = None
+                self._sync_epoch_request_ns = message.ts1
+            self._last_device_sync_ns = message.tc1
+            self._last_sync_request_ns = message.ts1
         self._sync.append((rtt, message.tc1 - (message.ts1 + now_ns) // 2))
         del self._sync[:-self.SYNC_KEEP]
         best = sorted(self._sync)[:max(1, (len(self._sync) + 1) // 2)]
@@ -195,10 +207,19 @@ class MavlinkTelemetry:
         self._sync_at = t
 
     def device_to_host_s(self, device_ms):
-        """Host monotonic seconds of a robot time_boot_ms (None until TIMESYNC answered)."""
+        """Host wall-clock seconds of a robot time_boot_ms (None until TIMESYNC answered)."""
         if self.clock_offset_ns is None:
             return None
         return (device_ms * 1_000_000 - self.clock_offset_ns) / 1e9
+
+    def _pose_age_ms(self, device_us):
+        offset = self.clock_offset_ns
+        if offset is None or len(self._sync) < 3 or self._sync_at is None or self._clock() - self._sync_at > 5.0:
+            return None
+        age = (time.time_ns() + offset - device_us * 1000) / 1e6
+        # A small negative result can come from an asymmetric exchange; a large
+        # discrepancy means the device and host are not in the same boot epoch.
+        return round(max(0.0, age), 1) if -20.0 <= age < 2000.0 else None
 
     # ---- output ----
     def _get(self, name, now, stale_s=STALE_S):
@@ -278,6 +299,7 @@ class MavlinkTelemetry:
                 tel["pose"] = pose
                 tel["pose_source"] = "device-estimate"
                 tel["pose_t_us"] = int(odometry.time_usec)
+                tel["stream"]["pose_age_ms"] = self._pose_age_ms(tel["pose_t_us"])
         imu = self._get("SCALED_IMU", now)
         if imu is not None:
             tel["imu_sample"] = (imu.time_boot_ms * 1000,

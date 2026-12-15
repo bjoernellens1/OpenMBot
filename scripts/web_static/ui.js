@@ -201,7 +201,8 @@ function renderConn(d){
   const p=d.battery_percent;$('batpct').textContent=p==null?'--':p+'%';
   const f=$('batfill');f.style.width=(p==null?0:Math.max(0,Math.min(100,p)))+'%';f.style.background=p==null?'#5b6877':p<20?'#ef4444':p<40?'#f59e0b':'#2fbf71';
   renderPower(TELE.tel&&TELE.tel.power);
-  $('age').textContent=d.sample_age_ms==null?'':'sample '+d.sample_age_ms.toFixed(0)+' ms';
+  const poseAge=TELE.tel?.stream?.pose_age_ms;
+  $('age').textContent=poseAge!=null?'pose '+poseAge.toFixed(0)+' ms':d.sample_age_ms==null?'':'sample '+d.sample_age_ms.toFixed(0)+' ms';
   if(!dbgEl.open)return;
   const reach=performance.now()-lastGood>500?'<b style="color:#ef4444">NO SERVER</b>':'ok';
   const P=TELE.perf||{},M=TELE.mapStats||{};

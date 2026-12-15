@@ -628,8 +628,10 @@ class MavlinkRobot:
             range_m, range_us = ranged[2], ranged[1]
             receipt = receipt if receipt is not None else ranged[0]
         primary = encoder_us if encoder_us is not None else range_us
-        if primary is not None and self.clock_sync.ready:
-            return SensorSample(left, right, range_m, self.clock_sync.device_to_host(primary), "device_synced",
-                                encoder_us, range_us)
+        if primary is not None:
+            with self._state:
+                if self.clock_sync.ready:
+                    return SensorSample(left, right, range_m, self.clock_sync.device_to_host(primary), "device_synced",
+                                        encoder_us, range_us)
         return SensorSample(left, right, range_m, now if receipt is None else receipt, "host_receipt",
                             encoder_us, range_us)

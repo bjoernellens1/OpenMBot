@@ -127,6 +127,19 @@ def test_clock_sync_symmetric_quiet_link_is_sub_millisecond():
     assert abs(sync.offset_s - 500.0) < 1e-4 and abs(sync.drift_ppm) < 1
 
 
+def test_clock_sync_discards_old_fit_after_reboot():
+    sync = ClockSync()
+    for i in range(5):
+        assert sync.add(100.0 + i, 100.004 + i, (30.002 + i) * 1e6, (30.002 + i) * 1e6)
+    assert sync.ready
+    assert sync.add(106.0, 106.004, 200_000, 200_000)
+    assert not sync.ready and sync.best_rtt_s is None
+    assert not sync.add(105.0, 106.02, 35_002_000, 35_002_000)  # late old-boot response
+    assert sync.add(107.0, 107.004, 1_200_000, 1_200_000)
+    assert sync.add(108.0, 108.004, 2_200_000, 2_200_000)
+    assert sync.device_to_host(2_200_000) == pytest.approx(108.002, abs=1e-6)
+
+
 _SESSION = b"session1"
 _VERSION = b"\x01\x1c\x00"
 

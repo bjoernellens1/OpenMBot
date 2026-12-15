@@ -474,6 +474,26 @@ def test_timesync_offset_is_a_slew_limited_median(monkeypatch):
     assert 0 < rx.clock_offset_ns - base <= 2_100_000
 
 
+def test_pose_age_relearns_clock_after_device_reboot(monkeypatch):
+    from types import SimpleNamespace
+
+    clock = [100.0]
+    rx = mt.MavlinkTelemetry("127.0.0.1", clock=lambda: clock[0])
+    monkeypatch.setattr(mt.time, "time_ns", lambda: int(clock[0] * 1e9))
+    for delay in range(3):
+        clock[0] = 100.0 + delay
+        rx._timesync(SimpleNamespace(ts1=mt.time.time_ns() - 4_000_000,
+                                    tc1=30_000_000_000 + delay * 1_000_000_000), clock[0])
+    assert rx._pose_age_ms(31_980_000) == pytest.approx(22, abs=0.1)
+    for delay in range(3):
+        clock[0] = 103.0 + delay
+        rx._timesync(SimpleNamespace(ts1=mt.time.time_ns() - 4_000_000,
+                                    tc1=1_000_000_000 + delay * 1_000_000_000), clock[0])
+        if delay < 2:
+            assert rx._pose_age_ms(1_000_000 + delay * 1_000_000) is None
+    assert rx._pose_age_ms(2_980_000) == pytest.approx(22, abs=0.1)
+
+
 def test_debug_log_writes_messages_commands_and_never_blocks(tmp_path, peer):
     from openmbot.mavlink_robot import MavlinkRobot
     path = tmp_path / "dbg.jsonl"
