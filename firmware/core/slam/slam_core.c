@@ -86,50 +86,79 @@ float slam_update(float *x, float *P, int n, const int *idx, int k, int m, const
 
 static float sigma_range(float r) { return 0.004f + 0.006f * r; }
 
+void slam_fit_begin(slam_fit_t *f, float al, float d, const float *beta, const float *r, const float *px, const float *py, int n, int iters,
+                    unsigned char *inl) {
+    memset(f, 0, sizeof *f);
+    f->al = al; f->d = d; f->beta = beta; f->r = r; f->px = px; f->py = py; f->n = n; f->iters = iters; f->inl = inl;
+}
+
+static float gate_of(float sig) { return 3.0f * sig > 0.012f ? 3.0f * sig : 0.012f; }
+
+// Returns 1 when finished. stage 0: Gauss-Newton iterations, 1: final inlier mask at the converged wall, 2: done.
+int slam_fit_run(slam_fit_t *f, int budget) {
+    while (f->stage < 2 && budget > 0) {
+        if (f->stage == 0) {
+            if (f->i == 0) {
+                if (f->it >= f->iters) { f->stage = 1; f->cnt = 0; continue; }
+                f->ca = cosf(f->al); f->sa = sinf(f->al);
+                f->a11 = f->a12 = f->a22 = f->g1 = f->g2 = 0.0f; f->cnt = 0;
+            }
+            float ca = f->ca, sa = f->sa, al = f->al;
+            int end = f->i + budget < f->n ? f->i + budget : f->n;
+            budget -= end - f->i;
+            for (int i = f->i; i < end; i++) {
+                float D = f->d - ca * f->px[i] - sa * f->py[i];
+                float wb = wrapf(f->beta[i] - al);
+                float e = fabsf(wb) - HALF; if (e < 0) e = 0;
+                f->inl[i] = 0;
+                if (e >= MAX_INC) continue;
+                float ec = e < 1.5f ? e : 1.5f, ce = cosf(ec);
+                float res = f->r[i] - D / ce, sig = sigma_range(f->r[i]);
+                if (fabsf(res) >= gate_of(sig)) continue;
+                f->inl[i] = 1; f->cnt++;
+                float sgn = -(wb > 0 ? 1.0f : (wb < 0 ? -1.0f : 0.0f));
+                float Ja = (sa * f->px[i] - ca * f->py[i]) / ce + (e > 0 ? D * sinf(ec) / (ce * ce) * sgn : 0.0f);
+                float Jd = 1.0f / ce, w = 1.0f / sig;
+                Ja *= w; Jd *= w; res *= w;
+                f->a11 += Ja * Ja; f->a12 += Ja * Jd; f->a22 += Jd * Jd; f->g1 += Ja * res; f->g2 += Jd * res;
+            }
+            f->i = end;
+            if (end < f->n) continue;
+            f->i = 0;
+            if (f->cnt < 8) { f->result = 0; f->stage = 2; break; }
+            float a11 = f->a11 + 1e-9f, a22 = f->a22 + 1e-9f, a12 = f->a12;
+            float det = a11 * a22 - a12 * a12;
+            float s1 = (a22 * f->g1 - a12 * f->g2) / det, s2 = (-a12 * f->g1 + a11 * f->g2) / det;
+            f->al += s1 < -0.1f ? -0.1f : (s1 > 0.1f ? 0.1f : s1);
+            f->d += s2 < -0.3f ? -0.3f : (s2 > 0.3f ? 0.3f : s2);
+            f->cov[0] = a22 / det; f->cov[1] = f->cov[2] = -a12 / det; f->cov[3] = a11 / det;
+            f->it++;
+            if (fabsf(s1) < 1e-4f && fabsf(s2) < 1e-4f) f->it = f->iters;
+        } else {
+            if (f->i == 0) { f->ca = cosf(f->al); f->sa = sinf(f->al); f->cnt = 0; }
+            int end = f->i + budget < f->n ? f->i + budget : f->n;
+            budget -= end - f->i;
+            for (int i = f->i; i < end; i++) {
+                float D = f->d - f->ca * f->px[i] - f->sa * f->py[i];
+                float e = fabsf(wrapf(f->beta[i] - f->al)) - HALF; if (e < 0) e = 0;
+                float sig = sigma_range(f->r[i]);
+                f->inl[i] = e < MAX_INC && fabsf(f->r[i] - D / cosf(e < 1.5f ? e : 1.5f)) < gate_of(sig);
+                f->cnt += f->inl[i];
+            }
+            f->i = end;
+            if (end >= f->n) { f->result = f->cnt; f->stage = 2; }
+        }
+    }
+    return f->stage >= 2;
+}
+
 int slam_fit_wall(float *al_io, float *d_io, const float *beta, const float *r, const float *px, const float *py, int ns, int iters,
                   float cov[4], unsigned char *inl) {
-    float al = *al_io, d = *d_io;
-    int cnt = 0;
-    for (int it = 0; it < iters; it++) {
-        float ca = cosf(al), sa = sinf(al);
-        float a11 = 0, a12 = 0, a22 = 0, g1 = 0, g2 = 0;
-        cnt = 0;
-        for (int i = 0; i < ns; i++) {
-            float D = d - ca * px[i] - sa * py[i];
-            float off = fabsf(wrapf(beta[i] - al));
-            float e = off - HALF; if (e < 0) e = 0;
-            inl[i] = 0;
-            if (e >= MAX_INC) continue;
-            float ec = e < 1.5f ? e : 1.5f, ce = cosf(ec);
-            float res = r[i] - D / ce, sig = sigma_range(r[i]);
-            float gate = 3.0f * sig > 0.012f ? 3.0f * sig : 0.012f;
-            if (fabsf(res) >= gate) continue;
-            inl[i] = 1; cnt++;
-            float sgn = -(wrapf(beta[i] - al) > 0 ? 1.0f : (wrapf(beta[i] - al) < 0 ? -1.0f : 0.0f));
-            float Ja = (sa * px[i] - ca * py[i]) / ce + (e > 0 ? D * sinf(ec) / (ce * ce) * sgn : 0.0f);
-            float Jd = 1.0f / ce, w = 1.0f / sig;
-            Ja *= w; Jd *= w; res *= w;
-            a11 += Ja * Ja; a12 += Ja * Jd; a22 += Jd * Jd; g1 += Ja * res; g2 += Jd * res;
-        }
-        if (cnt < 8) return 0;
-        a11 += 1e-9f; a22 += 1e-9f;
-        float det = a11 * a22 - a12 * a12;
-        float s1 = (a22 * g1 - a12 * g2) / det, s2 = (-a12 * g1 + a11 * g2) / det;
-        al += s1 < -0.1f ? -0.1f : (s1 > 0.1f ? 0.1f : s1);
-        d += s2 < -0.3f ? -0.3f : (s2 > 0.3f ? 0.3f : s2);
-        cov[0] = a22 / det; cov[1] = cov[2] = -a12 / det; cov[3] = a11 / det;
-        if (fabsf(s1) < 1e-4f && fabsf(s2) < 1e-4f) break;
-    }
-    // final inlier mask at the converged wall
-    float ca = cosf(al), sa = sinf(al);
-    cnt = 0;
-    for (int i = 0; i < ns; i++) {
-        float D = d - ca * px[i] - sa * py[i];
-        float e = fabsf(wrapf(beta[i] - al)) - HALF; if (e < 0) e = 0;
-        float sig = sigma_range(r[i]), gate = 3.0f * sig > 0.012f ? 3.0f * sig : 0.012f;
-        inl[i] = e < MAX_INC && fabsf(r[i] - D / cosf(e < 1.5f ? e : 1.5f)) < gate;
-        cnt += inl[i];
-    }
-    *al_io = al; *d_io = d;
-    return cnt;
+    slam_fit_t f;
+    slam_fit_begin(&f, *al_io, *d_io, beta, r, px, py, ns, iters, inl);
+    slam_fit_run(&f, 0x7fffffff);
+    if (f.result == 0) return 0;
+    *al_io = f.al; *d_io = f.d;
+    for (int i = 0; i < 4; i++) cov[i] = f.cov[i];
+    return f.result;
 }
