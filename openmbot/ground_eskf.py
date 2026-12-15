@@ -7,10 +7,10 @@ right-multiplicative orientation error ``q_true ~= q_hat (*) [1, d_theta/2]``
 (Sola-style local/body error), so the retraction is ``q_hat <- q_hat (*) exp(d_theta/2)``.
 
 Propagation uses gyro-corrected rates and a *trusted wheel distance* projected
-along the predicted body +x axis (never IMU double integration).  If the wheel
-is lifted / slipping, position is held and the position covariance is inflated.
-Process noise is analytic (no samples): gyro white noise, gyro-bias random
-walk, wheel odometry noise proportional to distance.
+along the predicted body +x axis. Missing gyro data or ground contact holds
+translation and inflates its covariance. In adaptive mode, inconsistent
+wheel yaw reduces the trusted portion of wheel distance. Process noise
+accounts for gyro white noise, bias random walk and wheel displacement.
 
 Measurements use Joseph covariance updates and reset the attitude error
 coordinates after quaternion injection:
@@ -41,7 +41,18 @@ __all__ = ["GroundESKF", "retract_state", "error_from_pair", "skew",
            "q_mul", "q_normalize", "q_exp", "rot_from_q"]
 
 _WORLD_DOWN = (0.0, 0.0, -1.0)  # FLU: z up, gravity points along -z
-_X_BODY = (1.0, 0.0, 0.0)       # trusted wheel distance acts along body +x
+_I3 = np.eye(3) if np is not None else None
+_I9 = np.eye(9) if np is not None else None
+_SKEW_X = np.array(((0.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0))) if np is not None else None
+# Initial replay settings. Wheel rate thresholds are rad/s; acceleration is in g.
+_WHEEL_DISAGREE = 0.18
+_WHEEL_REJECT = 0.80
+_WHEEL_RECOVERY_S = 0.35
+_GRAVITY_FULL_G = 0.02
+_GRAVITY_REJECT_G = 0.30
+_GRAVITY_CONTEXT_R_MAX = 25.0
+_GRAVITY_NIS_R_MAX = 9.0
+_MISSING_GYRO_Q_SCALE = 100.0
 
 
 def _require_np():
@@ -89,8 +100,8 @@ def _so3_right_jacobian(v):
     th = float(np.linalg.norm(v))
     K = skew(v)
     if th < 1e-4:
-        return np.eye(3) - 0.5 * K + (K @ K) / 6.0
-    return (np.eye(3) - (1.0 - np.cos(th)) / th ** 2 * K
+        return _I3 - 0.5 * K + (K @ K) / 6.0
+    return (_I3 - (1.0 - np.cos(th)) / th ** 2 * K
             + (th - np.sin(th)) / th ** 3 * (K @ K))
 
 
@@ -137,13 +148,16 @@ class GroundESKF:
     while lifted/slipping, ``sigma_rest_gyro`` [rad/s] for the independent
     averaged rest observation, ``sigma_grav`` [-] tangent gravity
     direction noise, ``gate`` (squared Mahalanobis threshold).
+
+    Set ``adaptive=True`` to use wheel/gyro disagreement and gravity quality.
+    The default gives a fixed-noise comparison under the same motion model.
     """
 
     def __init__(self, p0=(0.0, 0.0, 0.0), q0=(1.0, 0.0, 0.0, 0.0),
                  bg0=(0.0, 0.0, 0.0), P0=None, *, sigma_gyro=0.01,
                  sigma_bg_rw=0.002, sigma_wheel=0.01, sigma_wheel0=0.002,
                  sigma_lift=0.5, sigma_rest_gyro=0.005, sigma_grav=0.02, gate=9.0,
-                 rest_window=20, rest_rate=0.02, rest_wheel=0.01):
+                 rest_window=20, rest_rate=0.02, rest_wheel=0.01, adaptive=False):
         _require_np()
         self.p = np.array(p0, float)
         self.q = q_normalize(np.array(q0, float))
@@ -165,37 +179,78 @@ class GroundESKF:
         self._wheel_win = deque(maxlen=int(rest_window))
         self.rest_rate = float(rest_rate)
         self.rest_wheel = float(rest_wheel)
-        self.last_gravity_gated = None  # diagnostics only
+        self.adaptive = bool(adaptive)
+        self.gyro_available = True
+        self.wheel_confidence = 1.0
+        self.gravity_r_scale = 1.0
+        self.last_gravity_nis = None
+        self.last_gravity_gated = None
+        self._gravity_elapsed = 0.0
+        self._gravity_nis_scale = 1.0
 
     # -- state helpers ---------------------------------------------------
     def _symmetrize(self):
         self.P = 0.5 * (self.P + self.P.T)
 
     # -- prediction ------------------------------------------------------
-    def predict(self, dt, gyro, wheel_distance, contact=True):
+    def predict(self, dt, gyro, wheel_distance, contact=True, *, wheel_yaw_rate=None):
         """Propagate nominal state and covariance by ``dt`` seconds.
 
         ``gyro`` is the raw body rate [rad/s]; ``wheel_distance`` the trusted
         signed distance along body +x [m].  With ``contact=False`` (or a
         non-finite distance) the position is held and its covariance inflated
-        by ``sigma_lift``.
+        by ``sigma_lift``. In adaptive mode a fresh ``wheel_yaw_rate`` (body
+        +z rad/s) is a consistency check against the bias-corrected gyro.
+        Disagreement can reduce trusted travel and increase process noise.
+        It does not identify which sensor failed or observe equal-wheel slip.
+        Pass ``gyro=None`` for a missing gyro sample. Both position
+        and orientation are held while uncertainty grows.
         """
         dt = float(dt)
         if not np.isfinite(dt) or dt <= 0.0:
             raise ValueError("dt must be finite and positive")
-        gyro = np.asarray(gyro, float)
-        rate = gyro - self.bg                      # nominal body rate
-        self.q = q_normalize(q_mul(self.q, q_exp(rate * dt)))
-        usable = bool(contact) and np.isfinite(wheel_distance)
-        ds = float(wheel_distance) if usable else 0.0
-        if usable:
-            self.p = self.p + ds * rot_from_q(self.q)[:, 0]
-        F = self._jacobian(dt, rate, ds, usable, self.q)
-        Q = self._process_noise(dt, ds, usable)
+        self.gyro_available = gyro is not None and bool(np.isfinite(gyro).all())
+        step_q = None
+        if self.gyro_available:
+            rate = np.asarray(gyro, float) - self.bg
+            step_q = q_exp(rate * dt)
+            self.q = q_normalize(q_mul(self.q, step_q))
+        else:
+            rate = np.zeros(3)
+        usable = self.gyro_available and bool(contact) and wheel_distance is not None and np.isfinite(wheel_distance)
+        wheel_ds = float(wheel_distance) if usable else 0.0
+        self.wheel_confidence = float(usable) if not self.adaptive else self._wheel_quality(
+            dt, rate[2], wheel_yaw_rate, usable
+        )
+        self._gravity_elapsed = min(0.1, self._gravity_elapsed + dt)
+        ds = self.wheel_confidence * wheel_ds
+        rotation = rot_from_q(self.q) if ds != 0.0 else None
+        if rotation is not None:
+            self.p = self.p + ds * rotation[:, 0]
+        F = self._jacobian(dt, rate, ds, ds != 0.0, self.q, step_q=step_q, rotation=rotation)
+        Q = self._process_noise(dt, wheel_ds, usable, self.wheel_confidence)
+        if not self.gyro_available:
+            F[3:6, 6:9] = 0.0
+            Q[3:6, 3:6] *= _MISSING_GYRO_Q_SCALE
         self.P = F @ self.P @ F.T + Q
         self._symmetrize()
 
-    def _jacobian(self, dt, rate, ds, contact, q_post):
+    def _wheel_quality(self, dt, gyro_yaw_rate, wheel_yaw_rate, usable):
+        if not usable:
+            return 0.0
+        target = 1.0
+        if wheel_yaw_rate is not None:
+            if not np.isfinite(wheel_yaw_rate):
+                return self.wheel_confidence
+            disagreement = abs(float(wheel_yaw_rate) - gyro_yaw_rate)
+            target = min(1.0, max(0.0, (_WHEEL_REJECT - disagreement) / (_WHEEL_REJECT - _WHEEL_DISAGREE)))
+        # Reduce trust immediately. Recover gradually to avoid a pose jump
+        # when contact or sensor consistency returns.
+        if target <= self.wheel_confidence:
+            return target
+        return self.wheel_confidence + dt / (_WHEEL_RECOVERY_S + dt) * (target - self.wheel_confidence)
+
+    def _jacobian(self, dt, rate, ds, contact, q_post, *, step_q=None, rotation=None):
         """Analytic discrete 9x9 error transition F for e = [dp, dth, dbg].
 
         ``q_post`` is the *propagated* nominal attitude (the wheel distance is
@@ -205,38 +260,44 @@ class GroundESKF:
         The wheel projection depends on both attitude and bias through that
         step's post-propagation orientation error.
         """
-        F = np.eye(9)
+        F = _I9.copy()
         turn = np.asarray(rate, float) * dt
-        Ftt = rot_from_q(q_exp(turn)).T
+        Ftt = rot_from_q(q_exp(turn) if step_q is None else step_q).T
         Ftb = -dt * _so3_right_jacobian(turn)
         F[3:6, 3:6] = Ftt
         F[3:6, 6:9] = Ftb
         if contact:
-            Rp = -ds * rot_from_q(q_post) @ skew(np.array(_X_BODY))
+            Rp = -ds * (rot_from_q(q_post) if rotation is None else rotation) @ _SKEW_X
             F[0:3, 3:6] = Rp @ Ftt
             F[0:3, 6:9] = Rp @ Ftb
         return F
 
-    def _process_noise(self, dt, ds, contact):
+    def _process_noise(self, dt, ds, contact, wheel_confidence=1.0):
         """Analytic Q.  Units: position m^2, orientation rad^2, bias (rad/s)^2."""
         Q = np.zeros((9, 9))
         if contact:
             variance = self.sigma_wheel ** 2 * abs(ds) + self.sigma_wheel0 ** 2 * dt
+            if wheel_confidence < 1.0:
+                # Blend the wheel variance toward the no-contact variance.
+                unknown = max(variance, self.sigma_lift ** 2 * dt)
+                variance += (1.0 - wheel_confidence) * (unknown - variance)
         else:
             variance = self.sigma_lift ** 2 * dt
-        Q[0:3, 0:3] = variance * np.eye(3)
-        Q[3:6, 3:6] = (self.sigma_gyro ** 2) * dt * np.eye(3)
-        Q[6:9, 6:9] = (self.sigma_bg_rw ** 2) * dt * np.eye(3)
+        gyro_var = self.sigma_gyro ** 2 * dt
+        bias_var = self.sigma_bg_rw ** 2 * dt
+        Q.flat[::10] = (variance, variance, variance, gyro_var, gyro_var, gyro_var, bias_var, bias_var, bias_var)
         return Q
 
     # -- generic gated Joseph update --------------------------------------
-    def _joseph(self, nu, H, R):
+    def _joseph(self, nu, H, R, *, gravity=False):
         S = H @ self.P @ H.T + R
         cross = self.P @ H.T
         try:
             chol = np.linalg.cholesky(S)
             whitened = np.linalg.solve(chol, nu)
             nis = float(whitened @ whitened)
+            if gravity and np.isfinite(nis):
+                self.last_gravity_nis = nis
             if not np.isfinite(nis) or nis > self.gate:
                 return False
             K = np.linalg.solve(chol.T, np.linalg.solve(chol, cross.T)).T
@@ -248,9 +309,9 @@ class GroundESKF:
         self.p = self.p + d[0:3]
         self.q = q_normalize(q_mul(self.q, q_exp(d[3:6])))
         self.bg = self.bg + d[6:9]
-        A = np.eye(9) - K @ H
+        A = _I9 - K @ H
         posterior = A @ self.P @ A.T + K @ R @ K.T
-        reset = np.eye(9)
+        reset = _I9.copy()
         reset[3:6, 3:6] = _so3_right_jacobian(d[3:6])
         self.P = reset @ posterior @ reset.T
         self._symmetrize()
@@ -261,26 +322,45 @@ class GroundESKF:
         """Optional 2D tangent-space gravity (tilt) observation, gated.
 
         ``body_down`` is the measured direction of world-down expressed in the
-        body frame (approximately unit).  The measurement is projected onto the
+        body frame, in g for adaptive mode. Pass None for a missing reading.
+        The measurement is projected onto the
         2D tangent plane orthogonal to the *predicted* body down direction and
         compared with the same projection of the nominal prediction.  Returns
         True if the update was applied (False = innovation-gated out).
         """
+        elapsed, self._gravity_elapsed = self._gravity_elapsed, 0.0
+        self.last_gravity_nis = None
+        self.last_gravity_gated = True
+        self.gravity_r_scale = 1.0
+        if body_down is None:
+            return False
         h0 = rot_from_q(self.q).T @ np.array(_WORLD_DOWN)
         measured = np.asarray(body_down, float)
         magnitude = float(np.linalg.norm(measured))
         # A tangent-plane residual alone also vanishes at the antipode.
         if not np.isfinite(magnitude) or magnitude == 0.0 or measured @ h0 <= 0.0:
-            self.last_gravity_gated = True
             return False
+        norm_error = abs(magnitude - 1.0)
+        if self.adaptive:
+            if norm_error >= _GRAVITY_REJECT_G:
+                return False
+            excess = max(0.0, norm_error - _GRAVITY_FULL_G)
+            context_scale = min(_GRAVITY_CONTEXT_R_MAX, 1.0 + (excess / 0.035) ** 2)
+            self.gravity_r_scale = max(context_scale, self._gravity_nis_scale)
         u1, u2 = _tangent_basis(h0)
         Pi = np.vstack([u1, u2])
         nu = Pi @ (measured / magnitude - h0)
         H = np.zeros((2, 9))
         H[0:2, 3:6] = Pi @ skew(h0)
-        R = (self.sigma_grav ** 2) * np.eye(2)
-        applied = self._joseph(nu, H, R)
+        R = (self.sigma_grav ** 2 * self.gravity_r_scale) * np.eye(2)
+        applied = self._joseph(nu, H, R, gravity=True)
         self.last_gravity_gated = not applied
+        if applied and self.adaptive and norm_error <= _GRAVITY_FULL_G:
+            # Use two-dimensional NIS from accepted, independently quiet
+            # samples to adjust future updates. An outlier cannot loosen its
+            # own innovation gate or train away a rejection.
+            target = min(_GRAVITY_NIS_R_MAX, max(1.0, self.last_gravity_nis / 2.0))
+            self._gravity_nis_scale += elapsed / (0.4 + elapsed) * (target - self._gravity_nis_scale)
         return applied
 
     def update_gyro_bias(self, gyro_meas):
@@ -292,14 +372,14 @@ class GroundESKF:
         """
         z = np.asarray(gyro_meas, float)
         H = np.zeros((3, 9))
-        H[0:3, 6:9] = np.eye(3)
-        R = (self.sigma_rest_gyro ** 2) * np.eye(3)
+        H[0:3, 6:9] = _I3
+        R = (self.sigma_rest_gyro ** 2) * _I3
         return self._joseph(z - self.bg, H, R)
 
     def update_position(self, p_meas, cov):
         """Optional short independent position correction (gated, H = [I 0 0])."""
         H = np.zeros((3, 9))
-        H[0:3, 0:3] = np.eye(3)
+        H[0:3, 0:3] = _I3
         z = np.asarray(p_meas, float)
         return self._joseph(z - self.p, H, np.asarray(cov, float))
 

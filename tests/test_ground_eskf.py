@@ -109,6 +109,76 @@ def test_position_process_noise_scales_with_time_and_distance(contact):
     np.testing.assert_allclose(coarse, 10 * fine)
 
 
+def test_adaptive_slip_holds_translation_and_reacquires_wheel_trust():
+    f = GroundESKF(adaptive=True)
+    base = GroundESKF()
+    gyro = (0.0, 0.0, 0.1)
+    for _ in range(10):
+        f.predict(DT, gyro, 0.04, wheel_yaw_rate=1.2)
+        base.predict(DT, gyro, 0.04, wheel_yaw_rate=1.2)
+    np.testing.assert_array_equal(f.p, [0.0, 0.0, 0.0])
+    assert f.wheel_confidence == 0.0
+    assert np.linalg.norm(base.p) > 0.39
+    assert f.P[0, 0] > base.P[0, 0]
+    np.testing.assert_array_equal(f.q, base.q)
+
+    f.predict(DT, gyro, 0.04, wheel_yaw_rate=0.1)
+    assert 0.0 < f.wheel_confidence < 0.2
+    assert 0.0 < np.linalg.norm(f.p) < 0.008
+    for _ in range(45):
+        f.predict(DT, gyro, 0.04, wheel_yaw_rate=0.1)
+    assert f.wheel_confidence > 0.99
+
+
+def test_adaptive_partial_disagreement_lowers_travel_and_raises_uncertainty():
+    f = GroundESKF(adaptive=True)
+    baseline = GroundESKF()
+    f.predict(DT, (0.0, 0.0, 0.1), -0.02, wheel_yaw_rate=0.48)
+    baseline.predict(DT, (0.0, 0.0, 0.1), -0.02)
+    assert 0.0 < f.wheel_confidence < 1.0
+    assert baseline.p[0] < f.p[0] < 0
+    assert f.P[0, 0] > baseline.P[0, 0]
+
+
+@pytest.mark.parametrize("gyro", [None, (0.0, float("nan"), 0.0)])
+def test_adaptive_missing_gyro_holds_the_pose_and_inflates_covariance(gyro):
+    f = GroundESKF(adaptive=True)
+    f.predict(DT, (0.1, 0.2, 0.4), 0.04)
+    p, q, variance = f.p.copy(), f.q.copy(), f.P.diagonal()
+    f.predict(DT, gyro, 0.04, wheel_yaw_rate=0.4)
+    assert not f.gyro_available
+    assert f.wheel_confidence == 0.0
+    np.testing.assert_array_equal(f.p, p)
+    np.testing.assert_array_equal(f.q, q)
+    assert np.all(f.P.diagonal() > variance)
+
+
+def test_adaptive_gravity_softens_acceleration_and_rejects_jolt_or_dropout():
+    fixed, adaptive = GroundESKF(), GroundESKF(adaptive=True)
+    observation = np.array([0.11, 0.0, -1.15])
+    assert fixed.observe_gravity(observation) and adaptive.observe_gravity(observation)
+    assert adaptive.gravity_r_scale > 10
+    assert abs(adaptive.q[2]) < abs(fixed.q[2])
+    assert adaptive.last_gravity_nis is not None
+    q, P = adaptive.q.copy(), adaptive.P.copy()
+    for body_down in ([1.0, 0.0, -1.3], [0.0, 0.0, 1.0], None):
+        assert adaptive.observe_gravity(body_down) is False
+        assert adaptive.last_gravity_nis is None
+        np.testing.assert_array_equal(adaptive.q, q)
+        np.testing.assert_array_equal(adaptive.P, P)
+
+
+def test_rejected_nis_does_not_inflate_future_gravity_weight():
+    f = GroundESKF(adaptive=True, P0=np.eye(9) * 1e-4)
+    f.predict(DT, (0.0, 0.0, 0.0), 0.0)
+    for _ in range(10):
+        assert not f.observe_gravity([0.3, 0.0, -np.sqrt(0.91)])
+        assert f.last_gravity_nis > f.gate
+        f.predict(DT, (0.0, 0.0, 0.0), 0.0)
+    assert f.observe_gravity([0.0, 0.0, -1.0])
+    assert f.gravity_r_scale == 1.0
+
+
 def test_lift_jacobian_has_zero_translation_orientation_block():
     f = make_filter()
     F = f._jacobian(DT, np.array([0.3, 0.0, 0.0]), 0.0, contact=False,
