@@ -341,6 +341,24 @@ is checked by a straight-drive spot test, while the recorded-drive comparison
 uses identical sweep boundaries in C and Python. The three sanitizer tests
 passed in the Jazzy container with its bundled GCC 13 runtime.
 
+
+### Host workload profiles
+
+Fast Anything 3.0.0 profiled the Python `laps` simulator run at seed 0
+(session `mxp6lfpd-2a1d07a2c3`). It took 2.81 s and produced identical stdout
+under profiling. The largest sampled self-time shares were `ekf_update`
+(11.1%), simulator ray intersections (10.2%) and `ekf_predict` (5.6%).
+
+The prebuilt C harness processed a frozen 1.06 MB trace from the same
+scenario in about 10.8 ms per invocation on x86-64, including process
+startup and text parsing (session `mxp6mg7l-941f92b8d5`). The batch timed
+300 replays plus one output-digest run. Twelve independent replays
+reproduced the digest `237f4699c0b8ba8a3d463c8845d52025`. The two workloads
+cover different work. The Python run includes the simulated sensor
+raycasts and generates the trajectory, while the C run reads the recorded
+samples. Target timing still needs per-phase cycle measurements on the
+ESP32.
+
 ### Integration on the robot (for the integration session)
 1. Run the C pipeline (`slam_pipeline.c`, ported and qualified above) in the estimator task fed by the existing fused odometry (100 Hz) and the sonar (32 Hz); call `slam_step()` from a low-priority task. Time-stamp each sonar sample with the odometry pose and 6D attitude of the same instant (needs the sonar pose history, as `PoseTrack` does).
 2. Schedule sweeps with `SweepPlanner` semantics: a 7 s 55 deg/s turn in place per metre or when `spread()` exceeds 6 cm / 3 deg; the turn must be the only motion (the sweep buffer assumes in-place rotation within a few mm).
