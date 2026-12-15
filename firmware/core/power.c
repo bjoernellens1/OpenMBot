@@ -279,19 +279,15 @@ static void power_enter_deep(uint32_t deep_sleep_s) {
     // Quiesce the peripherals before sleeping (docs/POWER.md 7): the wheel motors are NOT released
     // (the shield keeps power across the chip's deep sleep and stayed released after the reboot, so
     // drive requests moved nothing; the acquisition loop's stop frames have already gone out),
-    // silence the sensor pushes and the lights, drop the IMU to low power, then wait for the frames to leave the UART. The writes
-    // go straight out (mbuild.h): the robot sleeps right after, so the acquisition task cannot
-    // schedule them on a later pass.
+    // Silence sonar reports and eye LEDs, put the IMU in low power, and wait for the frames to
+    // leave the UART. The quad colour LEDs have no verified off command. The direct writes are
+    // needed because the acquisition task cannot run another pass before deep sleep.
     uint8_t frame[MBUILD_FRAME_MAX];
     if (g_ultrasonic.block != 0) {
         mbuild_write_frame(frame, mbuild_frame_report_mode(frame, g_ultrasonic.block,
             MBUILD_TYPE_LED_ULTRASONIC, MBUILD_CMD_ULTRASONIC_REPORT, MBUILD_REPORT_OFF, 0));
         static const uint8_t eyes_off[8] = {0};
         mbuild_write_frame(frame, mbuild_frame_sonar_eyes(frame, g_ultrasonic.block, eyes_off));
-    }
-    if (g_quad_color.block != 0) {
-        mbuild_write_frame(frame, mbuild_frame_color_light(frame, g_quad_color.block,
-            MBUILD_TYPE_QUAD_COLOR, MBUILD_REPORT_OFF, false));
     }
     #if OPENMBOT_IMU
     openmbot_imu_set_low_power(true);

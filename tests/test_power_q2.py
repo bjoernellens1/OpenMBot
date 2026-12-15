@@ -109,7 +109,7 @@ def test_deep_sleep_never_releases_the_motors():
     drain = deep.index("POWER_DEEP_FRAME_DRAIN_MS")
     sleep = deep.index("esp_deep_sleep_start(")
     assert disarm < drain < sleep
-    # Sensors go quiet too: ultrasonic report off + eyes off, colour light off, IMU low power on.
+    # Sonar reports and eye lights go quiet. The quad colour setter has no verified off value.
     assert "MBUILD_REPORT_OFF" in deep
-    assert "mbuild_frame_sonar_eyes(" in deep and "mbuild_frame_color_light(" in deep
+    assert "mbuild_frame_sonar_eyes(" in deep and "mbuild_frame_color_light(" not in deep
     assert "openmbot_imu_set_low_power(true)" in deep
