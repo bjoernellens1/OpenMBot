@@ -33,6 +33,7 @@
 #endif
 #if OPENMBOT_IMU
 #include "imu.h"
+#include "handling.h"
 #endif
 #if OPENMBOT_HW
 #include "hw_reset.h"
@@ -191,8 +192,9 @@ static void power_gather(power_inputs_t *inputs) {
     #endif
     #if OPENMBOT_IMU
     openmbot_imu_t imu = openmbot_imu_read();
-    inputs->motion_detected = imu.wom_last_us != 0
-        && now_us - imu.wom_last_us < POWER_MOTION_ACTIVE_US;
+    inputs->motion_detected = (imu.wom_last_us != 0
+        && now_us - imu.wom_last_us < POWER_MOTION_ACTIVE_US)
+        || openmbot_handling_activity(now_us);  // picked up / carried / tilt-to-wake (docs/HANDLING.md)
     #endif
 }
 

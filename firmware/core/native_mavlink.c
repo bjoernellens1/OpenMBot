@@ -42,6 +42,7 @@
 #include "estimation.h"
 #if OPENMBOT_IMU
 #include "imu.h"
+#include "handling.h"
 #endif
 #endif
 #if OPENMBOT_GAMEPAD
@@ -303,12 +304,29 @@ static void send_odometry(int64_t now_us) {
     for (unsigned i = 0; i < 21; ++i) {
         velocity_covariance[i] = NAN;
     }
+    // Handling (docs/HANDLING.md): reset_counter = put-downs (the estimate was reset by a kidnap: relocalize),
+    // quality 1 (worst) while the pose is held / unreliable, and the covariance is the displacement uncertainty.
+    uint8_t reset_counter = 0;
+    int8_t quality = 0;
+    #if OPENMBOT_IMU
+    {
+        const openmbot_handling_t handling = openmbot_handling_read();
+        reset_counter = (uint8_t)handling.relocalize_seq;
+        if (handling.pose_unreliable) {
+            quality = 1;
+            const float var_xy = handling.sigma_xy_m * handling.sigma_xy_m;
+            const float var_yaw = handling.sigma_yaw_rad * handling.sigma_yaw_rad;
+            pose_covariance[0] = pose_covariance[6] = var_xy > pos_var ? var_xy : pos_var;
+            pose_covariance[20] = var_yaw > pose_covariance[20] ? var_yaw : pose_covariance[20];
+        }
+    }
+    #endif
     mavlink_msg_odometry_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
         (uint64_t)state.time_us, MAV_FRAME_LOCAL_FRD, MAV_FRAME_BODY_FRD,
         x, -y, -z_up, q,
         state.rate_valid ? state.v_mps : NAN, 0.0f, 0.0f,
         tilt ? att.roll_rate_rps : NAN, tilt ? -att.pitch_rate_rps : NAN, state.rate_valid ? -w : NAN,
-        pose_covariance, velocity_covariance, 0, MAV_ESTIMATOR_TYPE_NAIVE, 0);
+        pose_covariance, velocity_covariance, reset_counter, MAV_ESTIMATOR_TYPE_NAIVE, quality);
     send_message();
 }
 

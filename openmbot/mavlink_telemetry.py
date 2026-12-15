@@ -37,7 +37,8 @@ POST_REASONS = ("none", "absent", "range", "wrong_id", "no_movement", "wrong_dir
 POST_OUTCOMES = ("none", "ok", "warn", "fail")
 POST_TRIGGERS = ("power_on", "install", "boot", "demand")
 STOP_REASONS = ("idle", "requested", "expired", "encoder_stale", "wheel_stalled", "session_changed",
-                "vm_reset", "maintenance", "watchdog_failure", "link_lost", "chassis_off", "battery_critical")
+                "vm_reset", "maintenance", "watchdog_failure", "link_lost", "chassis_off", "battery_critical",
+                "stuck", "lifted", "edge", "handled")
 _NO_VOLTAGE = 0xFFFF
 
 

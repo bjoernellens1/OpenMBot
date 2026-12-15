@@ -20,6 +20,9 @@
 #include "attitude_logic.h"
 #include "estimation.h"
 #include "imu.h"
+#if OPENMBOT_IMU
+#include "handling.h"
+#endif
 
 enum {
     WAIT_MS = 15,  // notification timeout; the old 10 ms poll cadence is only the fallback
@@ -286,7 +289,7 @@ static int32_t to_fixed(float value, float scale) {
 // independent of the encoder pairs so the tilt keeps running while the chassis is off.
 #define ATT_MIN_SAMPLES 4
 static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_estimation_t *wheel,
-    bool encoders_current, const openmbot_fusion_t *fusion, int64_t now) {
+    bool encoders_current, const openmbot_fusion_t *fusion, const attitude_pose_t *pose6, int64_t now) {
     const openmbot_imu_t imu = openmbot_imu_read();
     const bool healthy = imu.ok && now - imu.last_us <= GYRO_FRESH_US && imu.rate_hz > 0.0f
         && imu.gyro_lsb_per_dps > 0.0f && imu.accel_lsb_per_g > 0.0f && imu.gyro_valid
@@ -320,6 +323,8 @@ static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_
     };
     *base = imu;
     attitude_step(att, &in);
+    // Handling detector (handling.c): picked up / carried / put down and the gestures, on the same window.
+    openmbot_handling_window(&in, att, wheel, encoders_current, fusion, pose6, now);
     const openmbot_attitude_t out = {
         .valid = att->valid, .roll_rad = att->roll_rad, .pitch_rad = att->pitch_rad,
         .raw_roll_rad = att->raw_roll_rad, .raw_pitch_rad = att->raw_pitch_rad, .weight = att->weight,
@@ -370,7 +375,7 @@ static void estimate(void *arg) {
         #endif
         #if OPENMBOT_IMU
         if (gate) {
-            attitude_pass(&att, &att_base, &next, encoders_current, &fusion, now);
+            attitude_pass(&att, &att_base, &next, encoders_current, &fusion, &pose6, now);
         }
         #endif
         if (usable) {
@@ -390,13 +395,20 @@ static void estimate(void *arg) {
                     const int32_t left_deg = (int32_t)((uint32_t)wheels[0].wire_value - (uint32_t)last_deg[0]);
                     const int32_t right_deg = (int32_t)((uint32_t)wheels[1].wire_value - (uint32_t)last_deg[1]);
                     const int64_t dt_us = newest - next.time_us;
-                    integrate(&next, left_deg, right_deg, dt_us);
+                    // Picked up / carried / put-down hold (handling.c): the pose is held, no wheel distance and no gyro
+                    // yaw is integrated (the robot is in a hand, the wheels do not touch the ground).
+                    #if OPENMBOT_IMU
+                    const bool held = openmbot_handling_frozen();
+                    #else
+                    const bool held = false;
+                    #endif
+                    integrate(&next, held ? 0 : left_deg, held ? 0 : right_deg, dt_us);
                     float ds, dyaw_w, gyro_dt_s = 0.0f, gyro_rps = 0.0f, accel_g = 0.0f, gxy_rps = 0.0f;
-                    wheel_increments(left_deg, right_deg, &ds, &dyaw_w);
+                    wheel_increments(held ? 0 : left_deg, held ? 0 : right_deg, &ds, &dyaw_w);
                     #if OPENMBOT_IMU
                     imu_window_t window;
                     const int have_window = imu_window(&imu, &base, now, &window);
-                    if (have_window > 0) {
+                    if (have_window > 0 && !held) {
                         gyro_dt_s = window.dt_s;
                         gyro_rps = window.gyro_rps;
                         accel_g = window.accel_g;

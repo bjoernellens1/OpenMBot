@@ -27,6 +27,8 @@ typedef enum {
     MOTION_LINK_LOST,
     MOTION_CHASSIS_OFF,       // the chassis power switch is off (power-state model): refuses arming, stops a drive
     MOTION_BATTERY_CRITICAL,  // battery critical and no external supply: refuses arming
+    // 12 MOTION_STUCK, 13 MOTION_LIFTED (feat/stuck-detect) and 14 MOTION_EDGE (feat/edge-guard) are reserved.
+    MOTION_HANDLED = 15,      // the robot is picked up, carried or just put down (docs/HANDLING.md): stops a drive, refuses arming
 } motion_stop_t;
 
 typedef struct {

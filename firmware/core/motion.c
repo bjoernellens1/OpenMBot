@@ -13,6 +13,9 @@
 #include "core_state.h"
 #include "motion.h"
 #include "debug_gates.h"
+#if OPENMBOT_MOTION && OPENMBOT_ESTIMATION && OPENMBOT_IMU
+#include "handling.h"
+#endif
 #if OPENMBOT_HW
 #include "power_state.h"
 #endif
@@ -83,6 +86,11 @@ motion_stop_t openmbot_motion_arm_block(void) {
     case PS_MOTION_CHASSIS_OFF: return MOTION_CHASSIS_OFF;
     case PS_MOTION_BATTERY_CRITICAL: return MOTION_BATTERY_CRITICAL;
     default: break;
+    }
+    #endif
+    #if OPENMBOT_MOTION && OPENMBOT_ESTIMATION && OPENMBOT_IMU
+    if (openmbot_handling_reaction()) {
+        return MOTION_HANDLED;  // in a hand: no drive until the robot is down (docs/HANDLING.md)
     }
     #endif
     return MOTION_IDLE;
@@ -291,7 +299,9 @@ static void control(void *arg) {
     for (;;) {
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
-        const bool chassis_off = openmbot_motion_arm_block() == MOTION_CHASSIS_OFF;
+        const motion_stop_t block = openmbot_motion_arm_block();
+        const bool chassis_off = block == MOTION_CHASSIS_OFF;
+        const bool handled = block == MOTION_HANDLED;
         int64_t now = esp_timer_get_time();
         uint32_t elapsed_us = now - last_us;
         last_us = now;
@@ -306,6 +316,8 @@ static void control(void *arg) {
         motion_stop_t reason = MOTION_IDLE;
         if (authority.owner && chassis_off) {
             reason = MOTION_CHASSIS_OFF;  // the motor stage lost power: stop instead of waiting for a stall
+        } else if (authority.owner && handled) {
+            reason = MOTION_HANDLED;  // picked up or carried: stop at once, whoever drives
         } else if (authority.owner && now >= authority.deadline_us) {
             reason = MOTION_EXPIRED;
         } else if (c4_output_generation) {

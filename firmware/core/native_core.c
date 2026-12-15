@@ -44,6 +44,9 @@
 #if OPENMBOT_ESTIMATION
 #include "estimation.h"
 #include "imu.h"
+#if OPENMBOT_IMU
+#include "handling.h"
+#endif
 #endif
 #if OPENMBOT_GAMEPAD
 #include "gamepad.h"
@@ -1685,6 +1688,7 @@ static mp_obj_t core_health(void) {
     openmbot_fusion_t fusion = openmbot_fusion_read();
     STORE(MP_QSTR_imu_ok, mp_obj_new_bool(imu.ok));
     UINT(MP_QSTR_imu_who_am_i, imu.who_am_i);
+    STORE(MP_QSTR_handling, openmbot_handling_health());  // docs/HANDLING.md
     #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
     {
         uint32_t counts[16];
@@ -1984,6 +1988,10 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_imu_reg_write), MP_ROM_PTR(&core_imu_reg_write_obj) },
     { MP_ROM_QSTR(MP_QSTR_motion_event), MP_ROM_PTR(&core_motion_event_obj) },
     { MP_ROM_QSTR(MP_QSTR_wom_threshold), MP_ROM_PTR(&core_wom_threshold_obj) },
+    { MP_ROM_QSTR(MP_QSTR_handling_config), MP_ROM_PTR(&openmbot_handling_config_obj) },
+    { MP_ROM_QSTR(MP_QSTR_handling_relocalize), MP_ROM_PTR(&openmbot_handling_relocalize_obj) },
+    { MP_ROM_QSTR(MP_QSTR_handling_relocalized), MP_ROM_PTR(&openmbot_handling_relocalized_obj) },
+    { MP_ROM_QSTR(MP_QSTR_gesture_events), MP_ROM_PTR(&openmbot_gesture_events_obj) },
     #endif
     { MP_ROM_QSTR(MP_QSTR_mbuild_probe), MP_ROM_PTR(&core_mbuild_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
