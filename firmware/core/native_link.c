@@ -432,8 +432,12 @@ static void dispatch(link_state_t *link) {
         payload[2] = MICROPY_VERSION_MICRO;
         payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR | LINK_CAP_STAMPED;
         #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+        // A (re)connect releases only what this session itself armed. Disarming whoever holds motion here
+        // let a new Link client take the lease from a streaming MAVLink controller (ONE motor authority).
+        if (link->armed) {
+            openmbot_motion_disarm_owner(link->motion_owner, MOTION_SESSION_CHANGED);
+        }
         link->armed = false;
-        openmbot_motion_disarm(MOTION_SESSION_CHANGED);
         payload[3] |= LINK_MOTION;
         #endif
         payload_length = 4;
