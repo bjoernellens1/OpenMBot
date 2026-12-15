@@ -21,15 +21,21 @@ let goodAt = null;            // performance.now() of the last sample with a usa
 const lastGood = { roll: 0, pitch: 0, left: 0, right: 0 };
 
 // ---------------------------------------------------------------- telemetry
+// Non-finite numbers reaching a material colour or shader uniform poison the HDR bloom buffer and render
+// as a large black rectangle (see lib/finite.js). Pose is guarded below; LED / eye / colour payloads are
+// validated here too: the real firmware can send partial or null entries after link loss, the sim never does.
+const listOk = (a, n) => Array.isArray(a) && a.length === n && a.every(isNum);
+const rgbOk = (c) => !!c && isNum(c.r) && isNum(c.g) && isNum(c.b);
 function onTelemetry(p) {
   const now = performance.now(); streamAt = now;
-  if (p.led) { cur.led = p.led; cur.ledDirty = true; }
+  if (p.led && listOk(p.led, 15)) { cur.led = p.led; cur.ledDirty = true; }   // 5 LEDs x rgb
   if (p.screen && p.screen !== cur.screenV) { cur.screenV = p.screen; setScreen(p.screen); }
-  if (p.eyes) applyEyes(p.eyes);
+  if (listOk(p.eyes, 8)) applyEyes(p.eyes);                                   // 8 intensity levels, 0..100
   if (p.mode === undefined) return;                       // lights/screen-only update
   if (p.mode !== cur.mode) { cur.mode = p.mode; TELE.mode = p.mode; document.body.dataset.mode = p.mode; fx.setBackdrop(p.mode); buf.reset(); resetSensors(); W.resetMap(); goodAt = null; lastS = null; }
   TELE.tel = p; W.setArena(p.arena, p.mode === 'sim');
-  cur.colors = p.colors; cur.yawImu = isNum(p.yaw_imu) ? p.yaw_imu : null;
+  cur.colors = Array.isArray(p.colors) && p.colors.every(rgbOk) ? p.colors : null;   // a malformed entry would NaN the shaft uniforms
+  cur.yawImu = isNum(p.yaw_imu) ? p.yaw_imu : null;
   cur.onStand = !!p.on_stand; cur.quality = p.pose_quality || null; cur.stream = p.stream || null;
   const tDev = isNum(p.t_dev_us) ? p.t_dev_us : (p.mode === 'sim' && isNum(p.t_host_us) ? p.t_host_us : null);   // never mix host and device clocks
   const pose = p.pose;

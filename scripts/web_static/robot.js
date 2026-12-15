@@ -60,8 +60,13 @@ export function applyLed(led) {
   }
 }
 export const refreshLed = () => lastLed && applyLed(lastLed);
-// eye segments (8 x rgb 0-255) when a backend provides them; otherwise they stay dark, never invented
-export function applyEyes(a) { for (let i = 0; i < eyes.length; i++) eyes[i].color.setRGB(0.04 + lg(a[i * 3]) * 2, 0.05 + lg(a[i * 3 + 1]) * 2, 0.07 + lg(a[i * 3 + 2]) * 2); }
+// The sonar board reports one brightness value (0–100) for each of its eight blue segments.
+export function applyEyes(levels) {
+  for (let i = 0; i < eyes.length; i++) {
+    const intensity = lg(levels[i] * 2.55);
+    eyes[i].color.setRGB(0.04 + intensity * 0.20, 0.05 + intensity * 0.85, 0.07 + intensity * 2);
+  }
+}
 
 // ---- bodies
 function procedural() {
