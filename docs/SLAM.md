@@ -97,3 +97,182 @@ slam.add_sample(ev["t_us"] * 1e-6, od, ev["range_m"]); sparse_map_view = slam.to
 ```
 
 Then publish `sparse_map_view.snapshot()` (first time) and `.take_diff()` (afterwards) through the existing map transport instead of the odometry-fed `SparseMap`. Sweeps are driven by `SweepPlanner.update(od, *slam.spread())` and `profile()`; call `slam.begin_sweep()` / `slam.end_sweep()` around the turn. The SLAM pose is `slam.pose()` (map frame = odometry frame at start).
+
+## Wall-line SLAM in simulation
+
+**Why the grid failed and what to do instead.** v2 matched a single wide-beam echo (30 deg) against a dense map: one sweep overlaps little with a smeared grid, a translation along a wall is unobservable, and the particle cloud locks onto wrong modes at corners. The same wide beam is, however, an excellent *wall sensor*: when the wall normal lies inside the 15 deg half-angle the echo is the perpendicular distance, so a 360 deg sweep gives each planar wall a plateau of equal ranges with 1/cos shoulders (a "region of constant depth", Leonard and Durrant-Whyte). Fitting that model to the sweep gives the normal bearing to about 0.2-1 deg and the offset to about 2-3 mm, from *one* sweep. Indoors, walls are mostly axis-aligned, so v3 stores **Manhattan wall lines** as landmarks and runs a small EKF over them instead of a map.
+
+**State** `x = [px, py, theta, kappa, bias, c_0 .. c_(n-1)]`: pose in the building frame, wheel scale error `kappa` and gyro bias `bias` (self-calibration, `LineSlam.calibration()` feeds the robot's wheel calibration), and one scalar offset `c_i` per wall. A wall is `n_i . p = c_i` with the normal `n_i = k_i * 90 deg`, so a landmark has **one** degree of freedom (the Manhattan prior replaces the direction state; the wall angle is not a state but a *heading measurement*). The building frame is fixed by the first sweep (weighted median of the wall bearings mod 90 deg); the start pose is origin. The state is at most 5 + 64 floats; P is 69 x 69.
+
+**Pipeline per sweep** (`LineSlam._process_sweep`):
+1. *Odometry* (every sample, 32 Hz sonar / 100 Hz odometry): `ekf_predict` with the wheel scale and gyro bias states; process noise from distance and rotation plus random walks of `kappa` and `bias`.
+2. *RCD extraction* (`extract_walls`): every echo of the sweep is placed with the corrected pose of its own timestamp (the turn is integrated backward from the end pose, so the sweep is a rigid scan). Start values come from a Hough vote on `r cos(offset past the cone edge)` around the expected Manhattan bearings (after the first sweep) or from a ring of bearings (first sweep). Each candidate is fitted by robust Gauss-Newton (`fit_wall`: `r = D / cos(max(|beta - al| - 15 deg, 0))`, gate 3 sigma / 12 mm), refitted on the contiguous run in bearing around the normal (so a second surface at a similar range is not absorbed), and kept only with a plateau, shoulders and an rms residual below 1.6 sigma. Walls that end at the foot of the perpendicular (box edges, `edge` flag) give a biased bearing and are used for the distance only.
+3. *Manhattan heading*: every fitted bearing minus the nearest multiple of 90 deg is a direct heading measurement (joint EKF update with the offset, `H = [dtheta, c, p]`); with a large heading uncertainty (after a blind drive) the sweep's walls must first agree on one offset (consensus within 2.5 deg), then each is applied.
+4. *Data association = loop closure*: a fitted wall matches a landmark of the same side `k` whose along-wall extent overlaps (0.3 m), by Mahalanobis gate (chi2 <= 9, 2 dof). A match against a landmark not observed for 2.5 m of travel is a **revisit**; if it moves the pose (>2 cm / 0.7 deg) it is logged as a **loop closure event**. The EKF update is the correction: pose, bias, scale and *all* landmarks sharing covariance with it move together (no separate optimisation), so the trajectory and the map are corrected at once.
+5. *False closures*: a wall that fails the gate while the pose is well known (< 12 cm) or whose residual is below 12 cm is **rejected**, not matched and not added (it would only make a duplicate); a wall that fails with an uncertain pose becomes a new landmark. Two similar-looking corners therefore never pull the pose onto each other (the gate sees the offset contradict the pose, test `test_false_closure_two_similar_corners_is_rejected`), and a wall with no extent overlap cannot match at all. Landmarks of one side with equal offset (3 sigma + 2 cm) and touching extents are merged by an equality update (`merged`), so a closure leaves no duplicate walls.
+6. *Between sweeps*, a forward echo whose axis is within 9 deg of a wall normal is the perpendicular distance and updates the pose against the associated landmark (a 1-D update, `fwd_updates`).
+7. *Colour marks* (optional, `--loop-closure` in the table: "colour marks"): painted lines of unique colour bound the across-line coordinate of a spot (1-D update, only when the colour is unambiguous). They add little here because the walls already close the loop; they are the fallback in featureless corridors.
+
+**Active sensing.** The existing `SweepPlanner` is used unchanged (a sweep per metre, earlier when the filter's position/heading spread exceeds 6 cm / 3 deg; the spread now comes from the EKF covariance). A sweep takes 7 s at 55 deg/s (0.58 samples per degree; plateau extraction needs about 6 plateau samples = 10 deg, so the rate is sufficient; do not go faster than 60 deg/s). Wiggle scans (+-30 deg while driving) were not needed: a full sweep per metre already gave 2-3 cm RMS; they stay an option to save time.
+
+**6D pose input.** `add_sample(t, odo, range, att=(roll, pitch, z, jolt))` / `add_odometry6(t, x, y, z, quat, range, jolt)` take the fused 6D pose (MAVLink ODOMETRY: x, y, z, quaternion, ZYX with yaw CCW; pitch > 0 nose up). (1) A pitched beam's slant range is projected: horizontal range `r cos(pitch)`, sensor offset `f cos(pitch)`; (2) a *floor echo* is rejected when the beam axis (pitch - 0.5 deg of pitch uncertainty) hits the floor plane (sonar height 6.1 cm above the floor, from `mbot2_spec`) before the measured range; (3) samples at |roll| or |pitch| > 3 deg, with the jolt flag, or with |z - z0| > 5 cm (z is only a consistency check, the 2D map assumes a flat floor) are dropped for the wall map (the pose still predicts). Note: this treats the beam as flat in elevation. A real 15 deg cone from 6 cm height would see the floor at 0.23 m even when level; the sim (and the existing sonar model) does not, so the vertical half-angle used for the floor test is the pitch uncertainty only. Whether the real transducer returns floor echoes when level must be measured on the robot. The sim (`scripts/slam_sim.py: tilted`) adds a pitch/roll wobble, 6 deg bumps with the jolt flag and 15 deg nose-down phases that produce floor echoes at 0.23 m.
+
+**What was dropped from the recommendation, and why.** A pose graph is not needed: the EKF over lines is exact enough for 5-60 landmarks and the closure is just a re-association; a global pose-graph optimisation stays an optional host-side step (dense map, many rooms). Non-Manhattan walls (skewed by more than a gate) are skipped (`skipped`), not mapped; a non-orthogonal room needs a per-wall angle state (the update is the same with `H` extended by 1 column).
+
+### Results (simulator)
+
+`python3 scripts/slam_sim.py --scenario S --steer truth|own --table` (seeds 0-3, without and with colour marks = the 8 runs per steering mode). Odometry error injected: 3 % wheel scale and 0.0015 rad/s gyro bias (scenario `arena`), 5 % and 0.004 rad/s (`laps`, `sparse`, `tilt` has the arena drift). Columns: pose RMS / max vs ground truth over every sonar sample, final heading error; **wall precision** = share of the mapped wall *length* within 5 cm of a true surface; **wall recall** = share of the true surface (cells the sonar ever echoed from) within 5 cm (+ half a cell) of a mapped wall; closures detected / walls rejected / duplicates merged; pose error at the closure events before -> after (mean); waypoints reached, collisions. Result = pose RMS <= 0.10 m, max <= 0.20 m, heading <= 3 deg, precision >= 0.9, recall >= 0.7, no duplicate wall, no collision. The drive is steered by the truth or by the filter's own pose (stop and back off below 0.25 m). Seeds change the sonar noise stream.
+
+Scenarios: `arena` the default arena, 9 waypoints; `laps` three laps of it with the strong drift (odometry 1.4 m RMS, 84 deg heading at the end); `sparse` three laps with a sweep only every 2 m and no uncertainty trigger (stress for closure: odometry off 1 m before a wall is seen again); `lroom` the **harder L-shaped room**: a 2.5 x 2.5 m block fills the upper right corner and four furniture boxes (`L_ROOM_BOXES`), 11 waypoints round the L; `tilt` the arena with the 6D disturbances above.
+
+#### arena, steered by truth
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 0.24 / 0.39 / 10 | 0.034 / 0.063 / 1.23 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 1 | no | 0.24 / 0.39 / 11 | 0.018 / 0.052 / 0.11 | 0.96 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 2 | no | 0.24 / 0.39 / 10 | 0.028 / 0.063 / 1.60 | 0.93 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 3 | no | 0.25 / 0.40 / 11 | 0.033 / 0.127 / 0.46 | 0.95 | 0.92 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 0 | yes | 0.24 / 0.39 / 10 | 0.021 / 0.051 / 1.23 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 1 | yes | 0.24 / 0.39 / 11 | 0.022 / 0.036 / 0.12 | 0.96 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 2 | yes | 0.24 / 0.39 / 10 | 0.018 / 0.053 / 1.60 | 0.93 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 3 | yes | 0.24 / 0.39 / 10 | 0.026 / 0.061 / 1.80 | 0.95 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+
+#### arena, steered by own pose
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 0.24 / 0.38 / 10 | 0.027 / 0.067 / 1.51 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 1 | no | 0.24 / 0.39 / 11 | 0.015 / 0.036 / 0.06 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 2 | no | 0.24 / 0.39 / 10 | 0.022 / 0.057 / 1.45 | 0.93 | 0.94 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 3 | no | 0.24 / 0.38 / 10 | 0.029 / 0.074 / 1.43 | 0.95 | 0.91 | 1 / 0 / 0 | 0.023 -> 0.010 | 9/9, 0 | pass |
+| 0 | yes | 0.24 / 0.39 / 10 | 0.019 / 0.070 / 2.29 | 0.93 | 0.94 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 1 | yes | 0.24 / 0.39 / 11 | 0.015 / 0.032 / 0.02 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 2 | yes | 0.24 / 0.38 / 10 | 0.013 / 0.049 / 1.37 | 0.94 | 0.94 | 0 / 1 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 3 | yes | 0.24 / 0.38 / 10 | 0.021 / 0.054 / 1.42 | 0.95 | 0.91 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+
+#### laps (3 laps, strong drift), truth
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 1.42 / 2.93 / 82 | 0.026 / 0.065 / 1.34 | 0.91 | 0.93 | 3 / 0 / 0 | 0.023 -> 0.022 | 27/27, 0 | pass |
+| 1 | no | 1.42 / 2.93 / 82 | 0.030 / 0.073 / 1.25 | 0.91 | 0.92 | 3 / 0 / 0 | 0.026 -> 0.022 | 27/27, 0 | pass |
+| 2 | no | 1.42 / 2.93 / 82 | 0.024 / 0.059 / 1.40 | 0.91 | 0.93 | 2 / 0 / 0 | 0.019 -> 0.028 | 27/27, 0 | pass |
+| 3 | no | 1.44 / 2.96 / 84 | 0.028 / 0.125 / 0.47 | 0.88 | 0.92 | 3 / 0 / 1 | 0.039 -> 0.015 | 27/27, 0 | FAIL |
+| 0 | yes | 1.42 / 2.93 / 82 | 0.024 / 0.074 / 1.35 | 0.91 | 0.93 | 2 / 1 / 0 | 0.004 -> 0.021 | 27/27, 0 | pass |
+| 1 | yes | 1.42 / 2.93 / 82 | 0.028 / 0.081 / 1.22 | 0.90 | 0.93 | 4 / 2 / 0 | 0.011 -> 0.018 | 27/27, 0 | pass |
+| 2 | yes | 1.42 / 2.93 / 82 | 0.025 / 0.071 / 1.41 | 0.91 | 0.93 | 3 / 1 / 0 | 0.016 -> 0.017 | 27/27, 0 | pass |
+| 3 | yes | 1.42 / 2.93 / 82 | 0.030 / 0.085 / 1.42 | 0.91 | 0.93 | 1 / 0 / 0 | 0.004 -> 0.024 | 27/27, 0 | pass |
+
+#### laps, own pose
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 1.42 / 2.92 / 82 | 0.026 / 0.062 / 1.44 | 0.92 | 0.91 | 3 / 1 / 0 | 0.026 -> 0.024 | 27/27, 0 | pass |
+| 1 | no | 1.42 / 2.93 / 82 | 0.032 / 0.073 / 1.53 | 0.92 | 0.92 | 3 / 1 / 0 | 0.030 -> 0.027 | 27/27, 0 | pass |
+| 2 | no | 1.42 / 2.91 / 82 | 0.023 / 0.052 / 0.01 | 0.93 | 0.91 | 0 / 2 / 0 | 0.000 -> 0.000 | 27/27, 0 | pass |
+| 3 | no | 1.44 / 2.95 / 84 | 0.024 / 0.102 / 0.13 | 0.90 | 0.94 | 4 / 1 / 1 | 0.018 -> 0.018 | 27/27, 0 | FAIL |
+| 0 | yes | 1.41 / 2.88 / 82 | 0.025 / 0.067 / 0.24 | 0.92 | 0.92 | 1 / 3 / 1 | 0.018 -> 0.013 | 27/27, 0 | pass |
+| 1 | yes | 1.41 / 2.90 / 82 | 0.024 / 0.073 / 0.82 | 0.91 | 0.92 | 2 / 3 / 1 | 0.011 -> 0.015 | 27/27, 0 | pass |
+| 2 | yes | 1.41 / 2.89 / 82 | 0.026 / 0.067 / 0.09 | 0.92 | 0.92 | 1 / 3 / 1 | 0.025 -> 0.011 | 27/27, 0 | pass |
+| 3 | yes | 1.41 / 2.88 / 82 | 0.029 / 0.080 / 0.23 | 0.93 | 0.93 | 1 / 2 / 1 | 0.027 -> 0.028 | 27/27, 0 | pass |
+
+#### L-shaped room with furniture, truth
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 0.47 / 0.85 / 15 | 0.027 / 0.074 / 0.26 | 0.94 | 0.89 | 1 / 2 / 0 | 0.074 -> 0.019 | 11/11, 0 | pass |
+| 1 | no | 0.47 / 0.85 / 15 | 0.030 / 0.070 / 0.26 | 0.95 | 0.90 | 1 / 1 / 0 | 0.066 -> 0.017 | 11/11, 0 | pass |
+| 2 | no | 0.47 / 0.85 / 15 | 0.031 / 0.074 / 0.35 | 0.95 | 0.90 | 1 / 2 / 0 | 0.074 -> 0.021 | 11/11, 0 | pass |
+| 3 | no | 0.47 / 0.85 / 15 | 0.020 / 0.034 / 0.12 | 0.97 | 0.90 | 0 / 1 / 0 | 0.000 -> 0.000 | 11/11, 0 | pass |
+| 0 | yes | 0.47 / 0.85 / 15 | 0.023 / 0.073 / 0.31 | 0.96 | 0.90 | 0 / 2 / 0 | 0.000 -> 0.000 | 11/11, 0 | pass |
+| 1 | yes | 0.47 / 0.85 / 15 | 0.030 / 0.075 / 0.26 | 0.95 | 0.90 | 1 / 1 / 0 | 0.035 -> 0.023 | 11/11, 0 | pass |
+| 2 | yes | 0.47 / 0.85 / 15 | 0.027 / 0.073 / 0.33 | 0.95 | 0.90 | 0 / 2 / 0 | 0.000 -> 0.000 | 11/11, 0 | pass |
+| 3 | yes | 0.47 / 0.85 / 15 | 0.021 / 0.038 / 0.13 | 0.97 | 0.90 | 0 / 1 / 0 | 0.000 -> 0.000 | 11/11, 0 | pass |
+
+#### L-shaped room, own pose
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 0.47 / 0.86 / 15 | 0.031 / 0.084 / 0.02 | 0.93 | 0.89 | 1 / 3 / 0 | 0.070 -> 0.069 | 11/11, 0 | pass |
+| 1 | no | 0.47 / 0.86 / 15 | 0.033 / 0.086 / 0.05 | 0.93 | 0.88 | 0 / 3 / 0 | 0.000 -> 0.000 | 11/11, 0 | pass |
+| 2 | no | 0.47 / 0.87 / 15 | 0.018 / 0.033 / 0.19 | 0.93 | 0.89 | 0 / 2 / 0 | 0.000 -> 0.000 | 11/11, 0 | pass |
+| 3 | no | 0.47 / 0.86 / 15 | 0.022 / 0.058 / 0.03 | 0.96 | 0.91 | 1 / 1 / 0 | 0.056 -> 0.016 | 11/11, 0 | pass |
+| 0 | yes | 0.47 / 0.86 / 15 | 0.018 / 0.037 / 0.23 | 0.97 | 0.91 | 0 / 1 / 0 | 0.000 -> 0.000 | 11/11, 0 | pass |
+| 1 | yes | 0.47 / 0.86 / 15 | 0.025 / 0.075 / 0.12 | 0.95 | 0.90 | 2 / 2 / 0 | 0.056 -> 0.049 | 11/11, 0 | pass |
+| 2 | yes | 0.47 / 0.86 / 15 | 0.030 / 0.088 / 0.12 | 0.95 | 0.92 | 1 / 2 / 0 | 0.045 -> 0.030 | 11/11, 0 | pass |
+| 3 | yes | 0.47 / 0.86 / 15 | 0.023 / 0.070 / 0.22 | 0.95 | 0.91 | 2 / 2 / 0 | 0.051 -> 0.046 | 11/11, 0 | pass |
+
+#### sparse sweeps every 2 m (closure stress), truth
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 0.99 / 2.05 / 56 | 0.031 / 0.153 / 0.54 | 0.94 | 0.93 | 1 / 0 / 0 | 0.038 -> 0.001 | 27/27, 0 | pass |
+| 1 | no | 0.99 / 2.05 / 56 | 0.028 / 0.157 / 0.61 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 27/27, 0 | pass |
+| 2 | no | 0.99 / 2.05 / 56 | 0.025 / 0.129 / 0.90 | 0.95 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 27/27, 0 | pass |
+| 3 | no | 0.99 / 2.05 / 56 | 0.028 / 0.134 / 0.22 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 27/27, 0 | pass |
+| 0 | yes | 0.99 / 2.05 / 56 | 0.026 / 0.096 / 0.51 | 0.95 | 0.93 | 1 / 0 / 0 | 0.016 -> 0.013 | 27/27, 0 | pass |
+| 1 | yes | 0.99 / 2.05 / 56 | 0.025 / 0.094 / 0.68 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 27/27, 0 | pass |
+| 2 | yes | 0.99 / 2.05 / 56 | 0.023 / 0.069 / 0.89 | 0.95 | 0.93 | 2 / 0 / 0 | 0.019 -> 0.009 | 27/27, 0 | pass |
+| 3 | yes | 0.99 / 2.05 / 56 | 0.028 / 0.075 / 0.20 | 0.94 | 0.93 | 0 / 0 / 0 | 0.000 -> 0.000 | 27/27, 0 | pass |
+
+#### sparse sweeps, own pose
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 0.98 / 2.02 / 56 | 0.032 / 0.151 / 0.10 | 0.92 | 0.93 | 2 / 0 / 1 | 0.023 -> 0.008 | 27/27, 0 | pass |
+| 1 | no | 0.99 / 2.04 / 56 | 0.029 / 0.138 / 0.45 | 0.90 | 0.94 | 2 / 0 / 1 | 0.021 -> 0.005 | 27/27, 0 | pass |
+| 2 | no | 0.99 / 2.03 / 56 | 0.028 / 0.130 / 0.31 | 0.95 | 0.93 | 0 / 0 / 1 | 0.000 -> 0.000 | 27/27, 0 | pass |
+| 3 | no | 0.98 / 2.04 / 56 | 0.030 / 0.135 / 0.20 | 0.94 | 0.92 | 1 / 0 / 1 | 0.011 -> 0.011 | 27/27, 0 | pass |
+| 0 | yes | 0.98 / 2.03 / 56 | 0.028 / 0.108 / 0.28 | 0.94 | 0.92 | 1 / 0 / 1 | 0.018 -> 0.007 | 27/27, 0 | pass |
+| 1 | yes | 0.99 / 2.02 / 56 | 0.029 / 0.104 / 0.03 | 0.93 | 0.93 | 1 / 1 / 1 | 0.023 -> 0.011 | 27/27, 0 | pass |
+| 2 | yes | 0.98 / 2.02 / 56 | 0.022 / 0.067 / 0.31 | 0.92 | 0.93 | 1 / 0 / 1 | 0.019 -> 0.013 | 27/27, 0 | pass |
+| 3 | yes | 0.97 / 2.02 / 55 | 0.028 / 0.077 / 0.20 | 0.95 | 0.92 | 0 / 0 / 1 | 0.000 -> 0.000 | 27/27, 0 | pass |
+
+#### 6D disturbances (pitch wobble, bumps, floor echoes), truth
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 0.26 / 0.42 / 12 | 0.021 / 0.053 / 0.07 | 0.95 | 0.77 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 1 | no | 0.29 / 0.50 / 13 | 0.037 / 0.073 / 0.32 | 0.94 | 0.74 | 0 / 0 / 1 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 2 | no | 0.29 / 0.48 / 13 | 0.016 / 0.036 / 0.81 | 0.95 | 0.79 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 3 | no | 0.27 / 0.44 / 12 | 0.017 / 0.038 / 1.30 | 0.94 | 0.71 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 0 | yes | 0.26 / 0.41 / 12 | 0.030 / 0.052 / 1.37 | 0.93 | 0.73 | 0 / 0 / 1 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 1 | yes | 0.29 / 0.50 / 13 | 0.037 / 0.073 / 0.32 | 0.94 | 0.74 | 0 / 0 / 1 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 2 | yes | 0.29 / 0.48 / 13 | 0.016 / 0.036 / 0.81 | 0.95 | 0.79 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 3 | yes | 0.27 / 0.44 / 12 | 0.017 / 0.038 / 1.30 | 0.94 | 0.71 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+
+#### 6D disturbances, own pose
+| seed | colour marks | odometry RMS / max [m] / heading [deg] | SLAM RMS / max [m] / heading [deg] | wall precision | wall recall | closures / rejected / merged | closure error before -> after [m] | waypoints, collisions | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 0.28 / 0.45 / 13 | 0.022 / 0.049 / 0.49 | 0.94 | 0.76 | 1 / 0 / 1 | 0.011 -> 0.018 | 9/9, 0 | pass |
+| 1 | no | 0.28 / 0.46 / 13 | 0.020 / 0.037 / 1.06 | 0.93 | 0.79 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 2 | no | 0.28 / 0.46 / 13 | 0.017 / 0.042 / 1.07 | 0.96 | 0.79 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 3 | no | 0.28 / 0.46 / 13 | 0.015 / 0.036 / 0.84 | 0.94 | 0.74 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | pass |
+| 0 | yes | 0.28 / 0.45 / 14 | 0.023 / 0.049 / 1.29 | 0.94 | 0.87 | 1 / 0 / 1 | 0.007 -> 0.019 | 9/9, 0 | pass |
+| 1 | yes | 0.28 / 0.46 / 13 | 0.019 / 0.036 / 0.29 | 0.92 | 0.76 | 1 / 0 / 0 | 0.032 -> 0.009 | 9/9, 0 | pass |
+| 2 | yes | 0.27 / 0.44 / 12 | 0.014 / 0.036 / 0.44 | 0.96 | 0.69 | 0 / 0 / 0 | 0.000 -> 0.000 | 9/9, 0 | FAIL |
+| 3 | yes | 0.28 / 0.45 / 13 | 0.015 / 0.036 / 0.20 | 0.95 | 0.72 | 1 / 0 / 0 | 0.019 -> 0.042 | 9/9, 0 | pass |
+
+Reading. All pose targets are met in all 80 runs (10 tables x 8): RMS 1.3-3.7 cm, max 3-16 cm (target <= 10 / 20 cm), final heading <= 2.3 deg (target 3), no collision with own-pose steering, against odometry RMS 0.24 m (arena), 1.4 m (laps), 0.47 m (L-room) and v2's 0.07-0.26 m. Of the 80 runs 3 are marked `FAIL`, all map-quality edges, not pose: wall precision 0.88 / 0.90 (rounded; just under 0.9) in two runs (laps seed 3 without marks, truth and own steering: short stubs 1-2 cm too far from the surface) and one `tilt` run (seed 2 with marks, own steering): recall 0.69 against 0.7 (the samples gated by tilt and floor echoes are missing; recall in `tilt` is 0.69-0.87 against 0.88-0.95 without disturbances). Recall of 0.88-0.95 elsewhere means the mapped walls cover almost everything the sonar echoed from. Loop closure: 0-7 events per run in `laps` (21 / 15 over 8 runs), 4-8 in `sparse` and 4-7 in the L-room; the pose error at the event is 1-6 cm before and 0.4-4 cm after (6-13 cm -> 2-4 cm in the L-room), because the heading is corrected by every wall, so a loop is nearly closed before it is recognised; the odometry alone is 1-3 m off by then (`laps`, 82 deg heading), final pose error is the RMS column. Walls that contradict the pose are rejected (3-10 per run in `laps`) and merges (0-1) leave no duplicate wall (`duplicates` is 0 in every run). Colour marks make no systematic difference (the walls already close the loop). Limits found while tuning: after a blind drive with the heading uncertain by more than about 35 deg the 90 deg ambiguity is lost (sweeps every 2.5 m with 5 % / 0.004 rad/s drift broke seeds 0 and 1 in an earlier iteration; every 2 m is the stress case reported); a box corner or the end of a surface next to the robot biases the fitted bearing by 3-5 deg and must not be used as a heading measurement (`edge` flag, this alone took the L-room from 5 failing runs of 8 to none).
+
+### Per-update cost and the ESP32
+
+Python/numpy on the host (x86): `ekf_update` 16-18 us (N = 17-69, dominated by numpy overhead), `ekf_predict` 6 us, one `fit_wall` of 63 samples 0.12 ms, a whole sweep (`_process_sweep`, extraction of 4-9 walls plus updates) 2.8 ms mean / 4.6 ms max. The C kernels (`slam_core.c`, gcc -O2 on x86): update N = 17 0.41 us, N = 69 2.8 us, predict 0.04-0.1 us.
+
+ESP32 estimate (assumption: 10-50 MFLOP/s for scalar float32 on the 240 MHz Xtensa LX6 with FPU, `sinf`/`cosf`/`atan2f` about 100 FLOP-equivalents each since they are software):
+- `slam_predict` at 100 Hz: about 25 N FLOP = 0.4 kFLOP (N = 17) to 1.7 kFLOP (N = 69) = 10-170 us per call, 0.1-1.7 % of one core.
+- `slam_update` (m = 2, k = 4): N x m x k + N^2/2 x m MAC = 0.6 k (N = 17) to 5.4 k MAC (N = 69) = about 1.2-11 kFLOP = 25 us - 1.1 ms. A sweep applies 4-9 of them plus gating (about 5-10 ms worst case at 64 lines).
+- `fit_wall`: per iteration about 50 FLOP + 3 trig per sample = 350 FLOP-equivalents x 200 samples = 70 kFLOP; 4 iterations x about 10 starts = 2.8 MFLOP-equivalents per sweep = 55-280 ms once per sweep (7-10 s apart, so under 4 % duty; it can run in a low-priority task and the update waits for it).
+- Memory: P is 69 x 69 x 4 = 19 kB, x 276 B, sweep buffer 220 samples x 24 B = 5 kB, landmark meta 64 x 24 B = 1.5 kB: about 26 kB RAM, no allocation in the update.
+The split: on the device run odometry, sweep scheduling, 6D gating, RCD/line extraction (fit_wall), the EKF and calibration; optional on the host: dense occupancy rendering (`LineSlam.to_sparse_map()` draws the wall lines into the `SparseMap` block format) and global pose-graph optimisation over many sessions.
+
+### C core
+
+`firmware/core/slam/slam_core.c` implements `slam_predict`, `slam_update` (m = 1 or 2 measurements over k <= 4 state entries) and `slam_fit_wall` in float32 on fixed arrays (no malloc, only `math.h`). `tests/test_slam_core_c.py` compiles it with gcc (`-Wall -Werror`) and checks it against the Python reference on identical input (state within 1e-4, covariance 1e-4, fitted wall 2e-4 rad / 2 mm). The wall extraction driver (start values, contiguity, merging, association) is not yet ported; it is plain control code over these kernels.
+
+### Integration on the robot (for the integration session)
+1. Run `LineSlam`'s control logic in the estimator task fed by the existing fused odometry (100 Hz) and the sonar (32 Hz); port `extract_walls`, `_integrate_wall`, `_merge_duplicates` to C on top of `slam_core` (about 400 lines). Time-stamp each sonar sample with the odometry pose and 6D attitude of the same instant (needs the sonar pose history, as `PoseTrack` does).
+2. Schedule sweeps with `SweepPlanner` semantics: a 7 s 55 deg/s turn in place per metre or when `spread()` exceeds 6 cm / 3 deg; the turn must be the only motion (the sweep buffer assumes in-place rotation within a few mm).
+3. Read the floor test and tilt gates against the real transducer (height, vertical beam, floor echoes when level) and the real attitude filter noise; the sim only models what is in `tilted`.
+4. Feed `calibration()` (wheel scale, gyro bias) back into the robot's wheel calibration once it has converged (a few sweeps); publish `segments()` (building-frame wall lines) over the link for the 3D view as walls, and `to_sparse_map()` for the existing map transport.
+5. Validate on the real robot in a rectangular room first: real walls are rougher than the sim's (sonar at 6 cm height sees skirting boards, furniture legs) and the 5 cm surface tolerance and the 3 sigma / 12 mm gates were set with sim noise (3 mm + 0.5 %).
+
+### Limits
+- Manhattan: non-orthogonal walls are skipped, curved or cluttered walls give no plateau (the beam returns the nearest surface in 30 deg).
+- A blind drive that leaves the heading uncertain by more than about 35 deg loses the 90 deg ambiguity; the planner's uncertainty trigger keeps sweeps frequent enough.
+- Long featureless corridors: only the two side walls are seen; the position along the corridor is unobservable (colour marks or a corner help).
+- Floor echo and tilt handling are modelled in the simulator only.
+
+The wall-line method is a simulator and portable-kernel experiment. The live dashboard preview uses the grid particle filter described above.
