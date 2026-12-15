@@ -17,6 +17,7 @@ MANOEUVRES = {
     "split_traction": ((-0.95, 0.49, 0), ((0.78, 0, 1.0), (0, 0, 0.85))),
     "small_obstacles": ((-0.62, -0.42, 0), ((0.66, 0, 1.65), (0, 0, 0.55))),
     "left_wheel_chock": ((0.85, 0.20, 0), ((0.64, 0, 0.72), (0, 0, 0.6))),
+    "wall_approach": ((0.55, -0.01, 0), ((0.65, 0, 2.2), (0, 0, 0.45))),
     "tip_recovery": ((-0.12, -0.10, 0), ((-0.78, 0, 0.85), (0.85, 0, 0.83),
                                           (0.40, 4.0, 0.44), (0, 0, 0.8))),
 }
@@ -34,7 +35,10 @@ def score_segment(samples):
     vel = np.gradient(pose[:, :3], stamps, axis=0)
     forward = (vel * heading).sum(axis=1)
     yaw_rate = np.gradient(yaw, stamps)
-    expected = forward[:, None] + yaw_rate[:, None] * np.array([-WHEEL_TRACK_M, WHEEL_TRACK_M]) * 0.5
+    pitch = np.arcsin(np.clip(-heading[:, 2], -1.0, 1.0))
+    # Wheel encoders measure joint motion relative to the pitching chassis.
+    tread_center = forward + WHEEL_RADIUS_M * np.gradient(pitch, stamps)
+    expected = tread_center[:, None] + yaw_rate[:, None] * np.array([-WHEEL_TRACK_M, WHEEL_TRACK_M]) * 0.5
     wheel_t = np.array([t for t, _ in wheels])
     tread = WHEEL_RADIUS_M * np.array([row for _, row in wheels])[:, :, 1]
     measured = np.column_stack([np.interp(stamps, wheel_t, col) for col in tread.T])
@@ -59,6 +63,18 @@ def score_segment(samples):
         "wheel_slip_p95_m_s": round(float(np.percentile(slip, 95)), 3),
         "peak_axle_rise_mm": round(float(np.max(pose[:, 2] - pose[0, 2]) * 1000), 2),
     })
+    commands = [(t, request) for t, request in samples.get("command", ()) if request is not None]
+    if commands:
+        command_stamps = np.array([t for t, _ in commands])
+        command_yaw = np.array([request[1] for _, request in commands])
+        active = np.searchsorted(command_stamps, stamps, side="right") - 1
+        requested_yaw = np.where(active >= 0, command_yaw[active], 0.0)
+        results["yaw_rate_rms_error_rad_s"] = round(float(np.sqrt(np.mean((requested_yaw - yaw_rate)**2))), 3)
+        if commands[-1][1] == [0, 0]:
+            stop = min(np.searchsorted(stamps, commands[-1][0]), len(stamps) - 1)
+            distance = np.dot(pose[-1, :3] - pose[stop, :3], heading[stop])
+            results["forward_travel_after_stop_m"] = round(float(distance), 4)
+
     # The left tyre is constrained only when its motor pushes against a contact
     # while that tyre turns much more slowly than the free right tyre.
     motor = samples["motor_left"]
@@ -117,6 +133,11 @@ def run_limits(bench, surface, manoeuvre=None):
             if not data.get(kind):
                 raise RuntimeError(f"limit trial {name} has no {kind} samples; use a world with --limit-fixtures")
         results[name] = score_segment(data)
+        if name == "wall_approach":
+            # Use known world geometry for scoring only, beyond the feedback path.
+            results[name]["wall_clearance_m"] = round(1.50 - 0.1065 - max(p[0] for _, p in data["truth"]), 3)
+        if data.get("controller"):
+            results[name]["range_limits"] = sum(row[2].get("range_limited", False) for _, row in data["controller"])
     if surface == "office" and manoeuvre is None and (results["full_throttle"]["peak_abs_chassis_m_s"] < 0.65
                                 or not 348 <= results["spin_360"]["yaw_net_deg"] <= 380):
         raise RuntimeError("office benchmark missed its speed or spin target: " + str(results))

@@ -211,3 +211,64 @@ position error during tip recovery. The candidate reduced RMS error in the offic
 138 mm. On sand, the small-step case rose from 117 to 301 mm and the tip
 recovery from 93 to 333 mm. This is a reason to keep the simulator profile
 opt-in while developing a separate contact check for low grip and impacts.
+
+## Motor acceleration and adaptive traction
+
+The limit bench accepts `--control-profile direct` (the default), `profile`
+(jerk and turn limits), `compensated` (adds IMU, encoder and sonar feedback),
+and `adaptive-grip`. It also accepts a JSON tuning file. Traces record the
+tuning, operator requests, controller outputs and the native PID's wheel
+targets, encoder measurements and applied torques. The control loop uses the
+sensor timestamps, encoders, gyro, accelerometer and sonar. It receives
+neither terrain labels nor ground-truth positions.
+
+The adaptive profile starts with a 2.6 m/s² acceleration ceiling. It
+compares filtered tread acceleration with gravity-corrected chassis
+acceleration, and compares encoder-derived yaw rate with the gyro. A positive
+longitudinal residual above 0.85 m/s² in the requested direction or a
+wheel/gyro yaw mismatch above 0.70 rad/s can reduce the ceiling. Recovery is
+limited to 0.90 m/s³. Tip and sonar guards act separately, and explicit
+stops bypass the command profile. An acceleration residual catches transient
+slip. Persistent wheelspin at steady speed can still require an independent
+velocity observation or another contact cue.
+
+Example on a private Gazebo partition using a limit-fixture world:
+
+```bash
+python3 -m sim.gazebo.bench --limits --manoeuvre full_throttle \
+  --surface-label office --control-profile adaptive-grip --out launch.jsonl
+python3 -m sim.gazebo.accel_match launch.jsonl
+```
+
+The analysis compares the derivative of the PID wheel-speed target with the
+encoder derivative and the forward IMU acceleration over the first second.
+It uses Gazebo truth pitch to subtract gravity offline. The live controller
+estimates pitch from IMU samples. Offline correlation uses a common 20 ms
+grid and centered smoothing. The measured lags are approximate, especially
+when gravel impacts dominate the acceleration signal.
+
+At seed 953, wheel/IMU acceleration correlation on the adaptive launch was
+0.999 on the office floor, 0.298 on gravel and 0.999 on sand. The
+corresponding RMS wheel/IMU differences were 0.038, 3.622 and 0.039 m/s².
+Office and sand launches put both acceleration responses about 40 ms behind
+the motor target derivative.
+
+To isolate the acceleration ceiling, compare `adaptive-grip` with the JSON
+settings below. The comparator retains the same motor plant, yaw and tilt
+feedback, and slip-based speed trim.
+
+```json
+{"acceleration": 2.6, "yaw_acceleration": 50.0, "yaw_gain": 0.58, "adaptive_grip": true, "grip_reduction": 0.0}
+```
+
+| Surface | Flat launch peak speed, both (m/s) | Launch p95 tread slip, fixed → adaptive (m/s) | Split-traction final heading error, fixed → adaptive |
+| --- | ---: | ---: | ---: |
+| Office | 0.835 | 0.066 → 0.086 | 21.5° → 24.1° |
+| Gravel | 0.801 | 0.350 → 0.341 | 19.4° → 18.6° |
+| Sand | 0.678 | 0.199 → 0.194 | 30.5° → 19.1° |
+
+The gravel launch travelled 2.6% less and peaked 2.4° higher nose-up with
+the adaptive ceiling. The sand split-traction run travelled 6.3% farther
+but p95 slip rose from 0.552 to 0.585 m/s. These are individual simulation
+trials with estimated ground parameters. The adaptive profile stays opt-in
+while its timing and slip response are checked against physical recordings.

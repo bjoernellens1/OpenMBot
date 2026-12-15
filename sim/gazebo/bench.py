@@ -1,6 +1,7 @@
 """Run a bounded motion and sensor check against an isolated Gazebo mBot2."""
 
 import argparse
+from dataclasses import asdict
 import json
 import math
 from pathlib import Path
@@ -13,6 +14,7 @@ import numpy as np
 
 from openmbot.model import mbot2_spec as spec
 from openmbot.model.mbot2_spec import WHEEL_RADIUS_M
+from sim.gazebo.drive_control import DriveController, load_profile
 from sim.gazebo.mass import CHASSIS_COLLISIONS
 
 
@@ -71,7 +73,7 @@ def echo(scan, rng):
 
 
 class Bench:
-    def __init__(self, trace, *, wheel_contacts=False):
+    def __init__(self, trace, *, wheel_contacts=False, tuning=None):
         import gz.msgs10  # installs the generated gz.msgs package alias
         from gz.msgs import (contacts_pb2, double_pb2, double_v_pb2, image_pb2, imu_pb2,
                                laserscan_pb2, model_pb2, pose_v_pb2)
@@ -82,6 +84,7 @@ class Bench:
         self.trace = trace
         self.rng = np.random.default_rng(42)
         self.samples = {}
+        self.controller = DriveController(tuning) if tuning is not None else None
         self.last_contact = {}
         self.ground = {}
         self.clock = 0.0
@@ -159,6 +162,19 @@ class Bench:
         for pub, speed in zip(self.commands, speeds):
             pub.publish(self.double(data=speed / limit))
 
+    def send_profiled(self, linear, yaw_rate):
+        if self.controller is None:
+            self.send(linear, yaw_rate)
+            return
+        with self.lock:
+            data = [self.samples.get(kind, [None])[-1] for kind in ("imu", "wheels", "sonar")]
+            now = self.clock
+        command = self.controller.update(now, linear, yaw_rate, *data)
+        if command is not None:
+            linear_out, yaw_out, diagnostics = command
+            self.send(linear_out, yaw_out)
+            self.record(now, "controller", [linear_out, yaw_out, diagnostics])
+
     def drive(self, seconds, *, linear=0.0, yaw_rate=0.0, delay=0.0, gain=1.0, tau=0.0,
               publish=True, until=None):
         start = self.clock
@@ -172,7 +188,7 @@ class Bench:
             if response and tau:
                 response *= -math.expm1(-(elapsed - delay) / tau)
             if publish:
-                self.send(response * linear, response * yaw_rate)
+                self.send_profiled(response * linear, response * yaw_rate)
             time.sleep(0.006)
             elapsed = self.clock - start
         return start, self.clock
@@ -345,6 +361,8 @@ def main():
     scenario.add_argument("--transients", action="store_true", help="run braking, reversal and expiry on both surfaces")
     scenario.add_argument("--limits", action="store_true", help="record the full-speed and contact stress scenarios")
     parser.add_argument("--manoeuvre", help="run one named --limits manoeuvre")
+    parser.add_argument("--control-profile", default="direct",
+                        help="direct, profile, compensated, adaptive-grip, or a JSON tuning file")
     parser.add_argument("--surface-label", default="office", choices=("office", "gravel", "sand", "carpet"),
                         help="record the world generator's surface choice for the limit suite")
     parser.add_argument("--transient-speed-scale", type=float, default=1.0,
@@ -362,15 +380,17 @@ def main():
     if args.drive_fit is not None:
         fit = json.loads(args.drive_fit.read_text())
         response = dict(delay=fit["delay_s"], gain=fit["gain"], tau=fit["tau_s"])
+    tuning = load_profile(args.control_profile)
     with args.out.open("x") as trace:
         if args.ramp:
             place(0, -0.85)
-        bench = Bench(trace, wheel_contacts=args.limits)
+        bench = Bench(trace, wheel_contacts=args.limits, tuning=tuning)
         deadline = time.monotonic() + 45
         while bench.clock <= 0.0:
             if time.monotonic() > deadline:
                 raise TimeoutError("no world pose received on the selected Gazebo partition")
             time.sleep(0.02)
+        bench.record(bench.clock, "drive_tuning", asdict(tuning) if tuning is not None else None)
         try:
             if args.limits:
                 from sim.gazebo.limits import run_limits
