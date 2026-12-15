@@ -102,7 +102,7 @@ def test_recovers_after_good_samples_and_counts_bad(lib):
 
 def test_configure_clears_gyro_standby_and_guards_exist():
     text = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", (DRIVERS / "imu.c").read_text(), flags=re.S))
-    start = text.index("static esp_err_t configure(")
+    start = text.index("static esp_err_t bring_up(")
     body = text[start:text.index("typedef struct", start)]
     assert "write_reg(REG_PWR_MGMT_2, 0x00)" in body
     assert body.index("REG_PWR_MGMT_1, 0x01") < body.index("REG_PWR_MGMT_2, 0x00") < body.index("REG_SMPLRT_DIV")

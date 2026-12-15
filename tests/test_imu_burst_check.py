@@ -153,9 +153,9 @@ def test_firmware_wiring():
     text = re.sub(r"//[^\n]*", "", (DRIVERS / "imu.c").read_text())
     assert "validate_burst();" in text and "imu_burst_packets_to_use" in text
     assert "static bool burst_ok" not in text and "burst_ok =" not in text      # no unvalidated burst flag left
-    assert "esp_timer_get_time()" in text[text.index("static esp_err_t read_fifo("):text.index("static esp_err_t configure(")]
+    assert "esp_timer_get_time()" in text[text.index("static esp_err_t read_fifo("):text.index("static void fifo_bring_up(")]
     core = (ROOT / "firmware/core/native_core.c").read_text()
     assert "MP_QSTR_imu_read_mode" in core and '"read_us"' in core and "STORE(MP_QSTR_imu, row)" in core
     # The hot read path allocates nothing and prints nothing.
-    body = text[text.index("static esp_err_t read_fifo("):text.index("static esp_err_t configure(")]
+    body = text[text.index("static esp_err_t read_fifo("):text.index("static void fifo_bring_up(")]
     assert not re.search(r"\b(malloc|calloc|free|printf|ESP_LOG\w*|heap_caps_\w+|vTaskDelay)\s*\(", body)

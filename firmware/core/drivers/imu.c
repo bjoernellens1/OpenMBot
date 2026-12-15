@@ -20,6 +20,7 @@
 #include "imu.h"
 #include "imu_burst_check.h"
 #include "imu_clock.h"
+#include "imu_fifo_policy.h"
 #include "imu_gyro_check.h"
 #include "imu_wom.h"
 #include "../stamp.h"
@@ -97,6 +98,12 @@ static volatile bool reconfig_req;
 static imu_burst_check_t burst_chk;
 static imu_burst_guard_t burst_guard;
 static uint32_t guard_trips;
+static uint32_t fifo_count_max;        // FIFO_COUNT high-water, bytes (the FIFO holds 1024)
+static imu_fifo_stage_t fifo_stage;    // where the last FIFO bring-up attempt ended (IMU_FIFO_OK = FIFO active)
+static uint16_t fifo_stage_count;      // FIFO_COUNT seen by that attempt (diagnostic)
+static int64_t last_fifo_attempt_us;   // esp_timer time of the last configure() FIFO bring-up
+static uint32_t fifo_retries;          // background retries from polling mode
+static uint32_t fifo_attempts;         // bring-up attempts since boot (retries included)
 static uint32_t read_us_avg_x16, read_us_max;  // per-packet FIFO read cost (esp_timer), exponential average x16
 
 static esp_err_t read_regs(uint8_t reg, uint8_t *out, size_t length, bool fifo_port) {
@@ -155,6 +162,9 @@ static esp_err_t fifo_count(uint16_t *count) {
     uint8_t raw[2];
     esp_err_t error = read_regs(REG_FIFO_COUNT, raw, 2, false);
     *count = (uint16_t)((raw[0] & 0x1F) << 8 | raw[1]);
+    if (error == ESP_OK && *count > fifo_count_max) {
+        fifo_count_max = *count;
+    }
     return error;
 }
 
@@ -227,7 +237,7 @@ static esp_err_t read_fifo(uint8_t *raw, size_t samples) {
     esp_err_t error = ESP_OK;
     size_t done = 0;
     while (done < samples && error == ESP_OK) {
-        size_t chunk = burst_packets ? (samples - done < burst_packets ? samples - done : burst_packets) : samples - done;
+        const size_t chunk = imu_fifo_chunk(samples - done, burst_packets);
         error = read_regs(REG_FIFO_RW, raw + done * FIFO_SAMPLE_BYTES, chunk * FIFO_SAMPLE_BYTES, true);
         done += chunk;
     }
@@ -239,7 +249,7 @@ static esp_err_t read_fifo(uint8_t *raw, size_t samples) {
     if (error == ESP_OK && burst_packets) {
         for (size_t i = 0; i < samples; ++i) {
             if (imu_burst_guard_packet(&burst_guard, raw + i * FIFO_SAMPLE_BYTES)) {
-                burst_packets = 0;  // bursts misbehave in use: byte-wise from now on, drop this batch
+                burst_packets = imu_fifo_burst_in_use(burst_packets, true);  // bursts misbehave in use: byte-wise from now on, drop this batch
                 burst_chk.reason = IMU_BURST_NOT_CONTINUOUS;
                 ++guard_trips;
                 return ESP_ERR_INVALID_RESPONSE;
@@ -249,19 +259,68 @@ static esp_err_t read_fifo(uint8_t *raw, size_t samples) {
     return error;
 }
 
-// Runs once (and after repeated I2C errors). Returns ESP_OK when a mode is selected.
-static esp_err_t configure(void) {
-    esp_err_t error;
-    burst_regs = false;
-    burst_packets = 0;
-    imu_burst_check_init(&burst_chk);
-    imu_burst_guard_t clean = {0};
-    burst_guard = clean;
-    if ((error = read_raw(REG_WHO_AM_I, &who, 1)) != ESP_OK) {
-        return error;
+// FIFO bring-up probe: enable accel + gyro XYZ (FIFO_EN 0x78), let it fill and decode the first packet. Sets
+// `mode` to FIFO (and accel_first) on success; fifo_stage records where a failure ended it.
+static void fifo_bring_up(void) {
+    mode = IMU_MODE_DIRECT;
+    fifo_stage = IMU_FIFO_EN_WRITE_FAILED;
+    fifo_stage_count = 0;
+    if (write_reg(REG_FIFO_EN, 0x78) != ESP_OK || fifo_reset() != ESP_OK) {
+        return;
     }
-    if (reset_req) {  // DEVICE_RESET restores every register, including the gyro standby bits
-        reset_req = false;
+    vTaskDelay(pdMS_TO_TICKS(100));
+    uint16_t count = 0;
+    if (fifo_count(&count) != ESP_OK) {
+        fifo_stage = IMU_FIFO_COUNT_ERROR;
+        return;
+    }
+    fifo_stage_count = count;
+    if (count < FIFO_SAMPLE_BYTES || count >= FIFO_OVERFLOW_BYTES) {
+        fifo_stage = count < FIFO_SAMPLE_BYTES ? IMU_FIFO_COUNT_LOW : IMU_FIFO_COUNT_OVER;
+        return;
+    }
+    // Decide the on-chip order (accel then gyro per the register map, else swapped).
+    uint8_t head[FIFO_SAMPLE_BYTES];
+    sample_t s;
+    if (fifo_reset() != ESP_OK) {
+        fifo_stage = IMU_FIFO_EN_WRITE_FAILED;
+        return;
+    }
+    vTaskDelay(pdMS_TO_TICKS(30));
+    if (fifo_count(&count) != ESP_OK) {
+        fifo_stage = IMU_FIFO_COUNT_ERROR;
+        return;
+    }
+    fifo_stage_count = count;
+    if (count < FIFO_SAMPLE_BYTES) {
+        fifo_stage = IMU_FIFO_COUNT_LOW;
+        return;
+    }
+    if (read_regs(REG_FIFO_RW, head, FIFO_SAMPLE_BYTES, true) != ESP_OK) {
+        fifo_stage = IMU_FIFO_HEAD_READ_FAILED;
+        return;
+    }
+    decode(head, true, &s);
+    if (one_g(&s, accel_lsb)) {
+        accel_first = true;
+    } else {
+        decode(head, false, &s);
+        if (!one_g(&s, accel_lsb)) {
+            fifo_stage = IMU_FIFO_NOT_ONE_G;
+            return;
+        }
+        accel_first = false;
+    }
+    mode = IMU_MODE_FIFO;
+    fifo_stage = IMU_FIFO_OK;
+}
+
+// Chip registers up to the FIFO probe. `reset` issues DEVICE_RESET first (restores every register, including the
+// gyro standby bits and any wake-on-motion state the chip kept across a soft reboot or an earlier configure()).
+static esp_err_t bring_up(bool reset) {
+    esp_err_t error;
+    ++fifo_attempts;
+    if (reset) {
         write_reg(REG_PWR_MGMT_1, 0x80);
         vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -280,6 +339,11 @@ static esp_err_t configure(void) {
             ++low_power_failures;  // visible in health; the gyro validity check still guards the data
         }
     }
+    // Wake-on-motion stays armed in the chip across a reconfiguration and across the ESP32 reboot. Disarm it
+    // while the FIFO is brought up (wom_apply() arms it again at the end of configure()).
+    write_reg(IMU_WOM_INT_ENABLE, 0x00);
+    write_reg(IMU_WOM_INTEL_CTRL, 0x00);
+    write_reg(REG_USER_CTRL, 0x00);  // FIFO off and not in reset: fifo_reset() starts from a known state
     vTaskDelay(pdMS_TO_TICKS(50));
     if ((error = write_reg(REG_SMPLRT_DIV, SMPLRT_DIV_200HZ)) != ESP_OK
         || (error = write_reg(REG_CONFIG, DLPF_42HZ)) != ESP_OK
@@ -312,35 +376,35 @@ static esp_err_t configure(void) {
         }
     }
     burst_regs = read_mode_req == IMU_BURST_MODE_BURST || (read_mode_req == IMU_BURST_MODE_AUTO && regs_match);
-    // FIFO: accel + gyro XYZ (FIFO_EN 0x78). Expect ~200 Hz * 14 B = 2800 B/s.
-    mode = IMU_MODE_DIRECT;
     imu_gyro_check_reset(&gyro_chk);
-    if (write_reg(REG_FIFO_EN, 0x78) == ESP_OK && fifo_reset() == ESP_OK) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-        uint16_t count = 0;
-        if (fifo_count(&count) == ESP_OK && count >= FIFO_SAMPLE_BYTES && count < FIFO_OVERFLOW_BYTES) {
-            // Decide the on-chip order (accel then gyro per the register map, else swapped).
-            uint8_t head[FIFO_SAMPLE_BYTES];
-            sample_t s;
-            if (fifo_reset() == ESP_OK) {
-                vTaskDelay(pdMS_TO_TICKS(30));
-                if (fifo_count(&count) == ESP_OK && count >= FIFO_SAMPLE_BYTES
-                    && read_regs(REG_FIFO_RW, head, FIFO_SAMPLE_BYTES, true) == ESP_OK) {
-                    decode(head, true, &s);
-                    if (one_g(&s, accel_lsb)) {
-                        accel_first = true;
-                        mode = IMU_MODE_FIFO;
-                    } else {
-                        decode(head, false, &s);
-                        if (one_g(&s, accel_lsb)) {
-                            accel_first = false;
-                            mode = IMU_MODE_FIFO;
-                        }
-                    }
-                }
-            }
+    fifo_bring_up();
+    return ESP_OK;
+}
+
+// Runs once (and after repeated I2C errors, probe holds, low-power exits and the gyro recovery). Returns ESP_OK when
+// a mode is selected. FIFO mode is the goal every time: a bring-up that ends without it is repeated after a
+// DEVICE_RESET (imu_fifo_policy.h) before the driver settles for the 100 Hz register polling.
+static esp_err_t configure(void) {
+    esp_err_t error;
+    burst_regs = false;
+    burst_packets = 0;
+    imu_burst_check_init(&burst_chk);
+    imu_burst_guard_t clean = {0};
+    burst_guard = clean;
+    if ((error = read_raw(REG_WHO_AM_I, &who, 1)) != ESP_OK) {
+        return error;
+    }
+    for (unsigned attempt = 0;; ++attempt) {
+        const bool reset = imu_fifo_attempt_resets(attempt, reset_req);
+        reset_req = false;
+        if ((error = bring_up(reset)) != ESP_OK) {
+            return error;
+        }
+        if (!imu_fifo_another_attempt(attempt + 1, mode == IMU_MODE_FIFO, low_power)) {
+            break;
         }
     }
+    last_fifo_attempt_us = esp_timer_get_time();
     validate_burst();
     wom_on = wom_apply(wom_mg_req) == ESP_OK;
     wom_dirty = false;
@@ -380,6 +444,7 @@ static void imu_task(void *arg) {
     uint32_t window_count = 0;
     int64_t window_start = 0;
     int64_t gyro_invalid_since = 0, last_recover = -GYRO_RECOVER_GAP_US;
+    bool soft_retry = false;
     openmbot_imu_t state = {0};
     imu_clock_t clock;
     imu_clock_init(&clock, 1000000000 / 200);
@@ -428,6 +493,10 @@ static void imu_task(void *arg) {
         state.gyro_lsb_per_dps = gyro_lsb;
         state.accel_lsb_per_g = accel_lsb;
         state.rate_hz = mode == IMU_MODE_FIFO ? NOMINAL_RATE_HZ : DIRECT_RATE_HZ;
+        state.fifo_stage = (uint8_t)fifo_stage;
+        state.fifo_stage_count = fifo_stage_count;
+        state.fifo_attempts = fifo_attempts;
+        state.fifo_retries = fifo_retries;
         window_start = esp_timer_get_time();
         window_count = state.count;
         imu_clock_gap(&clock);
@@ -470,6 +539,13 @@ static void imu_task(void *arg) {
                         break;  // reconfigure from the outer loop
                     }
                 }
+            }
+            if (imu_fifo_background_retry_due(mode == IMU_MODE_FIFO, low_power, hold_request, esp_timer_get_time(),
+                                              last_fifo_attempt_us, fifo_retries)) {
+                ++fifo_retries;  // stuck in register polling: bring-up again after a DEVICE_RESET
+                reset_req = true;
+                soft_retry = true;
+                break;
             }
             const TickType_t period = pdMS_TO_TICKS(low_power ? LOW_POWER_POLL_MS
                 : (mode == IMU_MODE_FIFO ? POLL_MS : DIRECT_POLL_MS));
@@ -571,6 +647,13 @@ static void imu_task(void *arg) {
 #ifdef CONFIG_PM_ENABLE
             esp_pm_lock_release(pm_lock);  // one release per read cycle (paired with the acquire above)
 #endif
+            state.read_us = read_us_avg_x16 / 16;  // task-owned counters, published with the rest of the state
+            state.read_us_max = read_us_max;
+            state.burst_guard_trips = guard_trips;
+            state.burst = burst_packets != 0;  // a guard trip turns bursts off while running
+            state.burst_packets = burst_packets;
+            state.burst_reason = (uint8_t)burst_chk.reason;
+            state.fifo_count_max = fifo_count_max;
             state.wom_mg = (uint16_t)imu_wom_reg_to_mg(imu_wom_mg_to_reg(wom_mg_req));
             errors_in_row = failed ? errors_in_row + 1 : 0;
             if (failed) {
@@ -624,6 +707,10 @@ static void imu_task(void *arg) {
             portENTER_CRITICAL(&lock);
             published = state;
             portEXIT_CRITICAL(&lock);
+        }
+        if (soft_retry) {  // a planned FIFO retry, not an error: reconfigure at once
+            soft_retry = false;
+            continue;
         }
         ++state.reinits;
         state.ok = false;
