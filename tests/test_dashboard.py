@@ -90,9 +90,9 @@ def test_xacro_expansion_is_plain_urdf():
     assert "left_wheel_joint" in text and "right_wheel_joint" in text
     assert "${" not in text and "<xacro" not in text
     # Properties and arithmetic were expanded into numbers.
-    assert "0.0325" in text
+    assert "0.0319" in text
     assert 'type="continuous"' in text
-    assert "-0.0225" in text  # 0.01 - wheel_radius for the caster joint
+    assert "-0.0239" in text  # caster radius - wheel_radius for the caster joint
 
 
 def test_expand_xacro_unknown_macro_raises():

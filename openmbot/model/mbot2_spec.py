@@ -12,9 +12,9 @@ import math
 from dataclasses import dataclass, field
 
 # ------------------------------------------------------------------ kinematics
-WHEEL_RADIUS_M = 0.0325
-WHEEL_WIDTH_M = 0.02
-HALF_TRACK_M = 0.056            # wheel centre to the centreline
+WHEEL_RADIUS_M = 0.0319
+WHEEL_WIDTH_M = 0.0168
+HALF_TRACK_M = 0.053            # wheel centre to the centreline
 WHEEL_TRACK_M = 2 * HALF_TRACK_M
 WHEEL_MASS_KG = 0.03
 # Nominal kinematics of the simulator, the dead-reckoning Calibration defaults and the firmware
@@ -24,17 +24,17 @@ WHEEL_MASS_KG = 0.03
 NOMINAL_WHEEL_TRACK_M = 0.12
 NOMINAL_WHEEL_RADIUS_M = 0.03
 BODY_MASS_KG = 0.4
-BODY_BOX_M = (0.17, 0.13, 0.07)  # collision box and inertia estimate (includes the wheels' span)
-BODY_BOX_CENTER_M = (0.0, 0.0, 0.01)
+BODY_BOX_M = (0.175, 0.127, 0.094)  # collision box and inertia estimate: measured overall size incl. wheels
+BODY_BOX_CENTER_M = (0.0225, 0.0, 0.0151)  # measured x -0.065..0.110; z 0..0.094 above ground (base_link at 0.0319)
 BODY_RADIUS_M = 0.08            # footprint circle the simulator uses for wall contact
-CASTER_RADIUS_M = 0.01
+CASTER_RADIUS_M = 0.008
 CASTER_MASS_KG = 0.01
-CASTER_X_M = -0.065
+CASTER_X_M = 0.063              # ball caster under the FRONT, ahead of the axle
 SONAR_MAX_RANGE_M = 3.0
 
 # ----------------------------------------------------- CyberPi layout (base_link, metres)
 PLATE_Z0, PLATE_Z1 = -0.0125, -0.0090      # anodised chassis plate
-BOX_TOP_Z = PLATE_Z1 + 0.0345              # battery box top = CyberPi board bottom
+BOX_TOP_Z = PLATE_Z1 + 0.0595              # shield/shell top = CyberPi board bottom (CyberPi top 92 mm above ground, measured)
 BOARD_TOP_Z = BOX_TOP_Z + 0.0095           # CyberPi board top surface
 SCREEN_X = 0.010                           # screen centre
 SCREEN_SIZE_M = 0.030                      # square 1.44 inch panel, visible area
@@ -48,18 +48,18 @@ JOY_X = -0.0345
 SPEAKER_XY = (SCREEN_X, -0.0225)           # estimated; grille on the board top
 
 # ------------------------------------------------- ultrasonic module (front) and eyes
-SONAR_X = 0.0735                           # housing centre plane
+SONAR_X = 0.0900                           # housing centre plane (measured)
 SONAR_FACE_X = SONAR_X + 0.0035            # housing front face (eye LEDs sit here)
-SONAR_TUBE_FRONT_X = SONAR_X + 0.0200      # transducer mesh face
+SONAR_TUBE_FRONT_X = SONAR_X + 0.0165      # transducer mesh face (measured front at 0.1065)
 SONAR_EYE_Y = 0.0170                       # transducer centre offset from the centreline
-SONAR_EYE_Z = 0.0320
+SONAR_EYE_Z = 0.0240                       # eye centres ~56 mm above ground (measured)
 EYE_RING_R = 0.0125
 # Segment order matches firmware/core/lights.py EYE_SEGMENTS: 0-3 the robot's right eye, 4-7 the
 # left; per eye clockwise seen from the front starting at the upper-left quarter.
 _EYE_QUARTERS = ((-1, 1), (1, 1), (1, -1), (-1, -1))  # (viewer-right sign, up sign)
 
 # ----------------------------------------------------------- quad colour sensor
-QUAD_X, QUAD_Z = 0.0630, -0.0165
+QUAD_X, QUAD_Z = 0.0820, -0.0165           # board centre (measured)
 QUAD_SPOT_Y = tuple(-0.0225 + k * 0.0150 for k in range(4))
 QUAD_SPOT_Z = QUAD_Z - 0.0020 - 0.0006     # underside of the sensor patches
 
@@ -204,7 +204,7 @@ def body_parts():
     P = []
     z0, z1, zb, zt = PLATE_Z0, PLATE_Z1, BOX_TOP_Z, BOARD_TOP_Z
     # anodised chassis plate with bent side rails, slots and mounting holes
-    P.append(_p("alu_blue", "prism_rrect", x0=-0.088, x1=0.086, y0=-0.044, y1=0.044, r=0.014,
+    P.append(_p("alu_blue", "prism_rrect", x0=-0.065, x1=0.110, y0=-0.046, y1=0.046, r=0.014,
                 arc=6, z0=z0, z1=z1))
     for sx in (-0.062, -0.02, 0.022):
         for sy in (-0.032, 0.032):
@@ -215,12 +215,12 @@ def body_parts():
             P.append(_p("hole", "cyl", radius=0.0034, length=0.0003, segs=20, bevel=0,
                         center=(hx, hy, z1 + 0.00015), axis="z"))
     for side in (-1, 1):
-        P.append(_p("alu_edge", "rbox", size=(0.156, 0.0032, 0.0300), radius=0.0014,
-                    center=(-0.004, side * 0.0425, z0 + 0.0150), n=2))
+        P.append(_p("alu_edge", "rbox", size=(0.175, 0.0032, 0.0300), radius=0.0014,
+                    center=(0.0225, side * 0.0445, z0 + 0.0150), n=2))
     P.append(_p("alu_edge", "rbox", size=(0.0032, 0.083, 0.014), radius=0.0012,
-                center=(-0.0865, 0, z0 + 0.0070), n=2))
+                center=(-0.0635, 0, z0 + 0.0070), n=2))
     P.append(_p("alu_edge", "rbox", size=(0.0032, 0.083, 0.010), radius=0.0012,
-                center=(0.0845, 0, z0 + 0.0050), n=2))
+                center=(0.1085, 0, z0 + 0.0050), n=2))
     # motors / gearboxes between rails and wheels
     for side in (-1, 1):
         P.append(_p("plastic", "cyl", radius=0.0125, length=0.020, segs=32, bevel=0.0012,
@@ -232,8 +232,8 @@ def body_parts():
         P.append(_p("alu_edge", "rbox", size=(0.020, 0.004, 0.012), radius=0.0012,
                     center=(0, side * 0.0390, -0.0055), n=2))
     # battery / shield box with vent ribs and a terminal block
-    P.append(_p("plastic", "rbox", size=(0.094, 0.066, 0.0345), radius=0.0035,
-                center=(-0.008, 0, z1 + 0.01725), n=3))
+    P.append(_p("plastic", "rbox", size=(0.108, 0.084, 0.0595), radius=0.0035,
+                center=(0.025, 0, z1 + 0.02975), n=3))
     for k in range(7):
         for side in (-1, 1):
             P.append(_p("pcb", "rbox", size=(0.0045, 0.0010, 0.016), radius=0.0004,

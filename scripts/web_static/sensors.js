@@ -187,6 +187,15 @@ function pushTrail(x, y) {
   trGeo.attributes.position.needsUpdate = trGeo.attributes.aA.needsUpdate = true;
 }
 const ring = new THREE.Group(), yawArm = new THREE.Group(), imuArm = new THREE.Group();
+let compassOn = localStorage.getItem('compass') === 'on';   // the compass ring is optional, off by default
+ring.visible = compassOn;
+for (const e of document.querySelectorAll('[data-compass]')) {
+  e.textContent = 'Compass: ' + (compassOn ? 'On' : 'Off');
+  e.addEventListener('click', () => {
+    compassOn = !compassOn; localStorage.setItem('compass', compassOn ? 'on' : 'off'); ring.visible = compassOn;
+    for (const b of document.querySelectorAll('[data-compass]')) b.textContent = 'Compass: ' + (compassOn ? 'On' : 'Off');
+  });
+}
 const mark = (r, h, c) => new THREE.Mesh(new THREE.ConeGeometry(r, h, 3, 1), new THREE.MeshBasicMaterial({ color: c }));
 export const yawMark = mark(0.012, 0.03, 0x4cc9f0), imuMark = mark(0.009, 0.022, 0xffb703);
 function buildRing() {

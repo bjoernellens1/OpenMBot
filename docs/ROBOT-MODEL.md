@@ -19,6 +19,25 @@ Meshes are in the robot frame (X forward, Y left, Z up, metres, origin at the ax
 
 ![RViz with the Collada meshes and TF frames](img/rviz-robot-model.png)
 
+## Measured reference (2026-12-15)
+
+Dimensions were measured from a reference mesh of the real robot whose licence is unknown, so the mesh itself is NOT in the repository and must never be added; only the numbers below are used, in our own procedural model. Product photos were used only for the look (colours, hole patterns, the transparent shell).
+
+| Item | Value (base_link frame, metres) | Note |
+|---|---|---|
+| wheel radius | 0.0319 | |
+| wheel width | 0.0168 | |
+| half track (wheel centre to centreline) | 0.053 | measured track 0.106 m; the simulator still uses the nominal 0.12 m until the bench wheel calibration |
+| ball caster | x +0.063 | under the front, ahead of the axle; radius 0.008 |
+| ultrasonic housing | x +0.0855 … +0.1065 | transducer front face at +0.1065; eye centres 0.024 above base_link (~56 mm above ground) |
+| quad colour sensor | x +0.070 … +0.094 | centre +0.082, 11–19.5 mm above ground |
+| blue chassis | x −0.065 … +0.110, y ±0.046 | 18–60 mm above ground, with hole-pattern flaps front and rear |
+| transparent shell | x −0.029 … +0.079, y ±0.042 | 50–88 mm above ground, smoked clear plastic |
+| CyberPi | x −0.028 … +0.006, y ±0.043 | mounted crosswise at the rear-top, top at 92 mm above ground |
+| overall size | 175 × 127 × 94 mm | |
+
+The frame convention is base_link at the wheel axle midpoint at wheel-radius height, +x forward, +y left, +z up (REP-103).
+
 ## ROS mesh format
 
 The URDF uses Collada. In the ROS 2 Jazzy image RViz loads both formats without log errors, but the GLB renders rotated by 90 degrees (assimp does not apply the glTF Y-up convention for URDF meshes), while the DAE renders upright with its colours. Collada therefore ships for ROS and GLB stays for web viewers. Lichtblick's URDF layer ignores mesh colours, so the dashboard embeds the GLBs in a SceneUpdate instead.
