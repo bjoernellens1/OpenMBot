@@ -20,7 +20,7 @@ function noiseTex() {          // tiny noise drives the floor roughness (satin l
   for (let i = 0; i < 128 * 128; i++) { const v = 215 + ((Math.sin(i * 12.9898) * 43758.5453) % 1) * 25; d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = v; d.data[i * 4 + 3] = 255; }
   x.putImageData(d, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(12, 12); return t;
 }
-export const ground = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), new THREE.MeshStandardMaterial({ color: 0x0a0f15, metalness: 0.35, roughness: 0.7, roughnessMap: noiseTex(), alphaMap: radialTex('rgba(255,255,255,1)', 'rgba(0,0,0,1)'), transparent: true, opacity: 0.9, depthWrite: false }));
+export const ground = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), new THREE.MeshStandardMaterial({ color: 0x0a0f15, metalness: 0.2, roughness: 0.85, envMapIntensity: 0.45, roughnessMap: noiseTex(), alphaMap: radialTex('rgba(255,255,255,1)', 'rgba(0,0,0,1)'), transparent: true, opacity: 0.9, depthWrite: false }));
 ground.renderOrder = -3;
 const grid = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), gridMat); grid.renderOrder = -2;
 const catcher = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.ShadowMaterial({ opacity: 0.45 })); catcher.receiveShadow = true;
@@ -99,6 +99,7 @@ function updateBlock(b) {
   }
   vox.count = top; vox.instanceMatrix.needsUpdate = vox.instanceColor.needsUpdate = true;
 }
+const upload = (a, n) => { a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true; };   // only the used part
 export function wallsTick(dt, rx, ry) {
   uRobot.value.set(rx, ry);
   if (!busy || !vox) return false;
@@ -113,7 +114,7 @@ export function wallsTick(dt, rx, ry) {
     }
     if (fl[i] > 0.01) { fl[i] *= dec; any = true; } else fl[i] = 0;
   }
-  busy = any; vox.instanceMatrix.needsUpdate = true; vox.geometry.attributes.aFl.needsUpdate = true;
+  busy = any; upload(vox.instanceMatrix, top * 16); upload(vox.geometry.attributes.aFl, top);
   return true;
 }
 export function flashAt(x, y) {          // the cell a sonar echo just hit (and its neighbours) lights up
@@ -133,7 +134,7 @@ function updateTile(b) {
   for (let i = 0; i < 256; i++) {          // texture row 0 is the lowest y: same order as the cells
     const w = b.w[i], s = b.sdf[i] / 127, o = i * 4;
     if (!w || (!heat && (b.occ[i] >= 6 || s < 0))) { d[o] = 60; d[o + 1] = 215; d[o + 2] = 235; d[o + 3] = 0; continue; }
-    if (!heat) { d[o] = 120; d[o + 1] = 205; d[o + 2] = 225; d[o + 3] = Math.min(15, 3 + w * 0.3); continue; }      // free space tint
+    if (!heat) { d[o] = 120; d[o + 1] = 205; d[o + 2] = 225; d[o + 3] = 11; continue; }      // free space tint
     const near = Math.exp(-Math.pow(s / 0.18, 2));
     if (s >= 0) { d[o] = 40 + 200 * near; d[o + 1] = 150 + 90 * near; d[o + 2] = 190 + 60 * near; } else { d[o] = 255; d[o + 1] = 140 - 90 * near; d[o + 2] = 60; }
     d[o + 3] = 22 + 220 * near;
