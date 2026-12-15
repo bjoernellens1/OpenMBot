@@ -256,7 +256,10 @@ class ReconnectingRobot:
             self._retry_at = time.monotonic() + 1.0
             self._robot = self._connect()
             if self.mavlink is not None:
-                self.mavlink.start()
+                if hasattr(self._robot, "on_datagram"):   # MavlinkRobot: one UDP endpoint, telemetry rides on its receiver
+                    self._robot.on_datagram = self.mavlink.feed
+                else:
+                    self.mavlink.start()
             if self.diagnostics is not None:
                 self.diagnostics.note_connected()
         return self._robot
@@ -295,13 +298,25 @@ class ReconnectingRobot:
 
     def close(self):
         if self.mavlink is not None:
-            self.mavlink.stop()
+            self.mavlink.stop()          # no-op when it never opened its own socket
         robot, self._robot = self._robot, None
         if robot is not None:
             try:
                 robot.close()
             except Exception:
                 pass
+
+
+def make_real_robot(host, protocol="mavlink", key=None, port=None, connect=None):
+    """Real backend: commands, deadman and telemetry over one protocol. With MAVLink the telemetry reader
+    is fed from the robot's own receiver (one UDP endpoint per process); with the Link it opens its own."""
+    from openmbot.mavlink_telemetry import MavlinkTelemetry
+    from openmbot.robot_factory import connect_robot
+    connect = connect or connect_robot
+    robot = ReconnectingRobot(lambda: connect(host, protocol, key=key, timeout_s=3.0, port=port),
+                              mavlink=MavlinkTelemetry(host, port) if (protocol == "mavlink" and port) else MavlinkTelemetry(host))
+    robot.protocol = protocol
+    return robot
 
 
 def clamp_axis(value):
@@ -808,7 +823,10 @@ def selftest():
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--host", help="robot Link host (default 10.42.0.230)")
-    ap.add_argument("--port", type=int, default=7447)
+    ap.add_argument("--protocol", choices=("mavlink", "link"), default="mavlink",
+                    help="real-robot protocol: MAVLink 2 over UDP (default; commands, deadman and telemetry) "
+                         "or the OpenMBot Link over TCP (fallback)")
+    ap.add_argument("--port", type=int, help="robot port (default 14550 MAVLink, 7447 Link)")
     ap.add_argument("--key", default="~/.config/openmbot/link.key")
     ap.add_argument("--listen", default="127.0.0.1:8080",
                     help="127.0.0.1:8080 (localhost, no token) or 0.0.0.0:8080 for phones (token required)")
@@ -825,13 +843,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
-    from openmbot.native_robot import NativeRobot
+    from openmbot.robot_factory import connect_robot
     host_name = args.host or "10.42.0.230"
     sim = SimBackend()
     from openmbot.mavlink_telemetry import MavlinkTelemetry
-    real = ReconnectingRobot(lambda: NativeRobot.connect_tcp(
-        host_name, args.port, key=os.path.expanduser(args.key), timeout_s=3.0, allow_motion=True),
-        mavlink=MavlinkTelemetry(host_name))
+    real = make_real_robot(host_name, args.protocol, os.path.expanduser(args.key), args.port)
     real_diag = LinkDiagnostics(real, host=host_name)
     real.diagnostics = real_diag
     configured = bool(args.host) or os.path.exists(os.path.expanduser(args.key))

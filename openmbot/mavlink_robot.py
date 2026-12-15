@@ -103,6 +103,7 @@ class MavlinkRobot:
         self._last_refusal = None
         self._values = {}           # NAMED_VALUE_INT
         self._target = None         # (linear_mps, yaw_rate_frd, deadline_s)
+        self.on_datagram = None     # optional tap(datagram, receipt_s): lets a telemetry reader share this one socket
         self._threads = [threading.Thread(target=self._read_loop, name="mavlink-rx", daemon=True),
                          threading.Thread(target=self._send_loop, name="mavlink-tx", daemon=True)]
 
@@ -221,6 +222,9 @@ class MavlinkRobot:
             with self._mav_lock:
                 messages = self._mav.parse_buffer(data) or []
             now = self._clock()
+            tap = self.on_datagram
+            if tap is not None:
+                tap(data, now)
             for message in messages:
                 if message.get_srcSystem() == ROBOT_SYSTEM:
                     self._on_message(message, now)

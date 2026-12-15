@@ -42,6 +42,7 @@ One responsive page: status pill (DRIVING / STOPPED / REFUSED / NO LINK / MAINTE
 ```
 python scripts/teleop_web.py            # http://127.0.0.1:8080
 python scripts/teleop_web.py --fake     # UI only, no robot
+python scripts/teleop_web.py --host 10.42.0.230 [--protocol mavlink|link]   # real robot; MAVLink 2 (UDP) is the default, Link TCP the fallback
 python scripts/teleop_web.py --listen 0.0.0.0:8080   # phones on the same Wi-Fi/hotspot
 ```
 
@@ -112,6 +113,8 @@ What it shows, all placed at spec frames:
 - **Also**: predicted-path ribbon from the commanded (v, w), trail, compass ring with odometry and IMU yaw, readout of attitude and range.
 
 **Look.** ACES tone mapping with sRGB output and a PMREM environment (`RoomEnvironment`, built once). Desktop adds selective bloom (UnrealBloom on HDR emissives only: LEDs, wall edges, hit cores; loaded on demand, so phones never download it). On desktop and tablet the floor mirrors the dynamic layers (robot, lights, beams, walls) through a half-resolution, at most 30 Hz planar reflection, fresnel weighted, blurred and faded with distance, so LEDs and beams leave glowing streaks; phones use a third of the resolution at 15 Hz with the robot and lights only; in XR only environment reflections remain. Halo sprites are the glow on phone and XR. Adaptive quality drops the planar reflection first, then bloom, then shadows, then the pixel ratio, and restores them slowly with back-off. When nothing moves the page renders on demand (about 1 Hz, more for LED changes).
+
+**Real backend protocol.** `--protocol mavlink` (default) carries commands, the deadman lease and telemetry over one MAVLink UDP endpoint: the telemetry reader is fed from the MAVLink session's own receiver, so there is no second socket. `--protocol link` uses the Link TCP session plus a separate telemetry reader. Speech (`say`) exists only on the Link; the page has no speech input.
 
 **Robot | Simulator.** The Backend toggle (top bar on wide screens, drawer on phones, SIM badge, cyan accent and a faint SIMULATION watermark in sim) switches the active backend at runtime. Switching stops the old backend first, drops the deadman/lease state and ignores the stick for 0.6 s; switching to Robot asks for a confirm. Real is connected lazily and a failed connect shows NO LINK, never a silent fallback to the simulator. `--mode sim|real` sets the start mode (default: real if `--host` is given or the Link key file exists, else sim); `--fake` / `--sim` are aliases for `--mode sim`. The simulator is `openmbot/sim.py` plus `openmbot/sim_arena.py` (box obstacles with a ray-cast sonar, battery drain, IMU yaw with drift, a painted floor track for the colour sensor); "Reset sim" restarts it.
 
