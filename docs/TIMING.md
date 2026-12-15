@@ -115,3 +115,16 @@ Two polls were replaced by event wakeups (firmware/core):
 read time minus the IMU sample time), `est_wakeups`, `link_wakeups` (notified wakes). With
 `CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS`, `task_cpu_us` maps `core_est`, `core_acquire`, `core_imu`, `board_io`,
 `mavlink`, `link_tcp`, `core_link`, `core_control`, `core_record`, `mp_task`, `IDLE0`, `IDLE1` to run time in us.
+
+## Dashboard pose and transport profiling
+
+Run the dashboard with `--debug-log FILE` and use `python3 scripts/pose_profile.py FILE --seconds 25`. The report separates intervals on the device clock, host receipt intervals, TIMESYNC round trips, and sampled pose age at the host when clock sync is available. The host can receive packets in bursts, so a receipt interval is different from single-packet latency. The moving-setpoint interval is host send cadence. Measuring command-to-motor latency requires a device-side timestamp as well.
+
+One stationary CyberPi check used the quaternion image with the chassis off on USB. The dashboard recorded two 25-second windows. A bounded keep-awake request raised the reported power level from Idle to Active.
+
+| Window | Native pose packets received per second | Device interval p99 / max | Host receive interval p99 / max | TIMESYNC RTT p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 23.20 | 60.7 / 861 ms | 143.5 / 859 ms | 115.1 ms |
+| Active | 23.88 | 58.1 / 62 ms | 133.3 / 188 ms | 90.0 ms |
+
+This capture establishes the timing split in this bench condition. The long Idle gap also appears in device timestamps, and host arrival remains bursty in both windows. The captured hardware summary did not include Wi-Fi modem settings, and there were no motor commands in these windows. Repeat with an attended drive to measure moving control and distinguish power-state effects from run-to-run variation.
