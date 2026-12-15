@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -180,7 +181,15 @@ def test_dashboard_logs_connection_transitions():
     assert any("reconnecting -> connected" in m for m in messages)
 
 
-def test_run_dashboard_publishes_all_topics_and_advances():
+def test_run_dashboard_publishes_all_topics_and_advances(monkeypatch):
+    now = 0.0
+
+    def advance(delay):
+        nonlocal now
+        now += delay
+
+    monkeypatch.setattr(dashboard, "time", SimpleNamespace(
+        monotonic=lambda: now, sleep=advance, time_ns=time.time_ns))
     sink = _RecordingSink()
     source = dashboard.SimSource()
     dashboard.run_dashboard(source, [sink], rate_hz=50.0, duration_s=0.3)

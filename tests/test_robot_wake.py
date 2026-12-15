@@ -49,7 +49,7 @@ class FakeRobot(threading.Thread):
                 self._send(self.mav.statustext_encode(mavlink2.MAV_SEVERITY_INFO, b"checkin 7 3912"))
             try:
                 data, addr = self.sock.recvfrom(512)
-            except socket.timeout:
+            except (socket.timeout, ConnectionResetError):
                 continue
             for msg in parser.parse_buffer(data) or []:
                 if msg.get_type() == "COMMAND_LONG":

@@ -1,5 +1,6 @@
 """History v2: C encoder (history_codec.h, host gcc) against the Python decoder, plus static guards."""
 import ctypes
+import os
 import pathlib
 import random
 import re
@@ -19,6 +20,8 @@ BASE_US = 5_000_000
 
 @pytest.fixture(scope="module")
 def lib():
+    if os.name == "nt":
+        pytest.skip("builds a POSIX shared library (-fPIC .so)")
     if not (shutil.which("cc") or shutil.which("gcc")):
         pytest.skip("no host C compiler")
     return bench.compile_host()

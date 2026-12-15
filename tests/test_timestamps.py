@@ -1,6 +1,7 @@
 """Device timestamps (docs/TIMING.md): stamping arithmetic and IMU FIFO reconstruction (host-compiled C),
 the host clock estimator, Link payloads with stamps, and static guards on the stamping paths."""
 import ctypes
+import os
 import pathlib
 import random
 import re
@@ -25,6 +26,8 @@ pytestmark = pytest.mark.skipif(not shutil.which("cc"), reason="needs a host C c
 
 @pytest.fixture(scope="module")
 def lib(tmp_path_factory):
+    if os.name == "nt":
+        pytest.skip("builds a POSIX shared library (-fPIC .so)")
     from scripts.timestamps_bench import build_library
     lib = build_library(tmp_path_factory.mktemp("ts"))
     for name in ("ts_first_byte", "ts_midpoint", "ts_echo", "ic_batch", "ic_sample"):

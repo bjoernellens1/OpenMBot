@@ -9,7 +9,6 @@ desktop; the absolute cost stays far below the 1 us cost of esp_timer_get_time()
 """
 
 import ctypes
-import os
 import pathlib
 import subprocess
 import sys
@@ -19,10 +18,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def build_library(directory):
-    out = pathlib.Path(directory) / ("libtimestamps.dll" if os.name == "nt" else "libtimestamps.so")
-    library_flags = ["-static-libgcc"] if os.name == "nt" else ["-fPIC"]
+    out = pathlib.Path(directory) / "libtimestamps.so"
     subprocess.run(
-        ["cc", "-O2", "-shared", *library_flags, "-I", str(ROOT / "firmware/core"), "-I", str(ROOT / "firmware/core/drivers"),
+        ["cc", "-O2", "-shared", "-fPIC", "-I", str(ROOT / "firmware/core"), "-I", str(ROOT / "firmware/core/drivers"),
          str(ROOT / "tests/timestamps_host.c"), "-o", str(out)], check=True)
     lib = ctypes.CDLL(str(out))
     lib.ts_bench_backdate.restype = lib.ts_bench_imu.restype = ctypes.c_double
