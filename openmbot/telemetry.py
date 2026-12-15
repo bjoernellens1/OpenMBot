@@ -1,8 +1,10 @@
 """Pure helpers for the browser teleop telemetry stream (no I/O).
 
 Only fields a backend really provides are filled; everything else is None. On the Link the robot
-provides encoders (stamped), range and battery percent; attitude, IMU and the quad colour sensor are
-not on the Link READ_STATE selectors, so the real backend reports them as None.
+provides encoders (stamped), range and battery percent. Attitude, IMU yaw, the device pose estimate,
+battery voltage, quad colour, motion stop reason and what the robot presents (LED frame, eyes, screen
+redraw counter, sound events) arrive over MAVLink (openmbot/mavlink_telemetry.py); without a MAVLink
+stream, or on firmware that predates a message, the real backend reports those fields as None.
 """
 
 import math
@@ -11,7 +13,7 @@ NO_ECHO_M = 300.0  # ultrasonic "no echo" sentinel (MAVLink DISTANCE_SENSOR max,
 TELEMETRY_KEYS = (
     "t_dev_us", "t_host_us", "pose", "pose_source", "roll", "pitch", "yaw_imu", "yaw_odom",
     "wheel", "range_m", "range_t_us", "colors", "battery_v", "battery_percent", "rtt_ms",
-    "led", "screen", "arena", "mode", "link",
+    "led", "screen", "arena", "mode", "link", "yaw_gyro", "stop_reason", "sound", "eyes",
 )
 
 

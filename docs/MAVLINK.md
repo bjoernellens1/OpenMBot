@@ -20,8 +20,19 @@ Stage M1 of the [MAVLink 2 plan](../ROADMAP.md): a native heartbeat and read-onl
 | WHEEL_DISTANCE | 20 Hz | two wheels, distance = encoder angle (rad) x 0.0325 m, `time_usec` = receipt time of the newer sample; sent only while both samples are current |
 | ODOMETRY | 20 Hz | fused odometry (wheel-only while the gyro is not fresh), see below; sent only while the last encoder pair is at most 80 ms old |
 | SCALED_IMU | 50 Hz | onboard IMU, FRD axes; accel mG, gyro mrad/s (z bias-corrected); sent only while the IMU is delivering |
-| ATTITUDE | 50 Hz | roll/pitch from the accelerometer, yaw = fused yaw (clockwise positive); same gating |
+| ATTITUDE | 50 Hz | roll/pitch from the accelerometer (pitch nose-up positive, `atan2(-ax, hypot(ay, az))`), yaw = fused yaw (clockwise positive); same gating |
 | DISTANCE_SENSOR | 10 Hz | forward ultrasound, centimetres clamped to 3 to 300; sent only while the sonar sample is current |
+
+| OPENMBOT_STATE (42000) | on change, at most 10 Hz, keep-alive 1 Hz | gyro-only yaw, quad colour sensor raw bytes, last colour-light mode, motion stop reason, driving/armed/maintenance flags (private dialect, below) |
+| OPENMBOT_PRESENTATION (42001) | on change, at most 10 Hz, keep-alive 1 Hz | LED frame as last written (5 RGB) plus global brightness, 8 eye levels, quad light, screen redraw counter and tag, sound counter, kind and tone Hz/ms (private dialect, below) |
+
+### Private dialect (OpenMBot, ids 42000..42099)
+
+`firmware/core/mavlink/openmbot.xml` defines the two messages above (standalone dialect, primitive fields only). The C headers in `firmware/core/mavlink/` and the host module `openmbot/mavlink_openmbot.py` are generated from it with `python -m pymavlink.tools.mavgen --wire-protocol 2.0 --lang C|Python3`; re-generate both together. Values come from native snapshots only: `presentation.c` (a short spinlock copy fed by `native_core.leds/leds_off/sonar_eyes/color_light`, `native_core.present_screen(tag)` from `status_display.py` after each LCD redraw, and the audio tone/PCM/stream entry points), `quad_color_read`, `openmbot_fusion_read` and `openmbot_motion_status`. The send path does no I2C or UART access and no allocation. Both messages are unicast to the peer (never broadcast), sent only when their content changed, at most every 100 ms, and once per second as keep-alive. Size on the wire: 27 B and 57 B, so at most 840 B/s when everything changes continuously and about 84 B/s idle. The quad colour bytes are raw (not yet mapped to colours; the host shows them as grey levels), the stop reason uses the `motion_stop_t` order (0 idle, 1 requested, 2 expired, 3 encoder stale, 4 wheel stalled, 5 session changed, 6 VM reset, 7 maintenance, 8 watchdog failure, 9 link lost), the LED frame is the colour list before the firmware's gamma and brightness stage.
+
+### Host receiver (web teleop)
+
+`openmbot/mavlink_telemetry.py` (needs pymavlink, optional) sends a 1 Hz heartbeat and TIMESYNC request to the robot so it unicasts the streams back, and fills the teleop telemetry: ATTITUDE (roll, pitch, `yaw_imu` = fused yaw, converted to counter-clockwise), ODOMETRY (pose and `yaw_odom`, `pose_source` `device-estimate`; y and yaw are converted from FRD), BATTERY_STATUS (`battery_v`), DISTANCE_SENSOR (range fallback), OPENMBOT_STATE (`yaw_gyro`, colours, `stop_reason`) and OPENMBOT_PRESENTATION (`led`, `eyes`, `sound`; the screen is re-rendered on the host only when the robot's redraw counter changes). A message older than 1.5 s, or one the firmware does not send, leaves its fields `null`. Commands and the deadman stay on the Link.
 
 ### ODOMETRY
 

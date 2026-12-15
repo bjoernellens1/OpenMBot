@@ -212,7 +212,7 @@ class ModeRobot:
 
     def telemetry(self):
         with self._lock:
-            return self.sim.telemetry() if self.mode == "sim" else {}
+            return self.sim.telemetry() if self.mode == "sim" else self.real.telemetry()
 
     def reset_sim(self):
         with self._lock:
@@ -242,8 +242,9 @@ class ReconnectingRobot:
     A reconnect never re-arms by itself: Teleop re-arms only while a key is held.
     """
 
-    def __init__(self, connect, diagnostics=None):
+    def __init__(self, connect, diagnostics=None, mavlink=None):
         self._connect = connect
+        self.mavlink = mavlink  # optional openmbot.mavlink_telemetry.MavlinkTelemetry (started on connect)
         self._robot = None
         self._retry_at = 0.0
         self.diagnostics = diagnostics  # optional LinkDiagnostics; may be set after construction
@@ -254,6 +255,8 @@ class ReconnectingRobot:
                 raise ConnectionError("reconnecting to robot")
             self._retry_at = time.monotonic() + 1.0
             self._robot = self._connect()
+            if self.mavlink is not None:
+                self.mavlink.start()
             if self.diagnostics is not None:
                 self.diagnostics.note_connected()
         return self._robot
@@ -286,7 +289,13 @@ class ReconnectingRobot:
         client = getattr(self._robot, "_client", None) if self._robot is not None else None
         return client.battery_state() if client is not None else None
 
+    def telemetry(self):
+        """MAVLink-sourced fields of the real robot; {} until streams arrive or without pymavlink."""
+        return self.mavlink.snapshot() if self.mavlink is not None else {}
+
     def close(self):
+        if self.mavlink is not None:
+            self.mavlink.stop()
         robot, self._robot = self._robot, None
         if robot is not None:
             try:
@@ -414,9 +423,11 @@ class TelemetryHub:
             self.mode = mode
             self.reset()
         led, screen = None, 0
+        tel = robot.telemetry() if hasattr(robot, "telemetry") else {}
         if self.mirror is not None:
             from openmbot.robot_mirror import state_from
-            led, screen = self.mirror.step(state_from(self.teleop, self.teleop.diagnostics.snapshot()), time.monotonic())
+            led, screen = self.mirror.step(
+                state_from(self.teleop, self.teleop.diagnostics.snapshot(), tel), time.monotonic(), tel)
         s = self.teleop.sample
         if s is None or s is self._last_sample:
             if led is None and screen == self._screen_sent:
@@ -426,12 +437,11 @@ class TelemetryHub:
             return True
         self._last_sample = s
         self._screen_sent = screen
-        tel = robot.telemetry() if hasattr(robot, "telemetry") else {}
         t_s = s.device_time_us / 1e6 if s.device_time_us is not None else s.timestamp_s
         ox, oy, oyaw = self.odom.update(s.left_encoder_rad, s.right_encoder_rad, t_s)
         pose = tel.get("pose")
         if pose:
-            x, y, yaw, source = pose["x"], pose["y"], pose["yaw"], "simulator"
+            x, y, yaw, source = pose["x"], pose["y"], pose["yaw"], tel.get("pose_source", "simulator")
         elif s.left_encoder_rad is not None and s.right_encoder_rad is not None:
             x, y, yaw, source = ox, oy, oyaw, "wheel-odometry"
         else:
@@ -440,7 +450,7 @@ class TelemetryHub:
         roll = pitch = None
         if tel.get("tilt"):
             roll, pitch = self.tilt.update(*tel["tilt"])
-        rng = range_to_m(s.range_m)
+        rng = range_to_m(s.range_m if s.range_m is not None else tel.get("range_m"))
         if x is not None:
             sx = x + self.sonar_offset[0] * math.cos(yaw) - self.sonar_offset[1] * math.sin(yaw)
             sy = y + self.sonar_offset[0] * math.sin(yaw) + self.sonar_offset[1] * math.cos(yaw)
@@ -464,9 +474,10 @@ class TelemetryHub:
             "colors": None if colors is None else [
                 {"r": c[0], "g": c[1], "b": c[2], "grey": round(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2])}
                 for c in colors],
-            "battery_v": None, "battery_percent": d.get("battery_percent"), "rtt_ms": d.get("rtt_ms"),
+            "yaw_gyro": tel.get("yaw_gyro"), "stop_reason": tel.get("stop_reason"),
+            "sound": tel.get("sound"), "battery_v": tel.get("battery_v"), "battery_percent": d.get("battery_percent"), "rtt_ms": d.get("rtt_ms"),
             "arena": tel.get("arena"), "mode": mode, "link": d.get("state"),
-            "led": list(self.mirror.led) if self.mirror is not None else None, "screen": screen, "map": diff, "map_stats": {**self.map.stats(), "hz": round(len(self._rates) / 2.0, 1)},
+            "led": list(self.mirror.led) if self.mirror is not None else None, "eyes": tel.get("eyes"), "screen": screen, "map": diff, "map_stats": {**self.map.stats(), "hz": round(len(self._rates) / 2.0, 1)},
         }
         self._publish(payload)
         return True
@@ -833,8 +844,10 @@ def main(argv=None):
     from openmbot.native_robot import NativeRobot
     host_name = args.host or "10.42.0.230"
     sim = SimBackend()
+    from openmbot.mavlink_telemetry import MavlinkTelemetry
     real = ReconnectingRobot(lambda: NativeRobot.connect_tcp(
-        host_name, args.port, key=os.path.expanduser(args.key), timeout_s=3.0, allow_motion=True))
+        host_name, args.port, key=os.path.expanduser(args.key), timeout_s=3.0, allow_motion=True),
+        mavlink=MavlinkTelemetry(host_name))
     real_diag = LinkDiagnostics(real, host=host_name)
     real.diagnostics = real_diag
     configured = bool(args.host) or os.path.exists(os.path.expanduser(args.key))

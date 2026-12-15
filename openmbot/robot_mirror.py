@@ -41,7 +41,7 @@ def _rgb_rows(buffer, width, height):
         yield row
 
 
-def state_from(teleop, diag):
+def state_from(teleop, diag, device=None):
     """`st` for the robot's display/LED code from live teleop + link diagnostics (no guessing)."""
     status, error = teleop.status or "", teleop.error or ""
     st = {"driving": status.startswith("DRIV"), "tcp_armed": bool(teleop.armed)}
@@ -54,6 +54,8 @@ def state_from(teleop, diag):
         st["ip"] = diag.get("host") or "link"
     if diag.get("battery_percent") is not None:
         st["battery"] = diag["battery_percent"]
+    if device and device.get("stop_code") is not None:
+        st["stop"] = device["stop_code"]  # the robot's own motion stop reason (MAVLink OPENMBOT_STATE)
     return st
 
 
@@ -65,15 +67,27 @@ class Mirror:
         self.canvas = self.module.Canvas()
         self.led = None
         self.png, self.version, self._st_key, self._png_t = b"", 0, None, -1e9
+        self._counter = None  # device screen redraw counter last rendered
 
-    def step(self, st, now_s):
-        """Returns (led_or_None_if_unchanged, screen_version)."""
-        led = self.module.led_frame(st, None, int(now_s * 1000))
+    def step(self, st, now_s, device=None):
+        """Returns (led_or_None_if_unchanged, screen_version).
+
+        `device` is the real robot's MAVLink presentation (openmbot.mavlink_telemetry): its LED frame
+        replaces the host-evaluated one, and the screen is re-rendered (still on the host, from `st`)
+        only when the robot's redraw counter changed. Without it everything is evaluated on the host."""
+        device = device or {}
+        shown = device.get("led")
+        led = tuple(shown) if shown is not None else self.module.led_frame(st, None, int(now_s * 1000))
         changed = led != self.led
         self.led = led
+        counter = device.get("screen_counter")
         key = tuple(sorted(st.items()))
-        if key != self._st_key and now_s - self._png_t >= 0.25:      # screen: at most 4 Hz
-            self._st_key, self._png_t = key, now_s
+        if counter is not None:
+            due = counter != self._counter or (key != self._st_key and self._counter is None)
+        else:
+            due = key != self._st_key
+        if due and now_s - self._png_t >= 0.25:      # screen: at most 4 Hz
+            self._st_key, self._png_t, self._counter = key, now_s, counter
             self.module.render(self.canvas, st)
             png = png_bytes(self.canvas.buffer)
             if png != self.png:

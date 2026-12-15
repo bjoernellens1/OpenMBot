@@ -14,6 +14,7 @@
 #include "core_state.h"
 #include "debug_gates.h"
 #include "native_link.h"
+#include "presentation.h"
 #if OPENMBOT_LINK_TCP
 #include "native_ota.h"
 #endif
@@ -523,6 +524,7 @@ static mp_obj_t core_sonar_eyes(size_t n_args, const mp_obj_t *args) {
     uint8_t frame[MBUILD_FRAME_MAX];
     size_t length = mbuild_frame_sonar_eyes(frame,
         light_block(n_args, args, 1, MBUILD_TYPE_LED_ULTRASONIC), levels);
+    openmbot_presentation_eyes(levels);
     return queue_light(LIGHT_SONAR, frame, length);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_sonar_eyes_obj, 1, 2, core_sonar_eyes);
@@ -666,9 +668,18 @@ static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
     size_t length = mbuild_frame_color_light(frame,
         light_block(n_args, args, 1, MBUILD_TYPE_QUAD_COLOR), (uint16_t)model,
         (uint8_t)mode, n_args > 3 && mp_obj_is_true(args[3]));
+    openmbot_presentation_quad((uint8_t)mode);
     return queue_light(LIGHT_COLOR, frame, length);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_obj, 1, 4, core_color_light);
+
+// present_screen(tag): the display code calls it after each redraw; the Link telemetry reports the
+// redraw counter and the 16-bit content tag (docs/MAVLINK.md).
+static mp_obj_t core_present_screen(mp_obj_t tag) {
+    openmbot_presentation_screen((uint16_t)mp_obj_get_int(tag));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_present_screen_obj, core_present_screen);
 
 // color_light_raw(cmd, value[, block][, model]): exploration aid. Sends one quad-colour
 // command with one raw 7-bit BYTE parameter (cmd 16 set_light_color, 17 set_rgb_color, ...)
@@ -1195,12 +1206,21 @@ static mp_obj_t core_leds(size_t n_args, const mp_obj_t *args) {
         }
         rgb[i] = (uint8_t)value;
     }
-    return mp_obj_new_bool(board_io_leds(rgb, n_args > 1 && mp_obj_is_true(args[1])));
+    bool shown = board_io_leds(rgb, n_args > 1 && mp_obj_is_true(args[1]));
+    if (shown) {
+        openmbot_presentation_leds(rgb);
+    }
+    return mp_obj_new_bool(shown);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_leds_obj, 1, 2, core_leds);
 
 static mp_obj_t core_leds_off(size_t n_args, const mp_obj_t *args) {
-    return mp_obj_new_bool(board_io_leds_off(n_args > 0 && mp_obj_is_true(args[0])));
+    bool shown = board_io_leds_off(n_args > 0 && mp_obj_is_true(args[0]));
+    if (shown) {
+        static const uint8_t dark[BOARD_IO_LEDS * 3];
+        openmbot_presentation_leds(dark);
+    }
+    return mp_obj_new_bool(shown);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_leds_off_obj, 0, 1, core_leds_off);
 
@@ -1372,6 +1392,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
     { MP_ROM_QSTR(MP_QSTR_modules), MP_ROM_PTR(&core_modules_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light), MP_ROM_PTR(&core_color_light_obj) },
+    { MP_ROM_QSTR(MP_QSTR_present_screen), MP_ROM_PTR(&core_present_screen_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light_raw), MP_ROM_PTR(&core_color_light_raw_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_sensor), MP_ROM_PTR(&core_color_sensor_obj) },
     { MP_ROM_QSTR(MP_QSTR_report_mode), MP_ROM_PTR(&core_report_mode_obj) },

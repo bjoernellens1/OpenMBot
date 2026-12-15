@@ -23,6 +23,7 @@
 #include "py/runtime.h"
 
 #include "audio.h"
+#include "presentation.h"
 #include "audio_synth.h"
 
 enum {
@@ -379,6 +380,10 @@ static bool producer_take(void) {
 
 /* ---- producers shared with the stream ---- */
 
+// True between the first PCM chunk of a sound and its end; only the first chunk counts as a sound event
+// for the presentation telemetry. Benign race between producers (a counter off by one at worst).
+static volatile bool pcm_playing;
+
 size_t openmbot_audio_space_bytes(void) {
     return ensure() ? (size_t)audio_ring_space(&engine.ring) * sizeof(int16_t) : 0;
 }
@@ -403,11 +408,16 @@ size_t openmbot_audio_feed(const uint8_t *pcm, size_t bytes) {
         }
     }
     xSemaphoreGive(producer_lock);
+    if (done > 0 && !pcm_playing) {
+        openmbot_presentation_sound(3, 0, 0);
+        pcm_playing = true;
+    }
     wake();
     return done;
 }
 
 void openmbot_audio_feed_end(void) {
+    pcm_playing = false;
     if (init_state == 2) {
         atomic_store(&engine.ring.ended, true);
         wake();
@@ -543,6 +553,9 @@ static mp_obj_t audio_tone_fn(size_t n_args, const mp_obj_t *args) {
     }
     bool queued = audio_notes_push(&engine.notes, &note);
     xSemaphoreGive(producer_lock);
+    if (queued) {
+        openmbot_presentation_sound(1, note.hz0, note.ms);
+    }
     wake();
     return mp_obj_new_bool(queued);
 }
@@ -590,6 +603,10 @@ static mp_obj_t audio_play_fn(size_t n_args, const mp_obj_t *args) {
         atomic_store(&engine.ring.ended, true);
     }
     xSemaphoreGive(producer_lock);
+    if (take > 0 && !pcm_playing) {
+        openmbot_presentation_sound(2, 0, 0);
+    }
+    pcm_playing = !(end && take == in_n);
     wake();
     return mp_obj_new_int_from_uint(take);
 }

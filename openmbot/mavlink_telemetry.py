@@ -1,0 +1,200 @@
+"""Real-robot telemetry over MAVLink 2 (UDP 14550), filling the fields the Link READ_STATE does not carry.
+
+The robot broadcasts only its heartbeat until a peer talks to it, then unicasts the streams to that
+peer (docs/MAVLINK.md). This receiver sends a 1 Hz heartbeat (and a TIMESYNC request) to the robot and
+keeps the newest ATTITUDE, ODOMETRY, BATTERY_STATUS, DISTANCE_SENSOR and the private OPENMBOT_STATE /
+OPENMBOT_PRESENTATION messages. snapshot() returns the telemetry dict of the teleop hub (same keys as the
+simulator); anything not received within STALE_S is None. Needs pymavlink; without it start() is a no-op
+and every field stays None.
+"""
+
+import math
+import socket
+import threading
+import time
+
+try:
+    from pymavlink.dialects.v20 import common as _common
+    from . import mavlink_openmbot as _private
+except ImportError:  # pymavlink is optional on the host
+    _common = _private = None
+
+PORT = 14550
+STALE_S = 1.5
+GCS_SYSTEM, GCS_COMPONENT = 255, 190
+PRIVATE_IDS = {42000: "OPENMBOT_STATE", 42001: "OPENMBOT_PRESENTATION"}
+STOP_REASONS = ("idle", "requested", "expired", "encoder_stale", "wheel_stalled", "session_changed",
+                "vm_reset", "maintenance", "watchdog_failure", "link_lost")
+_NO_VOLTAGE = 0xFFFF
+
+
+def available():
+    return _common is not None
+
+
+def _message_id(datagram):
+    """MAVLink 2 message id of the first packet, or None."""
+    if len(datagram) >= 10 and datagram[0] == 0xFD:
+        return datagram[7] | datagram[8] << 8 | datagram[9] << 16
+    return None
+
+
+class MavlinkTelemetry:
+    def __init__(self, host, port=PORT, *, clock=time.monotonic, bind=("0.0.0.0", 0)):
+        self.host, self.port, self._clock, self._bind = host, port, clock, bind
+        self._lock = threading.Lock()
+        self._latest = {}  # message name -> (host receive time, message)
+        self.counts = {}
+        self.bytes_received = 0
+        self.clock_offset_ns = None  # device minus host clock, from TIMESYNC (min-RTT sample)
+        self._best_rtt_ns = None
+        self._sock = None
+        self._thread = None
+        self._running = False
+        if available():
+            self._common = _common.MAVLink(None, srcSystem=GCS_SYSTEM, srcComponent=GCS_COMPONENT)
+            self._common.robust_parsing = True
+            self._private = _private.MAVLink(None, srcSystem=GCS_SYSTEM, srcComponent=GCS_COMPONENT)
+            self._private.robust_parsing = True
+
+    # ---- lifecycle ----
+    def start(self):
+        if not available() or self._thread is not None:
+            return self
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock.bind(self._bind)
+        self._sock.settimeout(0.2)
+        self._running = True
+        self._thread = threading.Thread(target=self._run, name="mavlink-telemetry", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._running = False
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=1.0)
+        if self._sock is not None:
+            self._sock.close()
+            self._sock = None
+
+    def _run(self):
+        next_heartbeat = 0.0
+        while self._running:
+            now = self._clock()
+            if now >= next_heartbeat:
+                next_heartbeat = now + 1.0
+                try:
+                    self._send_hello()
+                except OSError:
+                    pass
+            try:
+                data, _ = self._sock.recvfrom(2048)
+            except (socket.timeout, BlockingIOError):
+                continue
+            except OSError:
+                if not self._running:
+                    return
+                continue
+            self.feed(data, self._clock())
+
+    def _send_hello(self):
+        heartbeat = self._common.heartbeat_encode(_common.MAV_TYPE_GCS, _common.MAV_AUTOPILOT_INVALID, 0, 0,
+                                                  _common.MAV_STATE_ACTIVE)
+        sync = self._common.timesync_encode(0, time.monotonic_ns())
+        for message in (heartbeat, sync):
+            self._sock.sendto(message.pack(self._common), (self.host, self.port))
+
+    # ---- parsing ----
+    def feed(self, datagram, now=None):
+        """Parse one datagram (any number of packets); remember the newest message of each type."""
+        if not available():
+            return
+        now = self._clock() if now is None else now
+        self.bytes_received += len(datagram)
+        parser = self._private if _message_id(datagram) in PRIVATE_IDS else self._common
+        try:
+            messages = parser.parse_buffer(datagram) or []
+        except Exception:  # corrupt or unknown packet: ignore, never crash the telemetry loop
+            return
+        for message in messages:
+            name = message.get_type()
+            if name == "BAD_DATA":
+                continue
+            if name == "TIMESYNC":
+                self._timesync(message)
+            with self._lock:
+                self._latest[name] = (now, message)
+                self.counts[name] = self.counts.get(name, 0) + 1
+
+    def _timesync(self, message):
+        if message.tc1 == 0:
+            return
+        now_ns = time.monotonic_ns()
+        rtt = now_ns - message.ts1
+        if 0 < rtt and (self._best_rtt_ns is None or rtt <= self._best_rtt_ns):
+            self._best_rtt_ns = rtt
+            self.clock_offset_ns = message.tc1 - (message.ts1 + now_ns) // 2
+
+    def device_to_host_s(self, device_ms):
+        """Host monotonic seconds of a robot time_boot_ms (None until TIMESYNC answered)."""
+        if self.clock_offset_ns is None:
+            return None
+        return (device_ms * 1_000_000 - self.clock_offset_ns) / 1e9
+
+    # ---- output ----
+    def _get(self, name, now):
+        with self._lock:
+            entry = self._latest.get(name)
+        if entry is None or now - entry[0] > STALE_S:
+            return None
+        return entry[1]
+
+    def snapshot(self, now=None):
+        """Telemetry fields in the hub's format; None for everything not currently streamed."""
+        now = self._clock() if now is None else now
+        tel = {"tilt": None, "imu_yaw": None, "yaw_gyro": None, "pose": None, "pose_source": None,
+               "battery_v": None, "colors": None, "colors_raw": None, "stop_reason": None, "stop_code": None,
+               "led": None, "eyes": None, "screen_counter": None, "sound": None,
+               "range_m": None, "range_device_ms": None, "mavlink": bool(self._latest)}
+        attitude = self._get("ATTITUDE", now)
+        if attitude is not None and all(math.isfinite(v) for v in (attitude.roll, attitude.pitch, attitude.yaw)):
+            tel["tilt"] = (attitude.roll, attitude.pitch)
+            tel["imu_yaw"] = -attitude.yaw  # FRD clockwise positive -> counter-clockwise like the pose
+        odometry = self._get("ODOMETRY", now)
+        if odometry is not None and math.isfinite(odometry.x) and math.isfinite(odometry.y):
+            w, _, _, z = odometry.q
+            yaw = -2.0 * math.atan2(z, w)  # yaw-only quaternion of the FRD yaw (clockwise positive)
+            yaw = math.atan2(math.sin(yaw), math.cos(yaw))
+            tel["pose"] = {"x": round(odometry.x, 4), "y": round(-odometry.y, 4), "yaw": round(yaw, 4)}
+            tel["pose_source"] = "device-estimate"
+        battery = self._get("BATTERY_STATUS", now)
+        if battery is not None and battery.voltages[0] != _NO_VOLTAGE:
+            tel["battery_v"] = battery.voltages[0] / 1000.0
+        distance = self._get("DISTANCE_SENSOR", now)
+        if distance is not None:
+            tel["range_m"] = distance.current_distance / 100.0
+            tel["range_device_ms"] = distance.time_boot_ms
+        state = self._get("OPENMBOT_STATE", now)
+        if state is not None:
+            if state.flags & 8:
+                tel["yaw_gyro"] = -state.yaw_gyro
+            if state.flags & 4:
+                raw = [int(v) for v in state.colour]
+                tel["colors_raw"] = raw
+                # The four raw bytes are not mapped to colours yet: shown as grey levels, unverified.
+                tel["colors"] = [(v, v, v) for v in raw]
+            code = state.stop_reason
+            tel["stop_code"] = code
+            tel["stop_reason"] = STOP_REASONS[code] if code < len(STOP_REASONS) else str(code)
+        present = self._get("OPENMBOT_PRESENTATION", now)
+        if present is not None:
+            if present.flags & 1:
+                scale = min(100, present.brightness) / 100.0
+                tel["led"] = [round(v * scale) for v in present.led_rgb]
+            if present.flags & 2:
+                tel["eyes"] = list(present.eyes)
+            tel["screen_counter"] = present.screen_counter
+            tel["sound"] = {"counter": present.sound_counter, "kind": present.sound_kind,
+                            "hz": present.sound_a, "ms": present.sound_b}
+        return tel
