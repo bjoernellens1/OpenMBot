@@ -18,6 +18,7 @@
 #include "debug_gates.h"
 #include "estimation.h"
 #include "imu.h"
+#include "stuck.h"
 
 enum {
     WAIT_MS = 15,  // notification timeout; the old 10 ms poll cadence is only the fallback
@@ -208,7 +209,7 @@ static void fuse_step(openmbot_fusion_t *f, float ds, float dyaw_w, float dt_s, 
 // Mean of the IMU samples between two snapshots. Returns 1 = usable window, 0 = no fresh data,
 // -1 = the gyro was invalid (off, stuck, saturated) now or inside the window.
 typedef struct {
-    float dt_s, gyro_rps, accel_g, gxy_rps;
+    float dt_s, gyro_rps, accel_g, gxy_rps, ax_g, ay_g, az_g;
 } imu_window_t;
 
 static int imu_window(const openmbot_imu_t *imu, const openmbot_imu_t *base, int64_t now, imu_window_t *w) {
@@ -225,6 +226,9 @@ static int imu_window(const openmbot_imu_t *imu, const openmbot_imu_t *base, int
     const float ax = (float)(imu->sum_ax - base->sum_ax) * inv / imu->accel_lsb_per_g;
     const float ay = (float)(imu->sum_ay - base->sum_ay) * inv / imu->accel_lsb_per_g;
     const float az = (float)(imu->sum_az - base->sum_az) * inv / imu->accel_lsb_per_g;
+    w->ax_g = ax;
+    w->ay_g = ay;
+    w->az_g = az;
     w->accel_g = sqrtf(ax * ax + ay * ay + az * az);
     w->gyro_rps = GYRO_Z_SIGN * (float)(imu->sum_gz - base->sum_gz) * inv * to_rps;
     w->gxy_rps = fmaxf(fabsf((float)(imu->sum_gx - base->sum_gx)),
@@ -341,6 +345,15 @@ static void estimate(void *arg) {
                         gxy_rps = window.gxy_rps;
                     } else if (have_window < 0) {
                         fusion_gyro_lost(&fusion);
+                    }
+                    #endif
+                    #if OPENMBOT_IMU
+                    // Stuck / lifted detector (stuck.c): while it reports STUCK or LIFTED the fused and gyro
+                    // poses hold their position (no wheel distance), the wheel-only pose is unchanged.
+                    if (openmbot_stuck_pair(left_deg, right_deg, next.rate_valid ? (float)dt_us * 1e-6f : 0.0f,
+                            have_window > 0 && !fusion.hold, gyro_rps - fusion.bias_rps, fusion.slip, have_window > 0,
+                            window.ax_g, window.ay_g, window.az_g, now)) {
+                        ds = 0.0f;
                     }
                     #endif
                     fuse_step(&fusion, ds, dyaw_w, next.rate_valid ? (float)dt_us * 1e-6f : 0.0f,

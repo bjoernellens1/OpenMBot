@@ -50,7 +50,7 @@ static const char *const reason_names[MAVCMD_REASON_COUNT] = {
 };
 static const char *const stop_names[] = {
     "idle", "requested", "expired", "encoder stale", "wheel stalled", "session changed", "vm reset",
-    "maintenance", "watchdog", "link lost", "chassis off", "battery critical",
+    "maintenance", "watchdog", "link lost", "chassis off", "battery critical", "stuck", "lifted",
 };
 
 // Both accept every unsigned message: the verdict is read from `signing.last_status` after the parse,

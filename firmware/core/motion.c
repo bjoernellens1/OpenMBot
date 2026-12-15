@@ -13,6 +13,9 @@
 #include "core_state.h"
 #include "motion.h"
 #include "debug_gates.h"
+#if OPENMBOT_MOTION && OPENMBOT_ESTIMATION && OPENMBOT_IMU
+#include "stuck.h"
+#endif
 #if OPENMBOT_HW
 #include "power_state.h"
 #endif
@@ -295,6 +298,11 @@ static void control(void *arg) {
         int64_t now = esp_timer_get_time();
         uint32_t elapsed_us = now - last_us;
         last_us = now;
+        #if OPENMBOT_MOTION && OPENMBOT_ESTIMATION && OPENMBOT_IMU
+        const int stuck = openmbot_stuck_reaction(now);  // before the motion lock: it takes its own
+        #else
+        const int stuck = 0;
+        #endif
         portENTER_CRITICAL(&motion_lock);
         ++authority.ticks;
         if (elapsed_us > authority.max_period_us) {
@@ -310,6 +318,10 @@ static void control(void *arg) {
             reason = MOTION_EXPIRED;
         } else if (c4_output_generation) {
             reason = wheel_stop(wheels, now);
+            if (reason == MOTION_IDLE) {
+                // Wheels turn but the robot does not move (STUCK after the grace period) or hang in the air (LIFTED).
+                reason = stuck == 2 ? MOTION_LIFTED : (stuck == 1 ? MOTION_STUCK : MOTION_IDLE);
+            }
         }
         if (reason != MOTION_IDLE) {
             disarm_locked(reason);

@@ -44,6 +44,9 @@
 #if OPENMBOT_ESTIMATION
 #include "estimation.h"
 #include "imu.h"
+#if OPENMBOT_IMU
+#include "stuck.h"
+#endif
 #endif
 #if OPENMBOT_GAMEPAD
 #include "gamepad.h"
@@ -727,6 +730,27 @@ static mp_obj_t core_wom_threshold(size_t n_args, const mp_obj_t *args) {
     return MP_OBJ_NEW_SMALL_INT(openmbot_imu_wom_threshold((int)mg));
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_wom_threshold_obj, 0, 1, core_wom_threshold);
+
+// stuck_policy([grace_ms[, enabled]]) -> (grace_ms, enabled): reaction of the motion authority to a STUCK
+// state (docs/STUCK.md). LIFTED always stops at once while enabled; enabled=False reports only.
+static mp_obj_t core_stuck_policy(size_t n_args, const mp_obj_t *args) {
+    stuck_policy_t p = openmbot_stuck_policy();
+    if (n_args > 0) {
+        mp_int_t grace = mp_obj_get_int(args[0]);
+        if (grace < 200 || grace > 10000) {
+            mp_raise_ValueError(MP_ERROR_TEXT("grace_ms must be 200..10000"));
+        }
+        p.grace_ms = (uint32_t)grace;
+    }
+    if (n_args > 1) {
+        p.enabled = mp_obj_is_true(args[1]);
+    }
+    openmbot_stuck_policy_set(p.grace_ms, p.enabled);
+    p = openmbot_stuck_policy();
+    mp_obj_t items[] = {mp_obj_new_int_from_uint(p.grace_ms), mp_obj_new_bool(p.enabled)};
+    return mp_obj_new_tuple(2, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_stuck_policy_obj, 0, 2, core_stuck_policy);
 
 // Bring-up IMU register probe. imu_hold(True) pauses the IMU task (no interleaved FIFO reads),
 // imu_reg(reg[, n]) reads n registers, imu_reg_write(reg, value) writes one, imu_hold(False)
@@ -1685,6 +1709,20 @@ static mp_obj_t core_health(void) {
     openmbot_fusion_t fusion = openmbot_fusion_read();
     STORE(MP_QSTR_imu_ok, mp_obj_new_bool(imu.ok));
     UINT(MP_QSTR_imu_who_am_i, imu.who_am_i);
+    {
+        // health()['motion']['stuck']: stuck / lifted detector (docs/STUCK.md)
+        const openmbot_stuck_t st = openmbot_stuck_read();
+        const stuck_policy_t policy = openmbot_stuck_policy();
+        mp_obj_t row = mp_obj_new_dict(0);
+        dict_put(row, "stuck", str_obj(stuck_state_name(st.state)));
+        dict_put(row, "evidence", mp_obj_new_int_from_uint(st.evidence));
+        dict_put(row, "conf", mp_obj_new_float(st.conf));
+        dict_put(row, "lift_conf", mp_obj_new_float(st.lift_conf));
+        dict_put(row, "transitions", mp_obj_new_int_from_uint(st.transitions));
+        dict_put(row, "grace_ms", mp_obj_new_int_from_uint(policy.grace_ms));
+        dict_put(row, "reaction", mp_obj_new_bool(policy.enabled));
+        dict_put(dict, "motion", row);
+    }
     #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
     {
         uint32_t counts[16];
@@ -1984,6 +2022,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_imu_reg_write), MP_ROM_PTR(&core_imu_reg_write_obj) },
     { MP_ROM_QSTR(MP_QSTR_motion_event), MP_ROM_PTR(&core_motion_event_obj) },
     { MP_ROM_QSTR(MP_QSTR_wom_threshold), MP_ROM_PTR(&core_wom_threshold_obj) },
+    { MP_ROM_QSTR(MP_QSTR_stuck_policy), MP_ROM_PTR(&core_stuck_policy_obj) },
     #endif
     { MP_ROM_QSTR(MP_QSTR_mbuild_probe), MP_ROM_PTR(&core_mbuild_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
