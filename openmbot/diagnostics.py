@@ -161,6 +161,11 @@ class LinkDiagnostics:
         if isinstance(battery, dict):
             self._battery_percent = battery.get("battery_percent")
 
+    def note_battery(self, percent):
+        """Record a battery level from a source without a Link session (the simulator)."""
+        with self._lock:
+            self._battery_percent = percent
+
     def _prune_rtts_locked(self, now):
         cutoff = now - RTT_WINDOW_S
         while self._rtts and self._rtts[0][0] < cutoff:
