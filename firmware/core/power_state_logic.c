@@ -174,7 +174,15 @@ void ps_step(ps_state_t *s, const ps_config_t *c, const ps_inputs_t *in, ps_resu
     on_votes = popcount(on_bits);
     off_votes = popcount(off_bits);
     ps_chassis_t chassis = PS_CHASSIS_UNKNOWN;
-    if (on_votes > off_votes) {
+    // Module presence decides when it is known: the mBuild chain (sonar, colour) is powered only by the
+    // chassis rail. Hardware 2026-12-15: GPIO33 and getters 117/118 read "off"-like values with the chassis
+    // on and USB unplugged, so they only vote when no module evidence exists.
+    if (in->modules_ever_seen) {
+        const bool modules_on = in->modules_now > 0;
+        chassis = modules_on ? PS_CHASSIS_ON : PS_CHASSIS_OFF;
+        evidence |= PS_EV_MODULES | (modules_on ? on_bits : off_bits);
+        conflicts |= (modules_on ? off_bits : on_bits) & ~PS_EV_MODULES;
+    } else if (on_votes > off_votes) {
         chassis = PS_CHASSIS_ON;
         evidence |= on_bits;
         conflicts |= off_bits;
