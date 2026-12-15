@@ -33,6 +33,18 @@ if("$ENV{OPENMBOT_SIM_MOTION}" STREQUAL "1")
     target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/motion.c)
 endif()
 
+# Connected can expose read-only Link and OTA without enabling any motor service.
+if("$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1")
+    if(NOT "$ENV{OPENMBOT_CONNECTED}" STREQUAL "1")
+        message(FATAL_ERROR "OPENMBOT_LINK_TCP requires OPENMBOT_CONNECTED")
+    endif()
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_LINK_TCP=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_LINK_TCP=1)
+    target_sources(usermod_openmbot_core INTERFACE
+        ${CMAKE_CURRENT_LIST_DIR}/native_link_tcp.c
+        ${CMAKE_CURRENT_LIST_DIR}/native_ota.c)
+endif()
+
 if("$ENV{OPENMBOT_SIM_RECORDING}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SIM_RECORDING=1)
     target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/recording.c)

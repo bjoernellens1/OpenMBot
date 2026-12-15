@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "driver/uart.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -11,6 +12,9 @@
 
 #include "core_state.h"
 #include "native_link.h"
+#if OPENMBOT_LINK_TCP
+#include "native_ota.h"
+#endif
 #if OPENMBOT_SIM_MOTION
 #include "motion.h"
 #endif
@@ -227,6 +231,34 @@ static mp_obj_t core_encoders(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_encoders_obj, core_encoders);
 
+#if OPENMBOT_LINK_TCP
+// link_tcp_start(port, key[, ota_port]): ota_port 0 or absent leaves Wi-Fi OTA off.
+static mp_obj_t core_link_tcp_start(size_t n_args, const mp_obj_t *args) {
+    mp_int_t port = mp_obj_get_int(args[0]);
+    mp_int_t ota_port = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
+    if (port < 1 || port > UINT16_MAX || ota_port < 0 || ota_port > UINT16_MAX || ota_port == port) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid port"));
+    }
+    mp_buffer_info_t key;
+    mp_get_buffer_raise(args[1], &key, MP_BUFFER_READ);
+    if (key.len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("Link key must be 32 bytes"));
+    }
+    openmbot_link_tcp_start(port, ota_port, key.buf);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_link_tcp_start_obj, 2, 3, core_link_tcp_start);
+
+static mp_obj_t core_ota_state(void) {
+    char label[OPENMBOT_OTA_LABEL_MAX + 1];
+    bool pending;
+    openmbot_ota_state(label, &pending);
+    mp_obj_t items[2] = {mp_obj_new_str(label, strlen(label)), mp_obj_new_bool(pending)};
+    return mp_obj_new_tuple(2, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_ota_state_obj, core_ota_state);
+#endif
+
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static uint32_t task_runtime(TaskHandle_t task) {
     TaskStatus_t status;
@@ -254,6 +286,13 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_link_rx_high_water, link.rx_high_water);
     UINT(MP_QSTR_link_rx_drops, link.rx_drops);
     UINT(MP_QSTR_link_tx_drops, link.tx_drops);
+    #if OPENMBOT_LINK_TCP
+    openmbot_link_tcp_health_t tcp = openmbot_link_tcp_health();
+    UINT(MP_QSTR_link_tcp_connections, tcp.connections);
+    UINT(MP_QSTR_link_tcp_auth_failures, tcp.auth_failures);
+    UINT(MP_QSTR_link_tcp_link_lost, tcp.link_lost);
+    UINT(MP_QSTR_link_tcp_stack_free, openmbot_link_tcp_stack_free());
+    #endif
     #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     STORE(MP_QSTR_uptime_us, mp_obj_new_int_from_ll(esp_timer_get_time()));
     UINT(MP_QSTR_attempts, health.attempts);
@@ -287,12 +326,31 @@ static mp_obj_t core_health(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_health_obj, core_health);
 
+// maint_baud(rate): raise or lower UART0 during a firmware update. Allowed only
+// while Link maintenance is active and rate is one of the standard bauds.
+static mp_obj_t core_maint_baud(mp_obj_t rate_obj) {
+    mp_int_t rate = mp_obj_get_int(rate_obj);
+    if (!openmbot_link_maintenance
+            || (rate != 115200 && rate != 230400 && rate != 460800 && rate != 921600)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("maintenance baud 115200/230400/460800/921600"));
+    }
+    uart_wait_tx_done(UART_NUM_0, pdMS_TO_TICKS(1000));
+    uart_set_baudrate(UART_NUM_0, rate);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_maint_baud_obj, core_maint_baud);
+
 static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_native_core) },
     { MP_ROM_QSTR(MP_QSTR_battery), MP_ROM_PTR(&core_battery_obj) },
     { MP_ROM_QSTR(MP_QSTR_encoders), MP_ROM_PTR(&core_encoders_obj) },
     { MP_ROM_QSTR(MP_QSTR_sonar), MP_ROM_PTR(&core_sonar_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
+    { MP_ROM_QSTR(MP_QSTR_maint_baud), MP_ROM_PTR(&core_maint_baud_obj) },
+    #if OPENMBOT_LINK_TCP
+    { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },
+    { MP_ROM_QSTR(MP_QSTR_ota_state), MP_ROM_PTR(&core_ota_state_obj) },
+    #endif
 };
 static MP_DEFINE_CONST_DICT(core_dict, core_globals);
 const mp_obj_module_t native_core_module = {

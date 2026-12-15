@@ -15,9 +15,8 @@
 
 #include "core_state.h"
 #include "native_link.h"
-#if OPENMBOT_SIM_MOTION
+
 #include "motion.h"
-#endif
 
 enum {
     LINK_VERSION = 1,
@@ -64,14 +63,10 @@ static uint32_t vm_gc_free;
 static StaticTask_t transport_task;
 static StackType_t transport_stack[STACK_BYTES / sizeof(StackType_t)];
 
-typedef struct {
-    uint8_t bytes[MAX_ENCODED];
-    size_t length;
-    bool discard;
-    uint32_t drops_seen;
-    uint8_t session[SESSION_BYTES];
-    uint32_t sequence;
-} link_state_t;
+_Static_assert(OPENMBOT_LINK_MAX_ENCODED == MAX_ENCODED, "Link session buffer matches the frame bound");
+_Static_assert(sizeof(((openmbot_link_session_t *)0)->session) == SESSION_BYTES, "session id size");
+
+typedef openmbot_link_session_t link_state_t;
 
 void IRAM_ATTR openmbot_link_receive_isr(const uint8_t *bytes, size_t length) {
     portENTER_CRITICAL_ISR(&rx_lock);
@@ -162,7 +157,41 @@ static size_t decode_cobs(const uint8_t *encoded, size_t length, uint8_t *raw) {
     return written;
 }
 
-static bool write_frame(const uint8_t *raw, size_t length) {
+#if OPENMBOT_LINK_TCP
+static bool ota_reserved, usb_maintenance_reserved;
+
+bool openmbot_link_begin_ota(void) {
+    portENTER_CRITICAL(&rx_lock);
+    const bool available = !ota_reserved && !usb_maintenance_reserved && !openmbot_link_maintenance;
+    if (available) {
+        ota_reserved = true;
+    }
+    portEXIT_CRITICAL(&rx_lock);
+    return available;
+}
+
+void openmbot_link_end_ota(void) {
+    portENTER_CRITICAL(&rx_lock);
+    ota_reserved = false;
+    portEXIT_CRITICAL(&rx_lock);
+}
+
+static bool reserve_usb_maintenance(void) {
+    portENTER_CRITICAL(&rx_lock);
+    const bool available = !ota_reserved;
+    if (available) {
+        usb_maintenance_reserved = true;
+    }
+    portEXIT_CRITICAL(&rx_lock);
+    return available;
+}
+#endif
+
+static bool uart_sink(void *context, const uint8_t *encoded, size_t length) {
+    return openmbot_link_uart_write(encoded, length);
+}
+
+static bool write_frame(link_state_t *link, const uint8_t *raw, size_t length) {
     uint8_t encoded[MAX_ENCODED + 2] = {0};
     size_t code_at = 1;
     size_t written = 2;
@@ -176,7 +205,7 @@ static bool write_frame(const uint8_t *raw, size_t length) {
     }
     encoded[code_at] = written - code_at;
     encoded[written++] = 0;
-    if (openmbot_link_uart_write(encoded, written)) {
+    if (link->sink(link->sink_context, encoded, written)) {
         return true;
     }
     portENTER_CRITICAL(&rx_lock);
@@ -235,17 +264,20 @@ static int16_t signed_le16(const uint8_t *bytes) {
     return (uint16_t)bytes[0] | (uint16_t)bytes[1] << 8;
 }
 
-static bool motion_request(uint8_t operation, const uint8_t *payload, size_t length) {
+static bool motion_request(link_state_t *link, uint8_t operation, const uint8_t *payload, size_t length) {
+    motion_owner_t owner = link->motion_owner;
     if (operation == LINK_DRIVE) {
-        return length == 6 && openmbot_motion_drive(MOTION_LINK, signed_le16(payload),
+        return length == 6 && openmbot_motion_drive(owner, signed_le16(payload),
             signed_le16(payload + 2), payload[4] | (uint16_t)payload[5] << 8);
     }
     if (length != 0) {
         return false;
     }
     if (operation == LINK_ARM) {
-        return openmbot_motion_arm(MOTION_LINK);
+        link->armed = openmbot_motion_arm(owner);
+        return link->armed;
     }
+    link->armed = false;
     openmbot_motion_disarm(MOTION_REQUESTED_STOP);
     return true;
 }
@@ -284,6 +316,7 @@ static void dispatch(link_state_t *link) {
         payload[2] = MICROPY_VERSION_MICRO;
         payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR;
         #if OPENMBOT_SIM_MOTION
+        link->armed = false;
         openmbot_motion_disarm(MOTION_SESSION_CHANGED);
         payload[3] |= LINK_MOTION;
         #endif
@@ -303,11 +336,19 @@ static void dispatch(link_state_t *link) {
             if (payload_length == 0) {
                 return;
             }
-        } else if (operation == LINK_MAINTENANCE && payload_length == 0) {
+        } else if (operation == LINK_MAINTENANCE && payload_length == 0 && !link->remote) {
+            #if OPENMBOT_LINK_TCP
+            maintenance = reserve_usb_maintenance();
+            if (!maintenance) {
+                payload[0] = 0;  // temporarily unavailable while Wi-Fi OTA owns flash
+                payload_length = 1;
+            }
+            #else
             maintenance = true;
+            #endif
         #if OPENMBOT_SIM_MOTION
         } else if (operation == LINK_ARM || operation == LINK_DRIVE || operation == LINK_STOP) {
-            payload[0] = motion_request(operation, payload, payload_length);
+            payload[0] = motion_request(link, operation, payload, payload_length);
             payload_length = 1;
         #endif
         } else if (operation != LINK_PING) {
@@ -324,10 +365,17 @@ static void dispatch(link_state_t *link) {
         openmbot_motion_set_maintenance(true);
     }
     #endif
-    bool sent = write_frame(frame, end + CRC_BYTES);
+    bool sent = write_frame(link, frame, end + CRC_BYTES);
     #if OPENMBOT_SIM_MOTION
     if (maintenance && !sent) {
         openmbot_motion_set_maintenance(false);
+    }
+    #endif
+    #if OPENMBOT_LINK_TCP
+    if (!sent && maintenance) {
+        portENTER_CRITICAL(&rx_lock);
+        usb_maintenance_reserved = false;
+        portEXIT_CRITICAL(&rx_lock);
     }
     #endif
     if (sent && maintenance) {
@@ -337,8 +385,29 @@ static void dispatch(link_state_t *link) {
     }
 }
 
+#if OPENMBOT_LINK_TCP
+void openmbot_link_session_init_tcp(link_state_t *session, openmbot_link_sink_t sink, void *context) {
+    memset(session, 0, sizeof(*session));
+    session->sink = sink;
+    session->sink_context = context;
+    session->motion_owner = MOTION_LINK_TCP;
+    session->remote = true;
+}
+
+bool openmbot_link_session_frame(link_state_t *session, const uint8_t *encoded, size_t length) {
+    if (length == 0 || length > MAX_ENCODED || memchr(encoded, 0, length) != NULL) {
+        return false;
+    }
+    memcpy(session->bytes, encoded, length);
+    session->length = length;
+    dispatch(session);
+    session->length = 0;
+    return true;
+}
+#endif
+
 static void transport(void *arg) {
-    link_state_t link = {0};
+    link_state_t link = {.sink = uart_sink, .motion_owner = MOTION_LINK};
     static const uint8_t startup[4];
     openmbot_link_uart_write(startup, sizeof(startup));
     for (;;) {

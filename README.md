@@ -19,6 +19,7 @@ See the [v0.1 release candidate guide](docs/RELEASE.md) for clean installation, 
 | Stock CyberPi USB SDK | Read-only telemetry and command-line probe verified with software fixtures |
 | Synthetic stock F3 fixture | Bounded turn and stop over virtual serial |
 | OpenMBot Link on USB-only Core | Read-only battery, encoder and range telemetry in QEMU |
+| Wi-Fi Link and OTA (optional Connected build) | Authenticated read-only telemetry over TCP and inactive-slot firmware update. [Link over TCP](docs/LINK-TCP.md) · [Wi-Fi OTA](docs/OTA-WIFI.md) |
 | Native QEMU motion fixture | Bounded virtual wheel commands, stop, expiry during a scheduler hold or serial detach, and disarmed reconnect |
 | ROS 2 Jazzy | Simulator bridge and RViz, with read-only stock and native telemetry readers in software tests. [ROS guide](ros/README.md) |
 | Blockly / micro-ROS | Unscheduled |

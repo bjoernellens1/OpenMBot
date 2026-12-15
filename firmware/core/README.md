@@ -117,4 +117,17 @@ The normal ESP-IDF 5.5.6 QEMU trial recorded 4,151 samples by the export fence a
 
 Hardware drivers live in `firmware/core/drivers/` (currently the mBuild provider); `micropython.cmake` adds that directory to the include path, so existing `#include "mbuild.h"` lines are unchanged.
 
-`micropython-v1.29.0-wifi-link.patch` is the shared MicroPython patch base for the Wi-Fi profile. Apply it after the native-link and motion-reset patches. With `OPENMBOT_CONNECTED=1` in the environment it keeps Wi-Fi and lwIP sockets in the ESP32 port and appends `boards/sdkconfig.openmbot-connected` (PPP off, Wi-Fi and TCP/IP tasks on CPU 1). The QEMU and USB-only profiles use their existing configuration. The Wi-Fi Link service and the standard-build default arrive in later changes.
+`micropython-v1.29.0-wifi-link.patch` is the shared MicroPython patch base for the Wi-Fi profile. Apply it after the native-link and motion-reset patches. With `OPENMBOT_CONNECTED=1` in the environment it keeps Wi-Fi and lwIP sockets in the ESP32 port and appends `boards/sdkconfig.openmbot-connected` (PPP off, Wi-Fi and TCP/IP tasks on CPU 1). The QEMU and USB-only profiles use their existing configuration.
+
+## Wi-Fi Link and OTA (optional Connected profile)
+
+Set `OPENMBOT_CONNECTED=1 OPENMBOT_LINK_TCP=1` in the build environment and apply the Wi-Fi patch after the native, reset and base patches. Use the same board, partition table and pinned toolchain described above. TCP 7447 serves read-only Link on the physical Connected profile, and TCP 7448 accepts authenticated app-slot updates. USB remains the default build and the recovery transport. [Link over TCP](../../docs/LINK-TCP.md) · [Wi-Fi OTA](../../docs/OTA-WIFI.md)
+
+Provision over USB on a trusted LAN. Keep the password and key files private and outside the repository:
+
+```sh
+python -m scripts.provision_wifi --device /dev/ttyUSB0 --ssid MyLan \
+    --password-file wifi.pass --key-file robot.key --generate-key
+```
+
+The provisioner installs the startup script in LittleFS. It starts Wi-Fi Link and OTA once the device joins the network. The USB Link remains available if the network is unavailable. Use `NativeRobot.connect_tcp(address, key=key)` to read telemetry. Both ports authenticate with the provisioned key. Keep them on the local network.
