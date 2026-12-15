@@ -16,8 +16,7 @@ function ramp(r) {                          // cyan -> amber -> red under 0.3 / 
 const sprite = (size, o = 1) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: HALO, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: o })); s.scale.setScalar(size); return s; };
 
 // ---------------------------------------------------------------- sonar
-// HC-SR04-class transducer: about +-15 deg effective beam (30 deg cone), 0.03-3 m. Drawn as a faint, slim cone to the filtered
-// range with a small soft footprint patch of the true size (range * tan 15 deg) where it meets the obstacle.
+// Effective 30-degree beam. The sonar frame is at the tip, with an open rim at the filtered echo range.
 const HALF = THREE.MathUtils.degToRad(15), TH = Math.tan(HALF), NOECHO_LEN = 1.0, TAU_S = 0.12;
 const HIT_R = 0.025;   // hit glow radius (m)
 const beamMat = new THREE.ShaderMaterial({
@@ -35,11 +34,17 @@ function buildSonar() {
   cg.rotateZ(Math.PI / 2);  // Three.js puts the tip at +Y. It belongs at the sonar origin.
   cg.translate(0.5, 0, 0);  // Tip x=0, far rim x=1 before scaling by range.
   sonar.cone = new THREE.Mesh(cg, beamMat);
+  const rimPoints = Array.from({ length: 32 }, (_, i) => {
+    const azimuth = 2 * Math.PI * i / 32;
+    return new THREE.Vector3(1, TH * Math.cos(azimuth), TH * Math.sin(azimuth));
+  });
+  sonar.rim = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(rimPoints),
+    new THREE.LineBasicMaterial({ transparent: true, opacity: 0.23, depthWrite: false }));
   const dg = new THREE.PlaneGeometry(2, 2); dg.rotateY(Math.PI / 2);           // unit-radius patch facing the sensor (+x normal)
   sonar.disc = new THREE.Mesh(dg, new THREE.MeshBasicMaterial({ map: HALO, color: 0x4cc9f0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 }));
   const c = document.createElement('canvas'); c.width = 160; c.height = 64; sonar.ctx = c.getContext('2d'); sonar.tex = new THREE.CanvasTexture(c); sonar.tex.colorSpace = THREE.SRGBColorSpace;
   sonar.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: sonar.tex, transparent: true, depthWrite: false, depthTest: false })); sonar.label.scale.set(0.08, 0.032, 1); sonar.label.renderOrder = 10;
-  sonar.root.add(sonar.cone, sonar.disc, sonar.label);
+  sonar.root.add(sonar.cone, sonar.rim, sonar.disc, sonar.label);
   N.sonar_link.add(sonar.root);
 }
 function drawLabel(txt) {
@@ -54,6 +59,7 @@ function updateSonar(range, now, fresh, dt) {
   s.was = echo; s.pulse = Math.max(0, s.pulse - dt / 0.15);
   const r = s.r, col = echo ? ramp(r) : sonarCol.set('#6fb8d6');
   s.cone.scale.set(r, r, r); beamMat.uniforms.uColor.value.copy(col); beamMat.uniforms.uFade.value = echo ? 0 : 1; beamMat.uniforms.uK.value = echo ? 1 : 0.6;
+  s.rim.visible = echo; s.rim.scale.setScalar(r); s.rim.material.color.copy(col);
   s.disc.visible = s.label.visible = echo;
   const fp = Math.min(HIT_R, 0.18 * TH * r) * (1 + 0.15 * s.pulse);  // echo point leaves the beam rim open
   s.disc.position.x = r - 0.003; s.disc.scale.setScalar(fp); s.disc.material.color.copy(col);

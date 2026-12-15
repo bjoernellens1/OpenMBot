@@ -397,12 +397,21 @@ def test_real_sonar_renders_an_open_forward_beam_and_finite_eyes():
             except playwright.TimeoutError:
                 pytest.fail(f"WebGL scene did not start: {errors}")
             page.evaluate("""
-                () => window.testSample({
-                    mode: 'real', range_m: 0.6, t_dev_us: 10000,
-                    pose: {x: 0, y: 0, yaw: 0},
-                    eyes: [0, 20, 40, 60, 80, 90, 100, 0],
-                })
+                () => {
+                    window.__scene.setLevel(5);
+                    window.testSample({
+                        mode: 'real', range_m: 0.6, t_dev_us: 10000,
+                        pose: {x: 0, y: 0, yaw: 0},
+                        eyes: [0, 20, 40, 60, 80, 90, 100, 0],
+                    });
+                }
             """)
+            page.wait_for_function("""
+                () => {
+                    const rim = window.__scene.N.sonar_link.children.flatMap(n => n.children).find(n => n.isLineLoop);
+                    return rim.visible && Math.abs(rim.scale.x - 0.6) < 0.01;
+                }
+            """, timeout=12000)
             data = page.evaluate("""
                 () => {
                     const { N } = window.__scene;

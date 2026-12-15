@@ -85,3 +85,12 @@ def test_sonar_offset_comes_from_the_spec_not_a_literal():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.SONAR_LINK_XY == tuple(mbot2_spec.FRAME["sonar_link"].xyz[:2])
+
+
+def test_sonar_beam_covers_a_wider_area_farther_from_the_transducer():
+    # Both targets are 12 cm to the side. Only the farther target is within the 15-degree half-angle.
+    origin = mbot2_spec.FRAME["sonar_link"].xyz[0]
+    close, _ = make(boxes=(Box(origin + 0.25, 0.12, 0.02, 0.02),))
+    far, _ = make(boxes=(Box(origin + 0.65, 0.12, 0.02, 0.02),))
+    assert close.sonar_range() > 1.8
+    assert 0.62 < far.sonar_range() < 0.68
