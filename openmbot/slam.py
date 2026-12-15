@@ -184,12 +184,19 @@ _PINNED = 1 << 40                           # its reference count: always "share
 class GridSlam:
     def __init__(self, particles=100, seed=0, bounds=(-4.5, -4.5, 2.5, 4.5), res=0.04, noise=None, temperature=0.3,
                  weigh_travel=True, floor_marks=None, l_free=0.15, l_occ=3.0, rays=7, min_beams=6, beam_deg=3.0,
-                 travel_scan_m=0.5, occ_thresh=0.8, keep_neff=0.3, match=True, match_margin=0.0, match_xy_m=0.03, match_yaw_deg=6.0, match_prior=3.0):
+                 travel_scan_m=0.5, occ_thresh=0.8, keep_neff=0.3, match=True, match_margin=0.0,
+                 match_xy_m=0.03, match_yaw_deg=6.0, match_prior=3.0, turn_scan_deg=None,
+                 sonar_offset=(SENSOR_FORWARD_M, 0.0), beam_half_rad=BEAM_HALF_RAD,
+                 max_range_m=MAX_RANGE_M, range_noise_m=0.04):
         self.n, self.res, self.noise = particles, res, noise or Noise()
         self.rng = np.random.default_rng(seed)
         self.temperature, self.weigh_travel, self.floor_marks = temperature, weigh_travel, floor_marks
         self.l_free, self.l_occ, self.min_beams, self.occ_thresh = l_free, l_occ, min_beams, occ_thresh
         self.beam_rad, self.travel_scan_m = math.radians(beam_deg), travel_scan_m
+        self.turn_scan = None if turn_scan_deg is None else math.radians(turn_scan_deg)
+        self.sonar_offset = sonar_offset
+        self.max_range_m = max_range_m
+        self.range_noise_m = range_noise_m
         self.keep_neff, self.match_margin = keep_neff, match_margin
         self.match_arc = [1, 3, 5] if rays == 7 else list(range(rays))
         self.match, self.match_xy, self.match_yaw, self.match_prior = match, match_xy_m, math.radians(match_yaw_deg), match_prior
@@ -205,10 +212,10 @@ class GridSlam:
         self.scale = 1.0 + self.rng.normal(0, self.noise.scale_prior, particles)     # per-particle odometry error model
         self.bias = self.rng.normal(0, self.noise.bias_prior, particles)
         self.logw = np.zeros(particles)
-        self.offs = np.linspace(-BEAM_HALF_RAD, BEAM_HALF_RAD, rays)
-        g = np.exp(-0.5 * (self.offs / (BEAM_HALF_RAD / 2)) ** 2)
-        self.fang, self.gocc = np.exp(-0.5 * (self.offs / BEAM_HALF_RAD) ** 2), g / g.sum()
-        self.steps = np.arange(1, round(MAX_RANGE_M / res) + 1) * res
+        self.offs = np.linspace(-beam_half_rad, beam_half_rad, rays)
+        g = np.exp(-0.5 * (self.offs / (beam_half_rad / 2)) ** 2)
+        self.fang, self.gocc = np.exp(-0.5 * (self.offs / beam_half_rad) ** 2), g / g.sum()
+        self.steps = np.arange(1, round(max_range_m / res) + 1) * res
         k = np.arange(-3, 4)
         self.stamp = (k[None, :] * np.ones((7, 1), int), k[:, None] * np.ones((1, 7), int),
                       np.exp(-0.5 * ((k[None, :] ** 2 + k[:, None] ** 2) / 1.5 ** 2)))   # likelihood-field kernel (6 cm)
@@ -304,16 +311,20 @@ class GridSlam:
         x, y, yaw = odom_pose
         last = sc["last"]
         if last is not None:
-            sc["path"] += math.hypot(x - last[0], y - last[1])
-            if abs(wrap(yaw - last[2])) < self.beam_rad and math.hypot(x - last[0], y - last[1]) < 0.04:
+            baseline = math.hypot(x - last[0], y - last[1])
+            sc["path"] += baseline
+            if abs(wrap(yaw - last[2])) < self.beam_rad and baseline < 0.04:
                 return
         sc["last"] = odom_pose
         ox, oy, oyaw = sc["origin"]
         c, s = math.cos(oyaw), math.sin(oyaw)
-        sx, sy = x + SENSOR_FORWARD_M * math.cos(yaw) - ox, y + SENSOR_FORWARD_M * math.sin(yaw) - oy
+        forward, left = self.sonar_offset
+        cy, sy = math.cos(yaw), math.sin(yaw)
+        sx, sy = x + forward * cy - left * sy - ox, y + forward * sy + left * cy - oy
         r = float("nan") if range_m is None else float(range_m)
         sc["beams"].append((sx * c + sy * s, -sx * s + sy * c, wrap(yaw - oyaw), r))
-        if not self._sweeping and (sc["path"] >= self.travel_scan_m or len(sc["beams"]) >= 60):
+        turned = self.turn_scan is not None and abs(wrap(yaw - oyaw)) >= self.turn_scan
+        if not self._sweeping and (sc["path"] >= self.travel_scan_m or turned or len(sc["beams"]) >= 60):
             self._close_scan()
 
     def update_colors(self, colors):
@@ -334,10 +345,9 @@ class GridSlam:
             dx, dy = odom[0] - self._odom[0], odom[1] - self._odom[1]
             trans = math.hypot(dx, dy)
             rot1 = wrap(math.atan2(dy, dx) - self._odom[2]) if trans > 1e-4 else 0.0
-            rot2 = wrap(odom[2] - self._odom[2] - rot1)
             if abs(rot1) > math.pi / 2:                       # reversing: express as a negative translation
                 trans, rot1 = -trans, wrap(rot1 + math.pi)
-                rot2 = wrap(odom[2] - self._odom[2] - rot1 - math.pi)
+            rot2 = wrap(odom[2] - self._odom[2] - rot1)
             nz, rng, n = self.noise, self.rng, self.n
             turned = abs(rot1) + abs(rot2)
             st = nz.trans_per_m * abs(trans) + nz.trans_per_rad * turned
@@ -496,18 +506,19 @@ class GridSlam:
             return np.zeros(self.n)
         pred = self._predict(wx, wy, wh)
         hit = np.isfinite(r)[None, :]
-        sig = 0.04 + 0.03 * np.where(hit, r[None, :], MAX_RANGE_M)
+        sig = self.range_noise_m + 0.03 * np.where(hit, r[None, :], self.max_range_m)
         known = np.isfinite(pred)
         diff = np.where(hit & known, np.nan_to_num(r)[None, :] - pred, 0.0)
-        lik = np.where(hit & known, 0.85 * np.exp(-0.5 * (diff / sig) ** 2) + 0.15 / MAX_RANGE_M * 0.3, 0.15 / MAX_RANGE_M * 0.3 + 0.05)
-        lik = np.where(~hit & known & (pred < MAX_RANGE_M - 0.1), 0.02, lik)
+        floor = 0.15 / self.max_range_m * 0.3
+        lik = np.where(hit & known, 0.85 * np.exp(-0.5 * (diff / sig) ** 2) + floor, floor + 0.05)
+        lik = np.where(~hit & known & (pred < self.max_range_m - 0.1), 0.02, lik)
         return np.log(lik).sum(axis=1)
 
     def _integrate(self, wx, wy, wh, r, chunk=10):
         """Wide-beam inverse sensor model for all particles: free along the cone, occupied arc at the range. Writes only
         into blocks the particle owns (copy-on-write)."""
         hit = np.isfinite(r)
-        rr = np.where(hit, r, MAX_RANGE_M)
+        rr = np.where(hit, r, self.max_range_m)
         tol = 0.03 + 0.01 * rr
         lf = np.where(hit, self.l_free, 0.1)                                # B
         lo = self.l_occ / (1.0 + (rr / 3.0) ** 2)

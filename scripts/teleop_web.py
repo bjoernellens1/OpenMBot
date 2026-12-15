@@ -495,7 +495,8 @@ class TelemetryHub:
 
     MAP_PERIOD_S = 0.10
 
-    def __init__(self, teleop, sonar_offset=None, rate_hz=30.0, calibration=None, quad_palette=None):
+    def __init__(self, teleop, sonar_offset=None, rate_hz=30.0, calibration=None, quad_palette=None,
+                 slam_preview=False, debug=None):
         from openmbot.sparse_map import PoseTrack, SparseMap
         from openmbot.telemetry import LiftDetector, PoseSelector, TiltFilter, WheelOdometry, YawUnwrapper
         self.teleop, self.rate_s = teleop, 1.0 / rate_hz
@@ -511,7 +512,11 @@ class TelemetryHub:
         self.selector, self.lift, self.imu_yaw = PoseSelector(), LiftDetector(), YawUnwrapper()
         self.tilt = TiltFilter()
         self.map = SparseMap()
-        self.debug = None          # optional DebugLog: telemetry snapshots at 5 Hz
+        self.debug = debug         # optional DebugLog: telemetry snapshots at 5 Hz
+        self.slam = None
+        if slam_preview:
+            from openmbot.slam_live import LiveSlam, real_filter
+            self.slam = LiveSlam(lambda: real_filter(cal, self.sonar_offset), debug)
         self._debug_t = 0.0
         self._track_t = None
         self._echo_t = None
@@ -545,10 +550,14 @@ class TelemetryHub:
         self.tilt = type(self.tilt)()
         self._last_sample = None
         self._last_pose_us = None
+        if self.slam is not None:
+            self.slam.reset()
 
     def clear_map(self):
         self.map.clear()
         self._map_stats = self.map.stats()
+        if self.slam is not None:
+            self.slam.reset()
 
     def step(self):
         from openmbot.telemetry import range_to_m
@@ -650,6 +659,8 @@ class TelemetryHub:
             if self._track_t is not None and t_pose < self._track_t - 1.0:   # device clock restarted (reboot)
                 self.track = type(self.track)()
                 self._echo_t = None
+                if self.slam is not None:
+                    self.slam.reset()
             self._track_t = t_pose
             self.track.add(t_pose, x, y, yaw)
             # Metered samples can repeat the last sonar packet. Feed the median and map only distinct echoes.
@@ -658,6 +669,8 @@ class TelemetryHub:
                 self._echo_t = t_echo
                 px, py, pyaw = self.track.at(t_echo / 1e6)
                 self._map_sample(t_echo / 1e6, px, py, pyaw, rng)
+            if self.slam is not None and mode == "real" and not lifted:
+                self._slam_sample(s.range_device_time_us, raw_range, rng, source)
         now = time.monotonic()
         diff = None
         if self.map.dirty and now - self._map_t >= self.MAP_PERIOD_S:
@@ -694,6 +707,7 @@ class TelemetryHub:
             "battery_percent": d.get("battery_percent") if mode == "sim" else tel.get("battery_percent", d.get("battery_percent")),
             "power": _power_view(tel.get("power")), "rtt_ms": d.get("rtt_ms"),
             "arena": tel.get("arena"), "mode": mode, "link": d.get("state"), "robot_generation": generation,
+            "slam": self.slam.snapshot() if mode == "real" and self.slam is not None else None,
             "led": list(self.mirror.led) if self.mirror is not None else None, "eyes": tel.get("eyes"), "screen": screen,
             "map": diff, "map_stats": {**self._map_stats, "hz": round(len(self._rates) / 2.0, 1)},
         }
@@ -716,6 +730,23 @@ class TelemetryHub:
         sx = x + self.sonar_offset[0] * math.cos(yaw) - self.sonar_offset[1] * math.sin(yaw)
         sy = y + self.sonar_offset[0] * math.sin(yaw) + self.sonar_offset[1] * math.cos(yaw)
         self.map.add_sample(t, sx, sy, yaw, rng, pivot=(x, y))
+
+    def _slam_sample(self, stamp_us, raw_range, rng, source):
+        from openmbot.telemetry import NO_ECHO_M
+        if stamp_us is None or not self.track.h or source not in ("device-estimate", "host-odometry+imu"):
+            return
+        timestamp = stamp_us / 1e6
+        oldest, latest = self.track.h[0][0], self.track.h[-1][0]
+        if not (max(oldest, latest - 0.25) <= timestamp <= latest):
+            return
+        preceding = next(pose_time for pose_time, *_ in reversed(self.track.h) if pose_time <= timestamp)
+        if timestamp - preceding > 0.25:
+            return
+        # Current MAVLink firmware clamps out-of-range readings to 3 m, indistinguishable
+        # from a return at maximum range. Treat that packet as unknown for SLAM.
+        if raw_range != NO_ECHO_M and (raw_range is None or raw_range >= 3.0 or rng is None or rng < 0.03):
+            return
+        self.slam.submit(stamp_us, self.track.at(timestamp), rng)
 
     def _map_events(self, robot):
         """Sim: integrate every ultrasonic sample since the last tick at its own timestamp and pose."""
@@ -978,7 +1009,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
 
 
 def serve(robot, listen, token=None, diagnostics=None, ssl_context=None, debug=None, *, calibration=None,
-          quad_palette=None):
+          quad_palette=None, slam_preview=False):
     host, port = listen.rsplit(":", 1)
     teleop = AnalogTeleop(robot, diagnostics)
     teleop.trace = debug
@@ -991,8 +1022,7 @@ def serve(robot, listen, token=None, diagnostics=None, ssl_context=None, debug=N
         frames = None
     sonar = next((j["xyz"] for j in (frames or {}).get("joints", []) if j["child"] == "sonar_link"), None)
     hub = TelemetryHub(teleop, sonar_offset=(sonar[0], sonar[1]) if sonar else None, calibration=calibration,
-                       quad_palette=quad_palette)
-    hub.debug = debug
+                       quad_palette=quad_palette, slam_preview=slam_preview, debug=debug)
     threading.Thread(target=hub.run, daemon=True).start()
     server = ThreadingHTTPServer((host, int(port)), make_handler(teleop, token, hub, frames))
     server.daemon_threads = True
@@ -1098,6 +1128,8 @@ def host_ip(host):
 def shutdown(robot, teleop, worker, server):
     if getattr(server, "hub", None) is not None:
         server.hub.running = False
+        if server.hub.slam is not None:
+            server.hub.slam.close()
     server.shutdown()
     server.server_close()
     teleop.halt()
@@ -1141,6 +1173,8 @@ def main(argv=None):
     ap.add_argument("--port", type=int, help="robot port (default 14550 MAVLink, 7447 Link)")
     ap.add_argument("--key", default="~/.config/openmbot/link.key")
     ap.add_argument("--calibration", type=Path, help="real robot sensor and fusion calibration JSON")
+    ap.add_argument("--slam-preview", action="store_true",
+                    help="run experimental sonar SLAM on the host and report its estimate in Debug")
     ap.add_argument("--listen", default="127.0.0.1:8080",
                     help="127.0.0.1:8080 (localhost, no token) or 0.0.0.0:8080 for phones (token required)")
     ap.add_argument("--token", help="access token for non-loopback --listen (default: random 8 chars)")
@@ -1196,7 +1230,7 @@ def main(argv=None):
     token = args.token or (None if host in LOOPBACK else new_token())
     context = tls_context() if args.https else None
     teleop, worker, server = serve(robot, args.listen, token, diagnostics, context, debug.log if debug else None,
-                                  calibration=calibration, quad_palette=quad_palette)
+                                  calibration=calibration, quad_palette=quad_palette, slam_preview=args.slam_preview)
     scheme = "https" if context else "http"
     where = f"{scheme}://{host_ip(host)}:{port}/" if token else f"{scheme}://{args.listen}/"
     url = where + (f"?token={token}" if token else "")

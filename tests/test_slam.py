@@ -2,13 +2,16 @@
 
 import importlib.util
 import math
+import time
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from openmbot import slam, sparse_map
+from openmbot.mapping import Calibration
 from openmbot.sim_arena import floor_rgb
+from openmbot.slam_live import LiveSlam, real_filter
 
 SPEC = importlib.util.spec_from_file_location("slam_sim", Path(__file__).resolve().parent.parent / "scripts" / "slam_sim.py")
 slam_sim = importlib.util.module_from_spec(SPEC)
@@ -150,6 +153,42 @@ def test_multiscan_assembles_one_scan_per_sweep():
     assert 100 <= n <= 125                               # decimated to about one beam per 3 degrees
     f.end_sweep()
     assert f.scans == 1 and f._scan is None
+
+
+def test_reverse_odometry_preserves_heading_and_signed_travel():
+    f = slam.GridSlam(particles=1, noise=slam.Noise.none())
+    f.add_sample(0.0, (0.0, 0.0, 0.0), 0.8)
+    f.add_sample(0.1, (-0.05, 0.0, -0.02), 0.85)
+    f.add_sample(0.2, (-0.10, 0.001, -0.04), 0.9)
+    assert f.pose() == pytest.approx((-0.10, 0.001, -0.04))
+
+
+def test_live_slam_deduplicates_and_accepts_new_clock_after_reset():
+    worker = LiveSlam(lambda: real_filter(Calibration(), (0.1, 0.0)))
+
+    def wait_for_stamp(stamp):
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            stats = worker.snapshot()
+            if stats.get("stamp_us") == stamp:
+                return stats
+            time.sleep(0.005)
+        pytest.fail(f"SLAM did not process timestamp {stamp}")
+
+    try:
+        for i in range(14):
+            stamp = 1_000_000 + i * 50_000
+            pose = (2.0, -1.0, math.radians(i * 6))
+            worker.submit(stamp, pose, 1.5)
+            worker.submit(stamp, pose, 1.5)
+        stats = wait_for_stamp(stamp)
+        assert stats["samples"] == 14 and stats["scans"] == 1 and stats["dropped"] == 0
+        worker.reset()
+        assert worker.snapshot()["samples"] == 0
+        worker.submit(10_000, (3.0, 2.0, 0.5), 1.2)
+        assert wait_for_stamp(10_000)["pose"] == pytest.approx({"x": 3.0, "y": 2.0, "yaw": 0.5})
+    finally:
+        worker.close()
 
 
 def test_exported_map_uses_the_sparse_map_block_format(run):

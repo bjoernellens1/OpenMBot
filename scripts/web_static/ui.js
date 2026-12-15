@@ -200,6 +200,9 @@ function renderConn(d){
     ['fps / frame ms / cpu ms',(P.fps||'--')+' / '+(P.ms||'--')+' / '+(P.cpu||'--')],['draw calls / tris',(P.calls||'--')+' / '+(P.tris||'--')],['map blocks / cells / Hz',(M.blocks||0)+' / '+(M.cells||0)+' / '+(M.hz||0)],['pose source',TELE.tel?TELE.tel.pose_source:'--'],['pose quality',TELE.tel&&TELE.tel.pose_quality||'--'],['on stand',TELE.tel&&TELE.tel.on_stand?'YES':'no'],['stream source',streamText(TELE.tel&&TELE.tel.stream)],['control source',sourceText()],['cmd rate Hz',sendHz.toFixed(1)],
     ['last /cmd RTT ms',lastRtt==null?'--':lastRtt.toFixed(1)],['server',reach]];
   const PWR=TELE.tel&&TELE.tel.power;if(PWR)rows.push(['power diagnostics',powerPill(PWR).debug]);
+  const slam=TELE.tel?.slam;
+  if(slam)rows.push(['SLAM preview',slam.error||`${slam.samples} echoes / ${slam.scans} scans / ${slam.dropped} dropped`],
+    ['SLAM vs odometry',slam.pose?`${slam.offset_m} m / ${slam.offset_deg}° (scan ${slam.scan_ms} ms)`:'Waiting for sonar and pose']);
   const floor=TELE.tel;if(floor?.colors_raw)rows.push(['floor codes',floor.colors_raw.join(', ')]);
   if(floor?.colors)rows.push([floor.color_source==='calibrated'?'floor RGB estimate':'floor RGB',
     floor.colors.map(c=>`${c.r}/${c.g}/${c.b}`).join(', ')],
