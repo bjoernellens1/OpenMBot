@@ -74,12 +74,23 @@ def test_wraparound_sweep_gives_one_wall(exe, bearing_deg, start_deg, seed):
     check_wall(exe, bearing_deg, start_deg, seed)
 
 
+def check_sanitized_result(plain, sanitized):
+    # Instrumented and ordinary binaries can round float32 operations
+    # differently. Wall associations and counters still agree exactly.
+    assert plain["stats"] == sanitized["stats"]
+    assert plain["pose"] == pytest.approx(sanitized["pose"], rel=1e-6, abs=1e-6)
+    assert len(plain["lines"]) == len(sanitized["lines"])
+    for normal, instrumented in zip(plain["lines"], sanitized["lines"]):
+        assert normal[1] == instrumented[1]
+        assert normal == pytest.approx(instrumented, rel=1e-6, abs=1e-6)
+
+
 def test_sanitizer_build_runs_clean_and_gives_the_same_result(exe, exe_san):
     cases = [(25.0, 0.0), (0.0, 0.0), (180.0, 180.0), (186.0, 0.0)]
     for bearing_deg, start_deg in cases:
         events = Q.synthetic_sweep(math.radians(bearing_deg), D_WALL, math.radians(start_deg), 5)
         a, b = Q.run_c(exe, events), Q.run_c(exe_san, events)          # run_c raises on a non-zero exit or any sanitizer report on stderr
-        assert a["lines"] == b["lines"] and a["pose"] == b["pose"]
+        check_sanitized_result(a, b)
 
 
 def garbage_stream(seed):
@@ -119,7 +130,8 @@ def test_real_sweeps_and_corrupted_ranges_under_asan_ubsan(exe, exe_san, name):
     room, boxes, stops = Q.ROOMS[name]
     events, _, _ = Q.arena_sweeps(room, boxes, stops, 7)
     plain, san = Q.run_c(exe, events), Q.run_c(exe_san, events)
-    assert san["lines"] == plain["lines"] and san["pose"] == plain["pose"] and plain["stats"]["lines"] >= 6
+    check_sanitized_result(plain, san)
+    assert plain["stats"]["lines"] >= 6
     rnd = random.Random(3)
     bad = [e if e[0] != "S" or rnd.random() > 0.04 else e[:7] + (Q.f32(rnd.choice([-1.0, 0.0, 1e-9, 7.0, 1e6, float("inf"), float("nan")])),) for e in events]
     Q.run_c(exe_san, bad)
