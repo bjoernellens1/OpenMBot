@@ -164,6 +164,7 @@ MATERIALS = {
     "alu_blue": dict(color=(0.0, 0.35, 0.68), metallic=0.6, rough=0.3),   # bright anodised blue, sRGB ~(0,159,215)
     "alu_edge": dict(color=(0.10, 0.38, 0.88), metallic=0.7, rough=0.28),
     "plastic": dict(color=(0.045, 0.05, 0.06), metallic=0.0, rough=0.5),
+    "shell_smoke": dict(color=(0.55, 0.62, 0.66), metallic=0.0, rough=0.08, alpha=0.32),  # smoked clear shell
     "pcb": dict(color=(0.03, 0.034, 0.042), metallic=0.1, rough=0.38),
     "rubber": dict(color=(0.025, 0.025, 0.028), metallic=0.0, rough=0.92),
     "hub": dict(color=(0.03, 0.03, 0.035), metallic=0.0, rough=0.55),      # black wheel hub (photos)
@@ -234,6 +235,9 @@ def body_parts():
     # battery / shield box with vent ribs and a terminal block
     P.append(_p("plastic", "rbox", size=(0.108, 0.084, 0.0595), radius=0.0035,
                 center=(0.025, 0, z1 + 0.02975), n=3))
+    # smoked transparent shell over the shield (measured x -0.029..+0.079, y ±0.042, 50-88 mm above ground)
+    P.append(_p("shell_smoke", "rbox", size=(0.110, 0.086, 0.040), radius=0.006,
+                center=(0.025, 0, 0.0371), n=3))
     for k in range(7):
         for side in (-1, 1):
             P.append(_p("pcb", "rbox", size=(0.0045, 0.0010, 0.016), radius=0.0004,

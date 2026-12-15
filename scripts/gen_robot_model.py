@@ -231,9 +231,9 @@ def with_material(mesh, key):
     spec = MATERIALS[key]
     mat = PBRMaterial(
         name=key,
-        baseColorFactor=[int(round(c * 255)) for c in spec["color"]] + [255],
+        baseColorFactor=[int(round(c * 255)) for c in spec["color"]] + [int(round(spec.get("alpha", 1.0) * 255))],
         metallicFactor=spec["metallic"], roughnessFactor=spec["rough"],
-        emissiveFactor=spec.get("emissive"))
+        emissiveFactor=spec.get("emissive"), alphaMode="BLEND" if spec.get("alpha", 1.0) < 1.0 else None, doubleSided=spec.get("alpha", 1.0) < 1.0)
     mesh.visual = trimesh.visual.TextureVisuals(material=mat)
     return mesh
 
@@ -368,13 +368,14 @@ def export_dae(scene):
         er, eg, eb = m.get("emissive", (0, 0, 0))
         specular = 0.04 + 0.5 * m["metallic"]
         shininess = 2 + (1 - m["rough"]) * 60
+        alpha = m.get("alpha", 1.0)
         fx.append(
             f'<effect id="{key}-fx"><profile_COMMON><technique sid="common"><phong>'
             f"<emission><color>{er:g} {eg:g} {eb:g} 1</color></emission>"
             f"<ambient><color>{r:g} {gr:g} {b:g} 1</color></ambient>"
             f"<diffuse><color>{r:g} {gr:g} {b:g} 1</color></diffuse>"
             f"<specular><color>{specular:g} {specular:g} {specular:g} 1</color></specular>"
-            f"<shininess><float>{shininess:g}</float></shininess>"
+            f"<shininess><float>{shininess:g}</float></shininess><transparency><float>{alpha:g}</float></transparency>"
             f"</phong></technique></profile_COMMON></effect>")
         mats.append(f'<material id="{key}-mat" name="{key}"><instance_effect url="#{key}-fx"/></material>')
         v, n, f = g.vertices, np.asarray(g.vertex_normals), g.faces
