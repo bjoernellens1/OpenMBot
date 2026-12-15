@@ -21,6 +21,9 @@
 #if OPENMBOT_HW
 #include "power_state.h"
 #endif
+#if OPENMBOT_EDGE
+#include "edge.h"
+#endif
 
 #define CONTROL_CORE 0
 #define CONTROL_PERIOD_MS 10
@@ -267,6 +270,11 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
             || lifetime == 0 || lifetime > MAX_LEASE_MS || (linear == 0 && angular == 0)) {
         return false;
     }
+    #if OPENMBOT_EDGE
+    if (!openmbot_edge_filter_drive(&linear, &angular)) {  // forward refused after an edge stop; reverse and turning stay
+        return false;
+    }
+    #endif
 
     #if OPENMBOT_MOTION
     float left_rpm, right_rpm;
@@ -367,6 +375,9 @@ static void control(void *arg) {
         int64_t now = esp_timer_get_time();
         uint32_t elapsed_us = now - last_us;
         last_us = now;
+        #if OPENMBOT_EDGE
+        const bool edge_stop = openmbot_edge_tick(now, c4_output_generation != 0, (int16_t)(c4_output_setpoint & 0xFFFF));
+        #endif
         portENTER_CRITICAL(&motion_lock);
         ++authority.ticks;
         if (elapsed_us > authority.max_period_us) {
@@ -378,6 +389,10 @@ static void control(void *arg) {
         motion_stop_t reason = MOTION_IDLE;
         if (authority.owner && chassis_off) {
             reason = MOTION_CHASSIS_OFF;  // the motor stage lost power: stop instead of waiting for a stall
+        #if OPENMBOT_EDGE
+        } else if (authority.owner && edge_stop) {
+            reason = MOTION_EDGE;  // a drop ahead, a nose dip or free fall (docs/EDGE.md)
+        #endif
         } else if (authority.owner && now >= authority.deadline_us) {
             reason = MOTION_EXPIRED;
         } else if (c4_output_generation) {

@@ -57,6 +57,9 @@
 #if OPENMBOT_HISTORY
 #include "history.h"
 #endif
+#if OPENMBOT_EDGE
+#include "edge.h"
+#endif
 #if OPENMBOT_HW
 #include "chassis_sense.h"
 #include "hw_reset.h"
@@ -1015,6 +1018,43 @@ static mp_obj_t core_color_sensor(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_color_sensor_obj, core_color_sensor);
 
+#if OPENMBOT_EDGE
+// edge_policy([enabled[, sensitivity]]) -> {'enabled', 'sensitivity'}: edge / cliff guard (docs/EDGE.md). Sensitivity
+// 0 low, 1 normal (default), 2 high. Without arguments it only reports.
+static mp_obj_t core_edge_policy(size_t n_args, const mp_obj_t *args) {
+    openmbot_edge_health_t e;
+    openmbot_edge_health(&e);
+    bool enabled = e.enabled;
+    int sensitivity = e.sensitivity;
+    if (n_args >= 1 && args[0] != mp_const_none) {
+        enabled = mp_obj_is_true(args[0]);
+    }
+    if (n_args >= 2 && args[1] != mp_const_none) {
+        sensitivity = mp_obj_get_int(args[1]);
+        if (sensitivity < 0 || sensitivity > 2) {
+            mp_raise_ValueError(MP_ERROR_TEXT("sensitivity 0..2"));
+        }
+    }
+    if (n_args >= 1) {
+        openmbot_edge_set_policy(enabled, (uint8_t)sensitivity);
+    }
+    mp_obj_t dict = mp_obj_new_dict(0);
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_enabled), mp_obj_new_bool(enabled));
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_sensitivity), MP_OBJ_NEW_SMALL_INT(sensitivity));
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_edge_policy_obj, 0, 2, core_edge_policy);
+
+// edge_override([ms]): explicit override of the colour-sensor evidence and the forward block for ms (default
+// 2000, at most 5000; 0 cancels). Nose-dip and free-fall stops stay active.
+static mp_obj_t core_edge_override(size_t n_args, const mp_obj_t *args) {
+    const mp_int_t ms = n_args >= 1 ? mp_obj_get_int(args[0]) : 2000;
+    openmbot_edge_override(ms < 0 ? 0 : (uint32_t)ms);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_edge_override_obj, 0, 1, core_edge_override);
+#endif
+
 // report_mode(name, mode[, period_ms]): name 'ultrasonic' or 'quad_color'; mode 0 = polling only,
 // 1 = module pushes every period_ms (assumed mode byte, see mbuild_frames.h). Re-sent on the next pass.
 static mp_obj_t core_report_mode(size_t n_args, const mp_obj_t *args) {
@@ -1924,6 +1964,34 @@ static mp_obj_t core_health(void) {
         STORE(MP_QSTR_audio, audio);
     }
     #endif
+    #if OPENMBOT_EDGE
+    {
+        // health()['motion']['edge']: the edge guard (docs/EDGE.md).
+        openmbot_edge_health_t e;
+        openmbot_edge_health(&e);
+        mp_obj_t edge = mp_obj_new_dict(0);
+        dict_put(edge, "enabled", mp_obj_new_bool(e.enabled));
+        dict_put(edge, "sensitivity", MP_OBJ_NEW_SMALL_INT(e.sensitivity));
+        dict_put(edge, "armed", mp_obj_new_bool(e.armed));
+        dict_put(edge, "blocked", mp_obj_new_bool(e.blocked));
+        dict_put(edge, "color_ok", mp_obj_new_bool(e.color_ok));
+        dict_put(edge, "override", mp_obj_new_bool(e.override_active));
+        dict_put(edge, "pre", mp_obj_new_int_from_uint(e.n_pre));
+        dict_put(edge, "at", mp_obj_new_int_from_uint(e.n_at));
+        dict_put(edge, "fall", mp_obj_new_int_from_uint(e.n_fall));
+        dict_put(edge, "last", MP_OBJ_NEW_SMALL_INT(e.last_event));  // 0 none, 1 pre, 2 at, 3 fall
+        const int64_t age_us = e.last_event_us != 0 ? esp_timer_get_time() - e.last_event_us : -1;
+        dict_put(edge, "last_age_ms", age_us < 0 ? mp_const_none : mp_obj_new_int_from_ll(age_us / 1000));
+        mp_obj_t base[4];
+        for (int i = 0; i < 4; ++i) {
+            base[i] = MP_OBJ_NEW_SMALL_INT(e.base[i]);
+        }
+        dict_put(edge, "baseline", mp_obj_new_tuple(4, base));
+        mp_obj_t motion = mp_obj_new_dict(0);
+        dict_put(motion, "edge", edge);
+        STORE(MP_QSTR_motion, motion);
+    }
+    #endif
     STORE(MP_QSTR_mem, mem_dict());
     STORE(MP_QSTR_errors, errors_list());
     #undef UINT
@@ -2144,6 +2212,10 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_color_sensor), MP_ROM_PTR(&core_color_sensor_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light_brightness), MP_ROM_PTR(&core_color_light_brightness_obj) },
     { MP_ROM_QSTR(MP_QSTR_report_mode), MP_ROM_PTR(&core_report_mode_obj) },
+    #if OPENMBOT_EDGE
+    { MP_ROM_QSTR(MP_QSTR_edge_policy), MP_ROM_PTR(&core_edge_policy_obj) },
+    { MP_ROM_QSTR(MP_QSTR_edge_override), MP_ROM_PTR(&core_edge_override_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_drivers), MP_ROM_PTR(&core_drivers_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },

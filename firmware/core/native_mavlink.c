@@ -59,6 +59,9 @@
 #if OPENMBOT_HW
 #include "hw_command.h"
 #include "events.h"
+#if OPENMBOT_EDGE
+#include "edge.h"
+#endif
 #include "hw_reset.h"
 #include "peripherals.h"
 #include "selftest.h"
@@ -529,7 +532,11 @@ static void send_state(int64_t now_us, int64_t *last_sent_us, uint8_t *last_key)
     yaw_gyro = gyro_valid ? -fusion.gyaw_rad : 0.0f;  // FRD: clockwise positive
     #endif
     const uint8_t flags = (motion.driving ? 1 : 0) | (motion.owner != 0 ? 2 : 0) | (colour_valid ? 4 : 0)
-        | (gyro_valid ? 8 : 0) | (motion.maintenance ? 16 : 0);
+        | (gyro_valid ? 8 : 0) | (motion.maintenance ? 16 : 0)
+        #if OPENMBOT_EDGE
+        | (openmbot_edge_blocked() ? 128 : 0)  // bit7: edge guard, forward refused (bits 5/6: feat/stuck-detect)
+        #endif
+        ;
     // Change key: gyro yaw at 0.1 degree, colour, light, stop reason, flags. Packed for a memcmp.
     uint8_t key[12];
     const int16_t yaw_tenth = (int16_t)(yaw_gyro * (1800.0f / 3.14159265f));
