@@ -21,6 +21,7 @@
 #include "native_link.h"
 #include "motion.h"
 #include "uart0_pm.h"
+#include "uart0_pm_logic.h"
 
 enum {
     LINK_VERSION = 1,
@@ -169,7 +170,17 @@ static uint32_t link_ticks(int64_t us) {
 
 // Last UART0 RX time (low 32 bits of esp_timer microseconds; wraps harmlessly for spans < 71 min).
 static DRAM_ATTR volatile uint32_t last_rx_us;
+static DRAM_ATTR volatile uint32_t last_tx_us;  // last REPL output in maintenance (the snippet is alive)
 static volatile bool maint_timer_running;
+// Set by the MicroPython task once the VM can take over UART0 (before boot.py/main.py). MAINTENANCE is
+// refused with a not-ready reply until then; a running main.py is interrupted by the host with Ctrl-C.
+DRAM_ATTR volatile bool openmbot_link_repl_ready;
+
+void openmbot_link_note_tx(size_t length) {
+    if (length) {
+        last_tx_us = (uint32_t)esp_timer_get_time();
+    }
+}
 
 void IRAM_ATTR openmbot_link_note_rx(size_t length) {
     if (length) {
@@ -186,8 +197,7 @@ uint32_t openmbot_link_maintenance_remaining_s(void) {
     if (!openmbot_link_maintenance || !maint_timer_running) {
         return 0;
     }
-    uint32_t idle_s = ((uint32_t)esp_timer_get_time() - last_rx_us) / 1000000u;
-    return idle_s >= MAINT_IDLE_S ? 0 : MAINT_IDLE_S - idle_s;
+    return uart0_pm_maint_remaining_s((uint32_t)esp_timer_get_time(), last_rx_us, last_tx_us, MAINT_IDLE_S);
 }
 
 // Leave maintenance the simple safe way: motion is disarmed first, then the chip restarts
@@ -204,14 +214,15 @@ static void restart_timer_cb(void *arg) {
 }
 
 static void maintenance_idle_cb(void *arg) {
-    if ((uint32_t)esp_timer_get_time() - last_rx_us >= (uint32_t)MAINT_IDLE_S * 1000000u) {
+    // Inactivity timeout: any UART0 RX byte or REPL output renews it.
+    if (uart0_pm_maint_remaining_s((uint32_t)esp_timer_get_time(), last_rx_us, last_tx_us, MAINT_IDLE_S) == 0) {
         restart_disarmed();
     }
 }
 
 static void start_maintenance_idle_timer(void) {
     static esp_timer_handle_t timer;
-    last_rx_us = (uint32_t)esp_timer_get_time();
+    last_rx_us = last_tx_us = (uint32_t)esp_timer_get_time();
     const esp_timer_create_args_t args = {.callback = maintenance_idle_cb, .name = "maint_idle"};
     if (timer == NULL && esp_timer_create(&args, &timer) != ESP_OK) {
         return;
@@ -475,7 +486,12 @@ static void dispatch(link_state_t *link) {
             write_le64(payload + 8, (uint64_t)esp_timer_get_time());  // tx stamp, just before framing
             payload_length = 16;
         } else if (operation == LINK_MAINTENANCE && payload_length == 0 && !link->remote) {
-            maintenance = true;
+            if (openmbot_link_repl_ready) {
+                maintenance = true;
+            } else {
+                payload[0] = 0;  // not ready: the VM is still starting; the host retries (empty reply = entered)
+                payload_length = 1;
+            }
         } else if (operation == LINK_REBOOT && payload_length == 0 && link->remote) {
             bool disarmed = true;
             #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION

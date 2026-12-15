@@ -18,7 +18,7 @@ Each frame is a zero delimiter, a COBS block, and another zero delimiter. The de
 | `HELLO` | 1 | Empty, using an all-zero session | Three MicroPython version bytes. When present, a fourth byte advertises battery support in bit 0, encoder support in bit 1 and range support in bit 2. |
 | `PING` | 2 | Up to 32 bytes | Same bytes |
 | `STATUS` | 3 | Empty | 32-bit MicroPython ticks in milliseconds and 32-bit free MicroPython GC heap in bytes, both little-endian |
-| `MAINTENANCE` | 4 | Empty | Empty, followed by the friendly REPL |
+| `MAINTENANCE` | 4 | Empty | Empty, followed by the friendly REPL; the 1-byte payload `00` means not ready (the VM is still starting, nothing changed): retry |
 | `READ_STATE` | 5 | Empty | 32-bit little-endian receipt ticks, validity byte, battery percent byte. Available when `HELLO` advertises battery support. |
 | `READ_STATE` | 5 | One byte, `0x02` | 32-bit receipt ticks, a validity byte and two signed 32-bit encoder positions in degrees, all little-endian. Available when `HELLO` advertises encoder support. |
 | `READ_STATE` | 5 | One byte, `0x04` | 32-bit receipt ticks, a validity byte and a 16-bit range in millimetres, all little-endian. Available when `HELLO` advertises range support. |

@@ -48,7 +48,11 @@ class LinkClient:
         output = bytearray(self.pending)
         self.pending.clear()
         while marker not in output:
-            output.extend(self._read(deadline))
+            try:
+                output.extend(self._read(deadline))
+            except BaseException:
+                self.pending[:0] = output  # keep a partial marker for the next wait
+                raise
         end = output.index(marker) + len(marker)
         self.pending.extend(output[end:])
         return bytes(output[:end])
@@ -120,6 +124,53 @@ class LinkClient:
                     sleep(backoff_s * (1 << attempt))
         finally:
             self._timeout_s = total
+
+    def enter_maintenance(self, *, total_s=20.0, request_timeout_s=2.0, backoff_s=0.25, prompt=b">>> "):
+        """Enter Link MAINTENANCE and wait for the REPL prompt, retrying until total_s elapses.
+
+        A robot that has just reset answers MAINTENANCE with a 1-byte 0 payload while its VM is still
+        starting, may miss the request (garbled boot text, light sleep), or may still be running main.py
+        (self-test, Wi-Fi join), which delays the prompt. So: retry the request with backoff, and after an
+        acknowledgement send Ctrl-C until the prompt appears (it interrupts a running main.py).
+        Returns the bytes received up to the prompt. Raises TimeoutError.
+        """
+        deadline = monotonic() + total_s
+        delay = backoff_s
+        total, self._timeout_s = self._timeout_s, request_timeout_s
+        try:
+            while True:
+                try:
+                    reply = self.request(link.MAINTENANCE)
+                except (TimeoutError, ValueError):
+                    reply = None
+                    try:  # the reply may have been lost after the robot entered maintenance
+                        return self.wait_for(prompt, min(0.5, max(0.05, deadline - monotonic())))
+                    except TimeoutError:
+                        pass
+                    try:
+                        self.hello(resync=True)
+                    except (TimeoutError, ValueError):
+                        pass
+                if reply == b"":
+                    return self._await_prompt(prompt, deadline)
+                if monotonic() + delay >= deadline:
+                    raise TimeoutError("robot did not enter maintenance (not ready or no reply)")
+                sleep(delay)
+                delay = min(delay * 2, 2.0)
+        finally:
+            self._timeout_s = total
+
+    def _await_prompt(self, prompt, deadline):
+        received = bytearray()
+        while True:
+            left = deadline - monotonic()
+            if left <= 0:
+                raise TimeoutError("REPL prompt did not appear after MAINTENANCE")
+            try:
+                received += self.wait_for(prompt, min(2.0, left))
+                return bytes(received)
+            except TimeoutError:
+                self.wire.sendall(b"\x03")  # interrupt a running main.py so the REPL is reached
 
     def request(self, operation, payload=b""):
         self.sequence += 1

@@ -6,6 +6,8 @@
 
 The USB Link owns UART0, so this enters Link MAINTENANCE (motion is blocked meanwhile), runs the
 snippet in the raw REPL, prints its output and resets the robot so Wi-Fi teleop works again.
+The robot leaves maintenance after 60 s of inactivity (no UART0 byte in, no REPL output), so a long
+snippet must print periodically; --timeout bounds each wait for output.
 Do not use it while someone is driving.
 """
 import argparse
@@ -14,7 +16,6 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from openmbot import link  # noqa: E402
 from openmbot._usb import open_port  # noqa: E402
 from openmbot.link_client import LinkClient  # noqa: E402
 from openmbot.native_robot import _SerialLinkWire  # noqa: E402
@@ -64,9 +65,8 @@ def run(device, code, timeout=30.0):
     port = open_port(device, 10.0)
     try:
         client = LinkClient(_SerialLinkWire(port, 10.0), timeout_s=10.0)
-        client.open_usb_session(wait_for_startup=True)  # wake preamble + HELLO retries (light sleep)
-        client.request(link.MAINTENANCE)
-        client.wait_for(b">>> ")
+        client.open_usb_session(wait_for_startup=True)  # ready = HELLO answered (wake preamble + retries)
+        client.enter_maintenance()  # retries not-ready/lost requests; Ctrl-C breaks a still-running main.py
         port.write(b"\r\x01")
         read_until(port, b"raw REPL; CTRL-B to exit\r\n>", 10)
         _raw_paste(port, code.encode())

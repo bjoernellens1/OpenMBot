@@ -49,9 +49,10 @@ decoder (CRC, session, correlation).
 - `READ_STATE` selector `0x08` (flags): reply `flags` (u8: bit0 maintenance, bit1 motion owner
   held, bit2 driving) and `maintenance_idle_s` (u16 LE, seconds left before the maintenance
   auto-exit, 0 when not counting). Existing STATUS/READ_STATE replies are unchanged.
-- Maintenance auto-exit: in USB maintenance, if no UART0 byte arrives for 60 s (`MAINT_IDLE_S`),
-  firmware disarms motion and restarts (the confirmed A/B slot boots). Any received byte resets
-  the timer. `native_core.status()['maintenance_idle_s']` and the LCD banner show the countdown.
+- Maintenance auto-exit: in USB maintenance, if there is no activity for 60 s (`MAINT_IDLE_S`),
+  firmware disarms motion and restarts (the confirmed A/B slot boots). It is an inactivity timeout:
+  every received UART0 byte and every REPL output byte renews it, so a long snippet that prints at
+  least once a minute is never cut off (a snippet silent for 60 s is). `native_core.status()['maintenance_idle_s']` and the LCD banner show the countdown.
 - Host: `NativeRobot.reboot()`, `NativeRobot.status_flags()`, `scripts/robot_recover.py`.
 
 ## Device timestamps (compatible extension)

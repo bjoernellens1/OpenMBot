@@ -250,16 +250,13 @@ def _run_repl(port, code, timeout_s=60.0):
 
 def _enter_maintenance(port):
     """Link MAINTENANCE entry exactly as the reference installers do."""
-    from openmbot import link
     from openmbot.link_client import LinkClient
     from openmbot.native_robot import _SerialLinkWire
 
     wire = _SerialLinkWire(port, 10.0)
     client = LinkClient(wire, timeout_s=10.0)
     client.open_usb_session(wait_for_startup=True)  # wake preamble + HELLO retries (light sleep)
-    if client.request(link.MAINTENANCE):
-        raise RuntimeError("unexpected maintenance payload")
-    client.wait_for(b">>> ")
+    client.enter_maintenance()  # retries a not-ready robot; Ctrl-C breaks a still-running main.py
 
 
 def _enter_raw_repl(port):
