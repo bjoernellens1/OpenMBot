@@ -407,7 +407,7 @@ def assets_version():
     """Hash of the shipped static files: the service worker cache name changes with them."""
     digest = hashlib.sha256()
     for path in sorted(STATIC.rglob("*")):
-        if path.is_file() and path.name != "sw.js":
+        if path.is_file():
             digest.update(path.relative_to(STATIC).as_posix().encode())
             digest.update(path.read_bytes())
     digest.update(PAGE.encode())
@@ -717,7 +717,9 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                     return self.reply(403, b"forbidden", "text/plain")
                 self.reply(200, page, "text/html; charset=utf-8")
             elif path.startswith("/static/"):
-                self._file(STATIC, path[len("/static/"):], "public, max-age=3600")
+                rel = path[len("/static/"):]
+                cache = "public, max-age=3600" if rel.startswith(("three/", "icons/")) else "no-cache"
+                self._file(STATIC, rel, cache)
             elif path == "/sw.js":
                 body = (STATIC / "sw.js").read_text().replace("__VERSION__", version).encode()
                 self.reply(200, body, "text/javascript; charset=utf-8", "no-cache", (("Service-Worker-Allowed", "/"),))
@@ -732,7 +734,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                     return self.reply(404, b"no screen", "text/plain")
                 self.reply(200, png, "image/png", "no-store")
             elif path == "/frames.json":
-                self.reply(200, frames_json, "application/json", "public, max-age=3600")
+                self.reply(200, frames_json, "application/json", "no-cache")
             elif path == "/meshes/index.json":
                 names = sorted(p.name for p in MESHES.glob("*.glb")) if MESHES.is_dir() else []
                 self.reply(200, json.dumps({"files": names}).encode(), "application/json")

@@ -8,7 +8,8 @@ const SHELL = ['/static/ui.js', '/static/scene.js', '/static/core.js', '/static/
   '/static/three/three.module.min.js', '/static/three/three.core.min.js', '/static/icons/icon-192.png', '/static/icons/icon-512.png', '/frames.json'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
@@ -22,7 +23,10 @@ self.addEventListener('fetch', (event) => {
   const appCode = url.pathname === '/frames.json' || (url.pathname.startsWith('/static/') && !url.pathname.startsWith('/static/three/')
     && !url.pathname.startsWith('/static/icons/'));
   if (req.mode === 'navigate' || appCode) {
-    event.respondWith(fetch(req).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); return r; })
+    event.respondWith(fetch(req, { cache: 'reload' }).then((r) => {
+      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+      return r;
+    })
       .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || Response.error())));
     return;
   }

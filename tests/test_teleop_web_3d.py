@@ -51,6 +51,9 @@ def test_static_assets_content_types_and_meshes_index():
         assert status == 200 and kind.startswith("text/javascript") and b"three" in body[:400].lower()
         assert _get(base + "/static/three/addons/loaders/GLTFLoader.js")[1].startswith("text/javascript")
         assert _get(base + "/static/scene.js")[1].startswith("text/javascript")
+        for path in ("/static/scene.js", "/static/sensors.js", "/frames.json"):
+            with urllib.request.urlopen(base + path) as response:
+                assert response.headers["Cache-Control"] == "no-cache"
         assert _get(base + "/static/icons/icon-192.png")[1] == "image/png"
         assert _get(base + "/static/icons/icon-maskable-512.png")[2][:8] == b"\x89PNG\r\n\x1a\n"
         assert _get(base + "/static/icons/apple-touch-icon.png")[1] == "image/png"
