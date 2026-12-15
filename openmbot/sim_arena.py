@@ -16,6 +16,14 @@ from .sim import Robot, Room, _BODY_RADIUS_M, _SONAR_OFFSETS_RAD, _SONAR_RANGE_M
 
 SENSOR_FORWARD_M = mbot2_spec.FRAME["sonar_link"].xyz[0]  # sonar_link: midpoint between the transducers
 STEP_S = 0.02
+IMU_DRIFT_RPS = 0.0002          # residual gyro bias while moving (rad/s)
+# Real device sensor periods (s): encoders polled at 100 Hz, ultrasonic push mode ~30 ms, quad colour
+# ~10 Hz, IMU fusion ~196 Hz, battery 1 Hz. Jitter is a deterministic fraction of the period.
+SENSOR_PERIOD_S = {"enc": 0.010, "sonar": 0.030, "color": 0.100, "imu": 1 / 196.0, "batt": 1.0}
+SENSOR_JITTER = {"enc": 0.08, "sonar": 0.03, "color": 0.05, "imu": 0.02, "batt": 0.0}
+SONAR_MIN_RANGE_M = 0.03
+SONAR_MAX_INCIDENCE_RAD = math.radians(38.0)   # steeper than this the echo reflects away: no return
+SONAR_CONE_RAYS = 31
 
 
 @dataclass(frozen=True)
@@ -67,6 +75,9 @@ class ArenaRobot(Robot):
         self._clock = clock
         self._wall = clock()
         self.battery_percent = 100.0
+        self._imu_drift = 0.0
+        self._next = {k: (0.0 if k != 'batt' else 1.0) for k in SENSOR_PERIOD_S}
+        self._tick = {k: 0 for k in SENSOR_PERIOD_S}
 
     def reset(self):
         """Back to the start pose with a full battery and the lease dropped."""
@@ -78,8 +89,9 @@ class ArenaRobot(Robot):
 
     @property
     def imu_yaw(self):
-        """Gyro-integrated yaw: ideal yaw plus a slow deterministic drift (rad)."""
-        return self._yaw + 0.004 * self._time
+        """Gyro-integrated yaw: ideal yaw plus the residual bias drift (rad). The robot re-estimates the
+        gyro bias at rest, so it only accrues while moving, at IMU_DRIFT_RPS (about 0.7 deg/min)."""
+        return self._yaw + self._imu_drift
 
     def _blocked(self, x, y):
         return any(box.overlaps_disc(x, y, _BODY_RADIUS_M) for box in self.boxes)
@@ -96,6 +108,7 @@ class ArenaRobot(Robot):
                 self._collided = True
                 self.stop()
             if moving:
+                self._imu_drift += IMU_DRIFT_RPS * step
                 self.battery_percent = max(0.0, self.battery_percent - step * (0.004 + 0.05 * abs(self._v)))
             else:
                 self.battery_percent = max(0.0, self.battery_percent - step * 0.002)
@@ -109,21 +122,88 @@ class ArenaRobot(Robot):
             self.advance(min(dt, 0.5))
 
     def sonar_range(self):
-        """Nearest wall/box echo over the 5-beam fan from the sensor position, or None."""
+        """Echo range of the first surface in the 15 deg half-angle cone, or None (see _cone_echo)."""
         sx = self._x + SENSOR_FORWARD_M * math.cos(self._yaw)
         sy = self._y + SENSOR_FORWARD_M * math.sin(self._yaw)
+        best = self._cone_echo(sx, sy, self._yaw)
+        return best if best is not None and SONAR_MIN_RANGE_M <= best <= _SONAR_RANGE_M else None
+
+    def _cone_echo(self, sx, sy, yaw):
+        """Nearest surface point inside the cone (31 rays over +-max(_SONAR_OFFSETS_RAD)) whose
+        incidence angle to the surface normal is under 38 deg; steeper surfaces return nothing."""
+        half = max(_SONAR_OFFSETS_RAD)
         best = math.inf
-        for offset in _SONAR_OFFSETS_RAD:
-            angle = self._yaw + offset
+        for k in range(SONAR_CONE_RAYS):
+            angle = yaw + half * (2.0 * k / (SONAR_CONE_RAYS - 1) - 1.0)
             dx, dy = math.cos(angle), math.sin(angle)
-            best = min(best, self._room._ray_distance(sx, sy, angle),
-                       *(box.ray_distance(sx, sy, dx, dy) for box in self.boxes))
-        return best if best <= _SONAR_RANGE_M else None
+            dist, (nx, ny) = self._ray_hit(sx, sy, dx, dy)
+            if dist < best and -(dx * nx + dy * ny) >= math.cos(SONAR_MAX_INCIDENCE_RAD):
+                best = dist
+        return best if best < math.inf else None
+
+    def _ray_hit(self, ox, oy, dx, dy):
+        """(distance, outward surface normal) of the first wall or box along the unit ray."""
+        room = self._room
+        best, normal = math.inf, (0.0, 0.0)
+        if dx:
+            t = ((room.max_x_m if dx > 0 else room.min_x_m) - ox) / dx
+            best, normal = t, (-1.0 if dx > 0 else 1.0, 0.0)
+        if dy:
+            t = ((room.max_y_m if dy > 0 else room.min_y_m) - oy) / dy
+            if t < best:
+                best, normal = t, (0.0, -1.0 if dy > 0 else 1.0)
+        for box in self.boxes:
+            t = box.ray_distance(ox, oy, dx, dy)
+            if t < best:
+                hx, hy = ox + t * dx, oy + t * dy
+                ex, ey = (hx - box.x_m) / box.half_x_m, (hy - box.y_m) / box.half_y_m
+                best = t
+                normal = (math.copysign(1.0, ex), 0.0) if abs(ex) >= abs(ey) else (0.0, math.copysign(1.0, ey))
+        return best, normal
 
     def read(self):
         snapshot = super().read()
         from dataclasses import replace
         return replace(snapshot, range_m=self.sonar_range())
+
+    def sync_events(self):
+        """Like sync(), but also returns the sensor samples that fell due on the way, each with its own
+        device time: [{"kind", "t_us", "pose": (x, y, yaw), ...}] in time order. Sensors tick at
+        SENSOR_PERIOD_S (with jitter) on the simulated clock, never all at once."""
+        now = self._clock()
+        dt, self._wall = max(0.0, now - self._wall), now
+        target = self._time + min(dt, 0.5)
+        out = []
+        while True:
+            kind = min(self._next, key=self._next.get)
+            due = self._next[kind]
+            if due > target:
+                break
+            if due > self._time:
+                self.advance(due - self._time)
+            self._tick[kind] += 1
+            out.append(self._sample(kind, due))
+            period = SENSOR_PERIOD_S[kind]
+            jitter = SENSOR_JITTER[kind] * period * math.sin(2.399963 * self._tick[kind])   # deterministic
+            self._next[kind] = due + period + jitter
+        if target > self._time:
+            self.advance(target - self._time)
+        return out
+
+    def _sample(self, kind, t):
+        x, y, yaw = self.pose
+        ev = {"kind": kind, "t_us": int(round(t * 1e6)), "pose": (x, y, yaw)}
+        if kind == "enc":
+            ev.update(left=self._left_encoder, right=self._right_encoder)
+        elif kind == "sonar":
+            ev["range_m"] = self.sonar_range()
+        elif kind == "color":
+            ev["colors"] = self.colors()
+        elif kind == "imu":
+            ev.update(yaw=self.imu_yaw, gyro=self._w)
+        elif kind == "batt":
+            ev["percent"] = self.battery_percent
+        return ev
 
     def tilt(self):
         """(roll, pitch) in rad from a simulated accelerometer: level plus a little noise."""
