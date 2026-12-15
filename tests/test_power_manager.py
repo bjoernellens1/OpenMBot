@@ -59,7 +59,8 @@ def test_hard_holds_rechecked_right_before_sleeping():
     hold = body.index("power_hard_hold(&inputs)")
     sleep = body.index("esp_deep_sleep_start()")
     # The re-check reads fresh inputs and gates the sleep on both it and the OTA slot.
-    assert gather < hold < sleep
+    goodbye = body.index('"goodbye deep-sleep %lu s"')
+    assert gather < hold < goodbye < sleep
     assert "pending_verify" in body and "openmbot_ota_state(label, &pending_verify)" in body
     assert "if (power_hard_hold(&inputs) || pending_verify) {" in body
     # All eight hard holds of the policy are re-checked (same set as power_policy.c).
@@ -143,7 +144,8 @@ def test_keep_awake_expiry():
 
 def test_inputs_use_existing_apis():
     gather = _functions(_text())["power_gather"]
-    assert "esp_wifi_sta_get_ap_info(NULL) == ESP_OK" in gather          # Wi-Fi associated
+    assert "wifi_ap_record_t access_point;" in gather
+    assert "esp_wifi_sta_get_ap_info(&access_point) == ESP_OK" in gather
     assert "openmbot_link_usb_frame_age_ms()" in gather                  # USB link activity
     assert "openmbot_link_maintenance" in gather                         # maintenance REPL
     assert "openmbot_core_snapshot(MBUILD_BATTERY, 1, &sample)" in _text()

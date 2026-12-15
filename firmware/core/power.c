@@ -16,6 +16,7 @@
 #include "freertos/idf_additions.h"
 
 #include "core_state.h"
+#include "events.h"
 #include "power.h"
 #include "power_policy.h"
 #include "native_link.h"
@@ -169,7 +170,8 @@ static void power_gather(power_inputs_t *inputs) {
         }
     }
     #endif
-    inputs->wifi_connected = esp_wifi_sta_get_ap_info(NULL) == ESP_OK;
+    wifi_ap_record_t access_point;
+    inputs->wifi_connected = esp_wifi_sta_get_ap_info(&access_point) == ESP_OK;
     uint32_t usb_age = openmbot_link_usb_frame_age_ms();
     inputs->usb_link_active = usb_age != UINT32_MAX && usb_age < POWER_USB_ACTIVE_MS;
     inputs->maintenance = openmbot_link_maintenance;
@@ -276,6 +278,7 @@ static void power_enter_deep(uint32_t deep_sleep_s) {
     if (power_hard_hold(&inputs) || pending_verify) {
         return;
     }
+    openmbot_event_postf(6, "goodbye deep-sleep %lu s", (unsigned long)deep_sleep_s);
     // Quiesce the peripherals before sleeping (docs/POWER.md 7): the wheel motors are NOT released
     // (the shield keeps power across the chip's deep sleep and stayed released after the reboot, so
     // drive requests moved nothing; the acquisition loop's stop frames have already gone out),
@@ -292,6 +295,7 @@ static void power_enter_deep(uint32_t deep_sleep_s) {
     #if OPENMBOT_IMU
     openmbot_imu_set_low_power(true);
     #endif
+    // Let both the UART stop frames and the MAVLink goodbye leave before powering down.
     vTaskDelay(pdMS_TO_TICKS(POWER_DEEP_FRAME_DRAIN_MS));
     rtc_magic = POWER_RTC_MAGIC;
     rtc_last_wake_cause = wake_cause;

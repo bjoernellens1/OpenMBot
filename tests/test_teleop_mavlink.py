@@ -3,8 +3,11 @@ import json
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
@@ -14,12 +17,12 @@ from openmbot.mavlink_robot import MavlinkRobot  # noqa: E402
 from test_mavlink_robot import PSK, peer, wait_for, lib  # noqa: F401,E402
 
 
-def _stack(peer):
+def _stack(peer, token=None):
     real = teleop_web.make_real_robot("127.0.0.1", "mavlink", key=PSK, port=peer.port)
     sim = teleop_web.SimBackend()
     robot = teleop_web.ModeRobot(sim, real, "real")
     diag = teleop_web.ModeDiagnostics(robot, teleop_web.SimDiagnostics(sim), teleop_web.LinkDiagnostics(real, host="127.0.0.1"))
-    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0", diagnostics=diag)
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0", diagnostics=diag, token=token)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return real, robot, (teleop, worker, server), f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -85,5 +88,41 @@ def test_real_browser_requests_a_short_wake_hold_without_arming_or_waiting_for_a
             _cmd(base, 0)
             time.sleep(0.05)
         assert len(peer.stay_awake_commands) == count
+    finally:
+        teleop_web.shutdown(robot, *parts)
+
+
+def test_wake_request_waits_for_checkin_on_the_dashboard_session(peer):
+    peer.sleeping = True
+    real, robot, parts, base = _stack(peer, token="test-token")
+    try:
+        with pytest.raises(urllib.error.HTTPError) as forbidden:
+            urllib.request.urlopen(urllib.request.Request(base + "/robot/wake", b"{}"), timeout=1)
+        assert forbidden.value.code == 403
+        headers = {"X-Teleop-Token": "test-token"}
+        request = urllib.request.Request(base + "/robot/wake", b"{}", headers)
+        with urllib.request.urlopen(request, timeout=1) as response:
+            assert response.status == 202
+        assert real.wake_status() == "waiting" and not peer.stay_awake_commands
+        peer.checkin_text = b"checkin 7 4050"
+        peer.sleeping = False
+        assert wait_for(lambda: real.wake_status() == "awake", 5.0)
+        state = urllib.request.Request(base + "/state", headers=headers)
+        with urllib.request.urlopen(state, timeout=1) as response:
+            assert json.load(response)["robot_wake"] == "awake"
+        assert real.source_info()["checkin"] == "checkin 7 4050"
+        assert real._robot._sock.getsockname() == peer.peer
+        assert peer.stay_awake_commands == [(45.0, True)]
+        assert peer.motion()["arms"] == 0 and not peer.setpoint_times
+        with peer.lock:
+            peer.send(peer.encoder.statustext_encode(6, b"goodbye deep-sleep 60 s"))
+            peer.sleeping = True
+        assert wait_for(lambda: real.power_notice() == "deep-sleep 60 s")
+        real.close()
+        assert real.power_notice() == "deep-sleep 60 s"
+        robot.set_mode("sim")
+        with pytest.raises(urllib.error.HTTPError) as unavailable:
+            urllib.request.urlopen(request, timeout=1)
+        assert unavailable.value.code == 409
     finally:
         teleop_web.shutdown(robot, *parts)

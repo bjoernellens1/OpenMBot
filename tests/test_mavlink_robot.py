@@ -33,6 +33,8 @@ class FakeRobot:
         self.encoder = mav2.MAVLink(None, 1, 1)
         self.wheel_angle = 0.0
         self.heartbeat_period = 0.1
+        self.sleeping = False
+        self.checkin_text = None
         self.sonar_cm = 80
         self.streaming = True        # False: only the heartbeat, like a robot whose peer was taken by someone else
         self.setpoint_times = []     # host receipt times of SET_POSITION_TARGET_LOCAL_NED
@@ -84,6 +86,8 @@ class FakeRobot:
                 data, address = self.sock.recvfrom(2048)
             except socket.timeout:
                 data = None
+            if self.sleeping:
+                continue
             now = (self.clock or time.monotonic)()  # heartbeat and stream cadence follow the (manual) test clock
             with self.lock:
                 if data is not None:
@@ -108,6 +112,9 @@ class FakeRobot:
                 self.lib.t_poll(self.device_us())
                 if self.peer is not None:
                     self.drain()
+                    if self.checkin_text is not None:
+                        self.send(self.encoder.statustext_encode(mav2.MAV_SEVERITY_INFO, self.checkin_text))
+                        self.checkin_text = None
                     if now >= next_heartbeat:
                         next_heartbeat = now + self.heartbeat_period
                         values = (ctypes.c_int32 * 10)()

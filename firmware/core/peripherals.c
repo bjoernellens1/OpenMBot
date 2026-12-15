@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 
 #include "chassis_sense.h"
+#include "events.h"
 #include "mbuild.h"
 #include "mbuild_frames.h"
 #include "motion.h"
@@ -84,6 +85,11 @@ static void build_context(periph_context_t *ctx) {
 
 static void apply_wifi(periph_state_t want, power_level_t level, periph_mode_t mode) {
     if (want == PERIPH_OFF) {
+        wifi_ap_record_t access_point;
+        if (esp_wifi_sta_get_ap_info(&access_point) == ESP_OK) {
+            openmbot_event_post(6, "goodbye Wi-Fi off");
+            vTaskDelay(pdMS_TO_TICKS(100));  // allow a MAVLink transmit tick before stopping the radio
+        }
         esp_wifi_disconnect();
         esp_wifi_stop();
         return;

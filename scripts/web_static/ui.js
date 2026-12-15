@@ -123,7 +123,7 @@ function chart(now,c,m){hist.push({t:now,c:c,m:m});while(hist.length&&now-hist[0
     for(const p of hist){if(p[key]==null){st=false;continue}const x=w-(now-p.t)/10000*w,y=Y(p[key]);if(st)cx.lineTo(x,y);else{cx.moveTo(x,y);st=true}}cx.stroke()};
   line('c','#4cc9f0',2);line('m','#ffb703',2)}
 function setState(key,text){const st=$('state');st.dataset.s=key;st.textContent=text;document.body.dataset.s=key;TELE.key=key;TELE.text=text}
-let lastErr=null;
+let lastErr=null,wakeError='';
 function applyGeneration(s){
   const generation=s.robot_generation;
   if(Number.isInteger(generation)&&generation!==gen){gen=generation;clear();genHold=true}
@@ -131,6 +131,9 @@ function applyGeneration(s){
 function render(s,d){
   setModeUi(s.mode);
   applyGeneration(s);
+  const wakeText={waiting:'Waiting for the robot to check in…',awake:'Robot acknowledged wake.',timeout:'No reply in 90 seconds.'};
+  $('robot-wake').disabled=s.mode!=='real'||s.robot_wake==='waiting';
+  $('robot-wake-status').textContent=s.power_notice?'Robot: '+s.power_notice:wakeText[s.robot_wake]||wakeError;
   if(addrIn&&typeof s.robot_address==='string'&&!addrDirty&&!addrPending&&addrIn.value!==s.robot_address)addrIn.value=s.robot_address;
   if(addrWaiting&&addrWaiting===s.robot_address&&s.mode==='real'){
     const status=d?.state==='connected'?'Connected to '+addrWaiting
@@ -221,6 +224,11 @@ document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',(
 $('cyes').addEventListener('click',()=>{dlg.hidden=true;switchMode('real')});
 $('cno').addEventListener('click',()=>{dlg.hidden=true});
 document.querySelectorAll('[data-simreset]').forEach(b=>b.addEventListener('click',()=>postJson('/sim/reset',{}).catch(()=>{})));
+$('robot-wake').addEventListener('click',async()=>{
+  wakeError='';$('robot-wake').disabled=true;
+  try{const r=await postJson('/robot/wake',{});if(!r.ok)wakeError=(await r.json()).error}
+  catch{wakeError='Dashboard connection lost.'}
+});
 // ---- robot address form
 const addrIn=$('addr'),addrBtn=$('addrbtn'),addrStat=$('addrstat');
 let addrDirty=false,addrPending=false,addrWaiting=null;

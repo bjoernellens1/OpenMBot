@@ -262,6 +262,9 @@ class ModeRobot:
                 pass
             if self.mode == "real":
                 old.close()  # free the single Link client slot
+                cancel_wake = getattr(old, "cancel_wake", None)
+                if cancel_wake is not None:
+                    cancel_wake()
             self.mode = mode
 
     def telemetry(self):
@@ -285,6 +288,15 @@ class ModeRobot:
             note = getattr(self.real, "note_browser_activity", None)
             if note is not None:
                 note()
+
+    def request_wake(self):
+        return self.mode == "real" and getattr(self.real, "request_wake", lambda: False)()
+
+    def wake_status(self):
+        return getattr(self.real, "wake_status", lambda: None)() if self.mode == "real" else None
+
+    def power_notice(self):
+        return getattr(self.real, "power_notice", lambda: None)() if self.mode == "real" else None
 
     def set_park_sound(self, enabled):
         return self.mode == "real" and self.real.set_park_sound(enabled)
@@ -319,6 +331,8 @@ class ReconnectingRobot:
     A reconnect never re-arms by itself: Teleop re-arms only while a key is held.
     """
 
+    WAKE_WAIT_S = 90.0
+
     def __init__(self, connect, diagnostics=None, mavlink=None):
         self._connect = connect
         self.mavlink = mavlink  # optional openmbot.mavlink_telemetry.MavlinkTelemetry (started on connect)
@@ -326,6 +340,10 @@ class ReconnectingRobot:
         self._retry_at = 0.0
         self.diagnostics = diagnostics  # optional LinkDiagnostics; may be set after construction
         self.debug = None               # optional callable(kind, **fields): DebugLog.log, handed to each new session
+        self._wake_requested = None
+        self._wake_confirmed = None
+        self._wake_sent = None
+        self._last_power_notice = None
 
     def _get(self):
         if self._robot is None:
@@ -333,11 +351,15 @@ class ReconnectingRobot:
                 raise ConnectionError("reconnecting to robot")
             self._retry_at = time.monotonic() + 1.0
             self._robot = self._connect()
+            self._last_power_notice = None
             if self.debug is not None:
                 if hasattr(self._robot, "debug"):
                     self._robot.debug = self.debug
                 if self.mavlink is not None:
                     self.mavlink.debug = self.debug
+                info = self.source_info()
+                if info and info.get("checkin"):
+                    self.debug("robot_checkin", text=info["checkin"])
             if self.mavlink is not None:
                 if hasattr(self._robot, "on_datagram"):   # MavlinkRobot: one UDP endpoint, telemetry rides on its receiver
                     self._robot.on_datagram = self.mavlink.feed
@@ -350,8 +372,10 @@ class ReconnectingRobot:
     def _call(self, name, *args):
         try:
             robot = self._get()
-            if name == "read_sensors" and hasattr(robot, "read_cached_sensors"):
-                return robot.read_cached_sensors()
+            if name == "read_sensors":
+                self._service_wake(robot)
+                if hasattr(robot, "read_cached_sensors"):
+                    return robot.read_cached_sensors()
             return getattr(robot, name)(*args)
         except (ConnectionError, OSError, TimeoutError) as error:
             if self.diagnostics is not None:
@@ -399,12 +423,45 @@ class ReconnectingRobot:
         if note is not None:
             note()
 
+    def request_wake(self):
+        if getattr(self, "protocol", None) != "mavlink":
+            return False
+        self._wake_requested = time.monotonic()
+        return True
+
+    def cancel_wake(self):
+        self._wake_requested = self._wake_sent = None
+
+    def wake_status(self):
+        requested = self._wake_requested
+        if requested is None:
+            return None
+        if self._wake_confirmed == requested:
+            return "awake"
+        return "waiting" if time.monotonic() - requested < self.WAKE_WAIT_S else "timeout"
+
+    def power_notice(self):
+        info = self.source_info()
+        return info.get("power_notice") if info is not None else self._last_power_notice
+
+    def _service_wake(self, robot):
+        requested = self._wake_requested
+        if requested is None or requested == self._wake_confirmed or time.monotonic() - requested >= self.WAKE_WAIT_S:
+            return
+        if robot.wake_acknowledged_since(requested):
+            self._wake_confirmed = requested
+            return
+        sent = (requested, robot)
+        robot.note_browser_activity(wake_now=self._wake_sent != sent)
+        self._wake_sent = sent
+
     def set_park_sound(self, enabled):
         # This runs on the separate audio HTTP request. Reuse the current radio session.
         set_sound = getattr(self._robot, "set_park_sound", None)
         return set_sound is not None and set_sound(enabled)
 
     def close(self):
+        self._last_power_notice = self.power_notice()
         if self.mavlink is not None:
             self.mavlink.stop()          # no-op when it never opened its own socket
         robot, self._robot = self._robot, None
@@ -809,6 +866,8 @@ def state_of(teleop):
         "error": teleop.error, "mode": getattr(teleop.robot, "mode", "sim"),
         "robot_address": getattr(teleop.robot, "robot_address", None),
         "robot_generation": getattr(teleop.robot, "generation", 0),
+        "robot_wake": getattr(teleop.robot, "wake_status", lambda: None)(),
+        "power_notice": getattr(teleop.robot, "power_notice", lambda: None)(),
         "left_deg": math.degrees(s.left_encoder_rad) if ok else None,
         "right_deg": math.degrees(s.right_encoder_rad) if ok else None,
         "diagnostics": teleop.diagnostics.snapshot(),
@@ -919,7 +978,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path not in ("/cmd", "/mode", "/sim/reset", "/map/clear", "/park", "/robot/address"):
+            if path not in ("/cmd", "/mode", "/sim/reset", "/map/clear", "/park", "/robot/address", "/robot/wake"):
                 return self.reply(404, b"not found", "text/plain")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -965,6 +1024,10 @@ def make_handler(teleop, token=None, hub=None, frames=None):
 
         def _control(self, path, body):
             robot = teleop.robot
+            if path == "/robot/wake":
+                accepted = getattr(robot, "request_wake", lambda: False)()
+                body = {"status": "waiting"} if accepted else {"error": "Select Robot mode with MAVLink to wake the robot."}
+                return self.reply(202 if accepted else 409, json.dumps(body).encode(), "application/json")
             if path == "/robot/address":
                 if getattr(robot, "robot_address", None) is None:
                     return self.reply(409, b'{"error":"Robot address cannot be changed in this session."}',

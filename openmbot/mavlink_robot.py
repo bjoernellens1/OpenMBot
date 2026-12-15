@@ -119,6 +119,9 @@ class MavlinkRobot:
         self._values = {}           # NAMED_VALUE_INT
         self._target = None         # (linear_mps, yaw_rate_frd, deadline_s)
         self._viewer_until = float("-inf")
+        self._wake_now = False
+        self._checkin = None
+        self._power_notice = None
         self.on_datagram = None     # optional tap(datagram, receipt_s): lets a telemetry reader share this one socket
         self._threads = [threading.Thread(target=self._read_loop, name="mavlink-rx", daemon=True),
                          threading.Thread(target=self._send_loop, name="mavlink-tx", daemon=True)]
@@ -298,7 +301,11 @@ class MavlinkRobot:
             elif kind == "STATUSTEXT":
                 text = message.text
                 self._trace("statustext", text=text)
-                if text.startswith("M3 stop:"):
+                if text.startswith("checkin "):
+                    self._checkin = text
+                elif text.startswith("goodbye "):
+                    self._power_notice = text.removeprefix("goodbye ")
+                elif text.startswith("M3 stop:"):
                     self._armed = False
                     self._target = None
                     self._belief = (now, False, 0)
@@ -331,6 +338,7 @@ class MavlinkRobot:
             with self._state:
                 target, armed = self._target, self._armed
                 viewer_active = now < self._viewer_until
+                wake_now, self._wake_now = self._wake_now, False
                 if target is not None and now >= target[2]:
                     self._target = None  # duration over: stop below (as the Link lease expiry disarms)
                     self._armed = False
@@ -352,7 +360,7 @@ class MavlinkRobot:
                 if now >= next_sync:
                     self._send_timesync()
                     next_sync = now + self.SYNC_INTERVAL_S
-                if viewer_active and now >= next_wake:
+                if wake_now or (viewer_active and now >= next_wake):
                     self._trace("tx_stay_awake", hold_s=self.VIEWER_WAKE_HOLD_S)
                     self._send(self._mav.command_long_encode(
                         ROBOT_SYSTEM, ROBOT_COMPONENT, mavlink.MAV_CMD_USER_1, 0,
@@ -377,8 +385,10 @@ class MavlinkRobot:
             local = robot = None
         with self._state:
             last = self._last_stream_rx
+            checkin = self._checkin
+            power_notice = self._power_notice
         return {"robot": robot, "local": local, "stream_age_s": None if last is None else round(now - last, 2),
-                "reasserts": self._reasserts}
+                "reasserts": self._reasserts, "checkin": checkin, "power_notice": power_notice}
 
     # ------------------------------------------------------------------ helpers
 
@@ -430,10 +440,18 @@ class MavlinkRobot:
 
     # ------------------------------------------------------------------ NativeRobot interface
 
-    def note_browser_activity(self):
+    def note_browser_activity(self, *, wake_now=False):
         """Renew a short, power-only hold while the web controller is present."""
         with self._state:
             self._viewer_until = self._clock() + self.VIEWER_ACTIVE_S
+            self._wake_now |= wake_now
+        if wake_now:
+            self._wake.set()
+
+    def wake_acknowledged_since(self, since_s):
+        with self._state:
+            ack = self._acks.get(mavlink.MAV_CMD_USER_1)
+            return bool(ack and ack[0] >= since_s and ack[1].result == mavlink.MAV_RESULT_ACCEPTED)
 
     def set_park_sound(self, enabled: bool) -> bool:
         """Renew or clear the firmware's opt-in parking alert without touching motion."""
