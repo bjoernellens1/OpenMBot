@@ -28,6 +28,7 @@
 #include "mbuild.h"
 #include "mbuild_frames.h"
 #include "drivers.h"
+#include "color_light.h"
 #include "quad_color.h"
 #include "shield_motor.h"
 #include "ultrasonic.h"
@@ -740,6 +741,18 @@ static mp_obj_t core_imu_hold(mp_obj_t on) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(core_imu_hold_obj, core_imu_hold);
 
+// imu_read_mode([mode]) -> current request: 0 auto (validate bursts at boot, burst only if they validate),
+// 1 byte-wise, 2 burst without validation (bring-up probe). The IMU task reconfigures within about a second;
+// health()['imu'] shows the mode in use and the per-packet read cost.
+static mp_obj_t core_imu_read_mode(size_t n_args, const mp_obj_t *args) {
+    mp_int_t mode = n_args > 0 && args[0] != mp_const_none ? mp_obj_get_int(args[0]) : -1;
+    if (n_args > 0 && args[0] != mp_const_none && (mode < 0 || mode > 2)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("mode 0 auto, 1 byte, 2 burst"));
+    }
+    return mp_obj_new_int(openmbot_imu_read_mode((int)mode));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_imu_read_mode_obj, 0, 1, core_imu_read_mode);
+
 static mp_obj_t core_imu_reg(size_t n_args, const mp_obj_t *args) {
     mp_int_t reg = mp_obj_get_int(args[0]);
     mp_int_t count = n_args > 1 ? mp_obj_get_int(args[1]) : 1;
@@ -812,6 +825,64 @@ static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_obj, 1, 4, core_color_light);
 
+#if OPENMBOT_HW
+// color_light_brightness([pct[, auto]]) -> (pct, auto, (r, g, b), frame): brightness of the colour sensor's LEDs, 0..100 %
+// (gamma-aware scaling of the colour triple, 0 = off value), with auto (default True) capping it by what the robot is
+// doing (off when the sensor is off or nobody reads color_sensor() for 10 s, dimmed in IDLE, off in STANDBY).
+// PROVISIONAL: the module's reaction to scaled values is verified with scripts/peripheral_probe.py. No argument
+// only reads. The tuple shows what the firmware computes and sends (7-bit channel values, frame bytes).
+static mp_obj_t core_color_light_brightness(size_t n_args, const mp_obj_t *args) {
+    if (n_args > 0 && args[0] != mp_const_none) {
+        mp_int_t pct = mp_obj_get_int(args[0]);
+        if (pct < 0 || pct > 100) {
+            mp_raise_ValueError(MP_ERROR_TEXT("pct 0..100"));
+        }
+        const bool autom = n_args > 1 ? mp_obj_is_true(args[1]) : true;
+        openmbot_color_light_set_brightness((int)pct, autom);
+    } else if (n_args > 1) {
+        openmbot_color_light_set_brightness(-1, mp_obj_is_true(args[1]));
+    }
+    const openmbot_color_light_state_t state = openmbot_color_light_state();
+    color_light_t view;
+    color_light_init(&view, 0);
+    view.r = state.r; view.g = state.g; view.b = state.b;
+    uint8_t values[3], frame[MBUILD_FRAME_MAX];
+    color_light_values(&view, state.user_pct, values);
+    const size_t length = mbuild_frame_color_rgb(frame, g_quad_color.block ? g_quad_color.block : 1,
+        MBUILD_TYPE_QUAD_COLOR, values[0], values[1], values[2]);
+    mp_obj_t channels[3] = {MP_OBJ_NEW_SMALL_INT(values[0]), MP_OBJ_NEW_SMALL_INT(values[1]), MP_OBJ_NEW_SMALL_INT(values[2])};
+    mp_obj_t fields[] = {MP_OBJ_NEW_SMALL_INT(state.user_pct), mp_obj_new_bool(state.autom),
+        mp_obj_new_tuple(3, channels), mp_obj_new_bytes(frame, length)};
+    return mp_obj_new_tuple(MP_ARRAY_SIZE(fields), fields);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_brightness_obj, 0, 2, core_color_light_brightness);
+
+// color_light_rgb(r, g, b) -> same tuple: the colour triple (0..255 each) at full brightness; the stored brightness
+// scales it. color_light_off_value(v): the per-channel value sent at 0 % (7-bit, default 0), for a module that
+// does not accept 0,0,0.
+static mp_obj_t core_color_light_rgb(mp_obj_t r, mp_obj_t g, mp_obj_t b) {
+    mp_int_t values[3] = {mp_obj_get_int(r), mp_obj_get_int(g), mp_obj_get_int(b)};
+    for (int i = 0; i < 3; ++i) {
+        if (values[i] < 0 || values[i] > 255) {
+            mp_raise_ValueError(MP_ERROR_TEXT("r, g, b 0..255"));
+        }
+    }
+    openmbot_color_light_set_rgb((uint8_t)values[0], (uint8_t)values[1], (uint8_t)values[2]);
+    return core_color_light_brightness(0, NULL);
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(core_color_light_rgb_obj, core_color_light_rgb);
+
+static mp_obj_t core_color_light_off_value(mp_obj_t value) {
+    mp_int_t v = mp_obj_get_int(value);
+    if (v < 0 || v > 127) {
+        mp_raise_ValueError(MP_ERROR_TEXT("value 0..127"));
+    }
+    openmbot_color_light_set_off_value((uint8_t)v);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_color_light_off_value_obj, core_color_light_off_value);
+#endif
+
 // present_screen(tag): the display code calls it after each redraw; the Link telemetry reports the
 // redraw counter and the 16-bit content tag (docs/MAVLINK.md).
 static mp_obj_t core_present_screen(mp_obj_t tag) {
@@ -843,12 +914,15 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_raw_obj, 2, 4, core_
 // color_sensor() -> (values, receipt_us, sequence, validity): the four raw BYTE values of the
 // quad colour sensor's get_color frame (pushed or polled); values are not interpreted yet.
 static mp_obj_t core_color_sensor(void) {
+    #if OPENMBOT_HW
+    openmbot_color_light_note_consumer();  // somebody reads the colour sensor: its LEDs stay on
+    #endif
     uint8_t values[4];
     int64_t receipt_us;
     uint32_t sequence;
     bool any = quad_color_read(&g_quad_color, values, &receipt_us, &sequence);
     bool unpowered = source_unpowered(MBUILD_SONAR);  // same mBuild chain as the sonar
-    bool fresh = any && !unpowered && esp_timer_get_time() - receipt_us < 1000000;
+    bool fresh = any && !unpowered && esp_timer_get_time() - receipt_us < quad_color_fresh_us(&g_quad_color);
     if (unpowered) {
         any = false;  // reported as unavailable, not as the last frozen frame
     }
@@ -900,6 +974,8 @@ static uint32_t driver_gate_bit(driver_id_t id) {
     }
 }
 
+static void dict_put(mp_obj_t dict, const char *key, mp_obj_t value);
+
 static void store_row(mp_obj_t dict, qstr key, driver_id_t id, int64_t now_us) {
     #define STORE(row, key, value) mp_obj_dict_store(row, MP_OBJ_NEW_QSTR(key), (value))
     driver_health_t health = drivers_get(id);
@@ -928,6 +1004,9 @@ static void store_row(mp_obj_t dict, qstr key, driver_id_t id, int64_t now_us) {
         STORE(row, MP_QSTR_push_rx, mp_obj_new_int_from_uint(g_quad_color.push_rx));
         STORE(row, MP_QSTR_poll_rx, mp_obj_new_int_from_uint(g_quad_color.poll_rx));
         STORE(row, MP_QSTR_fallbacks, mp_obj_new_int_from_uint(g_quad_color.fallbacks));
+        dict_put(row, "report_mode", mp_obj_new_int_from_uint(g_quad_color.mode));  // 1 on change, 2 periodic, 0 off
+        dict_put(row, "keepalives", mp_obj_new_int_from_uint(g_quad_color.keepalives));
+        dict_put(row, "demotions", mp_obj_new_int_from_uint(g_quad_color.demotions));
     } else if (id == DRV_SHIELD_MOTOR) {
         STORE(row, MP_QSTR_sent_changed, mp_obj_new_int_from_uint(motor_driver.sent_changed));
         STORE(row, MP_QSTR_sent_keepalive, mp_obj_new_int_from_uint(motor_driver.sent_keepalive));
@@ -1550,6 +1629,21 @@ static mp_obj_t core_health(void) {
     #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
     #define UINT(key, value) STORE(key, mp_obj_new_int_from_uint(value))
     UINT(MP_QSTR_startup_error, error);
+    {
+        // Encoder polling over the last full second (drivers/mbuild_schedule.h): target 50 Hz per wheel.
+        const mbuild_bus_t bus = mbuild_bus();
+        mp_obj_t row = mp_obj_new_dict(0);
+        dict_put(row, "rate_hz", mp_obj_new_float((bus.enc_rate_mhz[0] + bus.enc_rate_mhz[1]) * 0.001f));
+        dict_put(row, "left_hz", mp_obj_new_float(bus.enc_rate_mhz[0] * 0.001f));
+        dict_put(row, "right_hz", mp_obj_new_float(bus.enc_rate_mhz[1] * 0.001f));
+        dict_put(row, "mean_latency_us", mp_obj_new_int_from_uint(bus.enc_mean_latency_us));
+        dict_put(row, "max_latency_us", mp_obj_new_int_from_uint(bus.enc_window_max_latency_us));
+        dict_put(row, "max_lag_us", mp_obj_new_int_from_uint(bus.enc_window_max_lag_us));
+        dict_put(row, "sent", mp_obj_new_int_from_uint(bus.enc_window_sent));
+        dict_put(row, "misses", mp_obj_new_int_from_uint(bus.enc_window_misses));
+        dict_put(row, "max_lag_total_us", mp_obj_new_int_from_uint(bus.enc_max_lag_us));
+        STORE(MP_QSTR_encoders, row);
+    }
     #if OPENMBOT_HW
     dict_put(dict, "post", openmbot_selftest_health_dict());  // power-on self-test record (docs/SELFTEST.md)
     #endif
@@ -1655,6 +1749,25 @@ static mp_obj_t core_health(void) {
         STORE(MP_QSTR_stop_counts, mp_obj_new_tuple(16, items));
     }
     #endif
+    {
+        static const char *const read_mode_names[] = {"auto", "byte", "burst"};
+        mp_obj_t row = mp_obj_new_dict(0);
+        dict_put(row, "read_mode", str_obj(imu.burst ? "burst" : "byte"));
+        dict_put(row, "requested", str_obj(read_mode_names[imu.read_mode_req <= 2 ? imu.read_mode_req : 0]));
+        dict_put(row, "burst", mp_obj_new_bool(imu.burst));
+        dict_put(row, "burst_packets", mp_obj_new_int_from_uint(imu.burst_packets));
+        dict_put(row, "check", str_obj(imu.burst_verdict == 1 ? "pass" : imu.burst_verdict == 2 ? "fail" : "pending"));
+        dict_put(row, "check_reason", mp_obj_new_int_from_uint(imu.burst_reason));
+        dict_put(row, "check_pairs", mp_obj_new_int_from_uint(imu.burst_pairs));
+        dict_put(row, "step_accel", mp_obj_new_int(imu.burst_max_accel_step));
+        dict_put(row, "step_gyro", mp_obj_new_int(imu.burst_max_gyro_step));
+        dict_put(row, "step_temp", mp_obj_new_int(imu.burst_max_temp_step));
+        dict_put(row, "read_us", mp_obj_new_int_from_uint(imu.read_us));        // per 14-byte packet (esp_timer)
+        dict_put(row, "read_us_max", mp_obj_new_int_from_uint(imu.read_us_max));
+        dict_put(row, "guard_trips", mp_obj_new_int_from_uint(imu.burst_guard_trips));
+        dict_put(row, "rate_hz", mp_obj_new_float(imu.rate_hz));
+        STORE(MP_QSTR_imu, row);
+    }
     UINT(MP_QSTR_imu_mode, imu.mode);
     UINT(MP_QSTR_imu_fifo_overflows, imu.fifo_overflows);
     UINT(MP_QSTR_imu_fifo_misaligned, imu.fifo_misaligned);
@@ -1909,6 +2022,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_mbuild_raw), MP_ROM_PTR(&core_mbuild_raw_obj) },
     #if OPENMBOT_IMU
     { MP_ROM_QSTR(MP_QSTR_imu_hold), MP_ROM_PTR(&core_imu_hold_obj) },
+    { MP_ROM_QSTR(MP_QSTR_imu_read_mode), MP_ROM_PTR(&core_imu_read_mode_obj) },
     { MP_ROM_QSTR(MP_QSTR_imu_reg), MP_ROM_PTR(&core_imu_reg_obj) },
     { MP_ROM_QSTR(MP_QSTR_imu_reg_write), MP_ROM_PTR(&core_imu_reg_write_obj) },
     { MP_ROM_QSTR(MP_QSTR_motion_event), MP_ROM_PTR(&core_motion_event_obj) },
@@ -1921,6 +2035,11 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_present_screen), MP_ROM_PTR(&core_present_screen_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light_raw), MP_ROM_PTR(&core_color_light_raw_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_sensor), MP_ROM_PTR(&core_color_sensor_obj) },
+    #if OPENMBOT_HW
+    { MP_ROM_QSTR(MP_QSTR_color_light_brightness), MP_ROM_PTR(&core_color_light_brightness_obj) },
+    { MP_ROM_QSTR(MP_QSTR_color_light_rgb), MP_ROM_PTR(&core_color_light_rgb_obj) },
+    { MP_ROM_QSTR(MP_QSTR_color_light_off_value), MP_ROM_PTR(&core_color_light_off_value_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_report_mode), MP_ROM_PTR(&core_report_mode_obj) },
     { MP_ROM_QSTR(MP_QSTR_drivers), MP_ROM_PTR(&core_drivers_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },

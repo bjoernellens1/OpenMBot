@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 
 #include "chassis_sense.h"
+#include "color_light.h"
 #include "mbuild.h"
 #include "mbuild_frames.h"
 #include "motion.h"
@@ -47,6 +48,10 @@ static volatile bool panel_awake_wanted = true;
 static volatile periph_state_t panel_actual = PERIPH_UNKNOWN;
 static volatile bool sonar_polling = true;
 static volatile bool started;
+static color_light_t light;                 // colour sensor LEDs (guarded by `lock`)
+static uint8_t light_effective;
+static uint8_t light_frame[COLOR_LIGHT_FRAME_MAX];
+static size_t light_frame_length;
 
 bool openmbot_sonar_polling_enabled(void) {
     return sonar_polling;
@@ -123,15 +128,89 @@ static void apply_sonar(periph_state_t want) {
 
 static void apply_color(periph_state_t want) {
     if (want == PERIPH_OFF) {
-        quad_color_configure(&g_quad_color, MBUILD_REPORT_OFF, 0);
-        if (g_quad_color.block != 0) {
-            uint8_t frame[MBUILD_FRAME_MAX];
-            mbuild_write_frame(frame, mbuild_frame_color_light(frame, g_quad_color.block, MBUILD_TYPE_QUAD_COLOR,
-                MBUILD_REPORT_OFF, false));  // light off
-        }
+        quad_color_configure(&g_quad_color, MBUILD_REPORT_OFF, 0);  // the light follows in color_light_service()
         return;
     }
-    quad_color_configure(&g_quad_color, MBUILD_REPORT_PERIODIC, QUAD_COLOR_DEFAULT_PERIOD_MS);
+    quad_color_configure(&g_quad_color, MBUILD_REPORT_ON_CHANGE, QUAD_COLOR_DEFAULT_PERIOD_MS);
+}
+
+// Colour-sensor LEDs: brightness from the user's request and the auto caps (color_light.h). Runs every pass of the
+// peripherals task; a frame goes out only when the brightness or the colour changed.
+static void color_light_service(int64_t now_us, power_level_t level) {
+    uint8_t frame[MBUILD_FRAME_MAX];
+    size_t length = 0;
+    portENTER_CRITICAL(&lock);
+    const bool sensor_on = table.applied_want[PERIPH_COLOR] != PERIPH_OFF;
+    const uint8_t pct = color_light_effective_pct(&light, sensor_on, level == POWER_IDLE,
+        level == POWER_STANDBY || level == POWER_DEEP, now_us);
+    light_effective = pct;
+    if (g_quad_color.block != 0 && color_light_needs_send(&light, pct)) {
+        uint8_t values[3];
+        color_light_values(&light, pct, values);
+        length = mbuild_frame_color_rgb(frame, g_quad_color.block, MBUILD_TYPE_QUAD_COLOR, values[0], values[1], values[2]);
+        memcpy(light_frame, frame, length);
+        light_frame_length = length;
+        color_light_mark_sent(&light, pct);
+    }
+    portEXIT_CRITICAL(&lock);
+    if (length != 0) {
+        mbuild_write_frame(frame, length);
+    }
+}
+
+void openmbot_color_light_set_brightness(int pct, bool autom) {
+    portENTER_CRITICAL(&lock);
+    if (pct >= 0) {
+        light.user_pct = color_light_clamp_pct(pct);
+    }
+    light.autom = autom;
+    portEXIT_CRITICAL(&lock);
+    openmbot_peripherals_wake();
+}
+
+void openmbot_color_light_set_rgb(uint8_t r, uint8_t g, uint8_t b) {
+    portENTER_CRITICAL(&lock);
+    light.r = r;
+    light.g = g;
+    light.b = b;
+    light.dirty = true;
+    portEXIT_CRITICAL(&lock);
+    openmbot_peripherals_wake();
+}
+
+void openmbot_color_light_set_off_value(uint8_t value) {
+    portENTER_CRITICAL(&lock);
+    light.off_value = value & 0x7f;
+    light.dirty = true;
+    portEXIT_CRITICAL(&lock);
+    openmbot_peripherals_wake();
+}
+
+void openmbot_color_light_note_consumer(void) {
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&lock);
+    const bool was_idle = now_us - light.consumer_us >= COLOR_LIGHT_IDLE_OFF_US;
+    color_light_note_consumer(&light, now_us);
+    portEXIT_CRITICAL(&lock);
+    if (was_idle) {
+        openmbot_peripherals_wake();  // lights back on at once, not at the next 200 ms pass
+    }
+}
+
+openmbot_color_light_state_t openmbot_color_light_state(void) {
+    portENTER_CRITICAL(&lock);
+    const openmbot_color_light_state_t state = {light.user_pct, light_effective, light.applied_pct, light.autom,
+                                               light.r, light.g, light.b};
+    portEXIT_CRITICAL(&lock);
+    return state;
+}
+
+size_t openmbot_color_light_last_frame(uint8_t *out, size_t capacity) {
+    portENTER_CRITICAL(&lock);
+    const size_t length = light_frame_length < capacity ? light_frame_length : capacity;
+    memcpy(out, light_frame, length);
+    portEXIT_CRITICAL(&lock);
+    return length;
 }
 
 // Applies one peripheral. Runs in the peripherals task, outside the table lock.
@@ -277,6 +356,7 @@ static void periph_task(void *arg) {
                 apply((periph_id_t)id, wants[id], modes[id], ctx.level);
             }
         }
+        color_light_service(esp_timer_get_time(), ctx.level);
         periph_state_t actual[PERIPH_COUNT];
         for (int id = 0; id < PERIPH_COUNT; ++id) {
             actual[id] = read_actual((periph_id_t)id);
@@ -295,6 +375,7 @@ void openmbot_peripherals_wake(void) {
 
 void openmbot_peripherals_start(void) {
     periph_table_init(&table);
+    color_light_init(&light, esp_timer_get_time());
     xTaskCreatePinnedToCore(periph_task, "periph", PERIPH_STACK_BYTES, NULL, 2, &task_handle, 1);
     started = task_handle != NULL;
 }
@@ -322,6 +403,9 @@ periph_set_result_t openmbot_peripheral_set(periph_id_t id, periph_mode_t mode, 
     if (id == PERIPH_CPU && mode != PERIPH_MODE_AUTO && value != 80 && value != 160 && value != 240) {
         return PERIPH_SET_BAD_VALUE;
     }
+    if (id == PERIPH_COLOR && value > 101) {
+        return PERIPH_SET_BAD_VALUE;  // value 0 = brightness unchanged, 1..101 = brightness 0..100 %
+    }
     if (id == PERIPH_IMU && mode == PERIPH_MODE_OFF && !force) {
         return PERIPH_SET_NEEDS_FORCE;  // always-on estimation: only an explicit pause may stop the gyro
     }
@@ -329,6 +413,9 @@ periph_set_result_t openmbot_peripheral_set(periph_id_t id, periph_mode_t mode, 
     table.mode[id] = mode;
     if (id == PERIPH_IMU) {
         estimator_paused = mode == PERIPH_MODE_OFF;
+    }
+    if (id == PERIPH_COLOR && value >= 1) {
+        light.user_pct = color_light_clamp_pct((int)value - 1);
     }
     if (id == PERIPH_CPU) {
         cpu_value = mode == PERIPH_MODE_AUTO ? 0 : value;

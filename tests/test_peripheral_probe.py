@@ -164,6 +164,17 @@ def fake_device(alive=True):
     nc.peripheral = lambda *a: {"mode": a[1]}
     nc.system_reset = lambda level: True
     nc.aw_probe = lambda level: True
+    sent = []
+
+    def brightness(pct=None, auto=True):
+        if pct is not None:
+            sent.append((pct, auto))
+        values = (127, 64, 0) if sent and sent[-1][0] == 100 else (0, 0, 0)
+        return (sent[-1][0] if sent else 100, auto, values, bytes([0xF0, 4, 0x63, 0x20, 0x11, *values, 0x15, 0xF7]))
+
+    nc.color_light_brightness = brightness
+    nc.color_light_rgb = lambda r, g, b: brightness(100)
+    nc.color_calls = sent
     fake_time = types.SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda a, b: a - b, sleep_ms=lambda ms: None)
     machine = types.SimpleNamespace(Pin=type("Pin", (), {"OUT": 1, "IN": 0, "__init__": lambda self, *a: None,
                                                           "value": lambda self, v: None}))
@@ -262,3 +273,37 @@ def test_firmware_options_are_wired():
     native = (core / "native_core.c").read_text()
     assert native.index("openmbot_hw_early_init();") < native.index("acquisition_handle = xTaskCreate")
     assert "MP_QSTR_boot_options" in native and "MP_QSTR_mbuild_recover" in native
+
+
+def test_color_probe_steps_validate_and_run():
+    assert pp.valid_step("color_light:255,128,0") and pp.valid_step("color_brightness:20") and pp.valid_step("color_brightness:sweep")
+    assert not pp.valid_step("color_light:256,0,0") and not pp.valid_step("color_light:1,2") and not pp.valid_step("color_brightness:101")
+    assert not pp.valid_step("color_brightness:") and not pp.valid_step("color_brightness:-5")
+    records = pp.parse_records(run_snippet_stub(pp.build_step_snippet("color_light:255,128,0")))
+    assert records[0]["color_light"] == [255, 128, 0] and records[0]["sent"]["channels"] == [127, 64, 0]
+    assert records[0]["sent"]["frame"].startswith("f00463201 1".replace(" ", ""))
+
+
+def test_color_brightness_sweep_sends_every_step_with_pauses_and_restores_auto():
+    sleeps = []
+    modules = fake_device()
+    modules["time"].sleep_ms = sleeps.append
+    nc = modules["native_core"]
+    saved = {k: sys.modules.get(k) for k in modules}
+    sys.modules.update(modules)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            exec(compile(pp.build_step_snippet("color_brightness:sweep"), "snippet", "exec"), {})
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+    assert [pct for pct, auto in nc.color_calls if not auto][1:] == [100, 50, 20, 5, 0]    # first call fixes the mode
+    assert nc.color_calls[-1] == (100, True)                                               # restored with auto
+    assert sleeps == [2000] * 5
+    records = pp.parse_records(out.getvalue())
+    assert [r["color_brightness"] for r in records if "sent" in r and "color_brightness" in r] == [100, 50, 20, 5, 0]
+    assert records[-1] == {"color_brightness_restored": True}

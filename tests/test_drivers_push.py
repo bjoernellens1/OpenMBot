@@ -101,6 +101,7 @@ int main(void) {
     // Quad colour: configuration, poll fallback, pushed vs polled bookkeeping.
     quad_color_t q;
     quad_color_init(&q);
+    quad_color_configure(&q, MBUILD_REPORT_PERIODIC, 100);  // the periodic push scenario below; on-change follows
     printf("q_idle %zu\n", quad_color_next_frame(&q, 0, f));
     quad_color_set_block(&q, 4);
     n = quad_color_next_frame(&q, 1000000, f); dump("q_cfg", f, n);
@@ -117,6 +118,42 @@ int main(void) {
     n = quad_color_next_frame(&q, 1700000, f);  // pushes stopped (>2 periods): poll again
     dump("q_poll2", f, n);
     printf("q_fallbacks %u\n", q.fallbacks);
+
+    // Quad colour on-change mode (the default): quiet is normal, a keep-alive query proves the module is alive.
+    quad_color_t o;
+    quad_color_init(&o);
+    printf("oc_mode %d fresh_us %lld\n", o.mode, (long long)quad_color_fresh_us(&o));
+    quad_color_set_block(&o, 4);
+    n = quad_color_next_frame(&o, 1000000, f); dump("oc_cfg", f, n);
+    uint8_t b1[16], b2[16];
+    size_t l1 = unhex("04 63 20 06 01 02 03 04 17", b1), l2 = unhex("04 63 20 06 09 02 03 04 1f", b2);
+    n = quad_color_next_frame(&o, 1050000, f); dump("oc_first_poll", f, n);  // nothing heard yet: poll like before
+    quad_color_on_frame(&o, b1, l1, 1052000, 1051900);                          // its reply
+    printf("oc_quiet %zu\n", quad_color_next_frame(&o, 1500000, f));         // 450 ms silent: still alive, no poll
+    quad_color_on_frame(&o, b2, l2, 1600000, 1599900);                          // a push (value changed)
+    printf("oc_pushes %u pushing %d\n", o.push_rx, o.pushing);
+    printf("oc_quiet2 %zu\n", quad_color_next_frame(&o, 2500000, f));        // 0.9 s since the frame
+    n = quad_color_next_frame(&o, 2650000, f); dump("oc_keepalive", f, n);    // 1.05 s: keep-alive query
+    printf("oc_keepalives %u pending %d\n", o.keepalives, o.poll_pending);
+    quad_color_on_frame(&o, b2, l2, 2655000, 2654900);                          // same values: nothing was missed
+    printf("oc_after_ka poll_rx %u missed %u mode %d\n", o.poll_rx, o.missed_changes, o.mode);
+    // Two keep-alive replies that differ from the last sample without a push: demote to periodic push.
+    n = quad_color_next_frame(&o, 3700000, f);
+    quad_color_on_frame(&o, b1, l1, 3702000, 3701900);
+    printf("oc_missed1 %u mode %d\n", o.missed_changes, o.mode);
+    n = quad_color_next_frame(&o, 4800000, f);
+    quad_color_on_frame(&o, b2, l2, 4802000, 4801900);
+    printf("oc_missed2 %u mode %d demotions %u\n", o.missed_changes, o.mode, o.demotions);
+    n = quad_color_next_frame(&o, 4900000, f); dump("oc_periodic_cfg", f, n);
+    // Staleness: nothing at all for 2 keep-alive periods ends "pushing" and falls back to polling.
+    quad_color_t d;
+    quad_color_init(&d);
+    quad_color_set_block(&d, 4);
+    quad_color_next_frame(&d, 1000000, f);
+    quad_color_on_frame(&d, b1, l1, 1100000, 1099900);
+    printf("oc_alive %d\n", quad_color_next_frame(&d, 1200000, f) == 0 && d.pushing);
+    n = quad_color_next_frame(&d, 3200000, f);
+    printf("oc_dead pushing %d poll_len %zu fallbacks %u\n", d.pushing, n, d.fallbacks);
 
     // Shield motor policy.
     shield_motor_t m;
@@ -240,6 +277,23 @@ def test_quad_color_push_and_poll(lines):
     assert _get(lines, "q_read") == "q_read 1 1234 seq 2"
     assert _get(lines, "q_poll2") == "q_poll2 f0 04 63 20 06 0d f7"
     assert _get(lines, "q_fallbacks") == "q_fallbacks 1"
+
+
+def test_quad_color_on_change_with_keepalive_and_demotion(lines):
+    assert _get(lines, "oc_mode") == "oc_mode 1 fresh_us 2000000"
+    assert _get(lines, "oc_cfg") == "oc_cfg f0 04 63 20 7c 01 64 00 00 00 00 68 f7"       # report mode byte 1
+    assert _get(lines, "oc_first_poll") == "oc_first_poll f0 04 63 20 06 0d f7"
+    assert _get(lines, "oc_quiet") == "oc_quiet 0"
+    assert _get(lines, "oc_pushes") == "oc_pushes 1 pushing 1"
+    assert _get(lines, "oc_quiet2") == "oc_quiet2 0"
+    assert _get(lines, "oc_keepalive") == "oc_keepalive f0 04 63 20 06 0d f7"
+    assert _get(lines, "oc_keepalives") == "oc_keepalives 1 pending 1"
+    assert _get(lines, "oc_after_ka") == "oc_after_ka poll_rx 2 missed 0 mode 1"
+    assert _get(lines, "oc_missed1") == "oc_missed1 1 mode 1"
+    assert _get(lines, "oc_missed2") == "oc_missed2 0 mode 2 demotions 1"
+    assert _get(lines, "oc_periodic_cfg") == "oc_periodic_cfg f0 04 63 20 7c 02 64 00 00 00 00 69 f7"
+    assert _get(lines, "oc_alive") == "oc_alive 1"
+    assert _get(lines, "oc_dead") == "oc_dead pushing 0 poll_len 13 fallbacks 1"  # silent: report mode re-sent, polling follows
 
 
 def test_shield_motor_sends_on_change_plus_keepalive(lines):

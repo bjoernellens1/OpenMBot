@@ -18,6 +18,7 @@
 
 #include "board_io.h"
 #include "imu.h"
+#include "imu_burst_check.h"
 #include "imu_clock.h"
 #include "imu_gyro_check.h"
 #include "imu_wom.h"
@@ -85,12 +86,22 @@ static esp_err_t read_raw(uint8_t reg, uint8_t *out, size_t length) {
     return i2c_master_transmit_receive(dev, &reg, 1, out, length, I2C_TIMEOUT_MS);
 }
 
-// Multi-byte read. The vendor notes say burst reads are unreliable on this bus, so init verifies
-// them once; without that, read byte-wise (the FIFO port does not auto-increment either way).
-static bool burst_ok;
+// Multi-byte read. Bursts are unreliable on this clone (docs/DRIVERS.md), so the default is byte-wise (one I2C
+// transaction per byte, about 14 per FIFO packet). configure() validates bursts at boot (imu_burst_check.h):
+// burst_regs for ordinary register blocks (the FIFO count, the direct-mode sample), burst_packets for FIFO
+// reads (the largest validated burst, in packets; 0 = byte-wise). The FIFO port does not auto-increment.
+static bool burst_regs;
+static uint8_t burst_packets;
+static volatile uint8_t read_mode_req = IMU_BURST_MODE_AUTO;  // native_core.imu_read_mode()
+static volatile bool reconfig_req;
+static imu_burst_check_t burst_chk;
+static imu_burst_guard_t burst_guard;
+static uint32_t guard_trips;
+static uint32_t read_us_avg_x16, read_us_max;  // per-packet FIFO read cost (esp_timer), exponential average x16
 
 static esp_err_t read_regs(uint8_t reg, uint8_t *out, size_t length, bool fifo_port) {
-    if (burst_ok || length == 1) {
+    const bool burst = length == 1 || (fifo_port ? length <= (size_t)burst_packets * IMU_BURST_PACKET_BYTES : burst_regs);
+    if (burst) {
         return read_raw(reg, out, length);
     }
     for (size_t i = 0; i < length; ++i) {
@@ -162,10 +173,90 @@ static esp_err_t wom_apply(uint16_t mg) {
     return ESP_OK;
 }
 
+// Boot self-check of FIFO bursts (imu_burst_check.h): byte-wise and burst reads of consecutive packets must form
+// one sane, continuous stream. Runs inside configure(), FIFO mode only; sets burst_packets (0 = byte-wise).
+static void validate_burst(void) {
+    imu_burst_check_init(&burst_chk);
+    burst_packets = 0;
+    if (mode != IMU_MODE_FIFO) {
+        burst_chk.verdict = IMU_BURST_FAIL;
+        burst_chk.reason = IMU_BURST_NO_FIFO;
+        burst_packets = imu_burst_packets_to_use((imu_burst_mode_t)read_mode_req, &burst_chk);
+        return;
+    }
+    if (read_mode_req == IMU_BURST_MODE_AUTO) {
+        uint8_t bytewise[IMU_BURST_MAX_PACKETS * IMU_BURST_PACKET_BYTES];
+        uint8_t burst[IMU_BURST_MAX_PACKETS * IMU_BURST_PACKET_BYTES];
+        for (int guard = 0; burst_chk.verdict == IMU_BURST_PENDING && guard < 4 * IMU_BURST_PAIRS_PER_RUNG; ++guard) {
+            const size_t n = burst_chk.rung_packets, bytes_n = n * IMU_BURST_PACKET_BYTES;
+            uint16_t count = 0;
+            if (fifo_reset() != ESP_OK) {
+                imu_burst_finish_failed(&burst_chk, IMU_BURST_READ_ERROR);
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS((2 * n + 1) * 5 + 5));  // 2n packets at 200 Hz, plus margin
+            if (fifo_count(&count) != ESP_OK || count < 2 * bytes_n || count >= FIFO_OVERFLOW_BYTES) {
+                imu_burst_finish_failed(&burst_chk, IMU_BURST_READ_ERROR);
+                break;
+            }
+            // Byte-wise first (burst_packets is 0 here), then the same amount as one transaction.
+            esp_err_t error = read_regs(REG_FIFO_RW, bytewise, bytes_n, true);
+            if (error == ESP_OK) {
+                error = read_raw(REG_FIFO_RW, burst, bytes_n);
+            }
+            if (error != ESP_OK || fifo_count(&count) != ESP_OK) {
+                imu_burst_finish_failed(&burst_chk, IMU_BURST_READ_ERROR);
+                break;
+            }
+            imu_burst_check_pair(&burst_chk, bytewise, burst, count, accel_first, accel_lsb);
+        }
+        if (burst_chk.verdict == IMU_BURST_PENDING) {
+            imu_burst_finish_failed(&burst_chk, IMU_BURST_READ_ERROR);
+        }
+    }
+    burst_packets = imu_burst_packets_to_use((imu_burst_mode_t)read_mode_req, &burst_chk);
+    if (fifo_reset() != ESP_OK) {
+        burst_packets = 0;
+    }
+}
+
+// Reads `samples` packets from the FIFO: bursts of the validated size, else byte-wise. Updates the per-packet
+// read cost and watches the temperature continuity of burst data (a shifted burst turns bursts off again).
+static esp_err_t read_fifo(uint8_t *raw, size_t samples) {
+    const int64_t start_us = esp_timer_get_time();
+    esp_err_t error = ESP_OK;
+    size_t done = 0;
+    while (done < samples && error == ESP_OK) {
+        size_t chunk = burst_packets ? (samples - done < burst_packets ? samples - done : burst_packets) : samples - done;
+        error = read_regs(REG_FIFO_RW, raw + done * FIFO_SAMPLE_BYTES, chunk * FIFO_SAMPLE_BYTES, true);
+        done += chunk;
+    }
+    const uint32_t per_packet_us = (uint32_t)((esp_timer_get_time() - start_us) / (int64_t)(samples ? samples : 1));
+    read_us_avg_x16 = read_us_avg_x16 ? read_us_avg_x16 - read_us_avg_x16 / 16 + per_packet_us : per_packet_us * 16;
+    if (per_packet_us > read_us_max) {
+        read_us_max = per_packet_us;
+    }
+    if (error == ESP_OK && burst_packets) {
+        for (size_t i = 0; i < samples; ++i) {
+            if (imu_burst_guard_packet(&burst_guard, raw + i * FIFO_SAMPLE_BYTES)) {
+                burst_packets = 0;  // bursts misbehave in use: byte-wise from now on, drop this batch
+                burst_chk.reason = IMU_BURST_NOT_CONTINUOUS;
+                ++guard_trips;
+                return ESP_ERR_INVALID_RESPONSE;
+            }
+        }
+    }
+    return error;
+}
+
 // Runs once (and after repeated I2C errors). Returns ESP_OK when a mode is selected.
 static esp_err_t configure(void) {
     esp_err_t error;
-    burst_ok = true;
+    burst_regs = false;
+    burst_packets = 0;
+    imu_burst_check_init(&burst_chk);
+    imu_burst_guard_t clean = {0};
+    burst_guard = clean;
     if ((error = read_raw(REG_WHO_AM_I, &who, 1)) != ESP_OK) {
         return error;
     }
@@ -203,7 +294,7 @@ static esp_err_t configure(void) {
     }
     gyro_lsb = 131.0f / (float)(1 << ((gyro_cfg >> 3) & 3));
     accel_lsb = 16384.0f / (float)(1 << ((accel_cfg >> 3) & 3));
-    // Verify burst reads against byte-wise reads of the same block (accel is noisy: tolerance).
+    // Register-block bursts against byte-wise reads of the same block (accel is noisy: tolerance).
     uint8_t burst[6], bytes[6];
     if ((error = read_raw(REG_ACCEL_XOUT, burst, 6)) != ESP_OK) {
         return error;
@@ -213,13 +304,14 @@ static esp_err_t configure(void) {
             return error;
         }
     }
-    burst_ok = true;
+    bool regs_match = true;
     for (int i = 0; i < 3; ++i) {
         int diff = be16(burst + 2 * i) - be16(bytes + 2 * i);
         if (diff > 600 || diff < -600) {
-            burst_ok = false;
+            regs_match = false;
         }
     }
+    burst_regs = read_mode_req == IMU_BURST_MODE_BURST || (read_mode_req == IMU_BURST_MODE_AUTO && regs_match);
     // FIFO: accel + gyro XYZ (FIFO_EN 0x78). Expect ~200 Hz * 14 B = 2800 B/s.
     mode = IMU_MODE_DIRECT;
     imu_gyro_check_reset(&gyro_chk);
@@ -249,6 +341,7 @@ static esp_err_t configure(void) {
             }
         }
     }
+    validate_burst();
     wom_on = wom_apply(wom_mg_req) == ESP_OK;
     wom_dirty = false;
     uint8_t stale;
@@ -320,7 +413,15 @@ static void imu_task(void *arg) {
         low_power_dirty = low_power_req;  // a reconfigure (e.g. after a probe hold) re-applies the request
         state.ok = true;
         state.mode = mode;
-        state.burst = burst_ok;
+        state.burst = burst_packets != 0;
+        state.burst_packets = burst_packets;
+        state.read_mode_req = read_mode_req;
+        state.burst_verdict = (uint8_t)burst_chk.verdict;
+        state.burst_reason = (uint8_t)burst_chk.reason;
+        state.burst_pairs = burst_chk.pairs_total;
+        state.burst_max_accel_step = burst_chk.max_accel_step;
+        state.burst_max_gyro_step = burst_chk.max_gyro_step;
+        state.burst_max_temp_step = burst_chk.max_temp_step;
         state.who_am_i = who;
         state.gyro_cfg = gyro_cfg;
         state.accel_cfg = accel_cfg;
@@ -333,6 +434,10 @@ static void imu_task(void *arg) {
         errors_in_row = 0;
         TickType_t release = xTaskGetTickCount();
         while (errors_in_row < MAX_ERRORS) {
+            if (reconfig_req) {
+                reconfig_req = false;
+                break;  // new read mode: reconfigure (and re-validate bursts)
+            }
             if (hold_request) {
                 holding = true;
                 while (hold_request) {
@@ -407,7 +512,7 @@ static void imu_task(void *arg) {
                         samples = FIFO_BURST_SAMPLES;
                     }
                     uint8_t raw[FIFO_BURST_SAMPLES * FIFO_SAMPLE_BYTES];
-                    if (read_regs(REG_FIFO_RW, raw, samples * FIFO_SAMPLE_BYTES, true) != ESP_OK) {
+                    if (read_fifo(raw, samples) != ESP_OK) {
                         imu_clock_gap(&clock);
                         failed = true;
                         break;
@@ -525,6 +630,16 @@ static void imu_task(void *arg) {
         state.gyro_valid = false;
         vTaskDelay(pdMS_TO_TICKS(500));
     }
+}
+
+// Read-mode override for the probe: 0 auto (validate, burst only if it validates), 1 byte-wise, 2 burst
+// without validation, -1 only reads. Takes effect after the task reconfigures (within about a second).
+int openmbot_imu_read_mode(int mode) {
+    if (mode >= IMU_BURST_MODE_AUTO && mode <= IMU_BURST_MODE_BURST && mode != read_mode_req) {
+        read_mode_req = (uint8_t)mode;
+        reconfig_req = true;
+    }
+    return read_mode_req;
 }
 
 bool openmbot_imu_hold(bool on) {

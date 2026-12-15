@@ -15,7 +15,15 @@ enum { IMU_MODE_NONE = 0, IMU_MODE_FIFO = 1, IMU_MODE_DIRECT = 2 };
 
 typedef struct {
     bool ok;                // configured and delivering
-    bool burst;             // multi-byte reads verified; false = byte-wise reads
+    bool burst;             // FIFO reads use validated bursts; false = byte-wise reads
+    uint8_t burst_packets;  // packets per burst transaction in use (0 byte-wise, 1, 2 or 4)
+    uint8_t read_mode_req;  // 0 auto, 1 byte-wise forced, 2 burst forced (native_core.imu_read_mode)
+    uint8_t burst_verdict;  // imu_burst_check.h: 0 pending, 1 pass, 2 fail (byte-wise)
+    uint8_t burst_reason;   // imu_burst_reason_t of the last failure (0 none)
+    uint16_t burst_pairs;   // self-check pairs read at the last configuration
+    int16_t burst_max_accel_step, burst_max_gyro_step, burst_max_temp_step;  // continuity steps seen by the check
+    uint32_t read_us, read_us_max;  // FIFO read cost per 14-byte packet, esp_timer microseconds (average, worst)
+    uint32_t burst_guard_trips;     // times bursts were turned off again in use
     bool gyro_valid;        // gyro delivers plausible data (imu_gyro_check.h); false while off/stuck/saturated
     uint32_t gyro_bad;      // cumulative samples taken while the gyro was not valid (window rejection)
     uint8_t mode;
@@ -41,6 +49,8 @@ typedef struct {
 
 void openmbot_imu_start(void);
 // Bring-up probe: pause the IMU task (true) and access registers; resume with false.
+// Read-mode override (0 auto, 1 byte-wise, 2 burst unvalidated, -1 read only); returns the requested mode.
+int openmbot_imu_read_mode(int mode);
 bool openmbot_imu_hold(bool on);
 esp_err_t openmbot_imu_reg_read(uint8_t reg, uint8_t *out, size_t length);
 esp_err_t openmbot_imu_reg_write(uint8_t reg, uint8_t value);
