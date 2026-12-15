@@ -13,7 +13,7 @@ from openmbot.model.mbot2_spec import WHEEL_RADIUS_M, WHEEL_TRACK_M
 
 GAZEBO_WHEEL_TUNING = WheelFusionTuning(
     yaw_agree=0.25, yaw_reject=1.70, yaw_recovery_s=0.08,
-    longitudinal_agree=0.08, longitudinal_reject=0.30, longitudinal_horizon_s=0.44,
+    longitudinal_agree=0.12, longitudinal_reject=0.34, longitudinal_horizon_s=0.44,
 )
 
 

@@ -86,6 +86,30 @@ Include low-overhead native counters in the shared health/telemetry schema: inte
 
 Hold toolchain, clocks and power state, driver configuration, sensor inputs or recorded replay, radio workloads, rates and feature set fixed across the sweep. Run idle, Wi-Fi and ESP-NOW, estimator, display and audio where enabled, full concurrent workloads, GC, peripheral silence, congestion and reconnect. Repeat with burst and sustained workloads on physical hardware. Qualify stopping and control before comparing tail latency, fresh sample age and application headroom. Use QEMU timing to catch functional regressions. Select a qualified placement at startup or while disarmed. Keep critical tasks, driver interrupt owners and the estimator pinned, and adapt only bounded background telemetry, logging and optional DSP budgets during motion.
 
+## Dynamic controller tuning
+
+The current native motion authority checks the command lease, encoder freshness
+and watchdog at a 10 ms period. The acquisition task sends the shield wheel RPM
+setpoints at most every 20 ms, refreshes them after 75 ms and uses the independent
+150 ms shield expiry for bounded motion. The existing path exposes speed and
+stop commands. The shield owns its internal velocity loop. The documented stock
+mBot2 power command does not establish access to the shield's PID gains,
+current feedback or an independent expiry in power mode.
+
+The [controller candidate](https://github.com/bjoernellens1/OpenMBot/commit/ec67a5a09f42256e88365c270d90ba62051228ce)
+provides a jerk-limited profile, per-wheel feedforward and bounded body speed
+and yaw corrections. It also has slope compensation and pitch/roll limits.
+It needs integration and physical identification before deployment. Tune the
+outer loop around the speed-controlled shield. Log the requested and transmitted
+setpoints with encoder, gyro and accelerometer timestamps. Start by measuring
+wheel delay, deadband, braking and left/right asymmetry. Validate forward slip
+against independent ground motion before closing a body-speed integrator.
+
+Use encoder/IMU disagreement and attitude as fast control inputs, with age and
+confidence checks. Sonar can limit forward speed near obstacles. Use ground
+colour and audio as slower evidence about terrain and traction once validated.
+Keep expiry, stop and disarmed recovery in the existing motion authority.
+
 ## One authoritative multisensor state estimate
 
 Adaptive multimodal fusion is a core design and research objective. Keep a single authoritative local estimate for control, telemetry, recording and 3D visualization. First qualify the existing physical C5 baseline (#61); use #127 for the follow-up, not a parallel milestone. The current host Mapper (wheel increments with fixed gyro blend) and the frozen float64 planar EKF / float32 native kernel landed in #129 remain replay references and fallbacks. See [odometry qualification](ODOMETRY-QUALIFICATION.md); do not redo this evidence for unchanged code.

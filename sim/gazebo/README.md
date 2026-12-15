@@ -149,21 +149,32 @@ replayed from completed encoder intervals, without interpolating future wheel
 samples. Initial pose alignment and scoring use the Gazebo truth. The sensor
 streams alone supply travel during the replay.
 
-The simulator profile starts to reduce wheel trust at a 0.08 m/s disagreement
+The simulator profile starts to reduce wheel trust at a 0.12 m/s disagreement
 between encoder and acceleration-predicted forward speed. It fully discounts that
-wheel speed at 0.30 m/s and limits continued inertial travel to 0.44 s since
+wheel speed at 0.34 m/s and limits continued inertial travel to 0.44 s since
 confirmed agreement. This can catch simultaneous slip on both wheels, where
 wheel yaw by itself still agrees with the gyro. A softer yaw rejection and an
 80 ms recovery time reduce loss of legitimate travel around normal turns.
 Use `replay --wheel-tuning` with a JSON object to check another parameter set.
 
-The fit used flat, ramp and two-surface braking and reversal traces. With the
-profile frozen, the held-out simulation changed the seed (263), slick friction
+The initial fit used flat, ramp and two-surface braking and reversal traces, with
+an agreement threshold of 0.08 m/s and rejection at 0.30 m/s. With that profile
+frozen, the held-out simulation changed the seed (263), slick friction
 (0.16), slip compliance (0.020) and transient command scale (0.78). Position
 RMS moved from 88 to 25 mm on the normal lane and 93 to 39 mm on the slick
 lane. The slick run's final displacement error rose from 84 to 96 mm. This
 profile is an offline reference, with a larger motion-capture tuning set
 needed for deployment.
+
+A follow-up used the recorded limit runs at seed 509 for selection. Shorter
+inertial propagation, pitch-rate wheel compensation and hard inertial or contact
+gates all increased mean error in that sweep. Widening the agreement and
+rejection thresholds to 0.12 and 0.34 m/s while preserving the original horizon
+performed best. A separate set of 28 cases at seed 641 used a 0.132 N·m drive
+limit, 0.105 N·m brake limit and 0.14 slick friction. Mean case position RMS
+fell from 164 to 113 mm compared with the previous profile, and the worst case
+fell from 800 to 324 mm. Mean sand error rose from 87 to 88 mm and the carpet
+step case rose from 69 to 112 mm. The tuned profile remains experimental.
 
 ## Surface and limit runs
 
