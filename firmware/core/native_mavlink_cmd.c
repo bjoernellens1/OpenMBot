@@ -23,6 +23,7 @@ void openmbot_host_restart(void);  // tests/mavlink_cmd_host.c
 
 #include "motion.h"
 #include "checkin.h"  // OPENMBOT_CMD_STAY_AWAKE
+#include "control_params.h"  // PARAM_* access to the motion control parameters (docs/CONTROL.md)
 
 #define SYSTEM_ID 1
 #define MAX_LINEAR_MPS 0.85f      // motion.c MAX_LINEAR_MM_S
@@ -271,6 +272,108 @@ static void command_long(const mavlink_message_t *message, bool authentic, int64
     ack(command.command, MAV_RESULT_UNSUPPORTED, MAVCMD_UNSUPPORTED, source, source_comp, false);
 }
 
+// ---- Control parameters over the MAVLink parameter protocol (docs/CONTROL.md) ----
+// PARAM_REQUEST_LIST / PARAM_REQUEST_READ are answered to anyone (read-only); PARAM_SET needs a verified
+// signature and no motion owner. "CTL_SAVE" = 1 stores the set in NVS, "CTL_RESET" = 1 restores the
+// defaults and stores them. The reply is always a PARAM_VALUE with the value now in force.
+static void param_value(unsigned index, const char *name_override, float value) {
+    char id[17] = {0};
+    if (name_override != NULL) {
+        strncpy(id, name_override, 16);
+    } else if (!openmbot_control_param_name(index, id)) {
+        return;
+    }
+    mavlink_msg_param_value_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &reply, id, value, MAV_PARAM_TYPE_REAL32,
+        (uint16_t)openmbot_control_param_total(), (uint16_t)index);
+    transmit();
+}
+
+static void param_send(unsigned index) {
+    float value;
+    if (openmbot_control_param_get(index, &value)) {
+        param_value(index, NULL, value);
+    }
+}
+
+static bool param_target_ok(uint8_t system, uint8_t component) {
+    return (system == SYSTEM_ID || system == 0) && (component == MAV_COMP_ID_AUTOPILOT1 || component == 0);
+}
+
+static void param_request_read(const mavlink_message_t *message) {
+    mavlink_param_request_read_t request;
+    mavlink_msg_param_request_read_decode(message, &request);
+    if (!param_target_ok(request.target_system, request.target_component)) {
+        return;
+    }
+    int index = request.param_index;
+    if (index < 0) {
+        char id[17] = {0};
+        memcpy(id, request.param_id, 16);
+        index = openmbot_control_param_index(id);
+    }
+    if (index >= 0) {
+        param_send((unsigned)index);
+    }
+}
+
+static void param_request_list(const mavlink_message_t *message) {
+    mavlink_param_request_list_t request;
+    mavlink_msg_param_request_list_decode(message, &request);
+    if (!param_target_ok(request.target_system, request.target_component)) {
+        return;
+    }
+    for (unsigned i = 0; i < openmbot_control_param_total(); ++i) {
+        param_send(i);
+    }
+}
+
+static void param_set(const mavlink_message_t *message, bool authentic, int64_t now_us) {
+    mavlink_param_set_t request;
+    mavlink_msg_param_set_decode(message, &request);
+    if (!param_target_ok(request.target_system, request.target_component)) {
+        return;
+    }
+    char id[17] = {0};
+    memcpy(id, request.param_id, 16);
+    const openmbot_motion_status_t status = openmbot_motion_status();
+    mavcmd_reason_t reason = MAVCMD_OK;
+    if (!health.signing) {
+        reason = MAVCMD_NO_KEY;
+    } else if (!authentic) {
+        reason = MAVCMD_UNSIGNED;
+    } else if (status.owner != 0 || status.driving) {
+        reason = MAVCMD_BUSY;  // never retune while the robot may move
+    }
+    const bool command = strcmp(id, "CTL_SAVE") == 0 || strcmp(id, "CTL_RESET") == 0;
+    const int index = command ? -1 : openmbot_control_param_index(id);
+    if (reason == MAVCMD_OK && !command && (index < 0 || (unsigned)index >= CTL_PARAM_COUNT)) {
+        reason = MAVCMD_BAD_PARAMS;
+    }
+    if (reason == MAVCMD_OK && command) {
+        float done = 0.0f;
+        if (request.param_value == 1.0f) {
+            if (id[4] == 'R') {  // CTL_RESET
+                openmbot_control_params_reset();
+            }
+            done = openmbot_control_params_save() ? 1.0f : 0.0f;
+        }
+        ++health.accepted;
+        param_value(0, id, done);
+        return;
+    }
+    if (reason == MAVCMD_OK && !openmbot_control_param_set((unsigned)index, request.param_value)) {
+        reason = MAVCMD_OUT_OF_RANGE;  // outside the table bounds, NaN or a cross-field rule
+    }
+    if (reason == MAVCMD_OK) {
+        ++health.accepted;
+    } else {
+        refuse(reason, now_us, true);
+    }
+    if (index >= 0) {
+        param_send((unsigned)index);  // the value in force, changed or not
+    }
+}
+
 static void set_position_target(const mavlink_message_t *message, bool authentic, int64_t now_us) {
     mavlink_set_position_target_local_ned_t target;
     mavlink_msg_set_position_target_local_ned_decode(message, &target);
@@ -338,6 +441,15 @@ void openmbot_mavlink_cmd_handle(const mavlink_message_t *message, int64_t now_u
         break;
     case MAVLINK_MSG_ID_SET_POSITION_TARGET_LOCAL_NED:
         set_position_target(message, authentic, now_us);
+        break;
+    case MAVLINK_MSG_ID_PARAM_REQUEST_READ:
+        param_request_read(message);
+        break;
+    case MAVLINK_MSG_ID_PARAM_REQUEST_LIST:
+        param_request_list(message);
+        break;
+    case MAVLINK_MSG_ID_PARAM_SET:
+        param_set(message, authentic, now_us);
         break;
     case MAVLINK_MSG_ID_MANUAL_CONTROL: {
         mavlink_manual_control_t control;

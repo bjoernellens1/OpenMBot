@@ -9,6 +9,12 @@
 #include "motion.h"
 #include "native_mavlink_cmd.h"
 
+// NVS stubs of control_params.h (control_nvs.c is device-only).
+static unsigned param_saves;
+bool openmbot_control_params_load(void) { return false; }
+bool openmbot_control_params_save(void) { ++param_saves; return true; }
+unsigned t_param_saves(void) { return param_saves; }
+
 static struct {
     motion_owner_t owner;
     bool driving, maintenance, armable;
