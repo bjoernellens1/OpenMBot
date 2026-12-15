@@ -1,7 +1,7 @@
 add_library(usermod_openmbot_core INTERFACE)
 target_sources(usermod_openmbot_core INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/native_core.c
-    ${CMAKE_CURRENT_LIST_DIR}/mbuild.c
+    ${CMAKE_CURRENT_LIST_DIR}/drivers/mbuild.c
     ${CMAKE_CURRENT_LIST_DIR}/native_link.c
 )
 target_compile_definitions(usermod_openmbot_core INTERFACE
@@ -9,7 +9,7 @@ target_compile_definitions(usermod_openmbot_core INTERFACE
     MICROPY_ESP_IDF_ENTRY=openmbot_micropython_main
     OPENMBOT_CORE_UART2=1
 )
-target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR})
+target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/drivers)
 target_link_libraries(usermod INTERFACE usermod_openmbot_core)
 
 if("$ENV{OPENMBOT_SIM_ODOMETRY}" STREQUAL "1")

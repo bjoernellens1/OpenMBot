@@ -1,0 +1,102 @@
+diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
+--- a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
++++ b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
+@@ -4,8 +4,16 @@
+
+ list(APPEND MICROPY_DEF_BOARD
+     MICROPY_PY_BLUETOOTH=0
+-    MICROPY_PY_NETWORK=0
+-    MICROPY_PY_NETWORK_WLAN=0
+     MICROPY_PY_NETWORK_LAN=0
+     MICROPY_PY_ESPNOW=0
+ )
++
++if("$ENV{OPENMBOT_CONNECTED}" STREQUAL "1")
++    list(APPEND MICROPY_DEF_BOARD OPENMBOT_CONNECTED=1)
++    list(APPEND SDKCONFIG_DEFAULTS boards/sdkconfig.openmbot-connected)
++else()
++    list(APPEND MICROPY_DEF_BOARD
++        MICROPY_PY_NETWORK=0
++        MICROPY_PY_NETWORK_WLAN=0
++    )
++endif()
+diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
+--- a/ports/esp32/esp32_common.cmake
++++ b/ports/esp32/esp32_common.cmake
+@@ -138,6 +138,14 @@
+     machine_rtc.c
+     machine_sdcard.c
+ )
++if("$ENV{OPENMBOT_CONNECTED}" STREQUAL "1")
++    list(APPEND MICROPY_SOURCE_PORT
++        network_common.c
++        network_wlan.c
++        modsocket.c
++        lwip_patch.c
++    )
++endif()
+ list(TRANSFORM MICROPY_SOURCE_PORT PREPEND ${MICROPY_PORT_DIR}/)
+ list(APPEND MICROPY_SOURCE_PORT ${CMAKE_BINARY_DIR}/pins.c)
+
+@@ -287,6 +296,14 @@
+ endif()
+ target_link_libraries(${MICROPY_TARGET} usermod)
+
++if("$ENV{OPENMBOT_CONNECTED}" STREQUAL "1")
++    target_link_options(${MICROPY_TARGET} PUBLIC
++        -Wl,--undefined=memp_malloc
++        -Wl,--wrap=memp_malloc
++        -Wl,--wrap=memp_free
++    )
++endif()
++
+ # Extra linker options
+ # (when wrap symbols are in standalone files, --undefined ensures
+ # the linker doesn't skip that file.)
+diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -242,8 +242,8 @@
+ #define MICROPY_HW_SOFTSPI_MAX_BAUDRATE     (esp_rom_get_cpu_ticks_per_us() * 1000000 / 200) // roughly
+ #define MICROPY_PY_SSL                      (MICROPY_PY_NETWORK)
+ #define MICROPY_SSL_MBEDTLS                 (MICROPY_PY_SSL)
+-#define MICROPY_PY_WEBSOCKET                (MICROPY_PY_NETWORK)
+-#define MICROPY_PY_WEBREPL                  (MICROPY_PY_NETWORK)
++#define MICROPY_PY_WEBSOCKET                (0)
++#define MICROPY_PY_WEBREPL                  (0)
+ #define MICROPY_PY_ONEWIRE                  (1)
+ #define MICROPY_PY_SOCKET_EVENTS            (MICROPY_PY_WEBREPL)
+ #define MICROPY_PY_BLUETOOTH_RANDOM_ADDR    (1)
+diff --git a/ports/esp32/network_wlan.c b/ports/esp32/network_wlan.c
+--- a/ports/esp32/network_wlan.c
++++ b/ports/esp32/network_wlan.c
+@@ -821,6 +821,10 @@
+     { MP_ROM_QSTR(MP_QSTR_SEC_WPA_ENT), MP_ROM_INT(WIFI_AUTH_WPA_ENTERPRISE) },
+     #endif
+
++    #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 6)
++    { MP_ROM_QSTR(MP_QSTR_SEC_UNKNOWN), MP_ROM_INT(WIFI_AUTH_UNKNOWN) },
++    #endif
++
+     { MP_ROM_QSTR(MP_QSTR_PROTOCOL_DEFAULT), MP_ROM_INT(WIFI_PROTOCOL_DEFAULT) },
+     #if !CONFIG_IDF_TARGET_ESP32C2
+     { MP_ROM_QSTR(MP_QSTR_PROTOCOL_LR), MP_ROM_INT(WIFI_PROTOCOL_LR) },
+@@ -838,7 +842,9 @@
+ };
+ static MP_DEFINE_CONST_DICT(wlan_if_locals_dict, wlan_if_locals_dict_table);
+
+-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 3)
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 6)
++_Static_assert(WIFI_AUTH_MAX == 18, "Synchronize WIFI_AUTH_XXX constants with the ESP-IDF.");
++#elif ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 3)
+ _Static_assert(WIFI_AUTH_MAX == 17, "Synchronize WIFI_AUTH_XXX constants with the ESP-IDF. Look at esp-idf/components/esp_wifi/include/esp_wifi_types_generic.h");
+ #elif ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
+ _Static_assert(WIFI_AUTH_MAX == 16, "Synchronize WIFI_AUTH_XXX constants with the ESP-IDF. Look at esp-idf/components/esp_wifi/include/esp_wifi_types_generic.h");
+diff --git a/ports/esp32/boards/sdkconfig.openmbot-connected b/ports/esp32/boards/sdkconfig.openmbot-connected
+new file mode 100644
+--- /dev/null
++++ b/ports/esp32/boards/sdkconfig.openmbot-connected
+@@ -0,0 +1,3 @@
++CONFIG_LWIP_PPP_SUPPORT=n
++CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
++CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y

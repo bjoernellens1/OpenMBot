@@ -30,7 +30,7 @@ Freeze new features while draining the stacked PRs. Use fresh branches from curr
 | Native acquisition, Link, maintenance and LittleFS A/B (#94, #100, #122) | One primary build and one combined acquisition, Link and maintenance demonstration. Reuse A/B evidence for equivalent code. |
 | Managed motion and local safety (#69 and later fixes) | One authority for SDK and on-device commands. Demonstrate expiry, host-stall and disconnect stop, stale-command rejection and disarmed reconnect on raised wheels. Measure stopping before floor trials. |
 | Native odometry, telemetry and RAM recording | Carry over wheel-age, rollover and rejected-sample fixes. Demonstrate fresh odometry and telemetry alongside sensing, bounded drive and stop, then export and replay the recorded run. |
-| Connected and board services | Defer Wi-Fi, ESP-NOW, optional mBlock and board services to v0.3 or later. Each earns its own demonstration after physical USB Core. |
+| Connected and board services | Migrate native messaging to MAVLink 2 in a bounded follow-up after the current physical bring-up; defer Wi-Fi, ESP-NOW, optional mBlock and board services to v0.3 or later. Each earns its own demonstration after physical USB Core. |
 
 Afterward keep at most two substantive implementation PRs/workstreams: the current delivery goal and one bounded independent task. Avoid long stacks or test-only PRs for every added case. A passing acceptance criterion ends the task.
 
@@ -48,7 +48,7 @@ Timebox investigation of blockers. If a nonessential feature fails, isolate or d
 
 ## USB communication and native protocol
 
-Keep stock F3 for unmodified robots and OpenMBot Link for native operation. Use scheduled acquisition and cached snapshots, explicit validity, bounded requests and native operation independent of MicroPython. See [stock contract](docs/STOCK-F3-CONTRACT.md), [Link protocol](docs/USB-LINK-SPIKE.md) and [Core](docs/CORE.md).
+Keep stock F3 for unmodified robots. OpenMBot Link is the current native protocol; MAVLink 2 is the selected replacement. Use scheduled acquisition and cached snapshots, explicit validity, bounded requests and native operation independent of MicroPython. See [stock contract](docs/STOCK-F3-CONTRACT.md), [Link protocol](docs/USB-LINK-SPIKE.md) and [Core](docs/CORE.md).
 
 ### Order of work
 
@@ -56,9 +56,16 @@ Keep stock F3 for unmodified robots and OpenMBot Link for native operation. Use 
 2. Install and demonstrate read-only native Core on the approved bench. Record unsupported readings in #61.
 3. Qualify managed physical motion, then demonstrate odometry, telemetry and bounded RAM recording.
 
-### OpenMBot Link proposal
+### MAVLink 2 — selected primary protocol
 
-COBS/CRC, session identity, correlation and bounded frames. Retain upstream mpremote/REPL maintenance. The existing 10,000-exchange and 20-reconnect witnesses are useful integration/regression evidence, not required for every edit. Re-run them for relevant transport changes and the release candidate.
+Use MAVLink 2 for native robot messaging, telemetry and management. Keep the existing OpenMBot Link v1 and mpremote/REPL path as the working migration baseline and recovery path until replacement parity. Do not interrupt the current physical motion/odometry work (#61) or requalify unchanged drivers, bootloader or filesystem merely to change messaging.
+
+- First communication increment after the current physical bring-up: generated upstream MAVLink 2 C library, minimal common-dialect messages, bounded native RX/TX, asynchronous read-only USB telemetry, and a `pymavlink`-backed host SDK adapter. Demonstrate heartbeat, battery, range and local odometry where available; compare the relevant Link baseline at the same baud/rates. Use existing acquisition and state services.
+- Then replace normal Link command and management paths with the same native authority and explicit maintenance handover. Add only needed standard command/acknowledgement, parameter, time-sync and file-transfer services. Keep finite command leases, safe reconnect and local stop independent of messaging; an acknowledgement is not proof of motion. Existing Link remains a maintenance/fallback mode until equivalent SDK, file transfer and recovery work; retire its normal production protocol after parity rather than maintain two evolving stacks. Preserve legacy software fixtures and recovery tooling.
+- Connected adds the same MAVLink messages over Wi-Fi and, where complete frames fit, ESP-NOW. Use one bounded transport service per active link and explicit peer/session ownership; no competing UART0 parsers. MAVLink signing/authentication and transport encryption are distinct; authorize remote control/configuration/update requests, reject stale/replayed commands, and keep recovery local. ESP-NOW broadcast is not an authenticated control channel.
+- Later, optional micro-ROS or direct Micro XRCE-DDS may expose ROS 2 topics from the same native state over a separate transport. No mandatory ROS agent, second estimator or parallel command authority. The host ROS bridge remains sufficient for the first physical release.
+
+See [communication architecture](docs/ARCHITECTURE.md#mavlink-2-communication-target). The prior [Link protocol and witnesses](docs/USB-LINK-SPIKE.md) remain historical evidence. One focused build/demo and affected regression tests per increment; no new multi-protocol research matrix.
 
 ## Native firmware size
 
@@ -108,7 +115,7 @@ Keep one deterministic world model and SDK. Fast simulation for daily tests, QEM
 | C4 | Managed motion and local safety |
 | C5 | Calibrated wheel/gyro estimator; promote additional sensors only when useful |
 | C6 | Bounded RAM recorder, telemetry and export |
-| C7 | Optional Connected Wi-Fi/ESP-NOW |
+| C7 | MAVLink 2 migration and optional Connected Wi-Fi/ESP-NOW |
 | C8 | Onboard display, inputs, audio and power features |
 | P/F/O | Profiling and estimator/numerical investigations support these increments, not separate release gates |
 
