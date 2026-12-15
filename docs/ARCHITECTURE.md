@@ -10,7 +10,7 @@ flowchart TD
   ROS[ROS 2 host bridge] --> API
   Web[Web control] --> API
   API --> Stock[Stock adapter: USB serial and F3]
-  API --> Native[Open firmware adapter over OpenMBot Link]
+  API --> Native[Open firmware adapter: Link now, MAVLink 2 target]
   API --> Sim[Simulator]
   Stock --> Vendor[CyberPiOS]
   Native --> Runtime[Native runtime and safety]
@@ -23,7 +23,7 @@ flowchart TD
 
 The portable SDK has no ROS dependency. The host ROS 2 simulator bridge uses standard messages, REP-103/105 frames and one publisher for each TF edge. It sends simulator commands through the SDK. The stock and native ROS readers publish wheel angles and range from read-only SDK connections. [ROS 2 bridge and readers](../ros/README.md)
 
-Future micro-ROS is optional, assessed against the host bridge for memory, jitter and value. Future Blockly generates SDK code or integrates upstream visual tools.
+MAVLink 2 is the selected native communication target (see below). Future micro-ROS or direct XRCE-DDS is optional, assessed against the host bridge for memory, jitter and value. Future Blockly generates SDK code or integrates upstream visual tools.
 
 The dedicated firmware uses ESP-IDF boot selection between two OpenMBot application slots with shared LittleFS v2. The target gives OpenMBot Link and future optional Makeblock compatibility the same runtime and safety authority. The [roadmap recovery gate](../ROADMAP.md#recovery-gate) governs initial installation.
 
@@ -64,6 +64,31 @@ The target native watchdog runs independently of Python, ROS and network executi
 ## Native robotics operating layer (proposed)
 
 [OpenMBot Core](CORE.md) defines the proposed production split: native device management, acquisition, normalized state, local estimation, managed actuation, communication, logging and lifecycle under ESP-IDF/FreeRTOS, with MicroPython as the application environment. The portable kernel remains independent of platform and transport. This is a target for #61, not a claim about the existing QEMU fixtures or an expansion of v0.1.
+
+## MAVLink 2 communication target
+
+MAVLink 2 is the selected primary production protocol for OpenMBot Core; current Link v1 remains the implemented baseline until a staged migration passes. Use upstream generated C bindings and pymavlink on the host. Pin the generator, dialect XML and library revision in the build when the first slice is implemented. Prefer the standard common dialect; add an OpenMBot dialect only for demonstrated missing semantics (capabilities, explicit finite-command leases, maintenance or compact state). Do not implement MAVLink framing or CRC independently, or pull in a flight-control stack. Existing SDK and simulator APIs remain stable.
+
+| Need | First choice / scope |
+| --- | --- |
+| Identity and status | HEARTBEAT (ground rover), SYS_STATUS; advertise only actual capabilities |
+| Sensors and estimate | DISTANCE_SENSOR, BATTERY_STATUS, IMU and ODOMETRY as supported; compact custom state only if measured bandwidth requires it |
+| Native commands | Standard command/acknowledgement where semantics fit; preserve native finite expiry, explicit ownership/arming and disarm; a custom message may be needed for explicit leases |
+| Time | TIMESYNC with measured offset quality; monotonic local safety timing remains independent |
+| Configuration | Parameter service for supported, infrequently changed settings |
+| Files and recordings | MAVLink FTP later, backed by bounded native file/recording service, disarmed persistence and explicit authorization |
+| Firmware | File transfer or HTTPS OTA later, using one existing ESP-IDF inactive-slot update service and verification/rollback; FTP alone is not a firmware installer |
+| Programming and recovery | Explicit disarmed UART0 handover to upstream mpremote/REPL, hard-reset recovery and ROM serial recovery |
+| Peer communication | Same MAVLink message definitions over Wi-Fi/ESP-NOW where full frames fit; radio/channel management remains in Connected |
+| ROS 2 | Host bridge now; optional micro-ROS or direct XRCE-DDS later |
+
+Preserve Core SI units and right-handed X-forward/Y-left/Z-up conventions. Convert to each MAVLink message's explicitly selected frame (e.g. FRD/NED conventions where required), units, quaternion ordering, covariance, time domain and unavailable-value semantics at the adapter. Do not label wheel-only local odometry as global position; never fabricate GPS, attitude, battery voltage or covariance. Host translates back to ROS conventions. MAVLink packet sequence tracks link loss, not by itself command freshness or authorization. Native control admission remains the sole authority, including on reconnect, disconnect, duplicate or expired requests. Local and remote operations use the same lease and stop contract.
+
+Keep generated parsing and transmission outside the critical control loop; use a bounded latest-state queue and priority for management/control replies, with explicit event loss counters. Maintain one owner of UART0 with explicit mode handover; do not simultaneously parse two protocols on one serial stream. Native sampling and logging are independent of transport.
+
+Migration: finish current physical bring-up on the qualified Link path; then a single read-only USB MAVLink vertical slice (heartbeat, sensor state and local odometry when available), host SDK/ROS integration, followed by managed commands and maintenance parity. Compare size, internal RAM/stack, wire rate, message age, tail latency and control jitter against the existing primary build at matched rates. Use representative emulator/physical smoke and affected tests; no new exhaustive matrix. Retire Link as normal production messaging after parity; retain old host fixtures and a known-good recovery image. Delay optional micro-ROS/XRCE-DDS and radio expansion until the primary messaging path works.
+
+Sources: [MAVLink 2 serialization](https://mavlink.io/en/guide/serialization.html), [common messages](https://mavlink.io/en/messages/common.html), [C library generation](https://mavlink.io/en/mavgen_c/), [FTP](https://mavlink.io/en/services/ftp.html), [signing](https://mavlink.io/en/guide/message_signing.html). This section is a decision and target, not a claim that MAVLink has been built or measured on CyberPi.
 
 ## Minimal contracts
 
