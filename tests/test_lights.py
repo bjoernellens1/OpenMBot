@@ -231,10 +231,10 @@ class ExpressionTests(unittest.TestCase):
         bright_left = set(self.lights.EYE_SEGMENTS["left"])
         frame = self.lights.expression_frame("look_left", 0.0)
         self.assertTrue(all(frame[i] > frame[j]
-                            for i in bright_right for j in bright_left))
+                            for i in bright_left for j in bright_right))
         frame = self.lights.expression_frame("look_right", 0.0)
         self.assertTrue(all(frame[i] > frame[j]
-                            for i in bright_left for j in bright_right))
+                            for i in bright_right for j in bright_left))
 
 
 class CharacterBehaviourTests(unittest.TestCase):
@@ -264,6 +264,17 @@ class CharacterBehaviourTests(unittest.TestCase):
         self.assertEqual(self.lights._pick_expression(
             robot_core({"ultrasonic": 3}, driving=True, yaw=0.0), state), "happy")
         self.assertEqual(state["idle_since"], 70.0)
+
+    def test_turn_lights_the_chassis_eye_on_that_side(self):
+        self.core.driving = True
+        # Wire indices 0-3 are chassis right, an especially easy side to confuse from the front.
+        for yaw, levels in ((1.0, (15,) * 4 + (90,) * 4), (-1.0, (90,) * 4 + (15,) * 4)):
+            with self.subTest(yaw=yaw):
+                self.core.yaw = yaw
+                state = char_state(self.lights)
+                for _ in range(25):
+                    self.lights._character_tick(state, 0.05)
+                self.assertEqual(self.core.calls[-1], ("eyes", levels, 3))
 
     def test_picks_survive_missing_sensors(self):
         class PartialCore(FakeCore):

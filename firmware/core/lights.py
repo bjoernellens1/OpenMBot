@@ -296,14 +296,14 @@ def _frame_alert(t):
 
 def _frame_look_left(t):
     frame = [15] * 8
-    for i in EYE_SEGMENTS["right"]:
+    for i in EYE_SEGMENTS["left"]:
         frame[i] = 90
     return frame
 
 
 def _frame_look_right(t):
     frame = [15] * 8
-    for i in EYE_SEGMENTS["left"]:
+    for i in EYE_SEGMENTS["right"]:
         frame[i] = 90
     return frame
 
@@ -426,7 +426,7 @@ def _pick_expression(core, state):
     if rng is not None and rng < _CHAR_ALERT_M:
         return "alert"
     if driving:
-        w = _yaw_rate(core)
+        w = _yaw_rate(core)  # positive yaw turns to the chassis left
         if w > _CHAR_TURN_W:
             return "look_left"
         if w < -_CHAR_TURN_W:
