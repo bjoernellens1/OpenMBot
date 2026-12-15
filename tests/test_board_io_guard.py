@@ -106,7 +106,8 @@ def test_channel_15_never_enters_led_mode():
     mask = int(re.search(r"#define LED_MODE_MASK (0x[0-9A-Fa-f]+)u?", text).group(1), 16)
     assert mask & (1 << 15) == 0  # bit 15 (P1_7) never cleared -> never LED mode
     assert mask == (1 << 15) - 1  # channels 0..14 do
-    configure = _body(text, r"static esp_err_t configure\(void\) \{")
+    configure = _body(text, r"static esp_err_t configure\(void\) \{") + _body(
+        text, r"static esp_err_t configure_regs\(bool use_preset, uint8_t preset\) \{")  # register setup was split out for the reset
     assert re.search(r"rmw\(dev_sink, 0x12, LED_MODE_MASK & 0xFF, false\)", configure)
     assert re.search(r"rmw\(dev_sink, 0x13, LED_MODE_MASK >> 8, false\)", configure)
     assert "write_reg(dev_sink, dim_reg" in configure  # init writes DIM 0 to every channel

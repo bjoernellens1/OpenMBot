@@ -87,6 +87,19 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
             ${CMAKE_CURRENT_LIST_DIR}/power.c
             ${CMAKE_CURRENT_LIST_DIR}/power_policy.c)
     endif()
+    # Full system reset, shield recovery and per-peripheral power control (docs/POWER.md); on by default for
+    # the hardware profile, OPENMBOT_HW=0 disables.
+    if(NOT "$ENV{OPENMBOT_HW}" STREQUAL "0")
+        target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_HW=1)
+        list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_HW=1)
+        target_sources(usermod_openmbot_core INTERFACE
+            ${CMAKE_CURRENT_LIST_DIR}/hw_logic.c
+            ${CMAKE_CURRENT_LIST_DIR}/hw_command.c
+            ${CMAKE_CURRENT_LIST_DIR}/hw_reset.c
+            ${CMAKE_CURRENT_LIST_DIR}/peripherals.c
+            ${CMAKE_CURRENT_LIST_DIR}/shield_supervisor.c
+            ${CMAKE_CURRENT_LIST_DIR}/chassis_sense.c)
+    endif()
 endif()
 
 # This profile only exports a memory setpoint for the QEMU witness.

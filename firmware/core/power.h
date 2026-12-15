@@ -48,3 +48,8 @@ bool openmbot_power_pm_enabled(void);
 // Runtime configuration: snapshot for display, or set one key (false on a bad key).
 void openmbot_power_config_get(power_config_t *out);
 bool openmbot_power_config_set(power_config_key_t key, uint32_t value);
+
+// Ceiling of the dynamic frequency scaling (80, 160 or 240 MHz; default 240). Applied by the power task on its
+// next 100 ms pass. False for any other value (peripheral power API, docs/POWER.md).
+bool openmbot_power_set_cpu_max(uint32_t mhz);
+uint32_t openmbot_power_cpu_max(void);

@@ -324,6 +324,9 @@ def guidance(st):
     that replaces the normal status rows while the banner keeps the mode colour.
     """
     st = st or {}
+    if st.get("shield") == "needs_power_cycle":
+        # Shield stuck half-powered (USB 5 V back-feeds it): only a real power cycle recovers it.
+        return ["UNPLUG", "USB, OFF", "10 S, ON"]
     if st.get("gamepad_pairing"):
         left = st.get("pair_s")
         return ["PAIR PAD", "HOLD", "SHARE+PS", ("%ds" % left) if left else ""]
@@ -466,6 +469,9 @@ def collect(speed=None, wlan=None):
         ota = _call(getattr(native_core, "ota_state", None))
         if ota is not None and len(ota) > 1:
             st["ota_pending"] = bool(ota[1])
+        shield = _call(getattr(native_core, "shield_state", None))
+        if isinstance(shield, dict):
+            st["shield"] = "needs_power_cycle" if shield.get("needs_power_cycle") else shield.get("state")
         mods = _call(getattr(native_core, "modules", None))
         if mods is not None:
             st["modules"] = list(mods)
@@ -548,6 +554,20 @@ class Lcd:
         self._command(0x29)  # DISPON
         time.sleep_ms(50)
         self._pins(set_bits=_BACKLIGHT)
+
+    def sleep(self, asleep):
+        """Panel sleep for the peripheral power API: SLPIN (0x10) / SLPOUT (0x11) + DISPON. The RAM is kept."""
+        import time
+
+        if asleep:
+            self._command(0x28)  # DISPOFF
+            self._command(0x10)  # SLPIN
+            time.sleep_ms(5)
+        else:
+            self._command(0x11)  # SLPOUT
+            time.sleep_ms(120)
+            self._command(0x29)  # DISPON
+            time.sleep_ms(20)
 
     def flush(self, buffer):
         self._command(0x2A, bytes([0, _XSTART, 0, _XSTART + WIDTH - 1]))
@@ -661,6 +681,19 @@ def set_wlan(wlan):
     _wlan = wlan
 
 
+def _service_panel(lcd, asleep):
+    """Applies native_core.lcd_panel_request() (peripheral power API) and reports the real state back.
+    Returns the new asleep flag; the panel stays in SLPIN only while the firmware asks for it."""
+    import native_core
+
+    want = native_core.lcd_panel_request()  # True = awake wanted
+    if want is None or bool(want) == (not asleep):
+        return asleep
+    lcd.sleep(not want)
+    native_core.peripheral_report("lcd_panel", 1 if want else 0)
+    return not want
+
+
 def _display_open():
     """False while the debug gate 'display' is closed (native_core.debug_gates)."""
     try:
@@ -701,6 +734,12 @@ def _run():
     tick = 0
     start_ms = time.ticks_ms()
     _boot_ms = start_ms
+    panel_asleep = False
+    try:
+        import native_core
+        native_core.peripheral_report("lcd_panel", 1)  # init() left the panel awake
+    except Exception:
+        pass
     frame_leds = isinstance(leds, NativeLeds)
     last_led = None
     while _running:
@@ -715,7 +754,14 @@ def _run():
                 shown = None
                 continue
             standby = level == "standby"
-            if tick % 5 == 0 and not standby:  # LCD at 2 Hz; standby keeps the backlight off
+            try:
+                was_asleep = panel_asleep
+                panel_asleep = _service_panel(lcd, panel_asleep)
+                if was_asleep and not panel_asleep:
+                    shown = None  # redraw after SLPOUT
+            except Exception:
+                pass
+            if tick % 5 == 0 and not standby and not panel_asleep:  # LCD at 2 Hz; standby keeps the backlight off
                 st = collect(speed, _wlan)
                 if "speed" in st and st["speed"] is not None:
                     st["speed"] = round(st["speed"], 1)

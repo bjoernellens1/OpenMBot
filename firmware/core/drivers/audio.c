@@ -69,6 +69,7 @@ static volatile uint32_t applied_gen;
 static volatile int64_t mic_use_us;      // last microphone API use, 0 = off
 static volatile int64_t spk_hold_us;     // speaker stays up until this time
 static volatile bool release_req;        // drop the hardware now (probe end, pin change)
+static volatile bool power_blocked_tx, power_blocked_rx;  // peripheral power API: the I2S channels stay down
 static volatile bool tx_up, rx_up, mic_ready;
 static volatile int last_err;
 static volatile uint32_t mic_overruns;
@@ -196,6 +197,8 @@ static void hw_apply(bool want_tx, bool want_rx, int64_t now) {
     pins_t p = pins_get();
     uint32_t gen = pins_gen;
     bool changed = gen != applied_gen || release_req;
+    want_tx = want_tx && !power_blocked_tx;
+    want_rx = want_rx && !power_blocked_rx;
     want_tx = want_tx && p.dout >= 0;
     if (!changed && want_tx == (tx_chan != NULL) && want_rx == (rx_chan != NULL)) {
         return;
@@ -372,6 +375,34 @@ static void request_release(void) {
     release_req = true;
     ++pins_gen;
     wake();
+}
+
+// Peripheral power API (peripherals.c): drop the I2S channels now; `blocked` keeps them down until it is cleared.
+void openmbot_audio_power(bool speaker, bool blocked) {
+    if (speaker) {
+        power_blocked_tx = blocked;
+    } else {
+        power_blocked_rx = blocked;
+    }
+    if (init_state == 2) {
+        request_release();
+    }
+}
+
+void openmbot_audio_release(void) {
+    if (init_state == 2) {
+        request_release();
+        for (int waited = 0; applied_gen != pins_gen && waited < 300; waited += 10) {
+            vTaskDelay(pdMS_TO_TICKS(10));  // not mp_hal_delay_ms: callable from a non-VM task
+        }
+    }
+}
+
+void openmbot_audio_hw_state(bool *tx, bool *rx, bool *tx_blocked, bool *rx_blocked) {
+    *tx = tx_up;
+    *rx = rx_up;
+    *tx_blocked = power_blocked_tx;
+    *rx_blocked = power_blocked_rx;
 }
 
 static bool producer_take(void) {

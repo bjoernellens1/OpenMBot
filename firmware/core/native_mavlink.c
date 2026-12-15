@@ -23,6 +23,7 @@
 #include "third_party/mavlink/common/mavlink.h"
 #pragma GCC diagnostic pop
 
+#include "mavlink/mavlink_msg_openmbot_hw.h"
 #include "mavlink/mavlink_msg_openmbot_presentation.h"  // private dialect, mavlink/openmbot.xml
 #include "mavlink/mavlink_msg_openmbot_state.h"
 
@@ -42,6 +43,12 @@
 #endif
 #if OPENMBOT_GAMEPAD
 #include "gamepad.h"
+#endif
+#if OPENMBOT_HW
+#include "hw_command.h"
+#include "hw_reset.h"
+#include "peripherals.h"
+#include "shield_supervisor.h"
 #endif
 #include "native_mavlink.h"
 #include "checkin.h"
@@ -291,6 +298,10 @@ static void send_prepared(const mavlink_message_t *message) {
     }
 }
 
+#if OPENMBOT_HW
+static bool hw_handle(const mavlink_message_t *message);
+#endif
+
 // Stay-awake command (MAV_CMD_USER_1 = 31010, docs/CHECKIN.md): the M3 handler validates and
 // acknowledges it unsigned (it only prevents sleep) and calls this hook.
 void openmbot_mavlink_cmd_stay_awake(uint32_t seconds) {
@@ -329,6 +340,11 @@ static bool receive(void) {
                     send_message();
                 }
             }
+            #if OPENMBOT_HW
+            if (hw_handle(&in_message)) {
+                continue;  // full reset / peripheral command: answered here
+            }
+            #endif
             openmbot_mavlink_cmd_handle(&in_message, last_peer_us);
         }
     }
@@ -422,6 +438,108 @@ static void send_state(int64_t now_us, int64_t *last_sent_us, uint8_t *last_key)
     send_message();
 }
 
+#if OPENMBOT_HW
+// Hardware layer (docs/POWER.md): the full reset (MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN param1 = 3) and the peripheral
+// command are handled here, before native_mavlink_cmd.c, which keeps its motion-only scope. The signing verdict
+// is read from the same shared signing state as there; acknowledgements are signed the same way.
+static void hw_ack(const mavlink_command_long_t *command, const mavlink_message_t *message, uint8_t result,
+        mavcmd_reason_t reason, bool sign) {
+    mavlink_signing_t *signing = mavlink_get_channel_status(MAVLINK_COMM_0)->signing;
+    sign = sign && signing != NULL && signing->timestamp != 0;
+    if (sign) {
+        signing->flags |= MAVLINK_SIGNING_FLAG_SIGN_OUTGOING;
+    }
+    mavlink_msg_command_ack_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, command->command, result, 0,
+        reason, message->sysid, message->compid);
+    if (signing != NULL) {
+        signing->flags &= (uint8_t)~MAVLINK_SIGNING_FLAG_SIGN_OUTGOING;
+    }
+    send_message();
+}
+
+static bool hw_handle(const mavlink_message_t *message) {
+    if (message->msgid != MAVLINK_MSG_ID_COMMAND_LONG) {
+        return false;
+    }
+    mavlink_command_long_t command;
+    mavlink_msg_command_long_decode(message, &command);
+    const bool for_us = (command.target_system == SYSTEM_ID || command.target_system == 0)
+        && (command.target_component == MAV_COMP_ID_AUTOPILOT1 || command.target_component == 0);
+    const bool full_reset = command.command == MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN
+        && command.param1 == (float)OPENMBOT_REBOOT_FULL;
+    if (!for_us || !(full_reset || openmbot_hw_command_known(command.command))) {
+        return false;
+    }
+    mavlink_signing_t *signing = mavlink_get_channel_status(MAVLINK_COMM_0)->signing;
+    const bool flagged = (message->incompat_flags & MAVLINK_IFLAG_SIGNED) != 0;
+    const bool authentic = flagged && signing != NULL && signing->last_status == MAVLINK_SIGNING_STATUS_OK;
+    if (signing != NULL) {
+        signing->last_status = MAVLINK_SIGNING_STATUS_NONE;
+    }
+    mavcmd_reason_t reason = MAVCMD_OK;
+    if (!openmbot_mavlink_cmd_health().signing) {
+        reason = MAVCMD_NO_KEY;
+    } else if (!authentic) {
+        reason = MAVCMD_UNSIGNED;
+    } else if (full_reset) {
+        if (command.param2 != 0.0f || command.param3 != 0.0f) {
+            reason = MAVCMD_BAD_PARAMS;
+        } else if (!openmbot_hw_reset_request_level(OPENMBOT_REBOOT_FULL)) {
+            reason = MAVCMD_ARMED;  // armed, driving or a reset already runs
+        }
+    } else {
+        const hwcmd_result_t result = openmbot_hw_command(command.command, command.param1, command.param2,
+            command.param3, command.param4);
+        reason = result == HWCMD_OK ? MAVCMD_OK : result == HWCMD_BAD_PARAMS ? MAVCMD_BAD_PARAMS : MAVCMD_UNSUPPORTED;
+    }
+    hw_ack(&command, message, reason == MAVCMD_OK ? MAV_RESULT_ACCEPTED
+        : reason == MAVCMD_ARMED ? MAV_RESULT_TEMPORARILY_REJECTED : MAV_RESULT_DENIED, reason, authentic);
+    return true;
+}
+
+// OPENMBOT_HW (mavlink/openmbot.xml): shield state, the last reset record and every peripheral's real state.
+// Copies published snapshots only. On change at most every 200 ms, otherwise once per second. A shield that needs
+// a power cycle also gets a CRITICAL STATUSTEXT with the instruction every 10 s, so a ground station that joins
+// late still tells the user what to do.
+static void send_hw(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key, int64_t *last_text_us) {
+    const shield_status_t shield = openmbot_shield_status();
+    const peripherals_snapshot_t periph = openmbot_peripherals_snapshot();
+    hw_reset_record_t record;
+    const bool have_record = openmbot_hw_last_reset(&record);
+    uint8_t actual[12] = {0}, mode[12] = {0};
+    uint32_t key = (uint32_t)shield.state | (shield.needs_power_cycle ? 8u : 0u) | ((uint32_t)shield.attempts << 4);
+    for (int i = 0; i < PERIPH_COUNT; ++i) {
+        actual[i] = (uint8_t)periph.actual[i];
+        mode[i] = (uint8_t)periph.mode[i];
+        key = key * 31u + actual[i] * 3u + mode[i];
+    }
+    key = key * 31u + periph.cpu_mhz + openmbot_hw_reset_running();
+    const int64_t since = now_us - *last_sent_us;
+    if (shield.needs_power_cycle && now_us - *last_text_us >= 10000000) {
+        *last_text_us = now_us;
+        mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, MAV_SEVERITY_CRITICAL,
+            SHIELD_POWER_CYCLE_TEXT, 0, 0);
+        send_message();
+    }
+    if ((key == *last_key || since < 200000) && since < KEEPALIVE_US) {
+        return;
+    }
+    *last_key = key;
+    *last_sent_us = now_us;
+    const uint8_t flags = (shield.needs_power_cycle ? 1 : 0) | (shield.chassis_used ? 2 : 0)
+        | (shield.chassis_mv >= 0 ? 4 : 0) | (openmbot_hw_reset_running() ? 8 : 0);
+    uint8_t power_level = 0;
+    #if OPENMBOT_POWER
+    power_level = (uint8_t)openmbot_power_level();
+    #endif
+    mavlink_msg_openmbot_hw_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint32_t)(now_us / 1000),
+        have_record ? hw_reset_mask(&record, HW_RES_OK) : 0, have_record ? hw_reset_mask(&record, HW_RES_FAILED) : 0,
+        shield.since_ms, (int16_t)shield.chassis_mv, periph.cpu_mhz, (uint8_t)shield.state, flags, shield.attempts,
+        have_record ? record.level : 0, have_record ? record.seq : 0, power_level, actual, mode);
+    send_message();
+}
+#endif
+
 static void send_presentation(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key) {
     const openmbot_presentation_t present = openmbot_presentation_read();
     uint8_t brightness = 100;
@@ -509,6 +627,10 @@ static void serve(void *arg) {
     schedule_t imu_stream = {IMU_FULL_US, 5000};
     #endif
     int64_t state_sent_us = 0, present_sent_us = 0;
+    #if OPENMBOT_HW
+    int64_t hw_sent_us = 0, hw_text_us = 0;
+    uint32_t hw_key = 0;
+    #endif
     uint8_t state_key[12] = {0};
     uint32_t present_key = 0;
     for (;;) {
@@ -582,6 +704,9 @@ static void serve(void *arg) {
         }
         send_state(now_us, &state_sent_us, state_key);
         send_presentation(now_us, &present_sent_us, &present_key);
+        #if OPENMBOT_HW
+        send_hw(now_us, &hw_sent_us, &hw_key, &hw_text_us);
+        #endif
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
     }
 }

@@ -77,6 +77,10 @@ mbuild_bus_t mbuild_bus(void);
 // answer with get_centimeter / get_state. Fills the caller's table (at most capacity
 // entries) and records the result for mbuild_block_for_type and the sonar poll.
 void mbuild_enumerate(mbuild_module_t *table, size_t capacity);
+// Hardware reset (acquisition task only): flush UART2, re-baud, forget the enumeration and the in-flight
+// requests; call mbuild_enumerate afterwards. mbuild_module_count is the size of the latest enumeration.
+void mbuild_reset_bus(void);
+uint8_t mbuild_module_count(void);
 // Block the last enumeration assigned to `type`, or 0 when not found.
 uint8_t mbuild_block_for_type(uint16_t type);
 

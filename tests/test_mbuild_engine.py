@@ -220,4 +220,5 @@ def test_only_bringup_paths_flush_the_receive_ring():
     mbuild = _strip((DRIVERS / "mbuild.c").read_text())
     users = [m.group(0) for m in re.finditer(r"(?:static |\w+ )[\w *]+\(([^)]*)\) \{", mbuild)
              if "uart_flush_input" in _function(mbuild, m.group(0))]
-    assert all(("ask_frame" in u or "mbuild_probe" in u or "mbuild_enumerate" in u) for u in users), users
+    assert all(("ask_frame" in u or "mbuild_probe" in u or "mbuild_enumerate" in u
+                or "mbuild_reset_bus" in u) for u in users), users

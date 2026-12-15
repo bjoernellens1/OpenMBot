@@ -50,6 +50,12 @@
 #if OPENMBOT_HISTORY
 #include "history.h"
 #endif
+#if OPENMBOT_HW
+#include "chassis_sense.h"
+#include "hw_reset.h"
+#include "peripherals.h"
+#include "shield_supervisor.h"
+#endif
 
 #define ACQUISITION_CORE 0
 #define STACK_BYTES 3072
@@ -115,6 +121,62 @@ static struct {
 } profile;
 #endif
 
+#if OPENMBOT_HW
+// UART2 jobs posted by the hardware reset task (hw_reset.c) and served here, in the UART2 owner.
+static volatile int hw_job;
+static volatile bool hw_job_ok;
+
+// Speed 0 on both ports re-engages the wheel motors; encoder_motor_release (command 21) is never sent: it left
+// the motors disengaged after the next boot.
+static void hw_motors_engage(void) {
+    uint8_t frame[MBUILD_FRAME_MAX];
+    mbuild_write_motor(frame, mbuild_frame_encoder_speed(frame, 1, 0.0f));
+    mbuild_write_motor(frame, mbuild_frame_encoder_speed(frame, 2, 0.0f));
+    shield_motor_init(&motor_driver);
+}
+
+static void hw_enumerate_from_scratch(void) {
+    mbuild_module_t modules[MBUILD_ENUM_MAX];
+    mbuild_reset_bus();
+    mbuild_enumerate(modules, MBUILD_ENUM_MAX);
+    openmbot_shield_note_enumeration(mbuild_module_count());
+}
+
+static void hw_service_job(void) {
+    const int job = hw_job;
+    if (job == 0) {
+        return;
+    }
+    bool ok = true;
+    uint8_t frame[MBUILD_FRAME_MAX];
+    if (job == HW_UART_JOB_MOTORS_STOP) {
+        mbuild_write_motor(frame, mbuild_frame_car_stop(frame));
+        hw_motors_engage();  // speed 0 per port; the wheels stay engaged
+    } else if (job == HW_UART_JOB_MBUILD) {
+        hw_enumerate_from_scratch();
+        const driver_health_t battery = drivers_get(DRV_BATTERY);
+        ok = mbuild_module_count() > 0 || (battery.last_us != 0 && esp_timer_get_time() - battery.last_us < 2500000);
+    } else if (job == HW_UART_JOB_MOTORS_ENGAGE) {
+        hw_motors_engage();
+    }
+    hw_job_ok = ok;
+    hw_job = 0;
+}
+
+bool openmbot_hw_uart_job(int job, uint32_t timeout_ms) {
+    hw_job_ok = false;
+    hw_job = job;
+    for (uint32_t waited = 0; hw_job != 0 && waited < timeout_ms; waited += 10) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (hw_job != 0) {
+        hw_job = 0;  // not served in time (acquisition task suspended): give up
+        return false;
+    }
+    return hw_job_ok;
+}
+#endif
+
 static void note_write(driver_id_t id, bool ok, int64_t now_us) {
     if (ok) {
         drivers_note_ok(id, now_us);
@@ -152,10 +214,26 @@ static void acquire(void *arg) {
     {
         mbuild_module_t modules[MBUILD_ENUM_MAX];
         mbuild_enumerate(modules, MBUILD_ENUM_MAX);
+        #if OPENMBOT_HW
+        openmbot_shield_note_enumeration(mbuild_module_count());
+        #endif
     }
     uint32_t quad_color_seen = 0;
     uint32_t applied_gates = DEBUG_GATE_ALL;
     for (;;) {
+        #if OPENMBOT_HW
+        hw_service_job();
+        {
+            // Shield liveness: retry enumeration with backoff while it is silent or half-powered, and re-engage
+            // the motors when it returns (docs/POWER.md "Shield recovery").
+            const shield_action_t action = openmbot_shield_step(esp_timer_get_time());
+            if (action == SHIELD_ACT_ENUMERATE) {
+                hw_enumerate_from_scratch();
+            } else if (action == SHIELD_ACT_REENGAGE) {
+                hw_motors_engage();
+            }
+        }
+        #endif
         #if OPENMBOT_MOTION
         {
             // This task owns UART2: motor frames go out between sensor reads.
@@ -231,12 +309,19 @@ static void acquire(void *arg) {
         modules_missing = modules_missing && !openmbot_motion_status().driving;
         #endif
         modules_missing = modules_missing && debug_gate_open(DEBUG_GATE_MBUILD_ENUM);
+        #if OPENMBOT_HW
+        // While the shield is silent or half-powered the supervisor owns the (faster) retries.
+        modules_missing = modules_missing && openmbot_shield_status().state == SHIELD_OK;
+        #endif
         if (enum_state == 1 || (modules_missing && esp_timer_get_time() >= next_enum_retry_us)) {
             // Modules may answer late after a reset; retry discovery every 5 s until found.
             bool requested = enum_state == 1;
             enum_state = 0;
             mbuild_module_t modules[MBUILD_ENUM_MAX];
             mbuild_enumerate(modules, MBUILD_ENUM_MAX);
+            #if OPENMBOT_HW
+            openmbot_shield_note_enumeration(mbuild_module_count());
+            #endif
             // 5 s retries for the first minute after boot, then once a minute (an absent module
             // must not keep pausing acquisition).
             next_enum_retry_us = esp_timer_get_time() + (esp_timer_get_time() < 60000000 ? 5000000 : 60000000);
@@ -248,7 +333,11 @@ static void acquire(void *arg) {
         int64_t now_us = esp_timer_get_time();
         uint32_t gates = debug_gates_mask();
         bool sonar_pushing = ultrasonic_push_active(&g_ultrasonic, now_us);
-        mbuild_set_polled(MBUILD_SONAR, !sonar_pushing && (gates & DEBUG_GATE_ULTRASONIC) != 0);
+        bool sonar_poll_wanted = (gates & DEBUG_GATE_ULTRASONIC) != 0;
+        #if OPENMBOT_HW
+        sonar_poll_wanted = sonar_poll_wanted && openmbot_sonar_polling_enabled();  // peripheral power: sonar off
+        #endif
+        mbuild_set_polled(MBUILD_SONAR, !sonar_pushing && sonar_poll_wanted);
         if (gates != applied_gates) {
             // Debug gates: apply the encoder and battery polling slots only when the mask changes.
             applied_gates = gates;
@@ -357,8 +446,14 @@ void app_main(void) {
     #if OPENMBOT_GAMEPAD
     openmbot_gamepad_start();
     #endif
+    #if OPENMBOT_HW
+    openmbot_hw_start();  // before the power manager: it asks whether this boot is a reset wake
+    #endif
     #if OPENMBOT_POWER
     openmbot_power_start();
+    #endif
+    #if OPENMBOT_HW
+    openmbot_peripherals_start();
     #endif
     openmbot_micropython_main();
 }
@@ -1033,6 +1128,204 @@ static mp_obj_t core_power_checkin_pending(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(core_power_checkin_pending_obj, core_power_checkin_pending);
 #endif
 
+#if OPENMBOT_HW
+// ---- hardware reset, shield state and peripheral power (docs/POWER.md) ----
+static void dict_put(mp_obj_t dict, const char *key, mp_obj_t value) {
+    mp_obj_dict_store(dict, mp_obj_new_str(key, strlen(key)), value);
+}
+
+static mp_obj_t str_obj(const char *text) {
+    return mp_obj_new_str(text, strlen(text));
+}
+
+static const char *const hw_result_names[] = {"not_run", "ok", "failed", "skipped"};
+static const char *const periph_state_names[] = {"off", "on", "reduced", "unknown"};
+static const char *const periph_mode_names[] = {"auto", "on", "off"};
+
+// system_reset(level=3) -> bool: 1 = disarm and restart, 3 = reset every peripheral that has a reset, then a
+// 100 ms deep-sleep wake. Starts 200 ms later; False while armed or driving or when a reset already runs.
+static mp_obj_t core_system_reset(size_t n_args, const mp_obj_t *args) {
+    mp_int_t level = n_args > 0 ? mp_obj_get_int(args[0]) : HW_RESET_FULL;
+    if (level != HW_RESET_REBOOT && level != HW_RESET_FULL) {
+        mp_raise_ValueError(MP_ERROR_TEXT("level is 1 or 3"));
+    }
+    return mp_obj_new_bool(openmbot_hw_reset_request((hw_reset_level_t)level, HW_SOURCE_PYTHON));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_system_reset_obj, 0, 1, core_system_reset);
+
+// last_reset() -> dict | None: the reset that ended the previous boot, with the result of every step.
+static mp_obj_t hw_last_reset_dict(void) {
+    hw_reset_record_t record;
+    if (!openmbot_hw_last_reset(&record)) {
+        return mp_const_none;
+    }
+    mp_obj_t dict = mp_obj_new_dict(0);
+    mp_obj_t steps = mp_obj_new_dict(0);
+    for (unsigned step = 0; step < HW_STEP_COUNT; ++step) {
+        const unsigned result = record.result[step] < 4 ? record.result[step] : 0;
+        dict_put(steps, hw_step_name((hw_step_t)step), str_obj(hw_result_names[result]));
+    }
+    dict_put(dict, "level", MP_OBJ_NEW_SMALL_INT(record.level));
+    dict_put(dict, "seq", MP_OBJ_NEW_SMALL_INT(record.seq));
+    dict_put(dict, "source", MP_OBJ_NEW_SMALL_INT(record.source));
+    dict_put(dict, "finished", mp_obj_new_bool(record.finished));
+    dict_put(dict, "ok_mask", mp_obj_new_int_from_uint(hw_reset_mask(&record, HW_RES_OK)));
+    dict_put(dict, "failed_mask", mp_obj_new_int_from_uint(hw_reset_mask(&record, HW_RES_FAILED)));
+    dict_put(dict, "woke", mp_obj_new_bool(openmbot_hw_reset_woke()));
+    dict_put(dict, "steps", steps);
+    return dict;
+}
+static mp_obj_t core_last_reset(void) {
+    return hw_last_reset_dict();
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_last_reset_obj, core_last_reset);
+
+static mp_obj_t hw_shield_dict(void) {
+    const shield_status_t shield = openmbot_shield_status();
+    mp_obj_t dict = mp_obj_new_dict(0);
+    dict_put(dict, "state", str_obj(shield_state_name(shield.state)));
+    dict_put(dict, "needs_power_cycle", mp_obj_new_bool(shield.needs_power_cycle));
+    dict_put(dict, "attempts", MP_OBJ_NEW_SMALL_INT(shield.attempts));
+    dict_put(dict, "since_ms", mp_obj_new_int_from_uint(shield.since_ms));
+    dict_put(dict, "recoveries", mp_obj_new_int_from_uint(shield.recoveries));
+    dict_put(dict, "reply_age_ms", shield.reply_age_ms == UINT32_MAX ? mp_const_none
+        : mp_obj_new_int_from_uint(shield.reply_age_ms));
+    dict_put(dict, "battery_constant_ms", mp_obj_new_int_from_uint(shield.battery_constant_ms));
+    dict_put(dict, "chassis_mv", shield.chassis_mv < 0 ? mp_const_none : mp_obj_new_int(shield.chassis_mv));
+    dict_put(dict, "chassis_used", mp_obj_new_bool(shield.chassis_used));
+    if (shield.needs_power_cycle) {
+        dict_put(dict, "instruction", str_obj(SHIELD_POWER_CYCLE_TEXT));
+    }
+    return dict;
+}
+static mp_obj_t core_shield_state(void) {
+    return hw_shield_dict();
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_shield_state_obj, core_shield_state);
+
+// chassis_sense(pin=-1, threshold_mv=-1, high_is_on=-1, use=-1) -> dict: the chassis-rail ADC sense; arguments
+// below 0 keep the current setting. `use` makes the shield classifier trust it (default off: unconfirmed).
+static mp_obj_t core_chassis_sense(size_t n_args, const mp_obj_t *args) {
+    int values[4] = {-1, -1, -1, -1};
+    for (size_t i = 0; i < n_args && i < 4; ++i) {
+        values[i] = mp_obj_get_int(args[i]);
+    }
+    if (!openmbot_chassis_sense_config(values[0], values[1], values[2], values[3])) {
+        mp_raise_ValueError(MP_ERROR_TEXT("pin is not an ADC1 pin"));
+    }
+    const chassis_sense_t sense = openmbot_chassis_sense();
+    mp_obj_t dict = mp_obj_new_dict(0);
+    dict_put(dict, "pin", MP_OBJ_NEW_SMALL_INT(sense.pin));
+    dict_put(dict, "raw", sense.raw < 0 ? mp_const_none : MP_OBJ_NEW_SMALL_INT(sense.raw));
+    dict_put(dict, "mv", sense.mv < 0 ? mp_const_none : MP_OBJ_NEW_SMALL_INT(sense.mv));
+    dict_put(dict, "valid", mp_obj_new_bool(sense.valid));
+    dict_put(dict, "threshold_mv", MP_OBJ_NEW_SMALL_INT(sense.threshold_mv));
+    dict_put(dict, "high_is_on", mp_obj_new_bool(sense.high_is_on));
+    dict_put(dict, "use", mp_obj_new_bool(sense.use));
+    dict_put(dict, "samples", mp_obj_new_int_from_uint(sense.samples));
+    dict_put(dict, "errors", mp_obj_new_int_from_uint(sense.errors));
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_chassis_sense_obj, 0, 4, core_chassis_sense);
+
+static periph_id_t periph_arg(mp_obj_t name) {
+    const int id = periph_id_from_name(mp_obj_str_get_str(name));
+    if (id < 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("unknown peripheral"));
+    }
+    return (periph_id_t)id;
+}
+
+static mp_obj_t periph_entry(const peripherals_snapshot_t *snap, int id) {
+    mp_obj_t entry = mp_obj_new_dict(0);
+    dict_put(entry, "mode", str_obj(periph_mode_names[snap->mode[id]]));
+    dict_put(entry, "want", str_obj(periph_state_names[snap->want[id] <= PERIPH_UNKNOWN ? snap->want[id] : PERIPH_UNKNOWN]));
+    dict_put(entry, "actual", str_obj(periph_state_names[snap->actual[id] <= PERIPH_UNKNOWN ? snap->actual[id] : PERIPH_UNKNOWN]));
+    return entry;
+}
+
+// peripherals() -> {name: {mode, want, actual}, 'cpu_mhz': n, ...}: every peripheral's real state.
+static mp_obj_t hw_peripherals_dict(void) {
+    const peripherals_snapshot_t snap = openmbot_peripherals_snapshot();
+    mp_obj_t dict = mp_obj_new_dict(0);
+    for (int id = 0; id < PERIPH_COUNT; ++id) {
+        dict_put(dict, periph_name((periph_id_t)id), periph_entry(&snap, id));
+    }
+    dict_put(dict, "cpu_mhz", MP_OBJ_NEW_SMALL_INT(snap.cpu_mhz));
+    dict_put(dict, "cpu_max_mhz", MP_OBJ_NEW_SMALL_INT(snap.cpu_max_mhz));
+    dict_put(dict, "estimator_paused", mp_obj_new_bool(snap.estimator_paused));
+    return dict;
+}
+static mp_obj_t core_peripherals(void) {
+    return hw_peripherals_dict();
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_peripherals_obj, core_peripherals);
+
+// peripheral(name, mode=None, value=0, force=False) -> dict: 'auto' follows the power manager, 'on' / 'off'
+// override it. value = CPU ceiling in MHz for 'cpu'. imu 'off' (gyro standby) needs force=True: it pauses the
+// always-on estimator's gyro. Without a mode it only reads the peripheral.
+static mp_obj_t core_peripheral(size_t n_args, const mp_obj_t *args) {
+    const periph_id_t id = periph_arg(args[0]);
+    if (n_args > 1 && args[1] != mp_const_none) {
+        const char *text = mp_obj_str_get_str(args[1]);
+        int mode = -1;
+        for (int i = 0; i < 3; ++i) {
+            if (strcmp(text, periph_mode_names[i]) == 0) {
+                mode = i;
+            }
+        }
+        if (mode < 0) {
+            mp_raise_ValueError(MP_ERROR_TEXT("mode is 'auto', 'on' or 'off'"));
+        }
+        const uint32_t value = n_args > 2 ? (uint32_t)mp_obj_get_int(args[2]) : 0;
+        const bool force = n_args > 3 && mp_obj_is_true(args[3]);
+        const periph_set_result_t result = openmbot_peripheral_set(id, (periph_mode_t)mode, value, force);
+        if (result == PERIPH_SET_NEEDS_FORCE) {
+            mp_raise_ValueError(MP_ERROR_TEXT("imu off pauses the estimator gyro: pass force=True"));
+        }
+        if (result != PERIPH_SET_OK) {
+            mp_raise_ValueError(MP_ERROR_TEXT("bad peripheral value"));
+        }
+    }
+    const peripherals_snapshot_t snap = openmbot_peripherals_snapshot();
+    return periph_entry(&snap, id);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_peripheral_obj, 1, 4, core_peripheral);
+
+// peripheral_report(name, state): a MicroPython-owned peripheral (lcd_panel) reports 0 off, 1 on, 2 reduced.
+static mp_obj_t core_peripheral_report(mp_obj_t name, mp_obj_t state) {
+    const mp_int_t value = mp_obj_get_int(state);
+    openmbot_peripheral_report(periph_arg(name), value >= 0 && value <= 2 ? (periph_state_t)value : PERIPH_UNKNOWN);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(core_peripheral_report_obj, core_peripheral_report);
+
+// hw_step(name) -> bool: one step of the full reset on its own (docs/POWER.md), never 'restart'; False while armed.
+static mp_obj_t core_hw_step(mp_obj_t name_obj) {
+    const char *name = mp_obj_str_get_str(name_obj);
+    for (unsigned step = 0; step < HW_STEP_COUNT; ++step) {
+        if (strcmp(name, hw_step_name((hw_step_t)step)) == 0) {
+            return mp_obj_new_bool(openmbot_hw_run_step((hw_step_t)step));
+        }
+    }
+    mp_raise_ValueError(MP_ERROR_TEXT("unknown reset step"));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_hw_step_obj, core_hw_step);
+
+#if OPENMBOT_BOARD_IO
+// aw_probe(level) -> bool: power-switch search. Drives the unused expander pin 0x5B P1_7 (0 / 1) or releases it (-1).
+static mp_obj_t core_aw_probe(mp_obj_t level) {
+    return mp_obj_new_bool(board_io_pin_probe((int)mp_obj_get_int(level)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_aw_probe_obj, core_aw_probe);
+#endif
+
+static mp_obj_t core_lcd_panel_request(void) {
+    return mp_obj_new_bool(openmbot_lcd_panel_awake_wanted());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_lcd_panel_request_obj, core_lcd_panel_request);
+#endif
+
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static uint32_t task_runtime(TaskHandle_t task) {
     TaskStatus_t status;
@@ -1194,6 +1487,17 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_wake_cause, openmbot_power_wake_cause());
     UINT(MP_QSTR_deep_sleep_count, openmbot_power_deep_sleep_count());
     STORE(MP_QSTR_power_pm_enabled, mp_obj_new_bool(openmbot_power_pm_enabled()));
+    #endif
+    #if OPENMBOT_HW
+    // Reset record, shield state and every peripheral's real state in one place (docs/POWER.md).
+    {
+        mp_obj_t hw = mp_obj_new_dict(0);
+        dict_put(hw, "shield", hw_shield_dict());
+        dict_put(hw, "last_reset", hw_last_reset_dict());
+        dict_put(hw, "reset_count", mp_obj_new_int_from_uint(openmbot_hw_reset_count()));
+        dict_put(hw, "peripherals", hw_peripherals_dict());
+        STORE(MP_QSTR_hw, hw);
+    }
     #endif
     #undef UINT
     #undef STORE
@@ -1459,6 +1763,20 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_power_level), MP_ROM_PTR(&core_power_level_obj) },
     { MP_ROM_QSTR(MP_QSTR_power_keep_awake), MP_ROM_PTR(&core_power_keep_awake_obj) },
     { MP_ROM_QSTR(MP_QSTR_power_checkin_pending), MP_ROM_PTR(&core_power_checkin_pending_obj) },
+    #endif
+    #if OPENMBOT_HW
+    { MP_ROM_QSTR(MP_QSTR_system_reset), MP_ROM_PTR(&core_system_reset_obj) },
+    { MP_ROM_QSTR(MP_QSTR_last_reset), MP_ROM_PTR(&core_last_reset_obj) },
+    { MP_ROM_QSTR(MP_QSTR_shield_state), MP_ROM_PTR(&core_shield_state_obj) },
+    { MP_ROM_QSTR(MP_QSTR_chassis_sense), MP_ROM_PTR(&core_chassis_sense_obj) },
+    { MP_ROM_QSTR(MP_QSTR_peripheral), MP_ROM_PTR(&core_peripheral_obj) },
+    { MP_ROM_QSTR(MP_QSTR_peripherals), MP_ROM_PTR(&core_peripherals_obj) },
+    { MP_ROM_QSTR(MP_QSTR_peripheral_report), MP_ROM_PTR(&core_peripheral_report_obj) },
+    { MP_ROM_QSTR(MP_QSTR_lcd_panel_request), MP_ROM_PTR(&core_lcd_panel_request_obj) },
+    { MP_ROM_QSTR(MP_QSTR_hw_step), MP_ROM_PTR(&core_hw_step_obj) },
+    #if OPENMBOT_BOARD_IO
+    { MP_ROM_QSTR(MP_QSTR_aw_probe), MP_ROM_PTR(&core_aw_probe_obj) },
+    #endif
     #endif
 };
 static MP_DEFINE_CONST_DICT(core_dict, core_globals);

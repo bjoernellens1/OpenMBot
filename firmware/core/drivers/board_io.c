@@ -39,6 +39,7 @@
 #define STATS_WINDOW_US 1000000
 #define LED_CHANNELS 15  // channels 0..14 of 0x5B; channel 15 (P1_7) is unused
 
+#define AW_SOFT_RESET_REG 0x7Fu  // AW9523B: writing 0x00 resets every register
 #define ADDR_RAIL 0x58
 #define ADDR_SINK 0x5B
 #define LCD_MASK ((1 << 4) | (1 << 5) | (1 << 7))
@@ -74,6 +75,17 @@ static uint8_t inputs_value[4];
 static volatile bool inputs_ok;
 
 static volatile bool is_ready;
+static SemaphoreHandle_t reset_done;
+static StaticSemaphore_t reset_done_storage;
+static volatile bool reset_request;
+static volatile bool reset_ok;
+static volatile uint8_t reset_mask;
+static SemaphoreHandle_t probe_done;
+static StaticSemaphore_t probe_done_storage;
+static volatile bool probe_request;
+static volatile bool probe_ok;
+static volatile int8_t probe_level;  // 0 / 1 drive 0x5B P1_7, -1 back to an input
+static volatile bool leds_on = true;  // peripheral power API: false keeps the bar dark
 static volatile uint8_t lcd_applied;  // task-owned shadow of 0x58 P1 output
 static bool owner_app;
 static uint8_t brightness = 100;
@@ -121,6 +133,8 @@ static uint8_t dim_reg(uint8_t channel) {
     return (uint8_t)(0x2C + (channel - 12));  // P1_4..P1_6 (P1_7, channel 15, is unused)
 }
 
+static esp_err_t configure_regs(bool use_preset, uint8_t preset);
+
 static esp_err_t configure(void) {
     i2c_master_bus_config_t config = {
         .i2c_port = I2C_NUM_0,
@@ -146,6 +160,13 @@ static esp_err_t configure(void) {
     if ((error = i2c_master_bus_add_device(bus, &device, &dev_sink)) != ESP_OK) {
         return error;
     }
+    return configure_regs(false, 0);
+}
+
+// Register setup of both expanders. `preset` (use_preset) is written to the 0x58 P1 output register before
+// the LCD pins become outputs, so a reset does not glitch RESET / backlight; otherwise the register is read back.
+static esp_err_t configure_regs(bool use_preset, uint8_t preset) {
+    esp_err_t error;
     // 0x5B LED channels: LED mode on channels 0..14 (bit 0 = LED mode, constant-current sink).
     // Channel 15 (P1_7) is unused and keeps its GPIO-mode bit. DIM 0 -> all LEDs off.
     if ((error = rmw(dev_sink, 0x12, LED_MODE_MASK & 0xFF, false)) != ESP_OK
@@ -172,6 +193,9 @@ static esp_err_t configure(void) {
     }
     // 0x58 LCD pins (P1_4 D/C, P1_5 RESET, P1_7 backlight): GPIO outputs, state kept.
     uint8_t out;
+    if (use_preset && (error = write_reg(dev_rail, 0x03, preset)) != ESP_OK) {
+        return error;
+    }
     if ((error = rmw(dev_rail, 0x05, LCD_MASK, false)) != ESP_OK
         || (error = rmw(dev_rail, 0x13, LCD_MASK, true)) != ESP_OK
         || (error = read_reg(dev_rail, 0x03, &out)) != ESP_OK) {
@@ -250,6 +274,53 @@ static void dim_task(void *arg) {
 #endif
             xSemaphoreGive(lcd_done);
         }
+        if (reset_request) {
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_acquire(pm_lock);
+#endif
+            // AW9523B software reset: register 0x7F <- 0x00 returns every register to its default.
+            bool ok = true;
+            if ((reset_mask & 1) && write_reg(dev_rail, AW_SOFT_RESET_REG, 0x00) != ESP_OK) {
+                ok = false;
+            }
+            if ((reset_mask & 2) && write_reg(dev_sink, AW_SOFT_RESET_REG, 0x00) != ESP_OK) {
+                ok = false;
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+            uint8_t keep;
+            portENTER_CRITICAL(&pending_lock);
+            keep = lcd_target;
+            portEXIT_CRITICAL(&pending_lock);
+            ok = ok && configure_regs(true, keep) == ESP_OK;
+            for (size_t i = 0; i < LED_CHANNELS; ++i) {
+                shadow[i] = 0;  // configure_regs wrote DIM 0 on every channel
+            }
+            if (ok) {
+                lcd_applied = keep;
+            } else {
+                ++stat_errors;
+            }
+#ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_release(pm_lock);
+#endif
+            reset_ok = ok;
+            reset_request = false;
+            xSemaphoreGive(reset_done);
+        }
+        if (probe_request) {
+            // Power-switch search (scripts/peripheral_probe.py): 0x5B P1_7 is the only unused expander pin.
+            bool ok;
+            if (probe_level < 0) {
+                ok = rmw(dev_sink, 0x05, 0x80, true) == ESP_OK;  // input again (high impedance)
+            } else {
+                ok = rmw(dev_sink, 0x13, 0x80, true) == ESP_OK    // GPIO mode
+                    && rmw(dev_sink, 0x03, 0x80, probe_level != 0) == ESP_OK
+                    && rmw(dev_sink, 0x05, 0x80, false) == ESP_OK;  // output
+            }
+            probe_ok = ok;
+            probe_request = false;
+            xSemaphoreGive(probe_done);
+        }
         if (inputs_request) {
 #ifdef CONFIG_PM_ENABLE
             esp_pm_lock_acquire(pm_lock);
@@ -291,6 +362,8 @@ void board_io_start(void) {
     api_lock = xSemaphoreCreateMutexStatic(&api_lock_storage);
     lcd_done = xSemaphoreCreateBinaryStatic(&lcd_done_storage);
     inputs_done = xSemaphoreCreateBinaryStatic(&inputs_done_storage);
+    reset_done = xSemaphoreCreateBinaryStatic(&reset_done_storage);
+    probe_done = xSemaphoreCreateBinaryStatic(&probe_done_storage);
     for (size_t i = 0; i < LED_CHANNELS; ++i) {
         pending_dim[i] = 0;
     }
@@ -317,7 +390,7 @@ static void publish_locked(const uint8_t *rgb) {
     uint8_t table[LED_CHANNELS];
     for (size_t led = 0; led < BOARD_IO_LEDS; ++led) {
         for (size_t colour = 0; colour < 3; ++colour) {
-            table[die[led][colour]] = dim_of(rgb[led * 3 + colour], brightness);
+            table[die[led][colour]] = leds_on ? dim_of(rgb[led * 3 + colour], brightness) : 0;
         }
     }
     portENTER_CRITICAL(&pending_lock);
@@ -434,4 +507,65 @@ board_io_health_t board_io_health(void) {
         .ready = is_ready,
     };
     return health;
+}
+bool board_io_reset_expanders(uint8_t which_mask) {
+    if (!is_ready) {
+        return false;
+    }
+    xSemaphoreTake(api_lock, portMAX_DELAY);
+    xSemaphoreTake(reset_done, 0);
+    reset_ok = false;
+    reset_mask = which_mask;
+    reset_request = true;
+    xTaskNotifyGive(task);
+    bool ok = xSemaphoreTake(reset_done, pdMS_TO_TICKS(500)) == pdTRUE && reset_ok;
+    if (have_rgb) {
+        publish_locked(last_rgb);  // the DIM registers were cleared by the reset
+    }
+    xSemaphoreGive(api_lock);
+    return ok;
+}
+
+bool board_io_lcd_reset(void) {
+    const uint8_t reset_pin = 1 << 5;
+    bool ok = board_io_lcd_pins(0, reset_pin);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    ok = board_io_lcd_pins(reset_pin, 0) && ok;
+    vTaskDelay(pdMS_TO_TICKS(125));
+    return ok;
+}
+
+void board_io_leds_enable(bool on) {
+    static const uint8_t dark[BOARD_IO_LEDS * 3];
+    if (!is_ready) {
+        leds_on = on;
+        return;
+    }
+    xSemaphoreTake(api_lock, portMAX_DELAY);
+    leds_on = on;
+    publish_locked(have_rgb ? last_rgb : dark);
+    xSemaphoreGive(api_lock);
+}
+
+bool board_io_leds_enabled(void) {
+    return leds_on;
+}
+
+uint8_t board_io_lcd_state(void) {
+    return lcd_applied;
+}
+
+bool board_io_pin_probe(int level) {
+    if (!is_ready) {
+        return false;
+    }
+    xSemaphoreTake(api_lock, portMAX_DELAY);
+    xSemaphoreTake(probe_done, 0);
+    probe_ok = false;
+    probe_level = level < 0 ? -1 : level != 0;
+    probe_request = true;
+    xTaskNotifyGive(task);
+    bool ok = xSemaphoreTake(probe_done, pdMS_TO_TICKS(200)) == pdTRUE && probe_ok;
+    xSemaphoreGive(api_lock);
+    return ok;
 }

@@ -113,8 +113,9 @@ def test_pm_configuration_bounds():
     assert _define(text, "POWER_PM_MAX_MHZ") == "240"
     assert _define(text, "POWER_PM_MIN_MHZ") == "80"
     assert "esp_pm_configure(&pm)" in body
-    assert ".max_freq_mhz = POWER_PM_MAX_MHZ" in body
-    assert ".min_freq_mhz = POWER_PM_MIN_MHZ" in body
+    assert "static volatile uint32_t cpu_max_mhz = POWER_PM_MAX_MHZ" in text
+    assert ".max_freq_mhz = (int)cpu_max_mhz" in body  # the ceiling defaults to POWER_PM_MAX_MHZ, set by the peripheral API
+    assert "POWER_PM_MIN_MHZ" in body and ".min_freq_mhz" in body
     assert ".light_sleep_enable = true" in body  # PM locks decide per level (power.c)
 
 

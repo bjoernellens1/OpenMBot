@@ -35,3 +35,19 @@ bool board_io_expander_inputs(uint8_t out[4]);
 board_io_health_t board_io_health(void);
 // The shared I2C master bus (NULL until ready). The IMU task adds its device here.
 void *board_io_bus(void);
+
+// Hardware reset (docs/POWER.md "Full reset"): software-reset the AW9523B expanders (register 0x7F = 0) and
+// reinitialise them (bit 0 = 0x58, bit 1 = 0x5B). The LCD pin outputs return to their last requested state.
+// Blocks up to ~200 ms; false when not ready or on a bus error.
+bool board_io_reset_expanders(uint8_t which_mask);
+// Pulse the ST7789 RESET line (0x58 P1_5) low for 10 ms, then wait 125 ms for the controller.
+bool board_io_lcd_reset(void);
+// Peripheral power: false darkens the LED bar and refuses further LED writes (board_io_leds returns false)
+// until it is true again; the last frame is shown again when re-enabled.
+void board_io_leds_enable(bool on);
+bool board_io_leds_enabled(void);
+// Last value written to the 0x58 P1 output register (D/C bit4, RESET bit5, backlight bit7).
+uint8_t board_io_lcd_state(void);
+// Power-switch search only: drive the unused expander pin 0x5B P1_7 low (0) / high (1), or return it to a high-impedance
+// input (-1). No other expander pin can be reached through this call.
+bool board_io_pin_probe(int level);

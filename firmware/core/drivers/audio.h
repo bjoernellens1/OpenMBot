@@ -21,6 +21,12 @@ bool openmbot_audio_idle(void);
 // Optional board hook (weak): switch the amplifier enable (an expander pin once identified).
 void openmbot_audio_amp(bool on);
 
+// Peripheral power (docs/POWER.md): `blocked` releases the I2S channels and keeps them down (tones and
+// capture then run without hardware); the release alone lets the next request bring them back.
+void openmbot_audio_power(bool speaker, bool blocked);  // speaker = true: I2S TX, false: the microphone
+void openmbot_audio_release(void);
+void openmbot_audio_hw_state(bool *tx, bool *rx, bool *tx_blocked, bool *rx_blocked);
+
 // native_core entries (registered in native_core.c).
 extern const mp_obj_fun_builtin_var_t openmbot_audio_pins_obj;
 extern const mp_obj_fun_builtin_var_t openmbot_audio_tone_obj;

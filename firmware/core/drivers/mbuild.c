@@ -439,6 +439,24 @@ void mbuild_enumerate(mbuild_module_t *table, size_t capacity) {
     }
 }
 
+// Full bus reset for the hardware reset sequence (acquisition task only). The mBuild protocol has no
+// known module reset command, so "from scratch" means: drop everything received or queued, set the baud
+// rate again, forget the enumeration and the in-flight requests, then enumerate again.
+void mbuild_reset_bus(void) {
+    uart_wait_tx_done(MBUILD_UART, pdMS_TO_TICKS(20));
+    uart_flush_input(MBUILD_UART);
+    uart_set_baudrate(MBUILD_UART, 921600);
+    discovered_count = 0;
+    sonar_block = 0;
+    engine_resync();
+    ultrasonic_set_block(&g_ultrasonic, 0);
+    quad_color_set_block(&g_quad_color, 0);
+}
+
+uint8_t mbuild_module_count(void) {
+    return (uint8_t)discovered_count;
+}
+
 uint8_t mbuild_block_for_type(uint16_t type) {
     for (size_t i = 0; i < discovered_count; ++i) {
         if (discovered[i].type == type) {

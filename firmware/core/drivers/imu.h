@@ -54,3 +54,8 @@ openmbot_imu_t openmbot_imu_read(void);
 // wake-on-motion armed (ACCEL_INTEL_CTRL 0x69 = 0xC0, WOM INT_ENABLE bits), and the task polls
 // only INT_STATUS every 200 ms. Clearing the request re-runs configure() (full 200 Hz FIFO).
 void openmbot_imu_set_low_power(bool on);
+// Hardware reset sequence: DEVICE_RESET (PWR_MGMT_1 = 0x80), wait, reconfigure (PWR_MGMT_2 cleared, 200 Hz
+// FIFO). Blocks up to ~3 s; true when the chip delivers samples again. Not for the IMU task or an ISR.
+bool openmbot_imu_device_reset(void);
+// True while the chip is in the gyro-standby low-power mode (peripheral power API).
+bool openmbot_imu_low_power_active(void);

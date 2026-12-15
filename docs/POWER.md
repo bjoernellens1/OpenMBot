@@ -203,3 +203,121 @@ performs a MAVLink-based host check-in so the robot is always reachable. Safety 
 (motion disarm, motor stop confirmation, OTA slot verification) guard every sleep
 transition. RTC memory preserves essential state across deep sleep, and the `health()`
 API and `native_core.drivers()` expose full power observability.
+
+---
+
+## 10. Full reset
+
+Goal: a reset that also resets every hardware peripheral, as close to a power cycle as the hardware allows.
+Call: `native_core.system_reset(3)` (USB REPL), `COMMAND_LONG` `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with param1 = 3
+(signed, [MAVLINK.md](MAVLINK.md)); param1 = 1 / `system_reset(1)` stay the plain reboot (disarm, restart). Only while
+disarmed; it starts 200 ms later so the `COMMAND_ACK` leaves first. Source: `firmware/core/hw_reset.c`, the order and
+the record are the pure `hw_logic.c` (host tests: `tests/test_hw_logic.py`).
+
+| # | Step | What happens | Verified how |
+|---|---|---|---|
+| 0 | `motors_stop` | motion disarmed; car stop, `encoder_motor_set_speed` 0 on ports 1 and 2 (acquisition task, UART2 owner) | step result only |
+| 1 | `mbuild` | UART2 flushed, baud set to 921600 again, enumeration forgotten, `mbuild_enumerate` from scratch | at least one module or a fresh shield reply |
+| 2 | `motors_engage` | speed 0 on both ports again, shield motor driver re-initialised | step result only |
+| 3 | `imu` | `PWR_MGMT_1 = 0x80`, 100 ms, reconfigure (`PWR_MGMT_2` cleared, 200 Hz FIFO) | IMU delivers samples again |
+| 4, 5 | `expander_58`, `expander_5b` | AW9523B software reset (register 0x7F = 0x00), registers rewritten, LCD pin state and LED frame restored | I2C writes acknowledged |
+| 6 | `lcd` | RESET pin (0x58 P1_5) low 10 ms, high, 125 ms wait | pin writes acknowledged (the panel itself cannot be read back) |
+| 7 | `audio` | I2S speaker and microphone channels deleted | step result only |
+| 8 | `mic_adc` | chassis-sense ADC1 unit released and created again, fresh sample | sample valid |
+| 9 | `radio` | Bluetooth (gamepad mode) off, Wi-Fi disconnected and stopped | driver return code |
+| 10 | `restart` | deep sleep with a 100 ms timer wake; `esp_restart()` if the sleep cannot be armed | boot follows |
+
+Never `encoder_motor_release` (command 21): it left the motors disengaged after the next boot, so the motors only ever
+get speed 0 (a test pins this). Every step is attempted even after a failure (best effort); the per-step result
+(`ok`, `failed`, `skipped`, `not_run`) is saved in RTC memory right before the restart and survives it. Read it with
+`native_core.last_reset()`, `native_core.health()['hw']['last_reset']`, or `OPENMBOT_HW.reset_*` over MAVLink. The wake
+of a FULL reset is marked in RTC memory so the power manager does not take the timer wake for a host check-in.
+
+Why deep sleep and not only `esp_restart()`: a software restart resets the CPU and the digital core but leaves the RTC
+domain and the RTC-GPIO pad configuration alone; a deep-sleep wake powers down the whole digital domain (CPU, I2C, SPI,
+UART, I2S, Wi-Fi/BT MAC), releases every GPIO and boots through the ROM like a power-on, and the power manager already
+uses the same path in the field. It is still not a power cycle:
+
+What can and cannot be reset in software:
+
+| Part | Software reset | Remark |
+|---|---|---|
+| ESP32 digital domain, peripherals, Wi-Fi/BT | yes (deep-sleep wake) | RTC memory is kept on purpose (reset record) |
+| IMU (I2C 0x69) | yes (DEVICE_RESET) | the chip stays powered; only its registers reset |
+| AW9523B 0x58, 0x5B | yes (0x7F software reset) | LCD pins and LED frame restored |
+| ST7789 LCD | yes (RESET pin) | the controller is initialised again after the boot |
+| Speaker amplifier, microphone | channels only | no power pin is known; the data pin of the speaker is unidentified |
+| Shield MCU, motor drivers, mBuild chain power | no | the shield holds the battery and the mechanical switch; the mBuild protocol has no known reset or power command, so "mBuild reset" is a bus flush plus re-enumeration. Modules keep their block ids until the supply is cut |
+| Chassis rail | no | only the switch (and unplugging USB) cuts it |
+
+`scripts/peripheral_probe.py step reset:<step>` runs each step alone with before and after snapshots and
+`find-power-switch` searches for an undiscovered software switch (below).
+
+## 11. Shield recovery
+
+Field incident: with USB connected to the CyberPi, toggling the chassis switch left the shield half powered (USB 5 V
+back-feeds it): once it answered with a constant battery and constant encoders while motors and mBuild power were off,
+once the chassis LEDs were lit but it was silent and enumeration found nothing. Only unplugging USB and cycling the
+switch recovered it.
+
+`shield_supervisor.c` (acquisition task, 4 Hz) classifies `shield_state`:
+
+| State | Condition |
+|---|---|
+| `ok` | a good shield reply within 2.5 s and none of the below (nothing is classified bad in the first 4 s) |
+| `silent` | no reply for 2.5 s |
+| `answering_but_unpowered` | replies arrive and (the chassis sense says off, or the wheel stall detector fired twice while the battery value stayed constant for 20 s, or the battery value was constant for 20 s while the modules that once answered are gone) |
+| `chassis_off` | silent and the chassis sense says off (expected: switch it on; no enumeration retries, no power-cycle claim) |
+
+Chassis-rail sense: `chassis_sense.c` reads one ADC1 pin once a second (16-sample mean, unit created per sample so
+`machine.ADC` is not blocked, but a held ADC1 unit makes the sense report errors). The pin is configurable
+(`native_core.chassis_sense(pin, threshold_mv, high_is_on, use)`), default GPIO32, threshold 300 mV, high = on.
+**It is published but not used by the classifier until `use` is set**: in the 2026-12 probe the single-sample GPIO32 values
+were 148 mV (chassis off) and 507 mV (on), but the 16-bit means of both states were equal (about 8700), whereas GPIO33
+swung from 0 to 3085 mV. `scripts/peripheral_probe.py snapshot` records the 16-sample means of GPIO32 and GPIO33 in each
+physical state; pick the pin and threshold from that, then `chassis_sense(33, 1500, 1, 1)`.
+
+Recovery: on `silent` or `answering_but_unpowered` the first attempt is immediate, then enumeration is retried after 1, 2,
+5 and 10 s and every 10 s after that (never 60 s). Each attempt flushes UART2, sets 921600 baud, forgets the enumeration
+and enumerates again. When the shield returns, speed 0 is sent to both motor ports (never the release command) and the
+state clears. If it stays bad for 30 s after at least 4 attempts the shield reports `needs_power_cycle`: the screen
+shows UNPLUG / USB, OFF / 10 S, ON (the display and the LEDs stay on in every power level while this holds), MAVLink
+sends the CRITICAL `STATUSTEXT` "Power cycle: unplug USB, chassis off 10 s, on" every 10 s and `OPENMBOT_HW.shield_flags`
+bit 0 is set; `native_core.shield_state()` returns `instruction`. Read it with `native_core.shield_state()` or
+`health()['hw']['shield']`.
+
+## 12. Peripheral power
+
+`native_core.peripheral(name, mode=None, value=0, force=False)` and `native_core.peripherals()` (USB REPL / MicroPython),
+the `MAV_CMD_USER_2` command (31011, signed) and `OPENMBOT_HW.periph_*` (MAVLink) switch and report every peripheral.
+Mode `auto` follows the power manager level, `on` and `off` override it. The state shown is the actual state read back
+from the hardware or its owner (`off`, `on`, `reduced`, `unknown`); `peripherals()` also gives the requested mode and the
+last want. `health()['hw']['peripherals']` carries the same.
+
+| Peripheral | auto: ACTIVE / IDLE / STANDBY | Mechanism | Read back |
+|---|---|---|---|
+| `lcd_backlight` | on / on / off | 0x58 P1_7 | pin output register |
+| `lcd_panel` | on / on / off | ST7789 SLPOUT / SLPIN, done by `status_display.py` (it owns the SPI) | the display thread reports it, `unknown` without it |
+| `leds` | on / on / off | LED frames darkened and further writes shown dark | gate flag |
+| `imu` | on / on / on | gyro standby (`PWR_MGMT_2` 0x07, WOM kept) **only** while the estimator is explicitly paused: `peripheral('imu', 'off', force=True)` (command param4 = 1); `on` or `auto` resumes | low-power flag |
+| `sonar` | on / on / reduced | report mode periodic 30 ms, 200 ms in standby, off: report off, eyes off, polling stopped | driver mode and period |
+| `color` | on / on / off | report mode and light | driver mode |
+| `audio`, `mic` | on demand / released / released | I2S channels deleted; explicit `off` also refuses to bring them up again | channel state |
+| `bluetooth` | follows gamepad mode | gamepad mode off or on (controller off means the radio is Wi-Fi only) | gamepad radio state |
+| `wifi` | on / modem sleep / modem sleep | `esp_wifi_set_ps` NONE, MIN (idle) or MAX (standby); explicit `off` stops the radio (USB only, never over the air) | power-save mode |
+| `cpu` | automatic DFS | `value` = ceiling 80 / 160 / 240 MHz, applied by the power task | `cpu_mhz` |
+
+Rules: the always-on estimation rule holds (the IMU stays on by default and `off` is refused without `force`); armed or
+driving keeps sonar, colour and IMU on unless explicitly off; a shield that needs a power cycle keeps display and LEDs on;
+`auto` peripherals come back as soon as the power manager returns to ACTIVE (any hard hold). The previous STANDBY sensor
+slow-down in `power.c` moved into this table. The speaker amplifier has no known enable pin (docs/AUDIO.md), so `audio off`
+only stops the I2S clocks and data; the quiescent current of the amplifier and of the chassis side is not switchable.
+
+## 13. Hardware probe
+
+`scripts/peripheral_probe.py` (USB, robot disarmed, Link MAINTENANCE; the robot resets after each run):
+`snapshot` (shield state, modules, battery mV trend, encoder liveness, IMU WHO_AM_I and gyro noise, GPIO32 and GPIO33
+sense means, peripheral states), `step reset:<step>` and `step periph:<name>:<mode>` (before and after snapshot plus
+the differences), `find-power-switch` (dry run by default; `--execute` drives every unused GPIO and the unused expander
+pin 0x5B P1_7 high then low for 300 ms and reports where the shield or the mBuild modules dropped out) and `plan`
+(prints exactly what would be toggled). There is no current sensor; the battery mV trend is the power proxy.

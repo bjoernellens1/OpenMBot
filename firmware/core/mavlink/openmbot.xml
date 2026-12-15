@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- OpenMBot private MAVLink dialect (docs/MAVLINK.md), standalone: it needs no include because it only uses primitive fields. Ids 42000..42099 are this dialect (42100..42149 belong to the M3 command messages). -->
+<!-- OpenMBot private MAVLink dialect (docs/MAVLINK.md), standalone: it needs no include because it only uses primitive fields. Ids 42000..42099 are this dialect (42100..42149 belong to the M3 command messages, 42150..42199 to the hardware layer: reset, shield state, peripheral power). -->
 <mavlink>
   <version>0</version>
   <dialect>0</dialect>
@@ -27,6 +27,23 @@
       <field type="uint8_t" name="brightness">LED global brightness 0..100.</field>
       <field type="uint8_t" name="sound_kind">0 none, 1 tone, 2 PCM play, 3 speech stream.</field>
       <field type="uint8_t" name="flags">bit0 LED frame known, bit1 eyes known.</field>
+    </message>
+    <message id="42150" name="OPENMBOT_HW">
+      <description>Hardware layer state (docs/POWER.md): shield liveness, the last full reset with its per-step result, and the real state and mode of every switchable peripheral. Sent on change (at most 5 Hz) and at 1 Hz otherwise.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Robot clock (esp_timer).</field>
+      <field type="uint32_t" name="reset_ok_mask">Last reset record: bit n set when step n completed (hw_step_t order: motors_stop, mbuild, motors_engage, imu, expander_58, expander_5b, lcd, audio, mic_adc, radio, restart).</field>
+      <field type="uint32_t" name="reset_failed_mask">Last reset record: bit n set when step n failed. Both masks 0 with reset_level 0 = no reset record.</field>
+      <field type="uint32_t" name="shield_since_ms" units="ms">Robot clock at which shield_state last changed.</field>
+      <field type="int16_t" name="chassis_mv" units="mV">Chassis-rail sense (uncalibrated ADC1 reading), -1 = unknown.</field>
+      <field type="uint16_t" name="cpu_mhz" units="MHz">Current CPU frequency.</field>
+      <field type="uint8_t" name="shield_state">0 ok, 1 silent, 2 answering_but_unpowered, 3 chassis_off.</field>
+      <field type="uint8_t" name="shield_flags">bit0 needs_power_cycle (unplug USB, chassis off 10 s, on), bit1 chassis sense used by the classifier, bit2 chassis sense valid, bit3 reset running.</field>
+      <field type="uint8_t" name="shield_attempts">Enumeration attempts since the shield state went bad.</field>
+      <field type="uint8_t" name="reset_level">Level of the last reset record (1 reboot, 3 full); 0 = none.</field>
+      <field type="uint8_t" name="reset_seq">Reset counter of the last record (since power-on).</field>
+      <field type="uint8_t" name="power_level">Power manager level: 0 active, 1 idle, 2 standby, 3 deep.</field>
+      <field type="uint8_t[12]" name="periph_actual">Real state per peripheral (index = periph_id_t: lcd_backlight, lcd_panel, leds, imu, sonar, color, audio, mic, bluetooth, wifi, cpu): 0 off, 1 on, 2 reduced, 3 unknown.</field>
+      <field type="uint8_t[12]" name="periph_mode">Mode per peripheral: 0 auto, 1 on, 2 off.</field>
     </message>
   </messages>
 </mavlink>

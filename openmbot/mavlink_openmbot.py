@@ -363,6 +363,7 @@ MAVLINK_MSG_ID_BAD_DATA = -1
 MAVLINK_MSG_ID_UNKNOWN = -2
 MAVLINK_MSG_ID_OPENMBOT_STATE = 42000
 MAVLINK_MSG_ID_OPENMBOT_PRESENTATION = 42001
+MAVLINK_MSG_ID_OPENMBOT_HW = 42150
 
 
 class MAVLink_openmbot_state_message(MAVLink_message):
@@ -461,9 +462,64 @@ class MAVLink_openmbot_presentation_message(MAVLink_message):
 setattr(MAVLink_openmbot_presentation_message, "name", mavlink_msg_deprecated_name_property())
 
 
+class MAVLink_openmbot_hw_message(MAVLink_message):
+    """
+    Hardware layer state (docs/POWER.md): shield liveness, the last
+    full reset with its per-step result, and the real state and mode
+    of every switchable peripheral. Sent on change (at most 5 Hz) and
+    at 1 Hz otherwise.
+    """
+
+    id = MAVLINK_MSG_ID_OPENMBOT_HW
+    msgname = "OPENMBOT_HW"
+    fieldnames = ["time_boot_ms", "reset_ok_mask", "reset_failed_mask", "shield_since_ms", "chassis_mv", "cpu_mhz", "shield_state", "shield_flags", "shield_attempts", "reset_level", "reset_seq", "power_level", "periph_actual", "periph_mode"]
+    ordered_fieldnames = ["time_boot_ms", "reset_ok_mask", "reset_failed_mask", "shield_since_ms", "chassis_mv", "cpu_mhz", "shield_state", "shield_flags", "shield_attempts", "reset_level", "reset_seq", "power_level", "periph_actual", "periph_mode"]
+    fieldtypes = ["uint32_t", "uint32_t", "uint32_t", "uint32_t", "int16_t", "uint16_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t"]
+    fielddisplays_by_name: Dict[str, str] = {}
+    fieldenums_by_name: Dict[str, str] = {}
+    fieldunits_by_name: Dict[str, str] = {"time_boot_ms": "ms", "shield_since_ms": "ms", "chassis_mv": "mV", "cpu_mhz": "MHz"}
+    native_format = bytearray(b"<IIIIhHBBBBBBBB")
+    orders = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    lengths = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 12]
+    array_lengths = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 12]
+    crc_extra = 165
+    unpacker = struct.Struct("<IIIIhHBBBBBB12B12B")
+    instance_field = None
+    instance_offset = -1
+
+    def __init__(self, time_boot_ms: int, reset_ok_mask: int, reset_failed_mask: int, shield_since_ms: int, chassis_mv: int, cpu_mhz: int, shield_state: int, shield_flags: int, shield_attempts: int, reset_level: int, reset_seq: int, power_level: int, periph_actual: Sequence[int], periph_mode: Sequence[int]):
+        MAVLink_message.__init__(self, MAVLink_openmbot_hw_message.id, MAVLink_openmbot_hw_message.msgname)
+        self._fieldnames = MAVLink_openmbot_hw_message.fieldnames
+        self._instance_field = MAVLink_openmbot_hw_message.instance_field
+        self._instance_offset = MAVLink_openmbot_hw_message.instance_offset
+        self.time_boot_ms = time_boot_ms
+        self.reset_ok_mask = reset_ok_mask
+        self.reset_failed_mask = reset_failed_mask
+        self.shield_since_ms = shield_since_ms
+        self.chassis_mv = chassis_mv
+        self.cpu_mhz = cpu_mhz
+        self.shield_state = shield_state
+        self.shield_flags = shield_flags
+        self.shield_attempts = shield_attempts
+        self.reset_level = reset_level
+        self.reset_seq = reset_seq
+        self.power_level = power_level
+        self.periph_actual = periph_actual
+        self.periph_mode = periph_mode
+
+    def pack(self, mav: "MAVLink", force_mavlink1: bool = False) -> bytes:
+        return self._pack(mav, self.crc_extra, self.unpacker.pack(self.time_boot_ms, self.reset_ok_mask, self.reset_failed_mask, self.shield_since_ms, self.chassis_mv, self.cpu_mhz, self.shield_state, self.shield_flags, self.shield_attempts, self.reset_level, self.reset_seq, self.power_level, self.periph_actual[0], self.periph_actual[1], self.periph_actual[2], self.periph_actual[3], self.periph_actual[4], self.periph_actual[5], self.periph_actual[6], self.periph_actual[7], self.periph_actual[8], self.periph_actual[9], self.periph_actual[10], self.periph_actual[11], self.periph_mode[0], self.periph_mode[1], self.periph_mode[2], self.periph_mode[3], self.periph_mode[4], self.periph_mode[5], self.periph_mode[6], self.periph_mode[7], self.periph_mode[8], self.periph_mode[9], self.periph_mode[10], self.periph_mode[11]), force_mavlink1=force_mavlink1)
+
+
+# Define name on the class for backwards compatibility (it is now msgname).
+# Done with setattr to hide the class variable from mypy.
+setattr(MAVLink_openmbot_hw_message, "name", mavlink_msg_deprecated_name_property())
+
+
 mavlink_map: Dict[int, Type[MAVLink_message]] = {
     MAVLINK_MSG_ID_OPENMBOT_STATE: MAVLink_openmbot_state_message,
     MAVLINK_MSG_ID_OPENMBOT_PRESENTATION: MAVLink_openmbot_presentation_message,
+    MAVLINK_MSG_ID_OPENMBOT_HW: MAVLink_openmbot_hw_message,
 }
 
 
@@ -935,3 +991,53 @@ class MAVLink(object):
 
         """
         self.send(self.openmbot_presentation_encode(time_boot_ms, screen_counter, sound_counter, screen_tag, sound_a, sound_b, led_rgb, eyes, quad_light, brightness, sound_kind, flags), force_mavlink1=force_mavlink1)
+
+    def openmbot_hw_encode(self, time_boot_ms: int, reset_ok_mask: int, reset_failed_mask: int, shield_since_ms: int, chassis_mv: int, cpu_mhz: int, shield_state: int, shield_flags: int, shield_attempts: int, reset_level: int, reset_seq: int, power_level: int, periph_actual: Sequence[int], periph_mode: Sequence[int]) -> MAVLink_openmbot_hw_message:
+        """
+        Hardware layer state (docs/POWER.md): shield liveness, the last full
+        reset with its per-step result, and the real state and mode of
+        every switchable peripheral. Sent on change (at most 5 Hz) and
+        at 1 Hz otherwise.
+
+        time_boot_ms              : Robot clock (esp_timer). [ms] (type:uint32_t)
+        reset_ok_mask             : Last reset record: bit n set when step n completed (hw_step_t order: motors_stop, mbuild, motors_engage, imu, expander_58, expander_5b, lcd, audio, mic_adc, radio, restart). (type:uint32_t)
+        reset_failed_mask         : Last reset record: bit n set when step n failed. Both masks 0 with reset_level 0 = no reset record. (type:uint32_t)
+        shield_since_ms           : Robot clock at which shield_state last changed. [ms] (type:uint32_t)
+        chassis_mv                : Chassis-rail sense (uncalibrated ADC1 reading), -1 = unknown. [mV] (type:int16_t)
+        cpu_mhz                   : Current CPU frequency. [MHz] (type:uint16_t)
+        shield_state              : 0 ok, 1 silent, 2 answering_but_unpowered, 3 chassis_off. (type:uint8_t)
+        shield_flags              : bit0 needs_power_cycle (unplug USB, chassis off 10 s, on), bit1 chassis sense used by the classifier, bit2 chassis sense valid, bit3 reset running. (type:uint8_t)
+        shield_attempts           : Enumeration attempts since the shield state went bad. (type:uint8_t)
+        reset_level               : Level of the last reset record (1 reboot, 3 full); 0 = none. (type:uint8_t)
+        reset_seq                 : Reset counter of the last record (since power-on). (type:uint8_t)
+        power_level               : Power manager level: 0 active, 1 idle, 2 standby, 3 deep. (type:uint8_t)
+        periph_actual             : Real state per peripheral (index = periph_id_t: lcd_backlight, lcd_panel, leds, imu, sonar, color, audio, mic, bluetooth, wifi, cpu): 0 off, 1 on, 2 reduced, 3 unknown. (type:uint8_t)
+        periph_mode               : Mode per peripheral: 0 auto, 1 on, 2 off. (type:uint8_t)
+
+        """
+        return MAVLink_openmbot_hw_message(time_boot_ms, reset_ok_mask, reset_failed_mask, shield_since_ms, chassis_mv, cpu_mhz, shield_state, shield_flags, shield_attempts, reset_level, reset_seq, power_level, periph_actual, periph_mode)
+
+    def openmbot_hw_send(self, time_boot_ms: int, reset_ok_mask: int, reset_failed_mask: int, shield_since_ms: int, chassis_mv: int, cpu_mhz: int, shield_state: int, shield_flags: int, shield_attempts: int, reset_level: int, reset_seq: int, power_level: int, periph_actual: Sequence[int], periph_mode: Sequence[int], force_mavlink1: bool = False) -> None:
+        """
+        Hardware layer state (docs/POWER.md): shield liveness, the last full
+        reset with its per-step result, and the real state and mode of
+        every switchable peripheral. Sent on change (at most 5 Hz) and
+        at 1 Hz otherwise.
+
+        time_boot_ms              : Robot clock (esp_timer). [ms] (type:uint32_t)
+        reset_ok_mask             : Last reset record: bit n set when step n completed (hw_step_t order: motors_stop, mbuild, motors_engage, imu, expander_58, expander_5b, lcd, audio, mic_adc, radio, restart). (type:uint32_t)
+        reset_failed_mask         : Last reset record: bit n set when step n failed. Both masks 0 with reset_level 0 = no reset record. (type:uint32_t)
+        shield_since_ms           : Robot clock at which shield_state last changed. [ms] (type:uint32_t)
+        chassis_mv                : Chassis-rail sense (uncalibrated ADC1 reading), -1 = unknown. [mV] (type:int16_t)
+        cpu_mhz                   : Current CPU frequency. [MHz] (type:uint16_t)
+        shield_state              : 0 ok, 1 silent, 2 answering_but_unpowered, 3 chassis_off. (type:uint8_t)
+        shield_flags              : bit0 needs_power_cycle (unplug USB, chassis off 10 s, on), bit1 chassis sense used by the classifier, bit2 chassis sense valid, bit3 reset running. (type:uint8_t)
+        shield_attempts           : Enumeration attempts since the shield state went bad. (type:uint8_t)
+        reset_level               : Level of the last reset record (1 reboot, 3 full); 0 = none. (type:uint8_t)
+        reset_seq                 : Reset counter of the last record (since power-on). (type:uint8_t)
+        power_level               : Power manager level: 0 active, 1 idle, 2 standby, 3 deep. (type:uint8_t)
+        periph_actual             : Real state per peripheral (index = periph_id_t: lcd_backlight, lcd_panel, leds, imu, sonar, color, audio, mic, bluetooth, wifi, cpu): 0 off, 1 on, 2 reduced, 3 unknown. (type:uint8_t)
+        periph_mode               : Mode per peripheral: 0 auto, 1 on, 2 off. (type:uint8_t)
+
+        """
+        self.send(self.openmbot_hw_encode(time_boot_ms, reset_ok_mask, reset_failed_mask, shield_since_ms, chassis_mv, cpu_mhz, shield_state, shield_flags, shield_attempts, reset_level, reset_seq, power_level, periph_actual, periph_mode), force_mavlink1=force_mavlink1)

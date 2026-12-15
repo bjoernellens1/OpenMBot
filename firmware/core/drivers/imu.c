@@ -562,6 +562,34 @@ void openmbot_imu_set_low_power(bool on) {
     low_power_dirty = true;  // request flag only: the IMU task applies it between cycles
 }
 
+// Full chip reset for the hardware reset sequence: the task reconfigures after the hold with reset_req
+// set (PWR_MGMT_1 = 0x80, 100 ms wait, PWR_MGMT_2 cleared, 200 Hz FIFO). True when the chip delivers again.
+bool openmbot_imu_device_reset(void) {
+    low_power_req = false;
+    low_power_dirty = false;
+    reset_req = true;
+    if (!openmbot_imu_hold(true)) {
+        reset_req = false;
+        openmbot_imu_hold(false);
+        return false;
+    }
+    openmbot_imu_hold(false);  // the task breaks out of its cycle and reconfigures
+    for (int waited = 0; reset_req && waited < 2000; waited += 20) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    for (int waited = 0; waited < 1000; waited += 20) {
+        if (!reset_req && openmbot_imu_read().ok) {
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return false;
+}
+
+bool openmbot_imu_low_power_active(void) {
+    return low_power;
+}
+
 void openmbot_imu_start(void) {
     xTaskCreateStaticPinnedToCore(imu_task, "core_imu", sizeof(stack), NULL, 3, stack, &task, 1);
 }

@@ -34,6 +34,9 @@
 #if OPENMBOT_IMU
 #include "imu.h"
 #endif
+#if OPENMBOT_HW
+#include "hw_reset.h"
+#endif
 #include "mbuild.h"
 #include "mbuild_frames.h"
 #include "quad_color.h"
@@ -72,6 +75,8 @@ static volatile uint32_t wake_cause;
 static volatile uint32_t keep_awake_deadline_ms;  // absolute ms, 0 = not set (wrap-safe compare)
 static volatile bool checkin_pending;
 static volatile bool pm_enabled;
+static volatile uint32_t cpu_max_mhz = POWER_PM_MAX_MHZ;
+static volatile bool cpu_max_dirty;
 
 static uint32_t power_now_ms(void) {
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -220,8 +225,8 @@ static void power_apply_pm(power_level_t level) {
         }
     }
     esp_pm_config_t pm = {
-        .max_freq_mhz = POWER_PM_MAX_MHZ,
-        .min_freq_mhz = POWER_PM_MIN_MHZ,
+        .max_freq_mhz = (int)cpu_max_mhz,
+        .min_freq_mhz = (int)(cpu_max_mhz < POWER_PM_MIN_MHZ ? cpu_max_mhz : POWER_PM_MIN_MHZ),
         .light_sleep_enable = true,
     };
     pm_enabled = esp_pm_configure(&pm) == ESP_OK;
@@ -280,6 +285,7 @@ static void power_enter_deep(uint32_t deep_sleep_s) {
 // STANDBY quiesce: the IMU stays full (estimation needs it); only the ultrasonic push is slowed
 // down (report period 200 ms) and the colour-sensor report is switched off. The driver state
 // machines send the new report-mode frames on their next acquisition pass.
+#if !OPENMBOT_HW
 static void power_quiesce_standby(void) {
     ultrasonic_configure(&g_ultrasonic, MBUILD_REPORT_PERIODIC, POWER_STANDBY_SONAR_PERIOD_MS);
     quad_color_configure(&g_quad_color, MBUILD_REPORT_OFF, 0);
@@ -291,6 +297,7 @@ static void power_resume_from_standby(void) {
     ultrasonic_configure(&g_ultrasonic, MBUILD_REPORT_PERIODIC, ULTRASONIC_DEFAULT_PERIOD_MS);
     quad_color_configure(&g_quad_color, MBUILD_REPORT_PERIODIC, QUAD_COLOR_DEFAULT_PERIOD_MS);
 }
+#endif
 
 static void power_task(void *arg) {
     (void)arg;
@@ -305,7 +312,11 @@ static void power_task(void *arg) {
         rtc_magic = POWER_RTC_MAGIC;
         rtc_deep_sleep_count = 0;
     }
-    if (wake_cause == ESP_SLEEP_WAKEUP_TIMER) {
+    bool reset_wake = false;
+    #if OPENMBOT_HW
+    reset_wake = openmbot_hw_reset_woke();  // the FULL reset sleeps 100 ms on the RTC timer: not a check-in
+    #endif
+    if (wake_cause == ESP_SLEEP_WAKEUP_TIMER && !reset_wake) {
         checkin_pending = true;
         state.level = POWER_IDLE;
     }
@@ -324,15 +335,37 @@ static void power_task(void *arg) {
                 power_enter_deep(decision.deep_sleep_s);
             } else {
                 power_apply_pm(decision.level);
+                #if !OPENMBOT_HW
+                // With OPENMBOT_HW the peripherals task owns the STANDBY sensor policy (peripherals.c).
                 if (decision.level == POWER_STANDBY) {
                     power_quiesce_standby();
                 } else if (previous == POWER_STANDBY) {
                     power_resume_from_standby();
                 }
+                #else
+                (void)previous;
+                #endif
             }
+        }
+        if (cpu_max_dirty) {
+            cpu_max_dirty = false;
+            power_apply_pm(applied_level);
         }
         vTaskDelay(pdMS_TO_TICKS(POWER_SAMPLE_PERIOD_MS));
     }
+}
+
+bool openmbot_power_set_cpu_max(uint32_t mhz) {
+    if (mhz != 80 && mhz != 160 && mhz != 240) {
+        return false;
+    }
+    cpu_max_mhz = mhz;
+    cpu_max_dirty = true;
+    return true;
+}
+
+uint32_t openmbot_power_cpu_max(void) {
+    return cpu_max_mhz;
 }
 
 void openmbot_power_start(void) {
