@@ -10,6 +10,7 @@ typedef enum {
     MOTION_PYTHON,
     MOTION_LINK_TCP,
     MOTION_GAMEPAD,
+    MOTION_MAVLINK,  // MAVLink 2 stage M3 (docs/MAVLINK.md)
 } motion_owner_t;
 
 typedef enum {

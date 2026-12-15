@@ -907,10 +907,23 @@ static mp_obj_t core_mavlink_start(size_t n_args, const mp_obj_t *args) {
     if (port < 1 || port > UINT16_MAX) {
         mp_raise_ValueError(MP_ERROR_TEXT("invalid port"));
     }
-    openmbot_mavlink_start(port);
+    // Optional 32-byte Link key: derives the M3 message-signing key. Without it only stop is accepted.
+    uint8_t key[32];
+    bool have_key = false;
+    if (n_args > 1 && args[1] != mp_const_none) {
+        mp_buffer_info_t buffer;
+        mp_get_buffer_raise(args[1], &buffer, MP_BUFFER_READ);
+        if (buffer.len != sizeof(key)) {
+            mp_raise_ValueError(MP_ERROR_TEXT("key must be 32 bytes"));
+        }
+        memcpy(key, buffer.buf, sizeof(key));
+        have_key = true;
+    }
+    openmbot_mavlink_start(port, have_key ? key : NULL);
+    memset(key, 0, sizeof(key));
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_mavlink_start_obj, 0, 1, core_mavlink_start);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_mavlink_start_obj, 0, 2, core_mavlink_start);
 #endif
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS

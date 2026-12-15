@@ -34,11 +34,12 @@
 #include "gamepad.h"
 #endif
 #include "native_mavlink.h"
+#include "native_mavlink_cmd.h"
 
 enum {
     MAV_CORE = 1,
     MAV_PRIORITY = 3,
-    STACK_BYTES = 4096,
+    STACK_BYTES = 6144,  // M3: signature check and command handling run on this stack
     SYSTEM_ID = 1,
     TICK_MS = 10,
 };
@@ -235,28 +236,43 @@ static void send_sonar(int64_t now_us) {
     send_message();
 }
 
-// Reads at most one datagram; learns the peer from any valid packet and answers TIMESYNC.
+// Sends a message prepared by the M3 command handler (acks, status text, counters) to the peer.
+static void send_prepared(const mavlink_message_t *message) {
+    uint16_t length = mavlink_msg_to_send_buffer(out_buffer, message);
+    if (length > 0 && sendto(sock, out_buffer, length, 0, (struct sockaddr *)&peer, sizeof(peer)) == (ssize_t)length) {
+        ++tx_count;
+    }
+}
+
+// Reads a few datagrams; learns the peer from any valid packet, answers TIMESYNC and hands every
+// valid message to the M3 command handler (signing verdict and motion commands, native_mavlink_cmd.c).
 static void receive(void) {
     uint8_t datagram[MAVLINK_MAX_PACKET_LEN];
-    struct sockaddr_in from;
-    socklen_t from_length = sizeof(from);
-    ssize_t received = recvfrom(sock, datagram, sizeof(datagram), 0, (struct sockaddr *)&from, &from_length);
-    for (ssize_t i = 0; i < received; ++i) {
-        if (mavlink_parse_char(MAVLINK_COMM_0, datagram[i], &in_message, &in_status) != MAVLINK_FRAMING_OK) {
-            continue;
+    for (unsigned n = 0; n < 4; ++n) {
+        struct sockaddr_in from;
+        socklen_t from_length = sizeof(from);
+        ssize_t received = recvfrom(sock, datagram, sizeof(datagram), 0, (struct sockaddr *)&from, &from_length);
+        if (received <= 0) {
+            return;
         }
-        ++rx_count;
-        peer = from;
-        have_peer = true;
-        last_peer_us = esp_timer_get_time();
-        if (in_message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
-            mavlink_timesync_t request;
-            mavlink_msg_timesync_decode(&in_message, &request);
-            if (request.tc1 == 0) {
-                mavlink_msg_timesync_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
-                    esp_timer_get_time() * 1000, request.ts1, in_message.sysid, in_message.compid);
-                send_message();
+        for (ssize_t i = 0; i < received; ++i) {
+            if (mavlink_parse_char(MAVLINK_COMM_0, datagram[i], &in_message, &in_status) != MAVLINK_FRAMING_OK) {
+                continue;
             }
+            ++rx_count;
+            peer = from;
+            have_peer = true;
+            last_peer_us = esp_timer_get_time();
+            if (in_message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
+                mavlink_timesync_t request;
+                mavlink_msg_timesync_decode(&in_message, &request);
+                if (request.tc1 == 0) {
+                    mavlink_msg_timesync_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+                        esp_timer_get_time() * 1000, request.ts1, in_message.sysid, in_message.compid);
+                    send_message();
+                }
+            }
+            openmbot_mavlink_cmd_handle(&in_message, last_peer_us);
         }
     }
 }
@@ -329,6 +345,7 @@ static void serve(void *arg) {
         }
         receive();
         int64_t now_us = esp_timer_get_time();
+        openmbot_mavlink_cmd_poll(now_us);  // M3 silence watchdog, before any early continue
         #if OPENMBOT_GAMEPAD
         bool want_bt = MAV_BT_PROFILE && openmbot_gamepad_radio_busy();
         if (want_bt != bt_profile) {
@@ -365,6 +382,7 @@ static void serve(void *arg) {
         }
         if (due(&status, now_us)) {
             send_battery(now_us, true, true);
+            openmbot_mavlink_cmd_telemetry(now_us);
         }
         if (due(&wheels, now_us)) {
             send_wheels(now_us);
@@ -386,11 +404,14 @@ static void serve(void *arg) {
     }
 }
 
-void openmbot_mavlink_start(uint16_t port) {
+void openmbot_mavlink_start(uint16_t port, const uint8_t *psk) {
     if (started) {
         return;
     }
     udp_port = port;
+    // Without the Link key (psk NULL) only stop is accepted; arm, drive and reboot are refused.
+    openmbot_mavlink_cmd_init(send_prepared, psk);
+    openmbot_mavlink_cmd_attach(mavlink_get_channel_status(MAVLINK_COMM_0));  // this translation unit's parser state
     // Until a peer speaks, telemetry goes to the limited broadcast address on the same port.
     peer = (struct sockaddr_in){
         .sin_family = AF_INET,
