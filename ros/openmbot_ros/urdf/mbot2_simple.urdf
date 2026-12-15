@@ -58,19 +58,19 @@
   <link name="sonar_eye_7"/>
   <joint name="sonar_eye_7_joint" type="fixed"><parent link="base_link"/><child link="sonar_eye_7"/><origin xyz="0.1058 0.009141064222 0.02174106422"/></joint>
   <link name="cyberpi_screen"/>
-  <joint name="cyberpi_screen_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_screen"/><origin xyz="-0.011 -0.016 0.0606" rpy="0 0 -1.570796327"/></joint>
+  <joint name="cyberpi_screen_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_screen"/><origin xyz="-0.01 -0.002 0.0611" rpy="0 0 -1.570796327"/></joint>
   <link name="cyberpi_led_0"/>
-  <joint name="cyberpi_led_0_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_0"/><origin xyz="-0.0245 0.003 0.0591"/></joint>
+  <joint name="cyberpi_led_0_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_0"/><origin xyz="-0.0287 0.0136 0.0533" rpy="1.570796327 0 -1.570796327"/></joint>
   <link name="cyberpi_led_1"/>
-  <joint name="cyberpi_led_1_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_1"/><origin xyz="-0.0245 0.009 0.0591"/></joint>
+  <joint name="cyberpi_led_1_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_1"/><origin xyz="-0.0287 0.0068 0.0533" rpy="1.570796327 0 -1.570796327"/></joint>
   <link name="cyberpi_led_2"/>
-  <joint name="cyberpi_led_2_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_2"/><origin xyz="-0.0245 0.015 0.0591"/></joint>
+  <joint name="cyberpi_led_2_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_2"/><origin xyz="-0.0287 0 0.0533" rpy="1.570796327 0 -1.570796327"/></joint>
   <link name="cyberpi_led_3"/>
-  <joint name="cyberpi_led_3_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_3"/><origin xyz="-0.0245 0.021 0.0591"/></joint>
+  <joint name="cyberpi_led_3_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_3"/><origin xyz="-0.0287 -0.0068 0.0533" rpy="1.570796327 0 -1.570796327"/></joint>
   <link name="cyberpi_led_4"/>
-  <joint name="cyberpi_led_4_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_4"/><origin xyz="-0.0245 0.027 0.0591"/></joint>
+  <joint name="cyberpi_led_4_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_led_4"/><origin xyz="-0.0287 -0.0136 0.0533" rpy="1.570796327 0 -1.570796327"/></joint>
   <link name="cyberpi_speaker"/>
-  <joint name="cyberpi_speaker_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_speaker"/><origin xyz="-0.005 0.01 0.0591"/></joint>
+  <joint name="cyberpi_speaker_joint" type="fixed"><parent link="base_link"/><child link="cyberpi_speaker"/><origin xyz="-0.005 0.021 0.0591"/></joint>
   <link name="quad_color_link"/>
   <joint name="quad_color_joint" type="fixed"><parent link="base_link"/><child link="quad_color_link"/><origin xyz="0.082 0 -0.0209" rpy="3.141592654 0 0"/></joint>
   <link name="quad_spot_0"/>

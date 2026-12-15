@@ -257,7 +257,7 @@ def test_chassis_is_a_u_bracket_with_rising_ears():
     assert hi[1] == pytest.approx(0.046, abs=0.001) and lo[1] == pytest.approx(-0.046, abs=0.001)
     assert _above_ground(lo[2]) == pytest.approx(18, abs=1) and _above_ground(hi[2]) == pytest.approx(60, abs=1)
     # the side plates rise into a rear ear above the 50 mm plate top; the front ear stays below it
-    plates = [m for (m, kind, _p) in spec.body_parts() if kind == "extrude" and m == "alu_blue"]
+    plates = [p for (m, kind, p) in spec.body_parts() if kind == "extrude" and m == "alu_blue" and p["plane"] == "xz"]
     assert len(plates) == 2  # two vertical side plates
     holes = [p for (m, kind, p) in spec.body_parts() if m == "plate_hole"]
     assert len(holes) > 100  # rows of holes plus the ear patterns, both faces
@@ -272,18 +272,17 @@ def test_cyberpi_is_a_dark_bar_lying_crosswise_at_the_rear_top():
     assert spec.MATERIALS["pi_body"]["color"][0] < 0.15  # dark
     top = spec.BOARD_TOP_Z
     for frame in spec.FRAMES:
-        if frame.kind in ("led", "screen", "speaker"):
+        if frame.kind in ("screen", "speaker"):
             x, y, z = frame.xyz
             assert lo[0] < x < hi[0] and lo[1] < y < hi[1], frame.name
             assert z >= top - 1e-9, frame.name  # on the top surface
     leds = [spec.FRAME[f"cyberpi_led_{k}"].xyz for k in range(5)]
-    assert len({round(p[0], 6) for p in leds}) == 1  # a row along the rear long edge
-    assert all(b[1] > a[1] for a, b in zip(leds, leds[1:]))
-    sx, sy, _ = spec.FRAME["cyberpi_screen"].xyz
-    half = spec.SCREEN_SIZE_M / 2
-    assert all(abs(sy - p[1]) > half - 0.002 for p in leds)  # LEDs sit beside the screen, not under it
-    joy_y = spec.JOY_XY[1]
-    assert joy_y > max(p[1] for p in leds) and sy < min(p[1] for p in leds)  # screen end and joystick end
+    assert len({p[0] for p in leds}) == len({p[2] for p in leds}) == 1
+    assert all(p[0] < spec.PI_X0 and spec.PI_Z0 < p[2] < spec.PI_Z1 for p in leds)
+    assert all(b[1] < a[1] for a, b in zip(leds, leds[1:]))
+    assert leds[2][1] == pytest.approx(0)  # rear bar is centred beneath the screen
+    assert spec.FRAME["cyberpi_led_2"].rpy == pytest.approx((math.pi / 2, 0, -math.pi / 2))
+    assert abs(spec.SCREEN_Y) < 0.005
 
 
 def test_shell_is_a_smoked_clear_box_over_the_shield():
