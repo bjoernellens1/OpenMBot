@@ -1,6 +1,7 @@
 #include "slam_core.h"
 #include <math.h>
 #include <string.h>
+#include "slam_attr.h"
 
 #define S SLAM_MAX_N
 #define HALF 0.2617993877991494f      // 15 deg sonar cone half angle
@@ -11,6 +12,7 @@ static float wrapf(float a) { return a - 2.0f * PI_F * floorf((a + PI_F) / (2.0f
 
 void slam_predict(float *x, float *P, int n, float fwd, float dyaw, float dt, const slam_noise_t *q) {
     int N = SLAM_POSE + n;
+    ATTR_CNT(C_PRED_CALL, 1); ATTR_CNT(C_PRED_ROWITER, N); ATTR_CNT(C_PRED_COLITER, SLAM_POSE);
     float th = x[2], kap = x[3], b = x[4];
     float dth = dyaw - b * dt, thm = th + 0.5f * dth;
     float c = cosf(thm), s = sinf(thm), fe = fwd * (1.0f + kap);
@@ -28,8 +30,11 @@ void slam_predict(float *x, float *P, int n, float fwd, float dyaw, float dt, co
         P[i * S + 1] += f12 * P[i * S + 2] + f13 * P[i * S + 3] + f14 * P[i * S + 4];
         P[i * S + 2] += f24 * P[i * S + 4];
     }
+    ATTR_IN(A_MIRROR);
     for (int i = 0; i < SLAM_POSE; i++)
         for (int j = SLAM_POSE; j < N; j++) P[j * S + i] = P[i * S + j];
+    ATTR_CNT(C_MIRROR_ELEMS, SLAM_POSE * n);
+    ATTR_OUT();
     float d = fabsf(fwd), a = q->pos * d;
     float jt = q->jit * q->jit * dt;
     P[0 * S + 0] += a * a + jt;
@@ -43,6 +48,7 @@ void slam_predict(float *x, float *P, int n, float fwd, float dyaw, float dt, co
 float slam_update(float *x, float *P, int n, const int *idx, int k, int m, const float *H, const float *y, const float *R, float gate) {
     int N = SLAM_POSE + n;
     static float A[S * 2], K[S * 2];
+    ATTR_CNT(C_UPD_CALL, 1); ATTR_CNT(C_UPD_MAC, N * m * k + m * m * k);
     for (int i = 0; i < N; i++)
         for (int a = 0; a < m; a++) {
             float v = 0;
@@ -65,7 +71,8 @@ float slam_update(float *x, float *P, int n, const int *idx, int k, int m, const
         Si[0] = Sm[3] / det; Si[1] = -Sm[1] / det; Si[2] = -Sm[2] / det; Si[3] = Sm[0] / det;
         m2 = y[0] * (Si[0] * y[0] + Si[1] * y[1]) + y[1] * (Si[2] * y[0] + Si[3] * y[1]);
     }
-    if (gate >= 0.0f && m2 > gate) return -1.0f;
+    if (gate >= 0.0f && m2 > gate) { ATTR_CNT(C_UPD_GATED, 1); return -1.0f; }
+    ATTR_CNT(C_UPD_MAC, N * m * m + N * m + (N * (N + 1) / 2) * m); ATTR_CNT(C_UPD_PELEMS, N * (N + 1) / 2);
     for (int i = 0; i < N; i++)
         for (int b = 0; b < m; b++) {
             float v = 0;
@@ -88,6 +95,7 @@ static float sigma_range(float r) { return 0.004f + 0.006f * r; }
 
 void slam_fit_begin(slam_fit_t *f, float al, float d, const float *beta, const float *r, const float *px, const float *py, int n, int iters,
                     unsigned char *inl) {
+    ATTR_CNT(C_FIT_BEGIN, 1);
     memset(f, 0, sizeof *f);
     f->al = al; f->d = d; f->beta = beta; f->r = r; f->px = px; f->py = py; f->n = n; f->iters = iters; f->inl = inl;
 }
@@ -96,6 +104,7 @@ static float gate_of(float sig) { return 3.0f * sig > 0.012f ? 3.0f * sig : 0.01
 
 // Returns 1 when finished. stage 0: Gauss-Newton iterations, 1: final inlier mask at the converged wall, 2: done.
 int slam_fit_run(slam_fit_t *f, int budget) {
+    ATTR_CNT(C_FIT_RUN, 1);
     while (f->stage < 2 && budget > 0) {
         if (f->stage == 0) {
             if (f->i == 0) {
@@ -106,6 +115,7 @@ int slam_fit_run(slam_fit_t *f, int budget) {
             float ca = f->ca, sa = f->sa, al = f->al;
             int end = f->i + budget < f->n ? f->i + budget : f->n;
             budget -= end - f->i;
+            ATTR_CNT(C_FIT_PTS, end - f->i);
             for (int i = f->i; i < end; i++) {
                 float D = f->d - ca * f->px[i] - sa * f->py[i];
                 float wb = wrapf(f->beta[i] - al);
@@ -125,7 +135,8 @@ int slam_fit_run(slam_fit_t *f, int budget) {
             f->i = end;
             if (end < f->n) continue;
             f->i = 0;
-            if (f->cnt < 8) { f->result = 0; f->stage = 2; break; }
+            ATTR_CNT(C_FIT_ITER, 1); ATTR_CNT(C_FIT_INL, f->cnt);
+            if (f->cnt < 8) { ATTR_CNT(C_FIT_FAIL, 1); f->result = 0; f->stage = 2; break; }
             float a11 = f->a11 + 1e-9f, a22 = f->a22 + 1e-9f, a12 = f->a12;
             float det = a11 * a22 - a12 * a12;
             float s1 = (a22 * f->g1 - a12 * f->g2) / det, s2 = (-a12 * f->g1 + a11 * f->g2) / det;
@@ -138,6 +149,7 @@ int slam_fit_run(slam_fit_t *f, int budget) {
             if (f->i == 0) { f->ca = cosf(f->al); f->sa = sinf(f->al); f->cnt = 0; }
             int end = f->i + budget < f->n ? f->i + budget : f->n;
             budget -= end - f->i;
+            ATTR_CNT(C_FIT_PTS_FINAL, end - f->i);
             for (int i = f->i; i < end; i++) {
                 float D = f->d - f->ca * f->px[i] - f->sa * f->py[i];
                 float e = fabsf(wrapf(f->beta[i] - f->al)) - HALF; if (e < 0) e = 0;

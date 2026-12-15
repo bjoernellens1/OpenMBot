@@ -3,6 +3,7 @@
 #include "slam.h"
 #include <math.h>
 #include <string.h>
+#include "slam_attr.h"
 
 #define POSE SLAM_POSE
 #define S SLAM_MAX_N
@@ -75,6 +76,11 @@ static cand_t cand[MAX_CAND];
 static wall_t walls[MAX_WALLS];
 static slam_fit_t fit;
 
+#ifdef SLAM_ATTR
+static int attr_fit_run(slam_fit_t *f, int budget) { ATTR_IN(A_FITRUN); int r = slam_fit_run(f, budget); ATTR_OUT(); return r; }
+#define slam_fit_run attr_fit_run
+#endif
+
 static float wrapf(float a) { return a - 2.0f * PI_F * floorf((a + PI_F) / (2.0f * PI_F)); }
 static float sigma_range(float r) { return 0.004f + 0.006f * r; }
 static float maxf(float a, float b) { return a > b ? a : b; }
@@ -88,12 +94,13 @@ static void fsort(float *a, int n) {
     for (int i = 1; i < n; i++) {
         float v = a[i];
         int j = i - 1;
-        while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; }
+        while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; ATTR_CNT(C_SORT_MOVE, 1); }
         a[j + 1] = v;
     }
 }
 
 static float median(float *a, int n) {                                      // like np.median; sorts a
+    ATTR_CNT(C_MEDIAN_CALL, 1); ATTR_CNT(C_MEDIAN_ELEMS, n);
     fsort(a, n);
     return (n & 1) ? a[n / 2] : 0.5f * (a[n / 2 - 1] + a[n / 2]);
 }
@@ -187,6 +194,16 @@ int slam_lines(float *c, int *k, float *ext, int max) {
 
 void slam_stats(slam_stats_t *out) { *out = G.st; out->lines = G.n; }
 int slam_phase(void) { return G.ph; }
+#ifdef SLAM_ATTR
+int slam_attr_state(float *x, float *P) {                                   // full state for the parity runs: x[0..N), P[0..N*N) row-major, N returned
+    int N = POSE + G.n;
+    for (int i = 0; i < N; i++) {
+        x[i] = G.x[i];
+        for (int j = 0; j < N; j++) P[i * N + j] = G.P[i * S + j];
+    }
+    return N;
+}
+#endif
 
 int slam_sweep_request(slam_turn_t *out) {
     if (!G.req) return 0;
@@ -198,6 +215,7 @@ int slam_sweep_request(slam_turn_t *out) {
 // Squared Mahalanobis distance of innovation y (m) with S = H P[idx,idx] H^T + R (the selection test of _integrate_wall).
 static float mahal(const int *idx, int k, int m, const float *H, const float *y, const float *R) {
     float Sm[4];
+    ATTR_CNT(C_ASSOC_TEST, 1); ATTR_CNT(C_ASSOC_MAC, m * m * k * k);
     for (int a = 0; a < m; a++)
         for (int b = 0; b < m; b++) {
             float v = R[a * m + b];
@@ -211,7 +229,10 @@ static float mahal(const int *idx, int k, int m, const float *H, const float *y,
 }
 
 static float upd(const int *idx, int k, int m, const float *H, const float *y, const float *R, float gate) {
-    return slam_update(G.x, G.P, G.n, idx, k, m, H, y, R, gate);
+    ATTR_IN(G.ph == PH_IDLE ? A_UPD_IDLE : A_UPD_OTHER);
+    float r = slam_update(G.x, G.P, G.n, idx, k, m, H, y, R, gate);
+    ATTR_OUT();
+    return r;
 }
 
 // -- odometry, gates, forward range --------------------------------------------------------------------------------------------
@@ -225,12 +246,15 @@ static void odo_predict(uint32_t t_us, float x, float y, float yaw) {
     uint32_t du = t_us - G.t_us;
     float dt = du < 0x80000000u ? (float)du * 1e-6f : 1e-6f;
     if (dt < 1e-6f) dt = 1e-6f;
+    ATTR_IN(A_PREDICT);
     slam_predict(G.x, G.P, G.n, fwd, dyaw, dt, &G.q);
+    ATTR_OUT();
     G.path += fabsf(fwd);
     G.ox = x; G.oy = y; G.t_us = t_us; G.yaw = yaw; G.yaw_rel += dyaw;
 }
 
 static void forward(float r) {
+    ATTR_CNT(C_FWD_CALL, 1);
     float th = G.x[2];
     int k0 = kof(th / HP);
     if (fabsf(wrapf(th - (float)k0 * HP)) > D2R(9.0f) || r < 0.1f) return;
@@ -238,6 +262,7 @@ static void forward(float r) {
     float sx = G.x[0] + SENSOR_FORWARD_M * cosf(th), sy = G.x[1] + SENSOR_FORWARD_M * sinf(th), tau = -sa * sx + ca * sy;
     int bi = -1, si = -1;
     float by = 0.0f, sy2 = 0.0f;
+    ATTR_CNT(C_FWD_SCAN, 1); ATTR_CNT(C_FWD_TEST, G.n);
     for (int i = 0; i < G.n; i++) {
         if (G.k[i] != k0 || !(G.ext[i][0] - 0.1f <= tau && tau <= G.ext[i][1] + 0.1f)) continue;
         float y = r - (G.x[POSE + i] - ca * sx - sa * sy);
@@ -246,7 +271,7 @@ static void forward(float r) {
     if (bi < 0 || (si >= 0 && fabsf(sy2) < 0.15f)) return;
     int idx[4] = {0, 1, 2, POSE + bi};
     float H[4] = {-ca, -sa, SENSOR_FORWARD_M * sinf(th - a), 1.0f}, sg = sigma_range(r), R = sg * sg;
-    if (upd(idx, 4, 1, H, &by, &R, 9.0f) >= 0.0f) { G.st.fwd_updates++; G.last_path[bi] = G.path; }
+    if (upd(idx, 4, 1, H, &by, &R, 9.0f) >= 0.0f) { ATTR_CNT(C_FWD_UPD, 1); G.st.fwd_updates++; G.last_path[bi] = G.path; }
 }
 
 static void quat_ypr(const float *q, float *yaw, float *pitch, float *roll) {
@@ -271,9 +296,15 @@ static void planner_update(void) {
 
 static void consume_sonar(const rec_t *r) {
     float yaw, pitch, roll;
+    ATTR_IN(A_QUAT);
     quat_ypr(r->q, &yaw, &pitch, &roll);
+    ATTR_OUT();
+    ATTR_IN(A_ODO);
     odo_predict(r->t_us, r->x, r->y, yaw);
+    ATTR_OUT();
+    ATTR_IN(A_PLANNER);
     planner_update();
+    ATTR_OUT();
     if (!(r->range > 0.0f) || isinf(r->range)) return;
     if (r->jolt) { G.st.gated++; return; }
     if (!G.z0_set) { G.z0 = r->z; G.z0_set = 1; }
@@ -284,10 +315,13 @@ static void consume_sonar(const rec_t *r) {
     if (G.sweeping) {
         if (G.nsw >= SLAM_MAX_SAMPLES) { G.st.overflow++; return; }
         int i = G.nsw++;
+        ATTR_CNT(C_SWSAMPLE, 1);
         sw_t[i] = (float)(uint32_t)(r->t_us - G.sw_t0) * 1e-6f; sw_ox[i] = G.ox; sw_oy[i] = G.oy; sw_yaw[i] = G.yaw_rel - G.sw_yaw0;
         sw_r[i] = r->range * cp; sw_cp[i] = cp;
     } else if (G.n) {
+        ATTR_IN(A_FORWARD);
         forward(r->range * cp);
+        ATTR_OUT();
     }
 }
 
@@ -299,6 +333,7 @@ static int contiguous(const float *beta, int n, float al, const uint8_t *in, uin
     int m = 0;
     if (n > SLAM_MAX_SAMPLES) n = SLAM_MAX_SAMPLES;
     if (n < 0) n = 0;
+    ATTR_CNT(C_CONTIG_CALL, 1); ATTR_CNT(C_CONTIG_PTS, n);
     for (int i = 0; i < n; i++) if (in[i]) { cg_off[m] = wrapf(beta[i] - al); cg_id[m] = (uint16_t)i; m++; }
     memset(out, 0, (size_t)n);
     if (!m) return 0;
@@ -306,7 +341,7 @@ static int contiguous(const float *beta, int n, float al, const uint8_t *in, uin
         float v = cg_off[i];
         uint16_t id = cg_id[i];
         int j = i - 1;
-        while (j >= 0 && cg_off[j] > v) { cg_off[j + 1] = cg_off[j]; cg_id[j + 1] = cg_id[j]; j--; }
+        while (j >= 0 && cg_off[j] > v) { cg_off[j + 1] = cg_off[j]; cg_id[j + 1] = cg_id[j]; j--; ATTR_CNT(C_SORT_MOVE, 1); }
         cg_off[j + 1] = v; cg_id[j + 1] = id;
     }
     int c = 0;
@@ -320,6 +355,7 @@ static int contiguous(const float *beta, int n, float al, const uint8_t *in, uin
 }
 
 static void start_add(float a0, float d0, float tol) {
+    ATTR_CNT(C_STARTS_ADD, 1);
     if (G.nst < MAX_STARTS) { starts[G.nst].a0 = a0; starts[G.nst].d0 = d0; starts[G.nst].tol = tol; G.nst++; }
 }
 
@@ -331,6 +367,7 @@ static void ph_starts(void) {
         for (int b = G.cur; b < end; b++) {
             float a0 = D2R(-180.0f + 5.0f * (float)b);
             int m = 0;
+            ATTR_CNT(C_STARTS_VISIT, n);
             for (int i = 0; i < n; i++) if (fabsf(wrapf(sw_t[i] - a0)) < D2R(12.0f)) tmpf[m++] = sw_r[i];
             if (m >= 5) start_add(a0, median(tmpf, m), 0.0f);
         }
@@ -344,6 +381,7 @@ static void ph_starts(void) {
         G.cur++;
         int m = 0;
         float dmin = 1e30f, dmax = -1e30f;
+        ATTR_CNT(C_STARTS_VISIT, n);
         for (int i = 0; i < n; i++) {
             float e = maxf(fabsf(wrapf(sw_t[i] - a0)) - HALF, 0.0f);
             if (e < D2R(40.0f)) {
@@ -351,11 +389,13 @@ static void ph_starts(void) {
                 D[m++] = v; dmin = minf(dmin, v); dmax = maxf(dmax, v);
             }
         }
+        ATTR_CNT(C_HOUGH_PTS, m);
         if (m >= 8) {
             float st = dmin - 0.03f;
             float span = ceilf((dmax + 0.06f - st) / 0.03f) - 1.0f;           // bins of the numpy histogram; clamp before the cast (no float->int UB)
             int nb = 2;                                                       // NaN-safe: anything not >= 2 stays 2
             if (span >= 2.0f) nb = span < (float)MAX_BINS ? (int)span : MAX_BINS;
+            ATTR_CNT(C_HOUGH_BINS, nb);
             memset(cnt, 0, sizeof cnt); memset(pk, 0, sizeof pk);
             for (int i = 0; i < m; i++) {
                 float fb = floorf((D[i] - st) / 0.03f);                       // clamp both sides in float, then cast
@@ -387,6 +427,7 @@ static void next_start(void) {
 static void cand_finish(void) {
     int n = G.nsw;
     uint8_t *in = inl;
+    ATTR_CNT(C_CAND_TEST, 1);
     if (cnt_mask(in, n)) { contiguous(sw_t, n, G.al, in, run); memcpy(inl, run, (size_t)n); }
     float ca = cosf(G.al), sa = sinf(G.al), ss = 0.0f;
     int npl = 0, nsh = 0, nin = 0;
@@ -402,6 +443,7 @@ static void cand_finish(void) {
     int prior = G.frame_set;
     if (npl < 6 || !(nsh >= (prior ? 4 : 6) || (prior && nin >= 18))) return;
     if (sqrtf(ss / (float)nin) > 1.6f || G.ncand >= MAX_CAND) return;
+    ATTR_CNT(C_CAND_OK, 1);
     cand_t *c = &cand[G.ncand++];
     c->al = G.al; c->d = G.d; c->va = G.va; c->vd = G.vd; c->n = nin;
     memset(c->bits, 0, sizeof c->bits);
@@ -427,6 +469,7 @@ static void ph_fit(void) {
         return;
     case 2:
         G.nr = contiguous(sw_t, n, G.al, inl, run);
+        ATTR_CNT(C_REFIT, 1);
         if (G.nr < 8) { G.xs = 4; return; }
         for (int i = 0, m = 0; i < n; i++) if (run[i]) { cb[m] = sw_t[i]; cr[m] = sw_r[i]; cx[m] = sw_ox[i]; cy[m] = sw_oy[i]; cmap[m++] = (uint16_t)i; }
         slam_fit_begin(&fit, G.al, G.d, cb, cr, cx, cy, G.nr, 10, inl2);
@@ -460,6 +503,7 @@ static void ph_select(void) {
     if (G.cur >= G.ncand || G.nwall >= MAX_WALLS) { G.ph = PH_FRAME; G.cur = 0; return; }
     const cand_t *c = &cand[G.ord[G.cur++]];
     int n = G.nsw;
+    ATTR_CNT(C_SEL_STEP, 1); ATTR_CNT(C_SEL_DUP, G.nwall);
     for (int i = 0; i < G.nwall; i++)
         if (fabsf(wrapf(c->al - walls[i].al)) < D2R(8.0f) && fabsf(c->d - walls[i].d) < 0.08f) return;
     int ov = 0;
@@ -476,6 +520,7 @@ static void ph_select(void) {
         float hx = sw_ox[i] + sw_r[i] * cosf(ray), hy = sw_oy[i] + sw_r[i] * sinf(ray), tau = -sa * hx + ca * hy;
         t0 = minf(t0, tau); t1 = maxf(t1, tau);
     }
+    ATTR_CNT(C_SEL_WALL, 1);
     wall_t *w = &walls[G.nwall++];
     w->al = c->al; w->d = c->d; w->va = c->va; w->vd = c->vd; w->n = c->n; w->t0 = t0; w->t1 = t1;
     w->edge = t0 > -0.05f || t1 < 0.05f;
@@ -524,6 +569,7 @@ static void ph_head(void) {
     if (w->edge) return;
     float sig = maxf(sqrtf(w->va), D2R(0.8f)) * 1.3f;
     if (fabsf(G.hd_ry[(int)(w - walls)] - G.hd_med) > D2R(2.5f) + 3.0f * sig) return;
+    ATTR_CNT(C_HEAD_UPD, 1);
     int idx[1] = {2};
     float H[1] = {-1.0f}, y = ang_off(G.x[2] + w->al), R = sig * sig;
     upd(idx, 1, 1, H, &y, &R, 25.0f);
@@ -540,6 +586,7 @@ static void map_extent(const wall_t *w, float a, float *lo, float *hi) {
 }
 
 static int integrate_wall(const wall_t *w) {
+    ATTR_CNT(C_INTEG_WALL, 1);
     float th = G.x[2];
     int k = kof((th + w->al) / HP);
     float a = (float)k * HP, ry = wrapf(th + w->al - a);
@@ -594,6 +641,7 @@ static int integrate_wall(const wall_t *w) {
     G.P[j * S + j] = ca * G.P[j * S] + sa * G.P[j * S + 1] + sig_d * sig_d;
     G.k[i] = (signed char)k; G.ext[i][0] = e0; G.ext[i][1] = e1; G.last_path[i] = G.path; G.obs[i] = 1;
     G.n++;
+    ATTR_CNT(C_LM_INIT, 1);
     return R_NEW;
 }
 
@@ -622,6 +670,7 @@ static void ph_merge(void) {
         int i = G.cur;
         for (int j = i + 1; j < G.n; j++) {
             if (G.k[i] != G.k[j]) continue;
+            ATTR_CNT(C_MERGE_TEST, 1);
             if (maxf(G.ext[i][0], G.ext[j][0]) - minf(G.ext[i][1], G.ext[j][1]) > 0.3f) continue;
             int si = POSE + i, sj = POSE + j;
             float diff = G.x[si] - G.x[sj], var = G.P[si * S + si] + G.P[sj * S + sj] - 2.0f * G.P[si * S + sj] + 0.02f * 0.02f;
@@ -648,6 +697,7 @@ static void ph_asm(void) {
     int n = G.nsw, end = G.cur + STEP_BUDGET / 2 < n ? G.cur + STEP_BUDGET / 2 : n;
     float t1 = (float)(uint32_t)(G.t_us - G.sw_t0) * 1e-6f, yaw1 = G.yaw_rel - G.sw_yaw0, c1 = cosf(G.yaw), s1 = sinf(G.yaw);
     float bias = G.x[4], sc = 1.0f + G.x[3];
+    ATTR_CNT(C_ASM_PTS, end - G.cur);
     for (int i = G.cur; i < end; i++) {
         float psi = (sw_yaw[i] - yaw1) + bias * (t1 - sw_t[i]), dx = sw_ox[i] - G.ox, dy = sw_oy[i] - G.oy;
         float px = ((dx * c1 + dy * s1) * sc) + SENSOR_FORWARD_M * sw_cp[i] * cosf(psi);
@@ -673,12 +723,18 @@ static int idle_step(void) {
     for (int i = 0; i < RECS_PER_STEP && G.ph == PH_IDLE; i++) {
         rec_t r;
         int got = 0;
+        ATTR_IN(A_POP_MISS);
         SLAM_LOCK();
         if (G.head != G.tail) { r = G.ring[G.tail % SLAM_RING]; G.tail++; got = 1; }
         SLAM_UNLOCK();
+        ATTR_POP_DONE(got);
+        ATTR_CNT(got ? C_POLL_HIT : C_POLL_MISS, 1);
         if (!got) return 0;
+        ATTR_CNT(r.type == REC_SONAR ? C_REC_SONAR : C_REC_MARK, 1);
         if (r.type == REC_SONAR) {
+            ATTR_IN(A_CONSUME);
             consume_sonar(&r);
+            ATTR_OUT();
         } else if (r.type == REC_BEGIN) {
             SLAM_LOCK(); G.begin_pending--; SLAM_UNLOCK();
             G.sweeping = 1; G.nsw = 0; G.sw_t0 = G.t_us; G.sw_yaw0 = G.yaw_rel; G.travelled = 0.0f;
@@ -691,17 +747,30 @@ static int idle_step(void) {
     return 1;
 }
 
+#ifdef SLAM_ATTR
+static int step_impl(void);
 int slam_step(void) {
+    ATTR_IN(A_STEP);
+    int r = step_impl();
+    ATTR_OUT();
+    return r;
+}
+static int step_impl(void) {
+#define PHASE(id, call) ATTR_IN(id); call; ATTR_OUT(); break
+#else
+#define PHASE(id, call) call; break
+int slam_step(void) {
+#endif
     switch (G.ph) {
     case PH_IDLE: return idle_step() || G.head != G.tail;
-    case PH_ASM: ph_asm(); break;
-    case PH_STARTS: ph_starts(); break;
-    case PH_FIT: ph_fit(); break;
-    case PH_SELECT: ph_select(); break;
-    case PH_FRAME: ph_frame(); break;
-    case PH_HEAD: ph_head(); break;
-    case PH_INTEG: ph_integ(); break;
-    default: ph_merge(); break;
+    case PH_ASM: PHASE(A_ASM, ph_asm());
+    case PH_STARTS: PHASE(A_STARTS, ph_starts());
+    case PH_FIT: PHASE(A_FIT, ph_fit());
+    case PH_SELECT: PHASE(A_SELECT, ph_select());
+    case PH_FRAME: PHASE(A_FRAME, ph_frame());
+    case PH_HEAD: PHASE(A_HEAD, ph_head());
+    case PH_INTEG: PHASE(A_INTEG, ph_integ());
+    default: PHASE(A_MERGE, ph_merge());
     }
     return 1;
 }
