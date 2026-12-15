@@ -1,0 +1,64 @@
+// node tests for the page's pure modules; run by tests/test_teleop_web_3d.py (reads JSON fixtures from argv[2])
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { TelemetryBuffer, lerpAngle } from '../../scripts/web_static/lib/interp.js';
+import { buildFrameTree, worldMatrix, position, sonarHit, transformPoint } from '../../scripts/web_static/lib/frames.js';
+import { decodeBlock, BlockCache } from '../../scripts/web_static/lib/mapblock.js';
+import { mapXrInput } from '../../scripts/web_static/lib/xrinput.js';
+
+const fx = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+
+// --- frames: composed world positions match Python's URDF composition within 1 mm
+const tree = buildFrameTree(fx.frames);
+for (const c of fx.cases) {
+  const m = worldMatrix(tree, c.link, c.pose, c.roll, c.pitch, c.wheel);
+  const p = position(m);
+  for (let i = 0; i < 3; i++) near(p[i], c.expect[i], 1e-3, `${c.link} ${c.name}[${i}]`);
+}
+{ // sonar hit for pose (1, 0, 90 deg), range 0.5: sonar at x=0.08 ahead, heading +y => (1, 0.58, 0.0825)
+  const h = sonarHit(tree, { x: 1, y: 0, yaw: Math.PI / 2 }, 0, 0, 0.5);
+  near(h[0], 1.0, 1e-6, 'hit x'); near(h[1], 0.58, 1e-6, 'hit y'); near(h[2], 0.0825, 1e-6, 'hit z');
+}
+
+// --- interpolation: smooth, ~50 ms behind, snaps over a gap, shortest-way angles
+{
+  const b = new TelemetryBuffer(); const out = {};
+  const S = (x, yaw = 0) => ({ x, y: 0, yaw, roll: 0, pitch: 0, left: x, right: x });
+  for (let i = 0; i <= 10; i++) b.push(i * 50, 1000 + i * 50, S(i * 0.05));   // 1 m/s, 20 Hz
+  assert.ok(b.sample(1000 + 500 + 50, out));                                  // display = newest + 50 ms - 50 ms delay
+  near(out.x, 0.5, 1e-6, 'x at newest');
+  b.sample(1000 + 275 + 50, out); near(out.x, 0.275, 1e-6, 'x interpolated');
+  b.sample(1000 + 500 + 150, out); near(out.x, 0.6, 1e-6, 'extrapolation capped at 100 ms');
+  const g = new TelemetryBuffer();
+  g.push(0, 0, S(0)); g.push(50, 50, S(0.05)); g.push(1000, 1000, S(2));        // 950 ms gap
+  g.sample(1000 - 25, out); near(out.x, 2, 1e-9, 'snap across a gap');
+  near(lerpAngle(3.0, -3.0, 0.5), Math.PI, 0.2, 'angle wraps the short way');
+  const a = new TelemetryBuffer(); a.push(0, 0, S(0, 3.1)); a.push(100, 100, S(0, -3.1));
+  a.sample(100 + 50 - 0, out); assert.ok(Math.abs(Math.abs(out.yaw) - Math.PI) < 0.1, 'yaw via the short arc');
+}
+
+// --- map block decode equals Python's encoding
+{
+  const d = decodeBlock(fx.block.d);
+  assert.deepEqual(Array.from(d.sdf), fx.block.sdf); assert.deepEqual(Array.from(d.w), fx.block.w); assert.deepEqual(Array.from(d.occ), fx.block.occ);
+  const c = new BlockCache(); const ch = c.apply({ epoch: 1, rev: 3, res: 0.04, trunc: 0.08, blocks: [{ b: fx.block.b, d: fx.block.d }] });
+  assert.equal(ch.length, 1); assert.equal(c.apply({ epoch: 1, rev: 2, blocks: [{ b: fx.block.b, d: fx.block.d }] }).length, 0);   // stale diff ignored
+  assert.equal(c.apply({ epoch: 2, rev: 0, blocks: [] }).length, 0); assert.equal(c.blocks.size, 0);                              // new epoch clears
+  // micro-benchmark: decode + instance fill for 100 blocks, generous bound
+  const t0 = performance.now(); let n = 0;
+  for (let r = 0; r < 100; r++) { const x = decodeBlock(fx.block.d); for (let i = 0; i < 256; i++) if (x.occ[i] >= 6) n++; }
+  const ms = performance.now() - t0; console.log(`map decode x100 blocks: ${ms.toFixed(2)} ms`); assert.ok(ms < 200, 'decode too slow');
+}
+
+// --- XR input mapping: deadman on right grip, A/X stop, deadzone, tracking loss
+{
+  const o = {}; const pad = (axes, grip, a) => ({ axes, buttons: [{}, { pressed: grip }, {}, {}, { pressed: a }] });
+  mapXrInput(pad([0, 0, 0.0, -1.0], true, false), null, o); assert.ok(o.active && o.f > 0.99 && o.t === 0);
+  mapXrInput(pad([0, 0, 0.0, -1.0], false, false), null, o); assert.ok(!o.active && o.f === 0, 'no grip -> zero');
+  mapXrInput(pad([0, 0, 0.0, -1.0], true, true), null, o); assert.ok(o.stop && !o.active, 'A = stop');
+  mapXrInput(pad([0, 0, 0.0, -1.0], true, false), pad([], false, true), o); assert.ok(o.stop, 'X = stop');
+  mapXrInput(pad([0, 0, 0.1, -0.1], true, false), null, o); assert.ok(o.active && o.f === 0 && o.t === 0, 'deadzone');
+  mapXrInput(null, null, o); assert.ok(!o.active && o.f === 0, 'tracking lost -> zero');
+}
+console.log('js ok');

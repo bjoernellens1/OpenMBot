@@ -639,6 +639,9 @@ def serve(robot, listen, token=None, diagnostics=None, ssl_context=None):
     server = ThreadingHTTPServer((host, int(port)), make_handler(teleop, token, hub, frames))
     server.daemon_threads = True
     if ssl_context is not None:
+        # a phone that has not accepted the certificate yet aborts handshakes: not worth a traceback
+        server.handle_error = lambda request, client_address: None
+    if ssl_context is not None:
         server.socket = ssl_context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     server.hub = hub
     return teleop, worker, server

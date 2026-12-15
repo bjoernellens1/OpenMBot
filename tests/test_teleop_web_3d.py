@@ -1,0 +1,315 @@
+"""Tests for the 3D teleop page: static assets, PWA, TLS, backends/modes, telemetry, sparse map, JS modules."""
+import json
+import math
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
+import teleop_web  # noqa: E402
+from openmbot import sparse_map, telemetry  # noqa: E402
+from openmbot.frames import frames_from_urdf  # noqa: E402
+from openmbot.sim_arena import ArenaRobot, Box  # noqa: E402
+
+NODE = shutil.which("node")
+
+
+def _serve(robot=None, token=None):
+    robot = robot or teleop_web.FakeRobot()
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0", token=token)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return robot, teleop, worker, server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def _get(url):
+    with urllib.request.urlopen(url) as r:
+        return r.status, r.headers.get("Content-Type"), r.read()
+
+
+def _post(base, path, obj):
+    return json.loads(urllib.request.urlopen(urllib.request.Request(base + path, json.dumps(obj).encode())).read())
+
+
+# ---- static assets, PWA ------------------------------------------------------------------------
+def test_static_assets_content_types_and_meshes_index():
+    robot, teleop, worker, server, base = _serve()
+    try:
+        status, kind, body = _get(base + "/static/three/three.module.min.js")
+        assert status == 200 and kind.startswith("text/javascript") and b"three" in body[:400].lower()
+        assert _get(base + "/static/three/addons/loaders/GLTFLoader.js")[1].startswith("text/javascript")
+        assert _get(base + "/static/scene.js")[1].startswith("text/javascript")
+        assert _get(base + "/static/icons/icon-192.png")[1] == "image/png"
+        assert _get(base + "/static/icons/icon-maskable-512.png")[2][:8] == b"\x89PNG\r\n\x1a\n"
+        assert _get(base + "/static/icons/apple-touch-icon.png")[1] == "image/png"
+        status, kind, body = _get(base + "/meshes/index.json")
+        assert kind == "application/json" and isinstance(json.loads(body)["files"], list)
+        for name in json.loads(body)["files"]:
+            assert _get(base + "/meshes/" + name)[1] == "model/gltf-binary"
+        frames = json.loads(_get(base + "/frames.json")[2])
+        assert frames["root"] == "base_footprint" and any(j["child"] == "sonar_link" for j in frames["joints"])
+        for bad in ("/static/../teleop_web.py", "/static/%2e%2e/teleop_web.py", "/meshes/../../README.md"):
+            with pytest.raises(urllib.error.HTTPError):
+                _get(base + bad)
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_manifest_icons_and_service_worker():
+    robot, teleop, worker, server, base = _serve()
+    try:
+        status, kind, body = _get(base + "/manifest.webmanifest")
+        m = json.loads(body)
+        assert kind == "application/manifest+json"
+        assert m["name"] == "OpenMBot Drive" and m["short_name"] == "OpenMBot" and m["display"] == "standalone"
+        assert m["start_url"] == "/" and m["scope"] == "/" and m["orientation"] == "any"
+        assert {"any", "maskable"} <= {i["purpose"] for i in m["icons"]}
+        assert {i["sizes"] for i in m["icons"]} >= {"192x192", "512x512"}
+        for icon in m["icons"]:
+            assert _get(base + icon["src"])[1] == "image/png"
+        status, kind, sw = _get(base + "/sw.js")
+        assert kind.startswith("text/javascript") and b"__VERSION__" not in sw and b"openmbot-drive-" in sw
+        html = _get(base + "/")[2].decode()
+        for needle in ("apple-mobile-web-app-capable", "viewport-fit=cover", 'rel="manifest"', "apple-touch-icon", "importmap"):
+            assert needle in html
+        assert "http://" not in html.replace("http://www.w3.org", "") and "https://" not in html
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_service_worker_syntax_and_excludes_live_paths(tmp_path):
+    sw = (ROOT / "scripts/web_static/sw.js").read_text()
+    path = tmp_path / "sw.js"
+    path.write_text(sw)
+    assert subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True).returncode == 0
+    live = re.search(r"const LIVE = \[(.*?)\]", sw).group(1)
+    for endpoint in ("/cmd", "/state", "/telemetry", "/map", "/mode", "/sim", "/ws", "/api"):
+        assert f"'{endpoint}'" in live
+    # the fetch handler returns (no respondWith) for those paths before any cache lookup
+    handler = sw[sw.index("addEventListener('fetch'"):]
+    assert handler.index("LIVE.some") < handler.index("respondWith")
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_page_modules_pass_node_check(tmp_path):
+    files = [ROOT / "scripts/web_static/scene.js", *(ROOT / "scripts/web_static/lib").glob("*.js")]
+    for f in files:
+        copy = tmp_path / (f.stem + ".mjs")
+        copy.write_text(f.read_text())
+        result = subprocess.run([NODE, "--check", str(copy)], capture_output=True, text=True)
+        assert result.returncode == 0, (f, result.stderr)
+
+
+def test_scene_frame_function_has_no_per_frame_allocation():
+    src = (ROOT / "scripts/web_static/scene.js").read_text()
+    body = src[src.index("function frame(time, xrFrame)"):src.index("let lastCompute = 0;")]
+    assert "new THREE." not in body and not re.search(r"\bnew \w+\(", body), "allocation in the render function"
+    assert not re.search(r"[=(,]\s*\{[^}]*:", body.replace("{ ", "{")), "object literal in the render function"
+
+
+def test_make_certificate_in_tmp_dir(tmp_path):
+    if shutil.which("openssl") is None:
+        pytest.importorskip("cryptography")
+    cert, key = teleop_web.make_certificate(tmp_path / "tls", ["localhost", "robotpc"], ["127.0.0.1", "192.168.1.20"])
+    assert cert.read_text().startswith("-----BEGIN CERTIFICATE-----") and key.stat().st_mode & 0o077 == 0
+    if shutil.which("openssl"):
+        text = subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-text"], capture_output=True, text=True).stdout
+        assert "192.168.1.20" in text and "robotpc" in text
+    again = teleop_web.make_certificate(tmp_path / "tls", ["localhost", "robotpc"], ["127.0.0.1", "192.168.1.20"])
+    assert again == (cert, key)
+    context = __import__("ssl").SSLContext(__import__("ssl").PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+
+
+# ---- backends and modes ------------------------------------------------------------------------
+class _Stub:
+    def __init__(self, fail_connect=False):
+        self.calls, self.fail_connect, self.closed = [], fail_connect, False
+
+    def arm(self): self.calls.append("arm")
+
+    def stop(self): self.calls.append("stop")
+
+    def command_velocity(self, *a):
+        if self.fail_connect:
+            raise ConnectionError("no robot")
+        self.calls.append(("cmd", a))
+
+    def read_sensors(self):
+        if self.fail_connect:
+            raise ConnectionError("no robot")
+        return None
+
+    def close(self): self.closed = True
+
+    def telemetry(self): return {}
+
+
+def test_mode_switch_stops_old_backend_and_routes_only_to_active():
+    sim, real = _Stub(), _Stub()
+    robot = teleop_web.ModeRobot(sim, real, "sim")
+    robot.command_velocity(0.1, 0.0, 0.3)
+    robot.set_mode("real")
+    assert sim.calls[-1] == "stop" and real.calls == []
+    robot.command_velocity(0.2, 0.0, 0.3)
+    assert real.calls == [("cmd", (0.2, 0.0, 0.3))] and sim.calls.count("stop") == 1
+    robot.set_mode("sim")
+    assert real.calls[-1] == "stop" and real.closed  # leaving real stops it and frees the Link slot
+    with pytest.raises(ValueError):
+        robot.set_mode("bogus")
+
+
+def test_real_mode_never_falls_back_to_sim():
+    sim, real = _Stub(), _Stub(fail_connect=True)
+    robot = teleop_web.ModeRobot(sim, real, "real")
+    with pytest.raises(ConnectionError):
+        robot.command_velocity(0.1, 0, 0.3)
+    with pytest.raises(ConnectionError):
+        robot.read_sensors()
+    assert sim.calls == []
+
+
+def test_http_mode_switch_resets_deadman_and_holds_commands():
+    sim = teleop_web.SimBackend()
+    real = _Stub()
+    robot = teleop_web.ModeRobot(sim, real, "sim")
+    diag = teleop_web.ModeDiagnostics(robot, teleop_web.SimDiagnostics(sim), teleop_web.LinkDiagnostics(None))
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0", diagnostics=diag)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        assert _post(base, "/cmd", {"forward": 1, "speed": 0.2})["mode"] == "sim"
+        assert _post(base, "/mode", {"mode": "real"}) == {"mode": "real"}
+        assert teleop.analog is None
+        state = _post(base, "/cmd", {"forward": 1, "speed": 0.2})   # a held stick right after the switch
+        assert state["mode"] == "real" and teleop.analog[0] == 0.0 and teleop.analog[1] == 0.0
+        assert ("cmd", (0.2, 0.0, 0.3)) not in real.calls
+        with pytest.raises(urllib.error.HTTPError):
+            _post(base, "/mode", {"mode": "nope"})
+        assert _post(base, "/mode", {"mode": "sim"}) == {"mode": "sim"}
+        assert _post(base, "/sim/reset", {}) == {"mode": "sim"}
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_sim_needs_no_network_and_sonar_raycast_hits_wall():
+    arena = ArenaRobot(boxes=())
+    assert arena.sonar_range() == pytest.approx(2.0 - 0.08, abs=1e-9)  # +x wall at 2.0, sensor 0.08 ahead
+    boxed = ArenaRobot(boxes=(Box(1.0, 0.0, 0.1, 0.5),))
+    assert boxed.sonar_range() == pytest.approx(0.9 - 0.08, abs=1e-9)
+    boxed.command_velocity(0.5, 0.0, 5.0)
+    boxed.advance(5.0)
+    assert boxed.pose[0] < 0.9 - 0.08 + 1e-6  # stopped by the box, never inside it
+    assert Box(0, 0, 0.1, 0.1).ray_distance(-1, 0, 1, 0) == pytest.approx(0.9)
+    assert Box(0, 0, 0.1, 0.1).ray_distance(-1, 0, -1, 0) == math.inf
+
+
+def test_telemetry_key_parity_between_backends():
+    payloads = {}
+    for mode, real_stub in (("sim", None), ("real", _FakeSampleBackend())):
+        sim = teleop_web.SimBackend()
+        robot = teleop_web.ModeRobot(sim, real_stub or _Stub(), mode)
+        diag = teleop_web.ModeDiagnostics(robot, teleop_web.SimDiagnostics(sim), teleop_web.LinkDiagnostics(None))
+        teleop = teleop_web.AnalogTeleop(robot, diag)
+        hub = teleop_web.TelemetryHub(teleop)
+        teleop.sample = robot.read_sensors()
+        assert hub.step()
+        payloads[mode] = json.loads(hub.payload)
+    assert set(payloads["sim"]) == set(payloads["real"]) >= set(telemetry.TELEMETRY_KEYS) - {"map"}
+    assert payloads["real"]["roll"] is None and payloads["real"]["colors"] is None   # not on the Link
+    assert payloads["real"]["pose_source"] == "wheel-odometry" and payloads["sim"]["pose_source"] == "simulator"
+    assert set(payloads["sim"]["wheel"]) == set(payloads["real"]["wheel"])
+
+
+class _FakeSampleBackend(_Stub):
+    def read_sensors(self):
+        from openmbot.sensors import SensorSample
+        return SensorSample(1.0, 1.0, 300.0, 12.0, "host_receipt", device_time_us=5_000_000, range_device_time_us=5_000_000)
+
+
+# ---- telemetry maths ---------------------------------------------------------------------------
+def test_tilt_and_range_mapping_and_odometry():
+    assert telemetry.tilt_from_accel(0, 0, 1) == (0.0, 0.0)
+    roll, pitch = telemetry.tilt_from_accel(0.0, math.sin(0.3), math.cos(0.3))
+    assert roll == pytest.approx(0.3) and pitch == pytest.approx(0.0)
+    roll, pitch = telemetry.tilt_from_accel(-math.sin(0.2), 0.0, math.cos(0.2))
+    assert pitch == pytest.approx(0.2)                       # pitch = atan2(-ax, hypot(ay, az))
+    flt = telemetry.TiltFilter(alpha=0.5)
+    assert flt.update(0.2, 0.0) == (0.2, 0.0) and flt.update(0.0, 0.0)[0] == pytest.approx(0.1)
+    assert telemetry.range_to_m(300.0) is None and telemetry.range_to_m(None) is None
+    assert telemetry.range_to_m(0.5) == 0.5 and telemetry.range_to_m(float("nan")) is None
+    odom = telemetry.WheelOdometry(0.05, 0.1)
+    odom.update(0.0, 0.0, 0.0)
+    x, y, yaw = odom.update(2.0, 2.0, 1.0)                    # both wheels 2 rad * 0.05 m
+    assert (x, y, yaw) == pytest.approx((0.1, 0.0, 0.0))
+
+
+# ---- sparse map --------------------------------------------------------------------------------
+def test_tsdf_converges_to_wall_zero_crossing_and_noecho_never_occupies():
+    m = sparse_map.SparseMap()
+    for _ in range(15):
+        m.integrate(0.0, 0.0, 0.0, 0.5)                       # wall at x = 0.5
+    cells = [(x / 100.0, m.sample(x / 100.0, 0.0)) for x in range(40, 61)]
+    cross = [x for (x, (occ, sdf, w)), (_, (_, nsdf, _)) in zip(cells, cells[1:]) if sdf is not None and nsdf is not None and sdf >= 0 > nsdf]
+    assert cross and abs(cross[0] - 0.5) <= 0.04 + 1e-9
+    free = sparse_map.SparseMap()
+    for _ in range(30):
+        free.integrate(0.0, 0.0, 0.3, None)
+    assert all(b[0][i] <= 0 for b in free.blocks.values() for i in range(256))
+    assert sum(1 for b in free.blocks.values() for w in b[2] if w) > 0
+
+
+def test_sparse_blocks_allocated_on_demand_and_diff_roundtrip():
+    m = sparse_map.SparseMap()
+    m.integrate(25.0, -40.0, 1.0, 0.3)                         # far from any "initial extent"
+    assert m.blocks and all(abs(k[0]) > 10 and abs(k[1]) > 10 for k in m.blocks)
+    diff = m.take_diff()
+    assert diff and not m.take_diff()                          # change-only: second call is empty
+    key, sdf, w, occ = sparse_map.decode_block(diff[0])
+    block = m.blocks[key]
+    assert sdf == list(block[1]) and w == list(block[2]) and occ == list(block[0])
+    with pytest.raises(ValueError):
+        sparse_map.decode_block({"b": [0, 0], "d": "AAAA"})
+
+
+# ---- JS module tests ---------------------------------------------------------------------------
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_js_modules_match_python(tmp_path):
+    import dashboard
+    frames = frames_from_urdf(dashboard.load_robot_description())
+    tree = {j["child"]: j for j in frames["joints"]}
+
+    def compose(link, x, y, yaw):  # independent Python composition for level poses (rpy = 0 in the URDF)
+        pos, chain, name = [0.0, 0.0, 0.0], [], link
+        while name in tree:
+            chain.append(tree[name]); name = tree[name]["parent"]
+        for j in chain:
+            assert j["rpy"] == [0.0, 0.0, 0.0]
+            pos = [a + b for a, b in zip(pos, j["xyz"])]
+        c, s = math.cos(yaw), math.sin(yaw)
+        return [x + c * pos[0] - s * pos[1], y + s * pos[0] + c * pos[1], pos[2]]
+
+    cases = []
+    for link in ("sonar_link", "left_wheel", "right_wheel", "color_spot_0", "caster_link"):
+        for pose in ({"x": 0.0, "y": 0.0, "yaw": 0.0}, {"x": 1.0, "y": -2.0, "yaw": 0.7}):
+            cases.append({"link": link, "name": "pose", "pose": pose, "roll": 0, "pitch": 0, "wheel": None,
+                          "expect": compose(link, pose["x"], pose["y"], pose["yaw"])})
+    m = sparse_map.SparseMap()
+    for _ in range(6):
+        m.integrate(0.0, 0.0, 0.0, 0.4)
+    enc = m.encode_block(sorted(m.blocks)[0])
+    key, sdf, w, occ = sparse_map.decode_block(enc)
+    fixture = tmp_path / "fx.json"
+    fixture.write_text(json.dumps({"frames": frames, "cases": cases, "block": {**enc, "sdf": sdf, "w": w, "occ": occ}}))
+    result = subprocess.run([NODE, str(ROOT / "tests/js/lib.test.mjs"), str(fixture)], capture_output=True, text=True, cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "js ok" in result.stdout

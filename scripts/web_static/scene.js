@@ -160,15 +160,17 @@ async function tryMeshes() {
     const [b, w] = await Promise.all([loader.loadAsync('/meshes/' + bodyF), loader.loadAsync('/meshes/' + wheelF)]);
     for (const g of [N.base_link, ...Object.values(wheels), N.caster_link]) for (const c of [...g.children]) if (c.isMesh) g.remove(c);
     b.scene.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-    N.base_link.add(b.scene);
-    for (const side of ['left_wheel', 'right_wheel']) { const c = w.scene.clone(true); c.traverse((o) => { if (o.isMesh) o.castShadow = true; }); N[side].add(c); }
+    // GLBs carry the glTF Y-up node transform: undo it once per mesh to sit in the ROS-frame link
+    const hold = (obj, link) => { const h = new THREE.Group(); h.rotation.x = Math.PI / 2; h.add(obj); link.add(h); };
+    hold(b.scene, N.base_link);
+    for (const side of ['left_wheel', 'right_wheel']) { const c = w.scene.clone(true); c.traverse((o) => { if (o.isMesh) o.castShadow = true; }); hold(c, N[side]); }
     return true;
   } catch (e) { return false; }
 }
 
 // ---------------------------------------------------------------- sensor overlays
 // sonar: translucent cone along sonar_link +x, glowing end disc/rim, pulse, no-echo dashed cone
-const HALF = THREE.MathUtils.degToRad(12);
+const HALF = THREE.MathUtils.degToRad(9);   // stylised (the real beam is wider)
 function coneGeo() {
   const g = new THREE.ConeGeometry(Math.tan(HALF), 1, 28, 1, true); g.rotateZ(-Math.PI / 2); g.translate(0.5, 0, 0);
   const n = g.attributes.position.count, a = new Float32Array(n), u = new Float32Array(n);
@@ -293,7 +295,7 @@ function updateColor(cols, sampled, nowMs, tMs, pose) {
     d.visible = has && !!l; if (!has || !l) { col.fill(0, k * 6, k * 6 + 6); continue; }
     l.getWorldPosition(BW); odom.worldToLocal(BW);     // spot link in odom, projected to the floor
     colorVec(cols[k], CV);
-    d.position.set(BW.x, BW.y, 0.003); d.material.color.setRGB(CV[0], CV[1], CV[2]); d.material.opacity = 0.95;
+    d.position.set(BW.x, BW.y, 0.003); d.material.color.setRGB(CV[0], CV[1], CV[2]); d.material.opacity = 0.7;
     pos[k * 6] = BW.x; pos[k * 6 + 1] = BW.y; pos[k * 6 + 2] = BW.z; pos[k * 6 + 3] = BW.x; pos[k * 6 + 4] = BW.y; pos[k * 6 + 5] = 0.003;
     col[k * 6] = CV[0] * 0.8; col[k * 6 + 1] = CV[1] * 0.8; col[k * 6 + 2] = CV[2] * 0.8; col[k * 6 + 3] = CV[0]; col[k * 6 + 4] = CV[1]; col[k * 6 + 5] = CV[2];
     if (sampled && Math.hypot(BW.x - stampX, BW.y - stampY) > 0.02 && k === 0) { stampX = BW.x; stampY = BW.y; stampGo = true; }
@@ -303,6 +305,7 @@ function updateColor(cols, sampled, nowMs, tMs, pose) {
     stampGo = false;
     for (let k = 0; k < SPOT; k++) {
       const d = discs[k]; if (!d.visible) continue;
+      const c = cols[k]; if (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 40 && Math.max(c.r, c.g, c.b) > 90) continue;   // plain floor: no stamp
       const i = stampHead; stampHead = (stampHead + 1) % STAMPS; stampT[i] = nowMs;
       SM.makeTranslation(d.position.x, d.position.y, 0.0015); stampMesh.setMatrixAt(i, SM);
       colorVec(cols[k], CV); stampRGB[i * 3] = CV[0]; stampRGB[i * 3 + 1] = CV[1]; stampRGB[i * 3 + 2] = CV[2];
