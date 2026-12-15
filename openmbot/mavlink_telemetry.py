@@ -23,6 +23,7 @@ except ImportError:  # pymavlink is optional on the host
 
 PORT = 14550
 STALE_S = 1.5
+POWER_STALE_S = 5.0  # one-Hz power reports can miss several cycles on a busy radio
 GCS_SYSTEM, GCS_COMPONENT = 255, 190
 PRIVATE_IDS = {42000: "OPENMBOT_STATE", 42001: "OPENMBOT_PRESENTATION", 42150: "OPENMBOT_HW", 42200: "OPENMBOT_POST", 42220: "OPENMBOT_POWER"}
 POST_STALE_S = 15.0  # the firmware repeats the record every 5 s
@@ -224,6 +225,27 @@ class MavlinkTelemetry:
                 "age_s": self.stream_age(now), "clock_offset_ms": None if self.clock_offset_ns is None
                 else round(self.clock_offset_ns / 1e6, 3)}
 
+    def battery_snapshot(self, now=None, *, power=None):
+        """Read fresh battery fields from the standard reports, then the private power report."""
+        now = self._clock() if now is None else now
+        battery = self._get("BATTERY_STATUS", now, POWER_STALE_S)
+        status = self._get("SYS_STATUS", now, POWER_STALE_S)
+        percent = next((msg.battery_remaining for msg in (battery, status)
+                        if msg is not None and 0 <= msg.battery_remaining <= 100), None)
+        if battery is not None and 0 < battery.voltages[0] < _NO_VOLTAGE:
+            voltage = battery.voltages[0] / 1000.0
+        elif status is not None and 0 < status.voltage_battery < _NO_VOLTAGE:
+            voltage = status.voltage_battery / 1000.0
+        else:
+            voltage = None
+        if voltage is None or percent is None:
+            if power is None:
+                report = self._get("OPENMBOT_POWER", now, POWER_STALE_S)
+                power = power_state.decode(report) if report is not None else {}
+            voltage = power.get("battery_v") if voltage is None else voltage
+            percent = power.get("battery_percent") if percent is None else percent
+        return {"battery_v": voltage, "battery_percent": percent}
+
     def snapshot(self, now=None):
         """Telemetry fields in the hub's format; None for everything not currently streamed."""
         now = self._clock() if now is None else now
@@ -248,14 +270,10 @@ class MavlinkTelemetry:
         imu = self._get("SCALED_IMU", now)
         if imu is not None:
             tel["accel_x_g"] = imu.xacc / 1000.0   # FRD x forward, same sign as the robot's forward
-        battery = self._get("BATTERY_STATUS", now)
-        if battery is not None and battery.voltages[0] != _NO_VOLTAGE:
-            tel["battery_v"] = battery.voltages[0] / 1000.0
-        power = self._get("OPENMBOT_POWER", now)
+        power = self._get("OPENMBOT_POWER", now, POWER_STALE_S)
         if power is not None:
             tel["power"] = power_state.decode(power)
-            if tel["power"]["battery_v"] is not None:
-                tel["battery_v"] = tel["power"]["battery_v"]
+        tel.update(self.battery_snapshot(now, power=tel["power"] or {}))
         distance = self._get("DISTANCE_SENSOR", now)
         if distance is not None:
             tel["range_m"] = distance.current_distance / 100.0

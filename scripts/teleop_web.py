@@ -39,7 +39,7 @@ from openmbot.mapping import Calibration  # noqa: E402
 from openmbot.sensors import SensorSample  # noqa: E402
 from openmbot.sim_arena import TRACK, ArenaRobot  # noqa: E402
 
-_CAL = Calibration()
+_CAL = Calibration(gyro_weight=0.95)
 from openmbot.model import mbot2_spec  # noqa: E402
 SONAR_LINK_XY = tuple(mbot2_spec.FRAME["sonar_link"].xyz[:2])   # base_link -> sonar_link, single source
 
@@ -58,7 +58,7 @@ def _power_view(power):
     if not power:
         return None
     keys = ("operating_state", "supply", "chassis", "usb", "battery_level", "battery_v", "battery_percent",
-            "charging", "chassis_off", "chassis_conflict", "motion_block")
+            "charging", "chassis_off", "chassis_conflict", "motion_block", "confidence", "conflicts", "usb_link_age_s")
     return {k: power.get(k) for k in keys}
 
 
@@ -339,7 +339,9 @@ class ReconnectingRobot:
 
     def battery_state(self):
         client = getattr(self._robot, "_client", None) if self._robot is not None else None
-        return client.battery_state() if client is not None else None
+        if client is not None:
+            return client.battery_state()
+        return self.mavlink.battery_snapshot() if self.mavlink is not None else None
 
     def telemetry(self):
         """MAVLink-sourced fields of the real robot; {} until streams arrive or without pymavlink."""
@@ -441,20 +443,27 @@ class TelemetryHub:
 
     MAP_PERIOD_S = 0.2
 
-    def __init__(self, teleop, sonar_offset=None, rate_hz=30.0):
+    def __init__(self, teleop, sonar_offset=None, rate_hz=30.0, calibration=None, quad_palette=None):
         from openmbot.sparse_map import PoseTrack, SparseMap
         from openmbot.telemetry import LiftDetector, PoseSelector, TiltFilter, WheelOdometry, YawUnwrapper
         self.teleop, self.rate_s = teleop, 1.0 / rate_hz
+        self.calibration = calibration or _CAL
+        self.quad_palette = quad_palette or {}
+        cal = self.calibration
         self.sonar_offset = SONAR_LINK_XY if sonar_offset is None else sonar_offset   # base_link -> sonar_link
         self.track = PoseTrack()
-        self.odom = WheelOdometry(_CAL.wheel_radius_m, _CAL.wheel_track_m)           # wheels only
-        self.fused = WheelOdometry(_CAL.wheel_radius_m, _CAL.wheel_track_m)          # wheels + IMU yaw
+        wheel_scales = {"left_scale": cal.left_encoder_scale, "right_scale": cal.right_encoder_scale}
+        self.odom = WheelOdometry(cal.wheel_radius_m, cal.wheel_track_m, **wheel_scales)
+        self.fused = WheelOdometry(cal.wheel_radius_m, cal.wheel_track_m, **wheel_scales,
+                                   gyro_weight=cal.gyro_weight, gyro_scale=cal.gyro_scale, gyro_bias_rps=cal.gyro_bias_rps)
         self.selector, self.lift, self.imu_yaw = PoseSelector(), LiftDetector(), YawUnwrapper()
         self.tilt = TiltFilter()
         self.map = SparseMap()
         self.debug = None          # optional DebugLog: telemetry snapshots at 5 Hz
         self._debug_t = 0.0
         self._track_t = None
+        self._echo_t = None
+        self._imu_alignment = None
         self.mirror = None
         self._sim_stream, self._decay_t = False, 0.0
         try:
@@ -474,6 +483,8 @@ class TelemetryHub:
         self.lift.reset()
         self.imu_yaw = type(self.imu_yaw)()
         self._track_t = None
+        self._echo_t = None
+        self._imu_alignment = None
         self.map.clear()
         self.track = type(self.track)()
         self.tilt = type(self.tilt)()
@@ -489,6 +500,9 @@ class TelemetryHub:
         if mode != self.mode:
             self.mode = mode
             self.reset()
+            map_cal = self.calibration if mode == "real" else _CAL
+            self.map.beam_half = map_cal.sonar_beam_width_rad / 2
+            self.map.carve_max = map_cal.sonar_max_range_m
         led, screen = None, 0
         tel = robot.telemetry() if hasattr(robot, "telemetry") else {}
         if mode != getattr(robot, "mode", "sim"):
@@ -507,8 +521,14 @@ class TelemetryHub:
             return True
         self._last_sample = s
         self._screen_sent = screen
+        cal = self.calibration
         t_s = s.device_time_us / 1e6 if s.device_time_us is not None else s.timestamp_s
-        rng = range_to_m(s.range_m if s.range_m is not None else tel.get("range_m"))
+        raw_range = s.range_m if s.range_m is not None else tel.get("range_m")
+        rng = range_to_m(raw_range)
+        if rng is not None and mode == "real":
+            rng = rng * cal.sonar_range_scale + cal.sonar_range_bias_m
+            if not 0 < rng <= cal.sonar_max_range_m:
+                rng = None
         t_echo = s.range_device_time_us if s.range_device_time_us is not None else s.device_time_us
         have_wheels = s.left_encoder_rad is not None and s.right_encoder_rad is not None
         imu = tel.get("imu_yaw")
@@ -516,6 +536,10 @@ class TelemetryHub:
         imu_cont = self.imu_yaw.update(imu) if imu_ok else None
         ox, oy, oyaw = self.odom.update(s.left_encoder_rad, s.right_encoder_rad, t_s)
         fx, fy, fyaw = self.fused.update(s.left_encoder_rad, s.right_encoder_rad, t_s, imu_cont)
+        left_rps, right_rps = self.odom.left_rad_s, self.odom.right_rad_s
+        if mode == "real" and left_rps is not None and right_rps is not None:
+            left_rps *= cal.left_encoder_scale
+            right_rps *= cal.right_encoder_scale
         pose = tel.get("pose")
         quality, lifted = "ok", False
         pose_t_us = s.device_time_us or 0
@@ -530,14 +554,17 @@ class TelemetryHub:
                 if (rng is not None and s.range_device_time_us is not None and s.device_time_us is not None
                         and abs(s.device_time_us - t_echo) <= 250_000 and imu is not None):
                     echo = (t_echo / 1e6, rng, imu)
-                lifted = self.lift.update(s.timestamp_s, self.odom.left_rad_s, self.odom.right_rad_s, tel.get("gyro_z"),
-                                          tel.get("accel_x_g"), _CAL.wheel_radius_m, _CAL.wheel_track_m,
+                rate = tel.get("gyro_z")
+                if rate is not None:
+                    rate = (rate - cal.gyro_bias_rps) * cal.gyro_scale
+                lifted = self.lift.update(t_s, left_rps, right_rps, rate, tel.get("accel_x_g"),
+                                          cal.wheel_radius_m, cal.wheel_track_m,
                                           pitch=tilt[1] if tilt is not None else None, near_echo=echo)
             dev = (pose["x"], pose["y"], pose["yaw"]) if pose else None
             out, source, quality = self.selector.update(
-                s.timestamp_s, dev, (ox, oy, oyaw) if have_wheels else None,
-                (fx, fy, fyaw) if have_wheels and imu_cont is not None else None,
-                hold=lifted, device_stamp_us=tel.get("pose_t_us"))
+                t_s, dev, (ox, oy, oyaw) if have_wheels else None,
+                (fx, fy, fyaw) if have_wheels and self.imu_yaw.value is not None else None,
+                hold=lifted, device_stamp_us=tel.get("pose_t_us"), prefer_host=cal != _CAL)
             x, y, yaw = out if out is not None else (None, None, None)
             if source == "device-estimate" and tel.get("pose_t_us") is not None:
                 pose_t_us = tel["pose_t_us"]
@@ -547,16 +574,22 @@ class TelemetryHub:
         roll = pitch = None
         if tel.get("tilt"):
             roll, pitch = self.tilt.update(*tel["tilt"])
+        if self._imu_alignment is None and yaw is not None and imu is not None:
+            self._imu_alignment = _wrap(yaw - imu)
         if x is not None and not self._sim_stream:
             # real link: pose and sample both carry device time; map at the pose interpolated to the echo's stamp
             t_pose = (tel["pose_t_us"] if tel.get("pose_t_us") is not None and source == "device-estimate" else pose_t_us) / 1e6
             if self._track_t is not None and t_pose < self._track_t - 1.0:   # device clock restarted (reboot)
                 self.track = type(self.track)()
+                self._echo_t = None
             self._track_t = t_pose
             self.track.add(t_pose, x, y, yaw)
-            if not lifted:       # on a stand the body does not move: no new map evidence
-                px, py, pyaw = self.track.at(t_echo / 1e6) if t_echo is not None else (x, y, yaw)
-                self._map_sample(t_echo / 1e6 if t_echo is not None else t_s, px, py, pyaw, rng)
+            # Metered samples can repeat the last sonar packet. Feed the median and map only distinct echoes.
+            if (not lifted and raw_range is not None and t_echo is not None
+                    and (self._echo_t is None or t_echo > self._echo_t) and t_echo <= pose_t_us + 50_000):
+                self._echo_t = t_echo
+                px, py, pyaw = self.track.at(t_echo / 1e6)
+                self._map_sample(t_echo / 1e6, px, py, pyaw, rng)
         now = time.monotonic()
         diff = None
         if self.map.dirty and now - self._map_t >= self.MAP_PERIOD_S:
@@ -565,10 +598,16 @@ class TelemetryHub:
         d = self.teleop.diagnostics.snapshot()
         self._rates = [t for t in self._rates if now - t < 2.0] + [now]
         colors = tel.get("colors")
+        codes = tel.get("colors_raw")
+        if codes is not None:
+            colors = [self.quad_palette.get(code) for code in codes]
+            if any(color is None for color in colors):
+                colors = None
         payload = {
             "t_dev_us": s.device_time_us, "t_host_us": int(s.timestamp_s * 1e6),
             "pose": None if x is None else {"x": x, "y": y, "yaw": yaw}, "pose_source": source,
             "roll": roll, "pitch": pitch, "yaw_imu": None if imu is None else _wrap(imu),
+            "yaw_imu_odom": None if imu is None or self._imu_alignment is None else _wrap(imu + self._imu_alignment),
             "yaw_odom": yaw if x is not None else None, "pose_quality": quality, "on_stand": lifted,
             "stream": self._stream_info(robot, tel),
             "wheel": {"left_rad_s": self.odom.left_rad_s, "right_rad_s": self.odom.right_rad_s,
@@ -577,8 +616,13 @@ class TelemetryHub:
             "colors": None if colors is None else [
                 {"r": c[0], "g": c[1], "b": c[2], "grey": round(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2])}
                 for c in colors],
+            "colors_raw": codes,
+            "color_source": ("calibrated" if codes is not None else "rgb") if colors is not None
+                            else ("codes" if codes is not None else None),
             "yaw_gyro": tel.get("yaw_gyro"), "stop_reason": tel.get("stop_reason"),
-            "sound": tel.get("sound"), "battery_v": tel.get("battery_v"), "battery_percent": d.get("battery_percent"), "power": _power_view(tel.get("power")), "rtt_ms": d.get("rtt_ms"),
+            "sound": tel.get("sound"), "battery_v": tel.get("battery_v"),
+            "battery_percent": d.get("battery_percent") if mode == "sim" else tel.get("battery_percent", d.get("battery_percent")),
+            "power": _power_view(tel.get("power")), "rtt_ms": d.get("rtt_ms"),
             "arena": tel.get("arena"), "mode": mode, "link": d.get("state"),
             "led": list(self.mirror.led) if self.mirror is not None else None, "eyes": tel.get("eyes"), "screen": screen, "map": diff, "map_stats": {**self.map.stats(), "hz": round(len(self._rates) / 2.0, 1)},
         }
@@ -817,7 +861,8 @@ def make_handler(teleop, token=None, hub=None, frames=None):
     return Handler
 
 
-def serve(robot, listen, token=None, diagnostics=None, ssl_context=None, debug=None):
+def serve(robot, listen, token=None, diagnostics=None, ssl_context=None, debug=None, *, calibration=None,
+          quad_palette=None):
     host, port = listen.rsplit(":", 1)
     teleop = AnalogTeleop(robot, diagnostics)
     teleop.trace = debug
@@ -829,7 +874,8 @@ def serve(robot, listen, token=None, diagnostics=None, ssl_context=None, debug=N
     except Exception:  # the page falls back to built-in nominal offsets
         frames = None
     sonar = next((j["xyz"] for j in (frames or {}).get("joints", []) if j["child"] == "sonar_link"), None)
-    hub = TelemetryHub(teleop, sonar_offset=(sonar[0], sonar[1]) if sonar else None)
+    hub = TelemetryHub(teleop, sonar_offset=(sonar[0], sonar[1]) if sonar else None, calibration=calibration,
+                       quad_palette=quad_palette)
     hub.debug = debug
     threading.Thread(target=hub.run, daemon=True).start()
     server = ThreadingHTTPServer((host, int(port)), make_handler(teleop, token, hub, frames))
@@ -978,6 +1024,7 @@ def main(argv=None):
                          "or the OpenMBot Link over TCP (fallback)")
     ap.add_argument("--port", type=int, help="robot port (default 14550 MAVLink, 7447 Link)")
     ap.add_argument("--key", default="~/.config/openmbot/link.key")
+    ap.add_argument("--calibration", type=Path, help="real robot sensor and fusion calibration JSON")
     ap.add_argument("--listen", default="127.0.0.1:8080",
                     help="127.0.0.1:8080 (localhost, no token) or 0.0.0.0:8080 for phones (token required)")
     ap.add_argument("--token", help="access token for non-loopback --listen (default: random 8 chars)")
@@ -996,6 +1043,20 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
+    calibration = _CAL
+    quad_palette = {}
+    if args.calibration is not None:
+        try:
+            fields = json.loads(args.calibration.read_text(encoding="utf-8"))
+            raw_palette = fields.pop("quad_palette", {})
+            quad_palette = {int(code): rgb for code, rgb in raw_palette.items()}
+            if any(not 0 <= code <= 255 or not isinstance(rgb, list) or len(rgb) != 3
+                   or any(type(channel) is not int or not 0 <= channel <= 255 for channel in rgb)
+                   for code, rgb in quad_palette.items()):
+                raise ValueError("quad_palette needs 8-bit codes mapped to 8-bit RGB triples")
+            calibration = Calibration(**{"gyro_weight": _CAL.gyro_weight, **fields})
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            ap.error(f"Cannot load calibration: {error}")
     from openmbot.robot_factory import connect_robot
     host_name = args.host or "10.42.0.230"
     sim = SimBackend()
@@ -1016,7 +1077,8 @@ def main(argv=None):
     host, _, port = args.listen.rpartition(":")
     token = args.token or (None if host in LOOPBACK else new_token())
     context = tls_context() if args.https else None
-    teleop, worker, server = serve(robot, args.listen, token, diagnostics, context, debug.log if debug else None)
+    teleop, worker, server = serve(robot, args.listen, token, diagnostics, context, debug.log if debug else None,
+                                  calibration=calibration, quad_palette=quad_palette)
     scheme = "https" if context else "http"
     where = f"{scheme}://{host_ip(host)}:{port}/" if token else f"{scheme}://{args.listen}/"
     url = where + (f"?token={token}" if token else "")

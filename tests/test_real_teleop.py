@@ -81,7 +81,7 @@ def test_selector_rejects_jumps_between_device_odometry_frames():
             assert quality == "device-jump"
         poses.append(pose[0])
         sources.append(source)
-    assert sources == ["device-estimate"] * 2 + ["wheel-odometry"] * 2 + ["device-estimate"] * 2
+    assert sources == ["device-estimate"] * 2 + ["wheel-odometry"] * 4
     assert all(0 <= b - a <= 0.021 for a, b in zip(poses, poses[1:]))
 
 
@@ -94,7 +94,31 @@ def test_imu_yaw_unwraps_and_wheel_odometry_follows_the_gyro():
     odom = T.WheelOdometry(R, TRACK)                  # wheels say straight, gyro says turning 0.5 rad/s
     for i in range(41):
         odom.update(i * 0.01, i * 0.01, i * 0.05, imu_yaw=0.5 * i * 0.05)
-    assert odom.yaw == pytest.approx(0.95 * 1.0, abs=0.02)
+    assert odom.yaw == pytest.approx(1.0, abs=0.02)
+
+
+def test_fusion_uses_body_yaw_under_partial_slip_without_freezing_the_pose():
+    odom = T.WheelOdometry(R, TRACK, gyro_weight=0.7)
+    detector = T.LiftDetector()
+    for i in range(41):
+        t = i * 0.05
+        # Wheel speed corresponds to 0.52 m/s and 2.6 rad/s; the body only turns at 1 rad/s.
+        pose = odom.update(12 * t, 20 * t, t, imu_yaw=t)
+        lifted = detector.update(t, 12, 20, 1, 0, R, TRACK)
+        assert not lifted
+    assert pose[2] == pytest.approx(2)
+    assert math.hypot(*pose[:2]) == pytest.approx(2 * 0.52 * math.sin(1), abs=0.002)
+
+
+def test_odometry_calibration_and_timestamp_rejection():
+    odom = T.WheelOdometry(R, TRACK, left_scale=1.1, right_scale=1.1, gyro_bias_rps=0.2)
+    odom.update(0, 0, 1.0, imu_yaw=0)
+    pose = odom.update(5, 5, 1.25, imu_yaw=0.05)
+    assert pose == pytest.approx((5 * R * 1.1, 0.0, 0.0))
+    assert odom.update(99, 99, 1.24, imu_yaw=2) == pose
+    assert odom.update(99, 99, 1.25, imu_yaw=2) == pose
+    assert odom.update(0, 0, 0.0, imu_yaw=0) == pose
+    assert odom.update(1, 1, 0.1, imu_yaw=0.02)[0] > pose[0]
 
 
 # ---- stand detection -----------------------------------------------------------------------------
@@ -175,6 +199,16 @@ def test_hub_wraps_the_displayed_imu_yaw_and_keeps_it_continuous_internally():
         seen.append(_run(hub, tp, mode, 1)[0]["yaw_imu"])
     assert all(-math.pi <= v <= math.pi for v in seen)
     assert hub.imu_yaw.value == pytest.approx(-29 * 0.4, abs=1e-6)
+
+
+def test_hub_reports_raw_floor_codes_and_limits_estimated_rgb_to_a_calibrated_palette():
+    mode, tp, hub = _hub({"colors": [(9, 9, 9)] * 4, "colors_raw": [9] * 4})
+    raw = _run(hub, tp, mode, 1)[0]
+    assert raw["color_source"] == "codes" and raw["colors_raw"] == [9] * 4 and raw["colors"] is None
+    hub.quad_palette = {9: [120, 45, 28]}
+    calibrated = _run(hub, tp, mode, 1)[0]
+    assert calibrated["color_source"] == "calibrated"
+    assert calibrated["colors"][0] == {"r": 120, "g": 45, "b": 28, "grey": 65}
 
 
 def test_hub_flags_on_stand_freezes_pose_and_pauses_the_map():

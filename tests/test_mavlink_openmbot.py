@@ -84,7 +84,16 @@ def test_standard_messages_fill_telemetry():
     assert tel["imu_yaw"] == pytest.approx(-0.3, abs=1e-6)               # FRD clockwise -> CCW
     assert tel["pose"] == {"x": 1.5, "y": 0.25, "yaw": 0.8} and tel["pose_source"] == "device-estimate"
     assert tel["battery_v"] == pytest.approx(3.9) and tel["range_m"] == pytest.approx(0.45)
+    assert tel["battery_percent"] == 70
     assert tel["range_device_ms"] == 5100
+
+
+def test_battery_reports_tolerate_missed_updates_and_expire():
+    rx = mt.MavlinkTelemetry("127.0.0.1")
+    status = _encoder.sys_status_encode(0, 0, 0, 0, 4072, -1, 85, 0, 0, 0, 0, 0, 0)
+    rx.feed(pack(status), now=1.0)
+    assert rx.battery_snapshot(now=4.0) == {"battery_v": 4.072, "battery_percent": 85}
+    assert rx.battery_snapshot(now=6.1) == {"battery_v": None, "battery_percent": None}
 
 
 def test_stale_messages_become_null():
@@ -92,7 +101,9 @@ def test_stale_messages_become_null():
     for data in stream():
         rx.feed(data, now=1.0)
     tel = rx.snapshot(now=1.0 + mt.STALE_S + 0.1)
-    assert tel["tilt"] is None and tel["pose"] is None and tel["battery_v"] is None
+    assert tel["tilt"] is None and tel["pose"] is None
+    assert tel["battery_v"] == pytest.approx(3.9)
+    assert rx.snapshot(now=1.0 + mt.POWER_STALE_S + 0.1)["battery_v"] is None
 
 
 def test_old_firmware_and_garbage_never_crash():
@@ -172,7 +183,8 @@ def test_real_backend_fill_has_sim_key_parity_and_device_values():
     assert real["pose_source"] == "device-estimate" and real["pose"]["x"] == 1.5
     assert real["roll"] is not None and real["yaw_imu"] == pytest.approx(-0.3, abs=1e-3)
     assert real["battery_v"] == pytest.approx(3.9) and real["stop_reason"] == "encoder_stale"
-    assert real["colors"][0]["r"] == 10 and real["sound"]["counter"] == 7
+    assert real["colors"] is None and real["colors_raw"] == [10, 20, 30, 40]
+    assert real["color_source"] == "codes" and real["sound"]["counter"] == 7
     assert real["led"] == [round(i * 5) for i in range(15)]      # the robot's frame, not the host mirror
     assert real["eyes"][1] == 5 and real["range_m"] == pytest.approx(0.45)
 

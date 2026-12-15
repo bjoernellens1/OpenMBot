@@ -1,4 +1,4 @@
-// Sensor overlays: sonar beam (from sonar_link, the transducer midpoint), world-fixed echo hits, colour-sensor
+// Sensor overlays: the current sonar beam (from sonar_link, the transducer midpoint), colour-sensor
 // shafts/discs/stamps (at the quad_spot_* frames), predicted-path ribbon, trail and compass ring.
 import { THREE, odom, HALO, TMPC, TMPV, glow, attr, reflect } from './core.js';
 import { N } from './robot.js';
@@ -67,32 +67,19 @@ function updateSonar(range, now, fresh, dt) {
   if (echo && now - s.lastT > 200) { s.lastT = now; const t = r.toFixed(2) + ' m'; if (t !== s.txt) { s.txt = t; drawLabel(t); } }
 }
 
-// world-fixed sonar hits ("paint the walls"), transformed into odom with the pose at the sample's time
-const HITS = 240, hitT = new Float64Array(HITS).fill(-1e9), hitCol = new Float32Array(HITS * 3); let hitHead = 0;
-const hitGeo = new THREE.BufferGeometry();
-hitGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(HITS * 3), 3)); hitGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(HITS * 3), 3));
-const hitPts = new THREE.Points(hitGeo, new THREE.PointsMaterial({ size: 0.014, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-hitPts.frustumCulled = false;
+// Flash a matching map cell. Raw live returns stay attached to the sensor and leave no duplicate point cloud.
 const HM = new THREE.Matrix4(), HE = new THREE.Euler(), HV = new THREE.Vector3();
-function addHit(tMs, pose, range) {
-  const s = N.sonar_link.position, bz = N.base_link.position.z;
+function addHit(pose, range) {
+  const s = N.sonar_link.position;
   HE.set(pose.roll, pose.pitch, pose.yaw, 'ZYX'); HM.makeRotationFromEuler(HE); HV.set(s.x + range, s.y, s.z).applyMatrix4(HM);
-  const i = hitHead; hitHead = (hitHead + 1) % HITS; hitT[i] = tMs;
-  const p = hitGeo.attributes.position.array; p[i * 3] = pose.x + HV.x; p[i * 3 + 1] = pose.y + HV.y; p[i * 3 + 2] = bz + HV.z;
-  ramp(range).toArray(hitCol, i * 3);
-  if (hooks.hit) hooks.hit(p[i * 3], p[i * 3 + 1]);
-}
-function fadeHits(now) {
-  const c = hitGeo.attributes.color.array;
-  for (let i = 0; i < HITS; i++) { const age = (now - hitT[i]) / 3000, k = age >= 1 || age < 0 ? 0 : 1 - age; c[i * 3] = hitCol[i * 3] * k; c[i * 3 + 1] = hitCol[i * 3 + 1] * k; c[i * 3 + 2] = hitCol[i * 3 + 2] * k; }
-  hitGeo.attributes.color.needsUpdate = hitGeo.attributes.position.needsUpdate = true;
+  if (hooks.hit) hooks.hit(pose.x + HV.x, pose.y + HV.y);
 }
 
 // ---------------------------------------------------------------- colour sensor: shafts, discs, bleed, stamps
 const SPOT = 4, shafts = [], STAMPS = 160;
 const stampMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.008, 12), new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), STAMPS);
 stampMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); stampMesh.frustumCulled = false;
-const stampT = new Float64Array(STAMPS).fill(-1e9), stampRGB = new Float32Array(STAMPS * 3); let stampHead = 0, stampX = 1e9, stampY = 1e9;
+const stampT = new Float64Array(STAMPS).fill(-1e9), stampRGB = new Float32Array(STAMPS * 3); let stampHead = 0, stampX = 1e9, stampY = 1e9, stampUntil = 0;
 const SM = new THREE.Matrix4();
 function buildColor() {
   N.base_footprint.updateWorldMatrix(true, true);
@@ -108,7 +95,10 @@ function buildColor() {
     const disc = new THREE.Mesh(new THREE.PlaneGeometry(0.026, 0.026), new THREE.MeshBasicMaterial({ map: HALO, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
     const bleed = new THREE.Mesh(new THREE.PlaneGeometry(0.085, 0.085), disc.material.clone());
     disc.position.z = bleed.position.z = h - 0.0006; bleed.material.opacity = 0.16;
-    const shaft = new THREE.Mesh(sg, mat); f.add(shaft, disc, bleed); shafts.push({ f, mat, disc, bleed, shaft });
+    const marker = new THREE.Mesh(new THREE.RingGeometry(0.007, 0.010, 16),
+      new THREE.MeshBasicMaterial({ color: '#b6d2d9', transparent: true, opacity: 0.65, depthWrite: false, side: THREE.DoubleSide }));
+    marker.position.z = h - 0.0007; marker.visible = false;
+    const shaft = new THREE.Mesh(sg, mat); f.add(shaft, disc, bleed, marker); shafts.push({ f, mat, disc, bleed, shaft, marker });
   }
   odom.add(stampMesh);
   SM.makeScale(0, 0, 0); for (let i = 0; i < STAMPS; i++) { stampMesh.setMatrixAt(i, SM); stampMesh.setColorAt(i, TMPC.set(0)); }
@@ -119,9 +109,10 @@ function colorVec(c, out) {        // gamma-corrected, normalised so dim reading
   out[0] = gamma(c.r / 255 * s); out[1] = gamma(c.g / 255 * s); out[2] = gamma(c.b / 255 * s);
 }
 const plain = (c) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 40 && Math.max(c.r, c.g, c.b) > 90;   // unpainted floor
-function updateColor(cols, fresh, now) {
+function updateColor(cols, codes, fresh, now) {
   for (let k = 0; k < shafts.length; k++) {
-    const s = shafts[k], on = !!cols; s.shaft.visible = s.disc.visible = s.bleed.visible = on; if (!on) continue;
+    const s = shafts[k], on = !!cols; s.marker.visible = !on && !!codes;
+    s.shaft.visible = s.disc.visible = s.bleed.visible = on; if (!on) continue;
     colorVec(cols[k], CV); const q = plain(cols[k]) ? 0.3 : 1;
     s.mat.uniforms.uColor.value.setRGB(CV[0], CV[1], CV[2]); s.mat.uniforms.uK.value = 0.9 * q;
     s.disc.material.color.setRGB(CV[0], CV[1], CV[2]); s.disc.material.opacity = 0.9 * q;
@@ -134,14 +125,16 @@ function updateColor(cols, fresh, now) {
       for (let k = 0; k < shafts.length; k++) {
         if (plain(cols[k])) continue;
         shafts[k].f.getWorldPosition(BW); odom.worldToLocal(BW);
-        const i = stampHead; stampHead = (stampHead + 1) % STAMPS; stampT[i] = now;
+        const i = stampHead; stampHead = (stampHead + 1) % STAMPS; stampT[i] = now; stampUntil = now + 8000;
         SM.makeTranslation(BW.x, BW.y, 0.0015); stampMesh.setMatrixAt(i, SM); colorVec(cols[k], CV); stampRGB.set(CV, i * 3);
       }
       stampMesh.instanceMatrix.needsUpdate = true;
     }
   }
+  if (!stampUntil) return;
+  if (now > stampUntil) stampUntil = 0;
   const arr = stampMesh.instanceColor.array;
-  for (let i = 0; i < STAMPS; i++) { const age = (now - stampT[i]) / 2000, f = age < 0 || age >= 1 ? 0 : (1 - age) * 0.35; arr[i * 3] = stampRGB[i * 3] * f; arr[i * 3 + 1] = stampRGB[i * 3 + 1] * f; arr[i * 3 + 2] = stampRGB[i * 3 + 2] * f; }
+  for (let i = 0; i < STAMPS; i++) { const age = (now - stampT[i]) / 8000, f = age < 0 || age >= 1 ? 0 : (1 - age) * 0.35; arr[i * 3] = stampRGB[i * 3] * f; arr[i * 3 + 1] = stampRGB[i * 3 + 1] * f; arr[i * 3 + 2] = stampRGB[i * 3 + 2] * f; }
   stampMesh.instanceColor.needsUpdate = true;
 }
 
@@ -221,12 +214,12 @@ function buildRing() {
 
 export function buildSensors() {
   buildSonar(); buildColor(); buildRing();
-  N.base_footprint.add(pathMesh); odom.add(trail, hitPts);
-  for (const s of shafts) reflect(s.f); reflect(pathMesh); reflect(trail); reflect(hitPts);
+  N.base_footprint.add(pathMesh); odom.add(trail);
+  for (const s of shafts) reflect(s.f); reflect(pathMesh); reflect(trail);
 }
-export const resetSensors = () => { hitT.fill(-1e9); stampT.fill(-1e9); trN = 0; };
+export const resetSensors = () => { stampT.fill(-1e9); stampX = stampY = 1e9; trN = 0; };
 export const sensors = { addHit, tick(cur, disp, now, dt, fresh) {
   updatePath(dt); ring.position.set(disp.x, disp.y, 0); yawArm.rotation.z = disp.yaw; imuArm.visible = cur.yawImu != null; imuArm.rotation.z = cur.yawImu || 0;
   if (!cur.onStand) pushTrail(disp.x, disp.y);
-  updateSonar(cur.range, now, fresh, dt); updateColor(cur.colors, cur.colorsFresh, now); fadeHits(now);
+  updateSonar(cur.range, now, fresh, dt); updateColor(cur.colors, cur.colorsRaw, cur.colorsFresh, now);
 } };

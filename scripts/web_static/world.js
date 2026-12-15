@@ -54,7 +54,7 @@ export function setArena(a, sim) {
 // ---------------------------------------------------------------- live map
 export const cache = new BlockCache();
 export let mapStyle = localStorage.getItem('mapStyle') || 'voxels';
-const B = 16, WALL_H = 0.15, OCC_SHOW = 6;   // display log-odds (x occScale) from which a cell reads occupied / free
+const B = 16, WALL_H = 0.15, OCC_SHOW = 6, PROV_SHOW = 5;
 let vox = null, cap = 0, top = 0, epoch = -1, busy = false;
 let hc, ht, fl, alive, ck, sx, sy;
 const slotOf = new Map(), freeSlots = [], tiles = new Map(), tileGroup = new THREE.Group(); odom.add(tileGroup);
@@ -69,7 +69,7 @@ wallMat.onBeforeCompile = (sh) => {      // distance ramp (warm near -> cool far
     vec3 ramp(float d){vec3 w=vec3(1.0,0.62,0.22),m=vec3(0.3,0.85,1.0),c=vec3(0.12,0.3,1.0);return mix(mix(w,m,clamp(d/1.2,0.0,1.0)),c,clamp((d-1.2)/1.8,0.0,1.0));}`)
     .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(vec3(0.55,0.75,0.95),ramp(vD),0.5)*(0.05+0.10*vColor.r);')
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=ramp(vD)*(smoothstep(0.93,1.0,vTop)*(0.45+0.6*vColor.r)+vFl*1.6);')
-    .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a=mix(gl_FragColor.a,0.95,pow(1.0-abs(dot(normalize(vNormal),normalize(vViewPosition))),2.0)*0.55+smoothstep(0.9,1.0,vTop)*0.4+vFl*0.4);');
+    .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a=mix(gl_FragColor.a,0.95,pow(1.0-abs(dot(normalize(vNormal),normalize(vViewPosition))),2.0)*0.55+smoothstep(0.9,1.0,vTop)*0.4+vFl*0.4)*vColor.g;');
 };
 function makeVox(n) {
   if (vox) { odom.remove(vox); vox.dispose(); }
@@ -86,15 +86,20 @@ function updateBlock(b) {
   const m = vox.instanceMatrix.array, col = vox.instanceColor.array, s = cache.res * 0.94;
   for (let i = 0; i < 256; i++) {
     const cx = b.bx * B + (i % B), cy = b.by * B + ((i / B) | 0), k = cellKey(cx, cy); let slot = slotOf.get(k);
-    if (b.occ[i] >= OCC_SHOW) {
+    if (b.occ[i] >= PROV_SHOW) {
       const conf = Math.min(1, Math.max(0, (1 / (1 + Math.exp(-b.occ[i] / cache.occScale)) - 0.7) / 0.3));   // probability 0.7 -> 1 maps to 0 -> 1
+      const confirmed = b.occ[i] >= OCC_SHOW;
       if (slot === undefined) {
         slot = freeSlots.length ? freeSlots.pop() : top++;
         if (slot >= cap) { makeVox(cap * 2); for (const bb of cache.blocks.values()) updateBlock(bb); return; }
         slotOf.set(k, slot); alive[slot] = 1; ck[slot] = k; hc[slot] = 0; fl[slot] = 0.5; sx[slot] = (cx + 0.5) * cache.res; sy[slot] = (cy + 0.5) * cache.res;
         const o = slot * 16; m.fill(0, o, o + 16); m[o] = m[o + 5] = s; m[o + 10] = 1e-4; m[o + 12] = sx[slot]; m[o + 13] = sy[slot]; m[o + 15] = 1;
       }
-      ht[slot] = WALL_H * (0.45 + 0.55 * conf); col[slot * 3] = col[slot * 3 + 1] = col[slot * 3 + 2] = conf; busy = true;
+      const height = confirmed ? WALL_H * (0.45 + 0.55 * conf) : 0.04;
+      if (height !== ht[slot]) { ht[slot] = height; busy = true; }
+      col[slot * 3] = confirmed ? conf : 0;
+      col[slot * 3 + 1] = confirmed ? 1 : 0.48;
+      col[slot * 3 + 2] = 0;
     } else if (slot !== undefined) { ht[slot] = 0; busy = true; }
   }
   vox.count = top; vox.instanceMatrix.needsUpdate = vox.instanceColor.needsUpdate = true;

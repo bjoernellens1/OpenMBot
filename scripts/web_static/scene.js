@@ -6,6 +6,7 @@ const noReflect = (o) => o && o.traverse((c) => c.layers.disable(L.refl));
 import { TELE } from './lib/tele.js';
 import { isNum, assignFinite, sanitize, finite } from './lib/finite.js';
 import { TelemetryBuffer } from './lib/interp.js';
+import { parkingAlert } from './lib/proximity.js';
 import { startStream } from './telemetry.js';
 import { N, buildTree, buildRobot, loadMeshes, applyLed, refreshLed, applyEyes, setScreen } from './robot.js';
 import { buildSensors, sensors, resetSensors, hooks, yawMark } from './sensors.js';
@@ -14,7 +15,8 @@ import * as fx from './fx.js';
 import { xr, xrFrame, initXR } from './xr.js';
 
 const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
-const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsFresh: false, yawImu: null, mode: 'sim', led: null, ledDirty: false, screenV: 0 };
+const parkButton = $('park-sound'), park = parkButton ? parkingAlert(parkButton) : null;
+const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', led: null, ledDirty: false, eyes: null, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
 const DISP_KEYS = ['x', 'y', 'yaw', 'roll', 'pitch', 'left', 'right'], goodDisp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
 let goodAt = null;            // performance.now() of the last sample with a usable pose and device time (null: none yet)
@@ -25,20 +27,35 @@ const lastGood = { roll: 0, pitch: 0, left: 0, right: 0 };
 // as a large black rectangle (see lib/finite.js). Pose is guarded below; LED / eye / colour payloads are
 // validated here too: the real firmware can send partial or null entries after link loss, the sim never does.
 const listOk = (a, n) => Array.isArray(a) && a.length === n && a.every(isNum);
+const changed = (a, b) => !b || a.some((value, i) => value !== b[i]);
 const rgbOk = (c) => !!c && isNum(c.r) && isNum(c.g) && isNum(c.b);
 function onTelemetry(p) {
   const now = performance.now(); streamAt = now;
-  if (p.led && listOk(p.led, 15)) { cur.led = p.led; cur.ledDirty = true; }   // 5 LEDs x rgb
+  if (listOk(p.led, 15) && changed(p.led, cur.led)) { cur.led = p.led; cur.ledDirty = true; }   // 5 LEDs x rgb
   if (p.screen && p.screen !== cur.screenV) { cur.screenV = p.screen; setScreen(p.screen); }
-  if (listOk(p.eyes, 8)) applyEyes(p.eyes);                                   // 8 intensity levels, 0..100
+  if (listOk(p.eyes, 8) && changed(p.eyes, cur.eyes)) { cur.eyes = p.eyes; applyEyes(p.eyes); activeAt = now; }
   if (p.mode === undefined) return;                       // lights/screen-only update
-  if (p.mode !== cur.mode) { cur.mode = p.mode; TELE.mode = p.mode; document.body.dataset.mode = p.mode; fx.setBackdrop(p.mode); buf.reset(); resetSensors(); W.resetMap(); goodAt = null; lastS = null; }
+  if (p.mode !== cur.mode) {
+    cur.mode = p.mode; TELE.mode = p.mode; document.body.dataset.mode = p.mode; fx.setBackdrop(p.mode);
+    // Radio pose packets arrive in bursts. Buffer the view only; the control and live range stay immediate.
+    buf.delay = p.mode === 'real' ? 150 : 50;
+    buf.reset(); park?.reset(); resetSensors(); W.resetMap(); goodAt = null; lastS = null;
+  }
   TELE.tel = p; W.setArena(p.arena, p.mode === 'sim');
-  cur.colors = Array.isArray(p.colors) && p.colors.every(rgbOk) ? p.colors : null;   // a malformed entry would NaN the shaft uniforms
-  cur.yawImu = isNum(p.yaw_imu) ? p.yaw_imu : null;
+  const colors = Array.isArray(p.colors) && p.colors.length === 4 && p.colors.every(rgbOk) ? p.colors : null;
+  const codes = listOk(p.colors_raw, 4) ? p.colors_raw : null;
+  const colorsChanged = !!colors !== !!cur.colors || (colors && colors.some((c, i) =>
+    c.r !== cur.colors[i].r || c.g !== cur.colors[i].g || c.b !== cur.colors[i].b));
+  if (colorsChanged || !!codes !== !!cur.colorsRaw || (codes && changed(codes, cur.colorsRaw))) activeAt = now;
+  cur.colors = colors; cur.colorsRaw = codes;
+  cur.yawImu = isNum(p.yaw_imu_odom) ? p.yaw_imu_odom : (isNum(p.yaw_imu) ? p.yaw_imu : null);
   cur.onStand = !!p.on_stand; cur.quality = p.pose_quality || null; cur.stream = p.stream || null;
   const tDev = isNum(p.t_dev_us) ? p.t_dev_us : (p.mode === 'sim' && isNum(p.t_host_us) ? p.t_host_us : null);   // never mix host and device clocks
   const pose = p.pose;
+  const range = isNum(p.range_m) ? p.range_m : null, rangeChanged = range !== cur.range;
+  park?.observe(range, p.range_t_us ?? p.t_dev_us ?? p.t_host_us, now);
+  cur.range = range;
+  if (rangeChanged) fresh = true;
   if (pose && isNum(pose.x) && isNum(pose.y) && isNum(pose.yaw) && tDev !== null) {
     const w = p.wheel || {};
     // null / NaN roll, pitch and wheel angles hold their last good value instead of becoming 0 or NaN
@@ -47,11 +64,11 @@ function onTelemetry(p) {
     const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, yaw: pose.yaw, roll: lastGood.roll, pitch: lastGood.pitch, left: lastGood.left, right: lastGood.right };
     goodAt = now;
     if (buf.push(tMs, now, s)) {       // a stationary robot repeats itself: pulse, paint and stamp only on change
-      const moved = !lastS || Math.abs(s.x - lastS.x) + Math.abs(s.y - lastS.y) + Math.abs(s.yaw - lastS.yaw) > 1e-4 || p.range_m !== cur.range;
-      lastS = s; cur.range = isNum(p.range_m) ? p.range_m : null;
+      const moved = !lastS || Math.abs(s.x - lastS.x) + Math.abs(s.y - lastS.y) + Math.abs(s.yaw - lastS.yaw) > 1e-4 || rangeChanged;
+      lastS = s;
       if (moved) {
         fresh = true; cur.colorsFresh = !cur.onStand;
-        if (cur.range != null && !cur.onStand) sensors.addHit(tMs, s, cur.range);
+        if (cur.range != null && !cur.onStand) sensors.addHit(s, cur.range);
       }
     }
   }
@@ -141,7 +158,12 @@ function updateHudDom(now) {
   const sb = $('standbadge'); if (sb) sb.hidden = !cur.onStand;
   $('hr').textContent = deg(disp.roll); $('hp').textContent = deg(disp.pitch); $('hy').textContent = deg(disp.yaw);
   $('hi').textContent = cur.yawImu == null ? '--' : deg(wrapA(cur.yawImu)); $('hd').textContent = cur.range == null ? 'no echo' : cur.range.toFixed(2) + ' m';
-  sw.forEach((s, k) => { const c = cur.colors && cur.colors[k]; s.style.background = c ? `rgb(${c.r},${c.g},${c.b})` : 'transparent'; });
+  sw.forEach((s, k) => {
+    const c = cur.colors?.[k], raw = cur.colorsRaw?.[k];
+    s.textContent = raw ?? '';
+    s.style.background = c ? `rgb(${c.r},${c.g},${c.b})` : 'transparent';
+    s.style.color = c && c.grey > 150 ? '#10171d' : '#f1f5f9';
+  });
   if (mapStats) { TELE.mapStats = mapStats; const st = $('mapstat'); if (st) st.textContent = `blocks ${mapStats.blocks}  cells ${mapStats.cells}  ${mapStats.hz} Hz`; }
 }
 function frame(time, xrFrameObj) {

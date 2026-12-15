@@ -131,7 +131,7 @@ def _function_body(file, name):
 
 
 HOT_PATH = (("scene.js", "frame"), ("scene.js", "updateCamera"), ("scene.js", "adapt"), ("sensors.js", "updateSonar"),
-            ("sensors.js", "updateColor"), ("sensors.js", "updatePath"), ("sensors.js", "pushTrail"), ("sensors.js", "fadeHits"),
+            ("sensors.js", "updateColor"), ("sensors.js", "updatePath"), ("sensors.js", "pushTrail"), ("sensors.js", "addHit"),
             ("world.js", "wallsTick"), ("world.js", "floorTick"), ("fx.js", "planarTick"), ("xr.js", "poll"))
 
 

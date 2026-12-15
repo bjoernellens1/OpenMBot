@@ -132,3 +132,14 @@ def test_wall_band_at_most_two_cells_thick():
     thickness = max(max(v) - min(v) + 1 for v in cols.values())
     assert thickness <= 2
     assert all(abs((cx + 0.5) * 0.04 - 1.0) <= 0.08 for cs in cols.values() for cx in cs)
+
+
+def test_straight_sonar_approach_confirms_wall_while_stationary_scan_stays_tentative():
+    moving = sparse_map.SparseMap()
+    stationary = sparse_map.SparseMap()
+    for i in range(32):
+        x = i * 0.018
+        moving.add_sample(i * 0.15, x, 0.02, 0.0, 1.02 - x)
+        stationary.add_sample(i * 0.15, 0.0, 0.02, 0.0, 1.02)
+    assert moving.sample(1.02, 0.02)[0] >= sparse_map.OCC_SHOW
+    assert max(int(block[0].max()) for block in stationary.blocks.values()) < sparse_map.OCC_SHOW

@@ -3,8 +3,8 @@
 Cells live in the odom frame (x forward, y left, metres). A block is created the first time a beam
 touches it, so the map has no fixed bounds (VDB-like). Per cell the map keeps internally
   l     float32 log-odds occupancy (prior 0, clamped to +-L_CLAMP),
-  hits  uint8   independent occupied observations: echoes whose bearing seen from the cell differs by
-                >= hit_bearing_deg from the previous counted one (a straight-on approach is one viewpoint),
+  hits  uint8   independent occupied observations: echoes whose chassis viewpoint differs in bearing
+                or radial distance from the previous counted one. A stationary scan adds no baseline.
 and exports (encode_block) three 256-byte planes, base64:
   sdf  int8   signed distance to the nearest echo surface / truncation * 127 (+ = free side),
   w    uint8  TSDF weight in quarter units (running average, capped at W_MAX),
@@ -85,7 +85,7 @@ class SparseMap:
         self.hit_bearing_rad = math.radians(hit_bearing_deg)
         self.occ_decay, self.free_decay = occ_decay_per_s, free_decay_per_s
         self.bucket_m = bucket_m
-        self.blocks = {}      # (bx, by) -> [occ, sdf, w, rev, l, hits, last_hit_bearing]
+        self.blocks = {}      # (bx, by) -> [occ, sdf, w, rev, l, hits, last_hit_bearing, last_hit_distance]
         self.rev = 0
         self.epoch = 0
         self.dirty = set()
@@ -113,7 +113,7 @@ class SparseMap:
         if block is None:
             block = self.blocks[key] = [np.zeros(CELLS, np.int8), np.zeros(CELLS, np.int8), np.zeros(CELLS, np.uint8), 0,
                                         np.zeros(CELLS, np.float32), np.zeros(CELLS, np.uint8),
-                                        np.full(CELLS, np.nan, np.float32)]
+                                        np.full(CELLS, np.nan, np.float32), np.zeros(CELLS, np.float32)]
         return block
 
     def cell_of(self, x, y):
@@ -232,14 +232,19 @@ class SparseMap:
             occ_here = occ_mask[sel] & (dl[sel] > 0.02)
             if occ_here.any():
                 j = i[occ_here]
-                dxs, dys = sx - (cxs[sel][occ_here] + 0.5) * res, sy - (cys[sel][occ_here] + 0.5) * res
-                brg = np.arctan2(dys, dxs).astype(np.float32)           # bearing of the sensor seen from the cell
-                last = block[6][j]
+                # Use the chassis pivot. Moving the sensor by pivoting on the spot is not a new viewpoint.
+                dxs = pose[0] - (cxs[sel][occ_here] + 0.5) * res
+                dys = pose[1] - (cys[sel][occ_here] + 0.5) * res
+                brg = np.arctan2(dys, dxs).astype(np.float32)
+                distance = np.hypot(dxs, dys)
+                last, last_distance = block[6][j], block[7][j]
                 diff = np.abs((brg - last + np.pi) % (2 * np.pi) - np.pi)
-                count = np.isnan(last) | (diff >= self.hit_bearing_rad)   # an independent viewpoint
+                radial = np.abs(distance - last_distance) >= np.maximum(0.06, 0.04 * distance)
+                count = np.isnan(last) | (diff >= self.hit_bearing_rad) | radial
                 jj = j[count]
                 block[5][jj] = np.minimum(255, block[5][jj].astype(np.int16) + 1).astype(np.uint8)
                 block[6][jj] = brg[count]
+                block[7][jj] = distance[count]
             w0 = block[2][i] / 4.0
             wt = tw[sel]
             w1 = np.minimum(float(W_MAX), w0 + wt)

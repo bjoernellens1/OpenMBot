@@ -161,7 +161,7 @@ function streamText(st){if(!st)return'--';
   return `robot ${st.robot||'--'} from ${st.local||'--'}; stream age ${age}; ${st.datagrams_per_s==null?'--':st.datagrams_per_s} pkt/s; reasserts ${st.reasserts==null?'--':st.reasserts}; clock offset ${st.clock_offset_ms==null?'--':st.clock_offset_ms+' ms'}<br>${c}`}
 function renderPower(power){
   const v=powerPill(power),pw=$('pw');pw.hidden=!v.show;if(!v.show)return;
-  $('pwbolt').hidden=!v.bolt;const u=$('pwusb');u.textContent=v.usbText;u.dataset.u=v.usb;u.title=v.usbTitle;
+  $('pwbolt').hidden=!v.bolt;const u=$('pwusb');u.hidden=!v.usbText;u.textContent=v.usbText;u.dataset.u=v.usb;u.title=v.usbTitle;
   const w=$('pwwarn');w.hidden=!v.warn;w.textContent=v.warn;w.dataset.l=v.level;pw.title=v.title}
 function renderConn(d){
   if(!d)return;
@@ -178,6 +178,11 @@ function renderConn(d){
   const rows=[...Object.entries(d).map(([k,v])=>[k,v==null?'--':typeof v==='object'?JSON.stringify(v):v]),
     ['fps / frame ms / cpu ms',(P.fps||'--')+' / '+(P.ms||'--')+' / '+(P.cpu||'--')],['draw calls / tris',(P.calls||'--')+' / '+(P.tris||'--')],['map blocks / cells / Hz',(M.blocks||0)+' / '+(M.cells||0)+' / '+(M.hz||0)],['pose source',TELE.tel?TELE.tel.pose_source:'--'],['pose quality',TELE.tel&&TELE.tel.pose_quality||'--'],['on stand',TELE.tel&&TELE.tel.on_stand?'YES':'no'],['stream source',streamText(TELE.tel&&TELE.tel.stream)],['control source',sourceText()],['cmd rate Hz',sendHz.toFixed(1)],
     ['last /cmd RTT ms',lastRtt==null?'--':lastRtt.toFixed(1)],['server',reach]];
+  const PWR=TELE.tel&&TELE.tel.power;if(PWR)rows.push(['power diagnostics',powerPill(PWR).debug]);
+  const floor=TELE.tel;if(floor?.colors_raw)rows.push(['floor codes',floor.colors_raw.join(', ')]);
+  if(floor?.colors)rows.push([floor.color_source==='calibrated'?'floor RGB estimate':'floor RGB',
+    floor.colors.map(c=>`${c.r}/${c.g}/${c.b}`).join(', ')],
+    ['floor lightness',floor.colors.map(c=>c.grey).join(', ')]);
   dbgt.innerHTML=rows.map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('')}
 
 // ---- mode (Robot | Simulator), sim reset, stop-now for XR/session end

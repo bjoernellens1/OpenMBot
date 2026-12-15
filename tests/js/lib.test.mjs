@@ -7,10 +7,16 @@ import { decodeBlock, BlockCache } from '../../scripts/web_static/lib/mapblock.j
 import { RangeFilter } from '../../scripts/web_static/lib/rangefilter.js';
 import { mapXrInput } from '../../scripts/web_static/lib/xrinput.js';
 import { powerPill } from '../../scripts/web_static/lib/power.js';
+import { parkingInterval } from '../../scripts/web_static/lib/proximity.js';
 import { isNum, finite, assignFinite, sanitize, setValue, setXYZ, staleSeconds } from '../../scripts/web_static/lib/finite.js';
 
 const fx = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+assert.equal(parkingInterval(null), null);
+assert.equal(parkingInterval(0.42), null);
+assert.ok(parkingInterval(0.42, true) > parkingInterval(0.25));
+assert.ok(parkingInterval(0.25) > parkingInterval(0.10));
+assert.equal(parkingInterval(0.08), 150);
 
 // --- frames: composed world positions match Python's URDF composition within 1 mm
 const tree = buildFrameTree(fx.frames);
@@ -81,16 +87,36 @@ console.log('js ok');
 // --- power pill: what the top bar shows for the robot's power-state model
 {
   assert.equal(powerPill(null).show, false);
-  const off = powerPill({ usb: 'power_only', charging: true, chassis_off: true, battery_percent: 70, battery_level: 'ok', battery_v: 4.07, operating_state: 'usb_only_chassis_off', supply: 'usb_charging' });
+  // trustworthy power-only USB with charging: badge + bolt (firmware corroborates: confidence, no conflicts)
+  const off = powerPill({ usb: 'power_only', charging: true, chassis_off: true, chassis_conflict: false, confidence: 60, conflicts: 0,
+    battery_percent: 70, battery_level: 'ok', battery_v: 4.07, operating_state: 'usb_only_chassis_off', supply: 'usb_charging' });
   assert.equal(off.show, true); assert.equal(off.bolt, true); assert.equal(off.warn, 'CHASSIS OFF'); assert.equal(off.level, 'warn');
   assert.equal(off.usbText, 'USB'); assert.equal(off.usb, 'power_only'); assert.match(off.usbTitle, /charger or idle computer/);
   assert.match(off.title, /4\.07 V/);
-  const pc = powerPill({ usb: 'host_active', charging: false, battery_level: 'ok', battery_percent: 55 });
-  assert.equal(pc.usbText, 'USB+PC'); assert.equal(pc.bolt, false); assert.equal(pc.warn, ''); assert.equal(pc.percent, 55);
+  // confirmed host: USB+PC only with positive recent Link evidence; bolt only while charging is corroborated
+  const pc = powerPill({ usb: 'host_active', usb_link_age_s: 1, charging: true, confidence: 60, conflicts: 0, battery_level: 'ok', battery_percent: 55 });
+  assert.equal(pc.usbText, 'USB+PC'); assert.equal(pc.bolt, true); assert.equal(pc.warn, ''); assert.equal(pc.percent, 55);
+  const pcIdle = powerPill({ usb: 'host_active', usb_link_age_s: 30, charging: false, battery_level: 'ok' });
+  assert.equal(pcIdle.usbText, ''); assert.equal(pcIdle.bolt, false);
+  // host_active without a valid usb_link_age_s is not positive evidence -> badge hidden
+  const pcNoAge = powerPill({ usb: 'host_active', charging: true, battery_level: 'ok' });
+  assert.equal(pcNoAge.usbText, ''); assert.equal(pcNoAge.bolt, false);
+  // the physical report: confidence 0, conflicts 7, usb power_only, charging claimed, cable entirely absent -> nothing shown
+  const ghost = powerPill({ usb: 'power_only', charging: true, confidence: 0, conflicts: 7, conflict_names: ['g119', 'g120', 'charge_conflict'], battery_level: 'ok' });
+  assert.equal(ghost.usbText, ''); assert.equal(ghost.bolt, false); assert.equal(ghost.warn, '');
+  assert.match(ghost.debug, /confidence 0%/); assert.match(ghost.debug, /conflicts 7/);
+  // conflicting or untrusted power_only never earns a badge or bolt (no flicker from uncertain input)
+  const contested = powerPill({ usb: 'power_only', charging: true, confidence: 80, conflicts: 1 });
+  assert.equal(contested.usbText, ''); assert.equal(contested.bolt, false);
+  const legacy = powerPill({ usb: 'power_only', charging: true }); // old payload without confidence/conflicts: unknown -> hidden
+  assert.equal(legacy.usbText, ''); assert.equal(legacy.bolt, false);
+  // power-critical reasons stay; chassis-off only when trustworthy (no mixed votes, corroborated)
   assert.equal(powerPill({ usb: 'none', battery_level: 'low' }).warn, 'LOW BATTERY');
   assert.equal(powerPill({ usb: 'none', battery_level: 'critical' }).level, 'bad');
-  assert.equal(powerPill({ usb: 'unknown', chassis_conflict: true }).warn, 'POWER?');
-  assert.equal(powerPill({ usb: 'unknown' }).usbText, 'USB?');
+  const mixed = powerPill({ usb: 'unknown', chassis_off: true, chassis_conflict: true, confidence: 80, conflicts: 1 });
+  assert.equal(mixed.warn, ''); // no POWER? header; the conflict lives in the debug diagnostics
+  const shakyOff = powerPill({ usb: 'unknown', chassis_off: true, confidence: 20, conflicts: 3 });
+  assert.equal(shakyOff.warn, '');
   assert.equal(powerPill({ usb: 'none', battery_percent: null }).percent, null);
 }
 

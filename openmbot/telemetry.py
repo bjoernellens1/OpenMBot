@@ -12,8 +12,8 @@ from collections import deque
 
 NO_ECHO_M = 300.0  # ultrasonic "no echo" sentinel (MAVLink DISTANCE_SENSOR max, metres)
 TELEMETRY_KEYS = (
-    "t_dev_us", "t_host_us", "pose", "pose_source", "roll", "pitch", "yaw_imu", "yaw_odom",
-    "wheel", "range_m", "range_t_us", "colors", "battery_v", "battery_percent", "rtt_ms",
+    "t_dev_us", "t_host_us", "pose", "pose_source", "roll", "pitch", "yaw_imu", "yaw_imu_odom", "yaw_odom",
+    "wheel", "range_m", "range_t_us", "colors", "colors_raw", "color_source", "battery_v", "battery_percent", "rtt_ms",
     "led", "screen", "arena", "mode", "link", "yaw_gyro", "stop_reason", "sound", "eyes",
     "pose_quality", "on_stand", "stream",
 )
@@ -81,8 +81,11 @@ class YawUnwrapper:
 class WheelOdometry:
     """Host-side differential odometry from forward-positive wheel angles (rad)."""
 
-    def __init__(self, wheel_radius_m, wheel_track_m):
+    def __init__(self, wheel_radius_m, wheel_track_m, *, left_scale=1.0, right_scale=1.0,
+                 gyro_weight=IMU_WEIGHT, gyro_scale=1.0, gyro_bias_rps=0.0):
         self.radius, self.track = wheel_radius_m, wheel_track_m
+        self.left_scale, self.right_scale = left_scale, right_scale
+        self.gyro_weight, self.gyro_scale, self.gyro_bias_rps = gyro_weight, gyro_scale, gyro_bias_rps
         self.reset()
 
     def reset(self):
@@ -100,20 +103,30 @@ class WheelOdometry:
         """
         if left_rad is None or right_rad is None:
             return self.x, self.y, self.yaw
+        if self._last_t is not None and t_s <= self._last_t:
+            if t_s < self._last_t - 1.0:  # an encoder clock restarted; keep world pose but rebase the input
+                self._last = self._last_t = self._last_imu = None
+                self.left_rad_s = self.right_rad_s = None
+            else:
+                return self.x, self.y, self.yaw
         if self._last is not None:
             dl, dr = left_rad - self._last[0], right_rad - self._last[1]
-            distance = (dl + dr) * self.radius / 2.0
-            dyaw = (dr - dl) * self.radius / self.track
+            dt = t_s - self._last_t
+            left, right = dl * self.left_scale, dr * self.right_scale
+            distance = (left + right) * self.radius / 2.0
+            dyaw = (right - left) * self.radius / self.track
             if imu_yaw is not None and self._last_imu is not None:
-                dyaw = IMU_WEIGHT * (imu_yaw - self._last_imu) + (1.0 - IMU_WEIGHT) * dyaw
+                gyro_step = (imu_yaw - self._last_imu - self.gyro_bias_rps * dt) * self.gyro_scale
+                weight = self.gyro_weight
+                if weight and abs(dyaw - gyro_step) > LIFT_SLIP_ABS_RPS * dt + LIFT_SLIP_REL * abs(gyro_step):
+                    weight = 1.0   # yaw under rotational slip comes from the body gyro
+                dyaw += weight * (gyro_step - dyaw)
             self.x += distance * math.cos(self.yaw + dyaw / 2.0)
             self.y += distance * math.sin(self.yaw + dyaw / 2.0)
             self.yaw = wrap_pi(self.yaw + dyaw)
-            dt = t_s - self._last_t
             if dt >= 0.02:
                 self.left_rad_s, self.right_rad_s = dl / dt, dr / dt
-        if self._last is None or t_s - self._last_t >= 0.02:
-            self._last_t = t_s
+        self._last_t = t_s
         self._last = (left_rad, right_rad)
         self._last_imu = imu_yaw
         return self.x, self.y, self.yaw
@@ -161,7 +174,7 @@ class PoseSelector:
         self._transform = None
         self._events = deque()      # (t, wheel_m, wheel_rad, device_m, device_rad)
         self._last_dev = self._last_wheel = None
-        self._using_device = None
+        self._host_reason = None
         self._was_held = False
         self._device_sample = None
         self._device_plausible = True
@@ -198,9 +211,11 @@ class PoseSelector:
         self._device_sample = stamp_us, device
         return self._device_plausible
 
-    def update(self, t, device, wheel, fused=None, hold=False, *, device_stamp_us=None):
+    def update(self, t, device, wheel, fused=None, hold=False, *, device_stamp_us=None, prefer_host=False):
         """t seconds; device / wheel / fused are (x, y, yaw) or None. Returns (pose or None, source, quality)."""
         jumped = device is not None and device_stamp_us is not None and not self._accept_device(device, device_stamp_us)
+        if jumped:
+            self._host_reason = "device-jump"
         if hold and self._out is not None:
             self._was_held = True
             if wheel is not None:
@@ -211,7 +226,11 @@ class PoseSelector:
         if wheel is None and device is None:
             return self._out, self.source, "device-jump" if jumped else "no-data"
         stuck = False if wheel is None else self._stuck(t, device, wheel)
-        use_device = device is not None and not stuck
+        if stuck and device is not None and self._host_reason is None:
+            self._host_reason = "device-stuck"
+        # A device that swaps between two pose frames may look good for a frame or two in either.
+        # Keep the continuous host track for the session once the device estimate fails.
+        use_device = device is not None and (wheel is None or not (self._host_reason or prefer_host))
         if use_device:
             source, pose, quality = "device-estimate", device, "ok"
         else:
@@ -220,7 +239,7 @@ class PoseSelector:
                 return self._out, self.source, "no-data"
             source = "host-odometry+imu" if fused is not None else "wheel-odometry"
             pose = host
-            quality = "device-jump" if jumped else ("device-missing" if device is None else "device-stuck")
+            quality = self._host_reason or ("ok" if prefer_host else "device-missing")
         if source != self.source or self._was_held or self._transform is None:
             self._transform = _align(pose, self._out) if self._out is not None else (0.0, 0.0, 0.0, 1.0, 0.0)
             self._was_held = False
@@ -237,7 +256,10 @@ def lift_evidence(wheel_w, gyro_z, wheel_a=None, accel_x=None):
     acceleration (m/s^2). Thresholds follow the firmware slip rule (estimation.c: 0.3 rad/s + 25 %).
     """
     if wheel_w is not None and gyro_z is not None and abs(wheel_w) >= LIFT_MIN_W_RPS:
-        return abs(wheel_w - gyro_z) > LIFT_SLIP_ABS_RPS + LIFT_SLIP_REL * abs(gyro_z)
+        slip = abs(wheel_w - gyro_z) > LIFT_SLIP_ABS_RPS + LIFT_SLIP_REL * abs(gyro_z)
+        if slip and abs(gyro_z) >= 0.25:
+            return False   # the chassis is turning with reduced grip; do not treat it as stationary
+        return slip
     if wheel_a is not None and accel_x is not None and abs(wheel_a) >= LIFT_MIN_A_MPS2:
         return abs(accel_x) < LIFT_ACCEL_RATIO * abs(wheel_a)
     return None
