@@ -60,9 +60,13 @@ To verify that the microphone also responds to an external source, play a known 
 
 The USB bench candidate captured workstation tones at 880, 1320 and 1640 Hz. It captured its own 1000 and
 1640 Hz tones at about 76 and 61 dB above nearby FFT bins. A separate webcam microphone detected both
-robot tones. This run used USB maintenance with the application startup file temporarily set aside after a
-MicroPython compiler fault during normal startup. The previous confirmed slot and original startup file were
-restored after the test. The concurrent capture check covers short tones.
+robot tones. The concurrent capture check covers short tones.
+
+Normal startup hit a MicroPython compiler fault on the installed `selftest.py`. With that exact file
+precompiled by MicroPython 1.29.0's `mpy-cross`, the candidate joined Wi-Fi and the signed MAVLink speaker
+test reported driver error 0. The boot self-test's motor check was disabled for that bench run. The temporary
+bytecode was removed and the original source and settings were restored. The previous confirmed
+slot answered the authenticated Wi-Fi OTA status request after rollback.
 
 ### Over Wi-Fi (MAVLink, no USB)
 
