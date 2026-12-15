@@ -135,3 +135,25 @@ Fallback: a push is trusted while one arrived within two periods. Without pushes
 8. IMU: `health()['imu']`: `fifo` True, `fifo_stage` 0, `rate_hz` about 196, `check` is `pass` with `burst_packets` 2 or 4 and `read_us` under 600, or `fail` with `read_us` about 2000 to 3000 (then `native_core.imu_read_mode(2)` and `imu_read_mode(1)` compare the two). `rate_hz` stays 196 to 200 and `guard_trips` 0.
 9. Quad colour on change: `drivers()['quad_color']` `report_mode` 1, `keepalives` grows about once a second while nothing moves in front of the sensor, `push_rx` grows when it does, `demotions` stays 0 (1 means the module does not push on change and the driver went to periodic).
 10. Colour LEDs: observe the sensor while testing explicit `native_core.color_light` modes. Record any mode that changes light output.
+
+
+## Attitude and 6D pose
+
+The fused estimate (`estimation.c`) is a 6D pose: x, y, z and roll, pitch, yaw. The new code lives in `attitude_logic.c/.h` (pure float32, no allocation, no ESP-IDF) behind one hook in the estimator task; ODOMETRY (x, y, z, full quaternion, body rates, covariance diagonal) and ATTITUDE publish the same state.
+
+**Filter.** Mahony-style complementary filter on the unit "up" vector in the body frame (chip axes are assumed robot FLU, x forward, y left, z up; SCALED_IMU/ATTITUDE/ODOMETRY are FRD: y, z negated). Per IMU window (at least 4 samples, about 20 ms at 200 Hz) the bias-corrected gyro (z uses the estimator's bias, x/y bias is its own PI state) rotates the vector; the accelerometer corrects it with `kp = 0.667 /s` (time constant 1.5 s, 4x for the first 2 s) and `ki = 0.11 /s^2` on the x/y gyro bias (clamped to 3 deg/s; at rest the bias follows the raw gyro). Before the correction the known linear accelerations are removed in the body frame: forward `dv/dt` of the wheel speed (smoothed 50 ms, differentiated, smoothed 80 ms) on x and centripetal `v * w` (wheel speed times the gyro z rate, left positive for a counter-clockwise turn) on y. The accelerometer weight is the product of: `|a|` within 0.05 g of 1 g (zero at 0.15 g), high-frequency accel energy (bumps, vibration) below 0.10 g rms (zero at 0.40 g), the innovation (sine of the angle between the gyro-propagated and the measured gravity) below 0.03 (zero at 0.12; the limits widen up to 6x after 2 s without accepted windows so a real tilt is never locked out), and no jolt (compensated vector jumps 0.6 g or `|a| > 2 g`, then 0.15 s hold). Weight 0 means the gyro carries the attitude.
+
+**Position.** Wheel travel runs along the 3D body x-axis: a step `ds` climbs `ds * up_x` and shortens the horizontal part by `sqrt(1 - up_x^2)` (up_x clamped to 0.9). The planar fused x/y are untouched; the 6D x/y are those plus an accumulated correction that is exactly zero on a level floor (below `|up_x| = 2.4e-4`), so flat driving matches the old odometry bit for bit. z is up in the estimator and sent as `-z` (FRD). Roll/pitch rates and the covariance diagonal (x/y 3 % of path, z 5 %, roll/pitch 1.5 deg with accelerometer weight or 4 deg gyro-only, yaw 2 deg/m) are filled; unknown entries are NaN.
+
+**Sign convention (needs one hardware check).** ATTITUDE keeps the pre-existing mapping `pitch = atan2(-gx, hypot(gy, gz))`, `roll = atan2(gy, gz)`. If the chip x axis really points forward, a resting nose-up robot reads `ax > 0` and this mapping gives a negative pitch, while z climbs correctly (it uses the physical `up_x`). Verify once by tilting the nose up on the bench; if the pitch reads negative, flip the pitch sign in `attitude_logic.c publish()` and in `estimation.c`'s quaternion call together.
+
+**Host numbers** (`python3 tests/test_attitude.py`, 200 Hz IMU noise 0.02 g / 0.5 deg/s, 12 bumps/s of 0.3-0.8 g and +/-8 deg/s while rolling, stop-and-go 0.5 m/s with 1 m/s^2 and S-turns up to 1.5 rad/s, bias 0.4 / -0.3 deg/s on x/y):
+
+| scenario | raw RMS roll/pitch | raw peak | filtered RMS roll/pitch | filtered peak |
+| --- | --- | --- | --- | --- |
+| flat tile, bumps, driving | 3.18 / 2.86 deg | 16.7 deg | 0.39 / 0.32 deg | 1.06 deg |
+| slow 15 deg tilt and back, bumps | 3.07 / 2.94 deg | 15.9 deg | 0.62 / 0.40 deg | 1.12 deg |
+| gyro bias 0.8 deg/s, last 30 s of 120 s | 0.53 / 0.53 deg | 2.0 deg | 0.06 / 0.06 deg | 0.19 deg |
+| constant-radius turn (0.4 m/s, 2 rad/s) | 4.66 / 0.50 deg | 6.4 deg | 0.06 / 0.05 deg | 0.15 deg |
+
+Also tested: 12 deg step lift visible (>= 8 deg) within 0.5 s, 25 deg pick-up within 0.5 s, 5 deg ramp up and down (z and horizontal distance within 2 %), a 10 deg threshold (z back to the truth within 1 cm, no x/y error), flat tile z drift under 1 % of the path. Cost: 74 ns per step on the build host; on the ESP32 (single-precision FPU, 4 atan2f/sqrtf class calls) estimated about 3-6 us per step at 50 Hz, not measured on the robot (`tests/attitude_bench.c`). Static guards (`tests/test_attitude.py`): no allocation or ESP-IDF in the logic, straight-line code without loops.
