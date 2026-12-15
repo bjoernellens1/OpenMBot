@@ -46,6 +46,9 @@
 #if OPENMBOT_GAMEPAD
 #include "gamepad.h"
 #endif
+#if OPENMBOT_AUDIO
+#include "audio.h"
+#endif
 #if OPENMBOT_HW
 #include "hw_command.h"
 #include "events.h"
@@ -513,7 +516,7 @@ static bool hw_handle(const mavlink_message_t *message) {
         }
     } else {
         const hwcmd_result_t result = openmbot_hw_command(command.command, command.param1, command.param2,
-            command.param3, command.param4);
+            command.param3, command.param4, command.param5);
         reason = result == HWCMD_OK ? MAVCMD_OK : result == HWCMD_BAD_PARAMS ? MAVCMD_BAD_PARAMS
             : result == HWCMD_BUSY ? MAVCMD_ARMED : MAVCMD_UNSUPPORTED;
     }
@@ -763,6 +766,15 @@ static void send_events(int64_t now_us, uint32_t *next, bool *was_peer, int64_t 
         mavlink_msg_named_value_int_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint32_t)(now_us / 1000),
             "om_ifree", (int32_t)mem.internal_free);
         send_message();
+        #if OPENMBOT_AUDIO
+        // Speaker data pin in use (-1 unset) and the outcome of the last MAV_CMD_USER_4 test (-1 while it runs).
+        mavlink_msg_named_value_int_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint32_t)(now_us / 1000),
+            "om_spkpin", (int32_t)openmbot_audio_dout());
+        send_message();
+        mavlink_msg_named_value_int_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint32_t)(now_us / 1000),
+            "om_spkerr", (int32_t)openmbot_audio_test_result());
+        send_message();
+        #endif
     }
 }
 

@@ -43,8 +43,20 @@ int t_last(uint32_t *out) {
     return calls;
 }
 int t_command(uint16_t command, float p1, float p2, float p3, float p4) {
-    return (int)openmbot_hw_command(command, p1, p2, p3, p4);
+    return (int)openmbot_hw_command(command, p1, p2, p3, p4, 0.0f);
 }
+int t_command5(uint16_t command, float p1, float p2, float p3, float p4, float p5) {
+    return (int)openmbot_hw_command(command, p1, p2, p3, p4, p5);
+}
+
+static int audio_calls, audio_args[4], audio_result;
+int openmbot_hw_audio_test(int pin, int hz, int ms, bool keep) {
+    ++audio_calls;
+    audio_args[0] = pin; audio_args[1] = hz; audio_args[2] = ms; audio_args[3] = keep;
+    return audio_result;
+}
+void t_audio_result(int code) { audio_result = code; audio_calls = 0; }
+int t_audio_last(int *out) { memcpy(out, audio_args, sizeof(audio_args)); return audio_calls; }
 int t_known(uint16_t command) { return openmbot_hw_command_known(command); }
 
 int t_pack_hw(uint8_t *out, const uint8_t *actual, const uint8_t *mode) {

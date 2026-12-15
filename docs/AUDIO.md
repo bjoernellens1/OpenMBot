@@ -1,32 +1,27 @@
 # Audio: speaker, microphone, emoji sounds and speech
 
-Low-level drivers in native Core (`firmware/core/drivers/audio.c`, `audio_synth.c`), a high-level Python API
-(`/audio.py`, `firmware/core/audio.py`) and host-side speech. Everything that depends on unconfirmed pins is a
-runtime setting plus a probe, so the first hardware session can settle it without rebuilding.
+Native Core supplies the speaker and microphone drivers. Install `firmware/core/audio.py` as `/audio.py`
+for the on-device Python API. Host speech uses the existing authenticated PCM stream.
 
-## Hardware facts and unknowns
+## CyberPi wiring
 
-Known (owner's pinout notes): the speaker is on I2S1 output with bit clock on GPIO13 (`I2S1O_BCK`) and word
-select on GPIO14 (`I2S1O_WS`); GPIO35 (input only) carries `I2S1I_DATA_IN15`, the microphone data.
+| Function | Connection |
+|---|---|
+| Speaker | ESP32 internal DAC channel 0, GPIO25 |
+| Amplifier enable | AW9523B at `0x58`, P1_3, active high |
+| Microphone | ES8218E at `0x10`, I2S1 input on GPIO35, BCLK GPIO13, WS GPIO14, MCLK GPIO0 |
 
-Not known, hence configurable and probeable:
+The speaker uses the DAC DMA controller on I2S0. The microphone uses the right slot of 16-bit Philips I2S
+at 16 kHz. The two can operate concurrently. The optional PDM probe also uses I2S0, so it pauses when the
+DAC speaker is active.
 
-| Unknown | Candidates | How it is handled |
-|---|---|---|
-| Speaker data-out pin | GPIO5, GPIO27, maybe GPIO25 and GPIO26 | `native_core.audio_pins(dout=N)`; `audio_probe_tone` finds it by ear |
-| GPIO26 | Routed as HSPIQ but driven as an output; the firmware already uses it as the LCD SPI MISO (`status_display.py`) | Probing refuses 26 and every other pin in use (2, 4, 12, 15, 18, 19, 21) unless `force=True` |
-| Amplifier enable | Possibly an AW9523B expander pin | Not driven. `openmbot_audio_amp(bool)` is a weak hook called when the speaker channel starts/stops; implement it next to `board_io.c` once the pin is known. If a probe tone is silent on every candidate, suspect this first (`native_core.expander_inputs()` helps) |
-| Microphone type | I2S or PDM; clock shared with BCK/WS or its own | `audio_pins(mic_mode='i2s'|'pdm', mic_clk=, mic_slot='left'|'right')`; `mic_probe(mode)` compares modes |
-
-Design consequence: I2S standard mode runs the speaker (TX) and, if wanted, the microphone (RX) full duplex on I2S1
-with shared BCK/WS (16 kHz, 16-bit, stereo slots; mono sound is written to both slots, the microphone picks the
-left or right slot). PDM mode uses I2S0 (the only ESP32 port with PDM RX) with `mic_clk` (default: the WS pin) and
-GPIO35 as data. The speaker is stopped while a probe needs the clock pins, so the two never fight over GPIO14.
+[Makeblock's Arduino reference](https://github.com/Makeblock-official/CyberPi-Library-for-Arduino/blob/master/lib/cyberpi/src/cyberpi.cpp)
 
 ## Native layer
 
-`audio.c` owns every I2S handle in one task (CPU1, priority 3). It creates the channels when sound or the
-microphone is wanted and deletes them, resets the data-out pin and calls the amplifier hook after 5 s without use.
+`audio.c` owns the DAC and I2S handles in one task (CPU1, priority 3). It opens the channels on demand
+and releases them after 5 s without use. The board I2C task changes the amplifier enable alongside the
+display outputs. The audio task stops the codec before releasing its clock.
 Fully idle, the task sleeps on a task notification with no timeout, so a silent robot has no wakeups. While
 playing it wakes once per 10 ms DMA block. The engine (`audio_synth.c`, pure C, host-tested):
 
@@ -45,7 +40,7 @@ playing it wakes once per 10 ms DMA block. The engine (`audio_synth.c`, pure C, 
 
 | Function | Meaning |
 |---|---|
-| `audio_pins(dout=, din=, mic_mode=, bck=, ws=, mic_clk=, mic_slot=)` | Get or set pins (`dout=-1` unset); returns the settings. Defaults: bck 13, ws 14, dout unset, din 35, `'i2s'`, slot `'left'`. Changing a pin releases the hardware; it is re-acquired on use. |
+| `audio_pins(dout=, din=, mic_mode=, bck=, ws=, mic_clk=, mic_slot=)` | Get or set pins (`dout=-1` unset); returns the settings. Defaults are bck 13, ws 14, dout 25, din 35, `'i2s'` and slot `'right'`. Changing a pin releases the hardware; it is re-acquired on use. |
 | `audio_tone(hz, ms, wave=0, hz_end=0, amp=100, attack_ms=0, decay_ms=0, sustain=0, release_ms=0)` | Queue a note (wave 0 sine, 1 square, 2 triangle; hz 0 is a rest). Returns False when the queue is full. Defaults: attack min(5 ms, ms/4), release min(30 ms, ms/3). |
 | `audio_play(pcm, rate=16000, end=True)` | Queue s16le mono PCM, linearly resampled from `rate`; returns the input samples accepted (the ring holds 1 s). |
 | `audio_stop()`, `audio_volume([v])`, `audio_status()` | Stop (waits until dropped), volume, state dict (`busy`, `tx`, `rx`, `buffered`, `underruns`, `mic_overruns`, `error`, `pins`). |
@@ -57,22 +52,34 @@ playing it wakes once per 10 ms DMA block. The engine (`audio_synth.c`, pure C, 
 Firmware profile: built with the physical profile by default (`OPENMBOT_AUDIO=0` removes it). The speech stream is
 included with Link TCP.
 
-## Probe procedure (first hardware session)
+## Bench verification
 
-Needs USB (the script uses `scripts/robot_repl.py`, which enters maintenance, so motion is blocked, and resets the
-robot afterwards). Never run it while someone is driving.
+Enter USB maintenance for on-device diagnostics. Set `native_core.audio_volume(30)` and queue
+`native_core.audio_tone(1000, 900)`. Read the microphone with `native_core.mic_read()` while the tone plays.
+To verify that the microphone also responds to an external source, play a known tone from a separate speaker.
 
-1. `python scripts/audio_probe.py speaker` plays a 1 kHz tone on GPIO5, 27 and 25 in turn, announcing each pin and
-   waiting for you; answer `y` when you hear it. GPIO26 is skipped unless you add `--allow-26` (it is the LCD SPI MISO;
-   expect the LCD to glitch while it is driven). Use `--pins` to try others.
-2. Silent on every pin: the amplifier enable is probably off. Compare `native_core.expander_inputs()` and the notes,
-   then implement `openmbot_audio_amp`.
-3. `python scripts/audio_probe.py mic` runs `mic_probe('i2s')` then `mic_probe('pdm')`: stay silent for the first
-   windows, then speak or clap. The right mode shows clearly larger RMS values while you make noise; 0 or a flat
-   value means no data. If neither works the microphone clock may be a different pin (`mic_clk=`) or the slot the
-   other one (`mic_slot='right'`).
-4. Record the result in `/main.py` (or the startup script): `native_core.audio_pins(dout=27, mic_mode='i2s')`.
-   Defaults can be changed in `audio.c` once confirmed.
+The USB bench candidate captured workstation tones at 880, 1320 and 1640 Hz. It captured its own 1000 and
+1640 Hz tones at about 76 and 61 dB above nearby FFT bins. A separate webcam microphone detected both
+robot tones. The concurrent capture check covers short tones.
+
+Normal startup hit a MicroPython compiler fault on the installed `selftest.py`. With that exact file
+precompiled by MicroPython 1.29.0's `mpy-cross`, the candidate joined Wi-Fi and the signed MAVLink speaker
+test reported driver error 0. The boot self-test's motor check was disabled for that bench run. The temporary
+bytecode was removed and the original source and settings were restored. The previous confirmed
+slot answered the authenticated Wi-Fi OTA status request after rollback.
+
+### Over Wi-Fi (MAVLink, no USB)
+
+`python scripts/audio_probe.py speaker --wifi HOST` runs a diagnostic with the signed command
+`MAV_CMD_USER_4` (31013): param1 = data pin (5, 25, 27; 26 only with param4 = 1, the explicit LCD-MISO override;
+-1 clears the saved pin), param2 = Hz (50..8000), param3 = ms (50..5000, or 0 = no tone, store/clear only),
+param5 = 1 keeps the pin active and stores it in NVS (`openmbot/spkpin`), 0 restores the previous pin after the tone.
+Unsigned: refused; armed, driving or a test already running: refused (busy). The ack comes when the test starts
+(the tone plays on its own task, so the MAVLink task never stalls); the outcome is `om_spkerr` (-1 while running,
+else the audio driver error, 0 ok) and the active pin is `om_spkpin` (NAMED_VALUE_INT, 1 Hz) and
+`native_core.health()['audio']` (`dout`, `error`, `test`). The stored pin is applied at the first audio use after
+boot (before any `audio_pins` call), so emoji sounds and `beep` work after a reboot with no startup script.
+`--save PIN` stores a pin without playing. `MavlinkRobot.audio_test(pin, hz, ms, keep=False)` is the host method.
 
 ## Python API (`/audio.py`)
 

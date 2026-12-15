@@ -432,3 +432,13 @@ periph_set_result_t openmbot_peripheral_set(periph_id_t id, periph_mode_t mode, 
 int openmbot_hw_peripheral_set(int id, int mode, uint32_t value, bool force) {
     return (int)openmbot_peripheral_set((periph_id_t)id, (periph_mode_t)mode, value, force);
 }
+
+// C ABI used by hw_command.c: the speaker-pin test (MAV_CMD_USER_4). 2 = no audio in this image.
+int openmbot_hw_audio_test(int pin, int hz, int ms, bool keep) {
+    #if OPENMBOT_AUDIO
+    return openmbot_audio_test_request(pin, hz, ms, keep);
+    #else
+    (void)pin; (void)hz; (void)ms; (void)keep;
+    return 2;
+    #endif
+}

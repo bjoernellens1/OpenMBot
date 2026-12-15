@@ -593,3 +593,65 @@ def test_native_core_registers_every_audio_entry():
         assert "MP_QSTR_%s)" % name in text, name
     cmake = (CORE / "micropython.cmake").read_text()
     assert "drivers/audio.c" in cmake and "drivers/audio_synth.c" in cmake and "audio_stream.c" in cmake
+
+
+class _FakeWifiRobot:
+    def __init__(self):
+        self.calls = []
+        self.closed = False
+
+    def audio_test(self, pin, hz=1000, ms=600, keep=False):
+        self.calls.append((pin, hz, ms, keep))
+        if pin == 25:
+            raise RuntimeError("robot refused the audio test: armed")
+        return {"pin": pin if keep else None, "error": 0}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.closed = True
+
+
+def _probe_module():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import audio_probe
+    finally:
+        sys.path.pop(0)
+    return audio_probe
+
+
+def test_probe_over_wifi_asks_per_pin_and_skips_26_and_reports_refusals():
+    audio_probe = _probe_module()
+    robot, lines = _FakeWifiRobot(), []
+    answers = iter(["", "n", "", "", "y"])  # pin 5: continue, not heard; pin 25: continue (refused); pin 27: continue, heard
+    heard = audio_probe.probe_speaker_wifi(robot, (5, 25, 26, 27), 1000, 600, False, False,
+                                           input_fn=lambda p: next(answers), out=lines.append)
+    assert heard == [27]
+    assert robot.calls == [(5, 1000, 600, False), (25, 1000, 600, False), (27, 1000, 600, False)]  # never 26, never kept
+    assert any("GPIO26" in line and "skipped" in line for line in lines)
+    assert any("refused" in line for line in lines)
+    assert any("--save 27" in line for line in lines)
+
+
+def test_probe_cli_wifi_mode_and_save(monkeypatch):
+    audio_probe = _probe_module()
+    from openmbot import mavlink_robot
+    robot, seen = _FakeWifiRobot(), []
+
+    def connect(host, key=None, **_):
+        seen.append((host, key))
+        return robot
+
+    monkeypatch.setattr(mavlink_robot.MavlinkRobot, "connect", staticmethod(connect))
+    assert audio_probe.main(["speaker", "--wifi", "10.0.0.7", "--pins", "5", "27", "--yes", "--ms", "300"]) == 0
+    assert seen == [("10.0.0.7", None)] and robot.calls == [(5, 1000, 300, False), (27, 1000, 300, False)]
+    robot.calls.clear()
+    assert audio_probe.main(["speaker", "--wifi", "10.0.0.7", "--save", "27"]) == 0
+    assert robot.calls == [(27, 0, 0, True)] and robot.closed
+    with pytest.raises(SystemExit):  # GPIO26 only with the explicit override
+        audio_probe.main(["speaker", "--wifi", "10.0.0.7", "--save", "26"])
+    with pytest.raises(SystemExit):  # --save without --wifi would silently do nothing over USB
+        audio_probe.main(["speaker", "--save", "27"])
+    assert robot.calls == [(27, 0, 0, True)]

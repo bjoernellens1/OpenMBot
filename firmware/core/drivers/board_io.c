@@ -43,14 +43,17 @@
 #define ADDR_RAIL 0x58
 #define ADDR_SINK 0x5B
 #define LCD_MASK ((1 << 4) | (1 << 5) | (1 << 7))
+#define AMP_MASK (1 << 3)      // 0x58 P1_3: speaker amplifier enable, active high (board pin fact)
 #define LED_MODE_MASK 0x7FFFu  // channels 0..14 go to LED mode; channel 15 stays in GPIO mode
-#define RAIL_MASK (0xFFFFu & ~((1u << 12) | (1u << 13) | (1u << 15)))
+// 0x58 LED channels exclude the LCD and amplifier GPIO outputs on port 1.
+#define RAIL_GPIO_MASK (LCD_MASK | AMP_MASK)
+#define RAIL_MASK (0xFFFFu & ~(RAIL_GPIO_MASK << 8))
 
 // (R, G, B) sink channels of LED1..LED5 (matches status_display._DIE); channel n = P0_n, n<8, else P1_(n-8).
 static const uint8_t die[BOARD_IO_LEDS][3] = {
     {8, 9, 10}, {11, 0, 1}, {2, 3, 4}, {5, 6, 7}, {12, 13, 14},  // camera-verified; channel 15 unused
 };
-static const uint8_t rail_dim[] = {0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2E};
+static const uint8_t rail_dim[] = {0x20, 0x21, 0x22, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2E};
 
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t dev_rail, dev_sink;
@@ -191,14 +194,19 @@ static esp_err_t configure_regs(bool use_preset, uint8_t preset) {
             return error;
         }
     }
-    // 0x58 LCD pins (P1_4 D/C, P1_5 RESET, P1_7 backlight): GPIO outputs, state kept.
-    uint8_t out;
-    if (use_preset && (error = write_reg(dev_rail, 0x03, preset)) != ESP_OK) {
-        return error;
+    // 0x58 LCD pins (P1_4 D/C, P1_5 RESET, P1_7 backlight) and the speaker amp enable (P1_3):
+    // GPIO outputs, state kept in the same output-register shadow. First configuration forces the
+    // amp bit low so the amplifier stays muted until audio asks for it.
+    uint8_t out = preset;
+    if (!use_preset) {
+        if ((error = read_reg(dev_rail, 0x03, &out)) != ESP_OK) {
+            return error;
+        }
+        out &= ~AMP_MASK;
     }
-    if ((error = rmw(dev_rail, 0x05, LCD_MASK, false)) != ESP_OK
-        || (error = rmw(dev_rail, 0x13, LCD_MASK, true)) != ESP_OK
-        || (error = read_reg(dev_rail, 0x03, &out)) != ESP_OK) {
+    if ((error = write_reg(dev_rail, 0x03, out)) != ESP_OK
+        || (error = rmw(dev_rail, 0x05, RAIL_GPIO_MASK, false)) != ESP_OK
+        || (error = rmw(dev_rail, 0x13, RAIL_GPIO_MASK, true)) != ESP_OK) {
         return error;
     }
     lcd_applied = out;
@@ -449,11 +457,8 @@ uint8_t board_io_brightness(void) {
     return brightness;
 }
 
-// Waits (bounded) until the task has written 0x58 P1; D/C must be on the bus before SPI data.
-bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask) {
-    if (!is_ready) {
-        return false;
-    }
+// Caller holds no lock. Publishes the requested 0x58 P1 bits and waits (bounded) for the task.
+static bool rail_pins_applied(uint8_t set_mask, uint8_t clear_mask) {
     xSemaphoreTake(api_lock, portMAX_DELAY);
     uint8_t want;
     portENTER_CRITICAL(&pending_lock);
@@ -467,12 +472,30 @@ bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask) {
         ok = xSemaphoreTake(lcd_done, pdMS_TO_TICKS(LCD_WAIT_MS)) == pdTRUE && lcd_applied == want;
     }
     xSemaphoreGive(api_lock);
+    return ok;
+}
+
+// Waits (bounded) until the task has written 0x58 P1; D/C must be on the bus before SPI data.
+bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask) {
+    if (!is_ready) {
+        return false;
+    }
+    bool ok = rail_pins_applied(set_mask, clear_mask);
     if (ok) {
         drivers_note_ok(DRV_LCD_PINS, esp_timer_get_time());
     } else {
         drivers_note_error(DRV_LCD_PINS);
     }
     return ok;
+}
+
+// Speaker amplifier enable (0x58 P1_3, active high) through the same I2C task; the bit rides along
+// in the P1 output register and never disturbs the LCD pins.
+bool board_io_amp(bool on) {
+    if (!is_ready) {
+        return false;
+    }
+    return rail_pins_applied(on ? AMP_MASK : 0, on ? 0 : AMP_MASK);
 }
 
 // Reads the AW9523B input port registers (0x00 P0, 0x01 P1) of 0x58 and 0x5B through the task; no pin

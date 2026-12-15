@@ -1819,6 +1819,16 @@ static mp_obj_t core_health(void) {
         STORE(MP_QSTR_power_state, power_state_dict());
     }
     #endif
+    #if OPENMBOT_AUDIO
+    {
+        // Speaker data pin in use (saved pin applied), I2S error and the last remote test's outcome (docs/AUDIO.md).
+        mp_obj_t audio = mp_obj_new_dict(0);
+        dict_put(audio, "dout", mp_obj_new_int(openmbot_audio_dout()));
+        dict_put(audio, "error", mp_obj_new_int(openmbot_audio_last_error()));
+        dict_put(audio, "test", mp_obj_new_int(openmbot_audio_test_result()));
+        STORE(MP_QSTR_audio, audio);
+    }
+    #endif
     STORE(MP_QSTR_mem, mem_dict());
     STORE(MP_QSTR_errors, errors_list());
     #undef UINT
