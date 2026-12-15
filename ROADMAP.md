@@ -121,6 +121,20 @@ Keep one deterministic world model and SDK. Fast simulation for daily tests, QEM
 
 Use the latest qualified primary stack, one production affinity mapping once measured, existing host/emulator tests and one physical end-to-end pass per affected increment. Keep critical state native and motion authority independent. Defer optional features behind capability flags. No new speculative test branches before the existing stack is integrated.
 
+## Adaptive multimodal fusion (C5 follow-up)
+
+Adaptive fusion is a core architectural and research target, not an additional active release gate. Complete the existing physical sense/drive/stop/odometry and RAM-replay baseline in #61 first; reuse the C5 planar estimator and frozen recordings landed in #129. #127 is the existing follow-up queue for this work, with #126 retaining board-service qualification. No separate estimator project or sensor purchase prerequisite.
+
+| Order | Useful outcome |
+| --- | --- |
+| C5 foundation | Preserve qualified planar fallback; timestamp, calibrate and record the actual wheel encoders, 6-axis IMU, ultrasonic sonar, Quad RGB and microphone features as capabilities become available. Verify access, sample rate, age and availability on the original ESP32. |
+| C5 3D | One ground-constrained quaternion ESKF; fixed-size FP32 kernel with 9-dimensional initial error state, full local 6DoF pose and covariance, compared to existing planar odometry and a tilt-plus-3D-wheel reference. Demonstrate ramp/turn/stop replay and shared 3D pose visualization. |
+| C5 adaptive | Innovation gating, bounded adaptive process/measurement covariance, stationary/bias and slip cues, asynchronous updates and explicit health/degraded modes. Demonstrate robustness to surface changes and dropouts on held-out motion-capture recordings. |
+| C5 multimodal | Add informative sonar/RGB geometric corrections and microphone/RGB/IMU contextual reliability cues individually when held-out evidence warrants; no camera/ToF/LiDAR required. |
+| Research | Optional learned uncertainty from synchronized ground-truth recordings; compare against analytical adaptation at matched inputs and processing budget. No ML dependency in Core. |
+
+Use [Core's estimator contract](docs/CORE.md#one-authoritative-multisensor-state-estimate) as the sole detailed design, and the [C5 replay evidence](docs/ODOMETRY-QUALIFICATION.md) as the benchmark baseline. Follow MAVLink 2 migration (#132, #134) and the shared digital twin (#133) using one native state, not new wire formats, renderers or estimators. Keep mode changes and confidence visible; a 6DoF output does not imply observable unconstrained 3D position. Promote the adaptive estimator only after the physical baseline and held-out comparisons; retain the simpler fallback where useful.
+
 ## Release gate
 
 - Required Host tests pass; relevant clean-install/demo and affected integration evidence.

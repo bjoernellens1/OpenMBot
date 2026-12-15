@@ -94,6 +94,33 @@ Sources: [MAVLink 2 serialization](https://mavlink.io/en/guide/serialization.htm
 
 SI units, right-handed X forward/Y left/Z up. Acquisition time distinct from host receipt. Invalid, stale and unknown samples distinct. One authoritative estimate per output. Local hazard map and global dead-reckoning occupancy grid are separate concepts; do not claim SLAM without map-based localization. Versioned recordings preserve source/calibration. Introduce fields only when consumed; evolve with conformance fixtures.
 
+## Adaptive 6DoF state target
+
+Adaptive multimodal fusion is a first-class Core objective. Use the existing scheduled acquisition and recording service, one native estimator and one authoritative state; the [C5 contract](CORE.md#one-authoritative-multisensor-state-estimate) defines its specialized ground-constrained ESKF and qualification. All standard mBot2 sensors can contribute either a geometric measurement or a context/health cue; unavailable sensors must not prevent IMU/encoder operation.
+
+```mermaid
+flowchart LR
+  IMU[6-axis IMU] --> Samples[Timed calibrated samples]
+  Wheels[Wheel encoders] --> Samples
+  Sonar[Ultrasonic sonar] --> Samples
+  RGB[Quad RGB ground sensor] --> Samples
+  Mic[Microphone features] --> Samples
+  Samples --> Fusion[3D ESKF]
+  Samples --> Health[Adaptive reliability and health]
+  Fusion -->|Innovation and uncertainty| Health
+  Health -->|Bounded Q/R and gating| Fusion
+  Fusion --> State[Local 6DoF pose and covariance]
+  Health --> State
+  State --> Wire[MAVLink 2 / current Link adapter]
+  Wire --> Host[SDK / ROS / shared 3D twin]
+  Samples --> Log[Existing bounded recorder]
+  State --> Log
+```
+
+The local state represents position and a unit quaternion, velocity where observed, covariance, time and health. Ground-contact motion integrates wheel displacement along the estimated 3D orientation, not free inertial translation. Tilt is gravity-constrained when acceleration permits; yaw and position drift without independent observations, and lifted/slipping translation can be unobservable. Publish degraded/unknown components rather than invent a pose fix. The independent motor authority and hazard checks do not depend on adaptive confidence.
+
+Use the selected MAVLink 2 target (#132, migration evidence #134), standard ODOMETRY with explicit frames, quaternion, covariance and quality where supported; sensor telemetry and health use applicable common-dialect messages. Translate the Core SI/FLU convention at the adapter and preserve unknown values. Existing Link remains the migration/fallback path. The shared twin (#133) consumes the same pose through nav_msgs/Odometry and TF, with diagnostic_msgs/DiagnosticArray for sensor health; display uncertainty, age and degraded modes, not a second dashboard estimator. Motion-capture truth is a separate synchronized stream for evaluation, never silently fed to the deployed estimate.
+
 ## First slice
 
 The Python example uses one planar differential-drive model in a rectangular room. A finite velocity command and explicit clock steps drive the pose, both wheel encoders, yaw rate and ideal lateral acceleration. A five-ray sonar beam reports the nearest modeled return within 3 m, with `None` for a missing echo. Wall contact stops the modeled circular chassis and both wheels. These are software fixtures with illustrative dimensions. Hardware timing and safety require their own physical evidence.
