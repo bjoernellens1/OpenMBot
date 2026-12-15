@@ -90,6 +90,14 @@ def rbox(size, radius, center=(0, 0, 0), n=3):
     return m
 
 
+def flat_box(size, center):
+    """Flat-shaded rectangular hardware with a separate normal for each face."""
+    box = trimesh.creation.box(extents=size)
+    vertices = box.vertices[box.faces].reshape(-1, 3) + center
+    faces = np.arange(len(vertices)).reshape(-1, 3)
+    return _mesh(vertices, faces, np.repeat(box.face_normals, 3, axis=0))
+
+
 def revolve(chains, segs=48, deform=None):
     """Surface of revolution about +Y; each chain is a list of (r, y) points.
 
@@ -430,12 +438,12 @@ def build_wheel():
     r_in = WHEEL["bore_r"]
     parts["rubber"].append(lathe([(r_in, -h), (R - 0.0045, -h), (R - 0.0012, -h + 0.0010), (R, -h + 0.0040),
                                   (R, h - 0.0040), (R - 0.0012, h - 0.0010), (R - 0.0045, h),
-                                  (r_in, h)], 72))
+                                  (r_in, h)], 48))
     hw = WHEEL["hub_half_width"]
-    parts["hub"].append(lathe([(0.0, -hw), (WHEEL["hub_r"], -hw), (WHEEL["hub_r"], hw), (0.0, hw)], 64))
+    parts["hub"].append(lathe([(0.0, -hw), (WHEEL["hub_r"], -hw), (WHEEL["hub_r"], hw), (0.0, hw)], 48))
     for x, z in spec.wheel_hole_centres()[1:]:
         for face in (1, -1):
-            parts["hole"].append(place(disc(WHEEL["hole_r"], 10, flip=face < 0), (x, face * (hw + 0.0002), z)))
+            parts["hole"].append(place(disc(WHEEL["hole_r"], 8, flip=face < 0), (x, face * (hw + 0.0002), z)))
     parts["steel"].append(cylinder(0.0034, 2 * (h - 0.0004), 20, 0.0006))
     return build_scene(parts)
 
@@ -450,7 +458,11 @@ AXIS_ROT = {"y": None, "x": ALONG_X, "z": ALONG_Z}
 def build_part(kind, p):
     """Turn one spec part (see openmbot/model/mbot2_spec.py) into a mesh."""
     if kind == "rbox":
-        return rbox(p["size"], p["radius"], p["center"], p["n"])
+        # Tiny bevels do not need the same tessellation as the main shell.
+        if p["radius"] < 0.001:
+            return flat_box(p["size"], p["center"])
+        n = min(p["n"], 1 if p["radius"] < 0.002 else 2)
+        return rbox(p["size"], p["radius"], p["center"], n)
     if kind == "extrude":
         return extrude(p["poly"], p["plane"], p["a0"], p["a1"], p.get("arc", 5))
     if kind == "prism_rrect":
@@ -458,7 +470,9 @@ def build_part(kind, p):
         return prism(poly, p["z0"], p["z1"])
     rot = AXIS_ROT[p["axis"]]
     if kind == "cyl":
-        return place(cylinder(p["radius"], p["length"], p["segs"], p["bevel"]), p["center"], rot)
+        radius = p["radius"]
+        segs = min(p["segs"], 12 if radius < 0.004 else 20 if radius < 0.010 else 32)
+        return place(cylinder(radius, p["length"], segs, p["bevel"]), p["center"], rot)
     if kind == "ring":
         r = p["r"]
         return place(revolve([[(r - 0.0004, 0.0), (r, 0.0004), (r + 0.0004, 0.0)]], p["segs"]),

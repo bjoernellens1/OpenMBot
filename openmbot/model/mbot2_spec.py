@@ -42,21 +42,22 @@ def _z(mm_above_ground):
 
 # ----------------------------------------------------- CyberPi layout (base_link, metres)
 # A dark bar lying crosswise at the rear-top (x -28..6, y -44..42, 76..91 mm above ground):
-# buttons at the robot-right end, the screen next to them, five LEDs along the rear long edge,
+# buttons at the robot-right end, a centred screen and a five-segment light bar on the rear face,
 # the joystick at the robot-left end.
 PI_X0, PI_X1, PI_Y0, PI_Y1 = -0.028, 0.006, -0.044, 0.042
 PI_Z0, PI_Z1 = _z(76.0), _z(91.0)
 BOARD_TOP_Z = PI_Z1                        # CyberPi top surface
-SCREEN_X, SCREEN_Y = -0.011, -0.016        # screen centre
+SCREEN_X, SCREEN_Y = -0.010, -0.002        # screen centre
 SCREEN_SIZE_M = 0.030                      # square 1.44 inch panel, visible area
 SCREEN_PX = 128
-SCREEN_Z = BOARD_TOP_Z + 0.0015            # emissive surface height
-LED_X = -0.0245
-LED_Y = tuple(0.003 + k * 0.006 for k in range(5))
+SCREEN_Z = BOARD_TOP_Z + 0.0020            # live pixel plane above the static screen details
+LED_X = PI_X0 - 0.0007
+LED_Z = BOARD_TOP_Z - 0.0058
+LED_Y = tuple(0.0068 * (2 - k) for k in range(5))   # left to right as seen from behind the robot
 LED_NAMES = ("led_red", "led_orange", "led_green", "led_cyan", "led_purple")
 LED_COLORS = ((1.0, 0.1, 0.1), (1.0, 0.5, 0.1), (0.1, 1.0, 0.3), (0.1, 0.9, 1.0), (0.7, 0.2, 1.0))
 JOY_XY = (-0.011, 0.034)
-SPEAKER_XY = (-0.005, 0.010)               # estimated; grille on the top
+SPEAKER_XY = (-0.005, 0.021)               # estimated; grille between the screen and joystick
 SHELL_X0, SHELL_X1, SHELL_HALF_Y = -0.029, 0.079, 0.042  # smoked shield shell, 50..88 mm above ground
 
 # ------------------------------------------------- ultrasonic module (front) and eyes
@@ -131,7 +132,7 @@ def _build_frames():
               "y_axis": "screen up (robot +X)", "z_axis": "out of the screen (up)",
               "pixel_to_frame": "x = (col + 0.5 - w/2) * pitch, y = (h/2 - row - 0.5) * pitch"}))
     for k in range(5):
-        f.append(Frame(f"cyberpi_led_{k}", (LED_X, LED_Y[k], BOARD_TOP_Z), kind="led",
+        f.append(Frame(f"cyberpi_led_{k}", (LED_X, LED_Y[k], LED_Z), (math.pi / 2, 0.0, -math.pi / 2), kind="led",
                        meta={"index": k, "color": list(LED_COLORS[k]),
                              "material": LED_NAMES[k]}))
     f.append(Frame("cyberpi_speaker", (SPEAKER_XY[0], SPEAKER_XY[1], BOARD_TOP_Z), kind="speaker",
@@ -248,7 +249,7 @@ _PLATE_Y0, _PLATE_Y1 = 0.044, 0.046
 _HOLE_ROWS = (41.5, 33.0, 24.5)
 _HOLE_XS = tuple(22 + 8.5 * k for k in range(8))
 # larger holes in the two ears and the axle: (x, z, radius) in mm
-_EAR_HOLES = [(-60, 53, 2.2), (-60, 45, 2.2), (-60, 37, 2.2), (-52, 53, 1.8), (-52, 45, 1.8), (-52, 37, 1.8),
+_EAR_HOLES = [(-60, 54, 2.0), (-56, 49, 2.0), (-52, 45, 2.0), (-61, 38, 2.0), (-54, 35, 2.0), (-48, 34, 2.0),
               (-44, 40, 1.8), (0, 32, 4.5), (97, 33, 3.6)] + [
     (97 + 8 * math.cos(math.radians(45 * k)), 33 + 8 * math.sin(math.radians(45 * k)), 1.8) for k in range(8)]
 
@@ -262,8 +263,32 @@ def _side_plate_parts(P):
         for x, z, r in holes:
             for face in (1, -1):
                 yy = side * (_PLATE_Y1 + 0.0002) if face == 1 else side * (_PLATE_Y0 - 0.0002)
-                P.append(_p("plate_hole", "disc", radius=r / 1000.0, segs=14, flip=(face * side < 0),
+                P.append(_p("plate_hole", "disc", radius=r / 1000.0, segs=8, flip=(face * side < 0),
                             center=(x / 1000.0, yy, _z(z)), axis="y"))
+        slot = [(-62, 46, 1.2), (-48, 37, 1.2), (-47, 40, 1.2), (-61, 49, 1.2)]
+        P.append(_p("plate_hole", "extrude", poly=[(x / 1000, _z(z), r / 1000) for x, z, r in slot],
+                    plane="xz", a0=y0 - 0.00016, a1=y1 + 0.00016, arc=2))
+
+
+def _rear_parts(P):
+    # Two halves meet on the centreline. Their inner edges leave the real bracket's open M-shaped cutout.
+    half = [(0, 20, 0), (27, 20, 2), (43, 46, 2), (44, 51, 2), (0, 51, 0),
+            (0, 37, 0), (10.5, 43, 1.4), (10.5, 26, 1.5), (7.5, 26, 1),
+            (7.5, 37, 0.7), (0, 32, 0)]
+    for side in (-1, 1):
+        P.append(_p("alu_blue", "extrude", poly=[(side * y / 1000, _z(z), r / 1000) for y, z, r in half],
+                    plane="yz", a0=-0.039, a1=-0.037, arc=2))
+    for y in (-0.021, 0.012, 0.028):
+        P.append(_p("plastic", "rbox", size=(0.003, 0.011, 0.005), radius=0.0007,
+                    center=(-0.029, y, _z(67)), n=1))
+    for y in (0.012, 0.028):
+        for offset in (-0.003, -0.001, 0.001, 0.003):
+            curve = [(-31, 68, 0.4), (-35, 67, 1.3), (-39, 61, 1.6), (-39, 56, 1.3),
+                     (-34, 53, 1.3), (-30, 55, 0.5), (-31, 57, 0.5), (-34, 55, 1.0),
+                     (-37, 57, 1.0), (-37, 60, 1.2), (-33, 65, 1.2), (-31, 66, 0.4)]
+            centre = y + offset
+            P.append(_p("hole", "extrude", poly=[(x / 1000, _z(z), r / 1000) for x, z, r in curve],
+                        plane="xz", a0=centre - 0.0007, a1=centre + 0.0007, arc=2))
 
 
 def body_parts():
@@ -273,9 +298,8 @@ def body_parts():
                 center=(0.0245, 0, _z(19.0)), n=1))
     P.append(_p("alu_blue", "rbox", size=(0.002, 0.088, 0.033), radius=0.0008,
                 center=(0.085, 0, _z(34.5)), n=1))                 # front web x 84..86, 18..51 mm
-    P.append(_p("alu_blue", "rbox", size=(0.002, 0.088, 0.022), radius=0.0008,
-                center=(-0.037, 0, _z(29.0)), n=1))                # rear lip
     _side_plate_parts(P)
+    _rear_parts(P)
     # smile and holes on the front web (front face x = 86 mm)
     smile = []
     for k in range(13):
@@ -341,9 +365,12 @@ def body_parts():
                     center=(bx, by, zt + 0.0008), axis="z"))
     P.append(_p("button", "cyl", radius=0.0025, length=0.0016, segs=20, bevel=0.0005,
                 center=(-0.003, 0.022, zt + 0.0008), axis="z"))
-    # five RGB LED domes along the rear long edge, at their frames
+    P.append(_p("plastic", "rbox", size=(0.0014, 0.037, 0.0052), radius=0.0006,
+                center=(LED_X + 0.0004, 0, LED_Z), n=1))
+    # Five diffused light segments in the centre of one rear-facing bar.
     for k, key in enumerate(LED_NAMES):
-        P.append(_p(key, "dome", radius=0.0024, center=(LED_X, LED_Y[k], zt), axis="z", segs=16))
+        P.append(_p(key, "rbox", size=(0.001, 0.0058, 0.0028), radius=0.00035,
+                    center=(LED_X - 0.0004, LED_Y[k], LED_Z), n=1))
     # speaker grille
     P.append(_p("hole", "disc", radius=0.0040, segs=20, center=(SPEAKER_XY[0], SPEAKER_XY[1], zt + 0.0002), axis="z"))
     for rr in (0.0015, 0.0028):

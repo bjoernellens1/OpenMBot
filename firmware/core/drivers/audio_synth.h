@@ -83,6 +83,8 @@ typedef struct {
 } audio_level_t;
 
 void audio_synth_init(void);  // builds the sine table once (uses libm)
+// Parking cadence from a fresh sonar distance in mm. Zero means silent.
+uint32_t audio_park_period_ms(int32_t range_mm, bool already_near);
 void audio_engine_init(audio_engine_t *e, int16_t *ring_buf, uint32_t ring_capacity);
 void audio_engine_set_volume(audio_engine_t *e, uint32_t percent);
 uint32_t audio_engine_volume(const audio_engine_t *e);

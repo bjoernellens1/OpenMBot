@@ -98,7 +98,12 @@ body.drawer #panel{transform:none}
 .sl{display:block;margin:6px 0}.sl .t{display:flex;justify-content:space-between;font-size:14px}
 input[type=range]{width:100%;height:30px;accent-color:var(--cmd);touch-action:pan-y}
 .pre{display:flex;gap:8px;margin:4px 0 8px}
-.pre button,.row button{flex:1;padding:8px 0;border-radius:10px;border:1px solid var(--line);background:var(--glass2);cursor:pointer;font-weight:600}
+.pre button,.row button,#addrbtn{flex:1;padding:8px 0;border-radius:10px;border:1px solid var(--line);background:var(--glass2);cursor:pointer;font-weight:600}
+#addrform{margin-top:8px;display:flex;gap:8px;align-items:flex-end}
+#addrform label{flex:1;min-width:0;font-size:13px;color:var(--mut)}
+#addr{display:block;width:100%;margin-top:4px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0008;color:var(--fg);font-size:16px}
+#addrbtn{flex:0 0 auto;padding:10px 14px}
+#addrstat{font-size:12px;color:var(--mut);margin-top:4px;overflow-wrap:anywhere}
 .pre button[aria-pressed=true]{background:var(--cmd);color:#021a24;border-color:var(--cmd)}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 #gpad{color:#8fd3ff;font-size:13px}#err{color:#ff8a8a;font-size:13px;margin-top:4px;word-break:break-word}
@@ -163,6 +168,12 @@ input[type=range]{width:100%;height:30px;accent-color:var(--cmd);touch-action:pa
 <aside id="panel" class="glass" aria-label="Telemetry and settings">
  <div class="card"><h2>Backend</h2>
   <div class="seg" role="group" aria-label="Backend"><button data-mode="real" aria-pressed="false">Robot</button><button data-mode="sim" aria-pressed="true">Simulator</button></div>
+  <form id="addrform">
+   <label>Robot IP address
+    <input id="addr" type="text" enterkeyhint="go" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="192.168.1.50" aria-describedby="addrstat"></label>
+   <button id="addrbtn" type="submit">Connect</button>
+  </form>
+  <div id="addrstat" role="status" aria-live="polite"></div>
   <div class="row" style="margin-top:8px"><button data-simreset>Reset sim</button><button data-mapstyle>Map: Voxels</button><button data-ghost>Arena: Ghost</button><button data-compass>Compass: Off</button><button data-mapclear>Clear map</button></div>
   <div class="row" style="margin-top:8px"><button id="park-sound" aria-pressed="false">Park sound: Off</button></div>
   <div class="lg" style="margin-top:6px"><span id="mapstat"></span></div></div>

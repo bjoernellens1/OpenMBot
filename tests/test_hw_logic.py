@@ -452,6 +452,19 @@ def audio_cmd(lib, p1, p2=1000, p3=600, p4=0, p5=0, result=0):
     return lib.t_command5(AUDIO, p1, p2, p3, p4, p5)
 
 
+def test_park_sound_lease_command(lib):
+    command = 31014
+    assert lib.t_known(command) == 1
+    assert lib.t_command(command, 1800, 0, 0, 0) == 0
+    assert lib.t_park_hold_ms() == 1800
+    for bad in (-1, 1.5, 2001, float("nan")):
+        assert lib.t_command(command, bad, 0, 0, 0) == 1
+    assert lib.t_command(command, 1800, 1, 0, 0) == 1
+    assert lib.t_park_hold_ms() == 1800
+    assert lib.t_command(command, 0, 0, 0, 0) == 0
+    assert lib.t_park_hold_ms() == 0
+
+
 def test_audio_test_command_allow_list_and_parameters(lib):
     assert lib.t_known(AUDIO) == 1
     out = (ctypes.c_int * 4)()

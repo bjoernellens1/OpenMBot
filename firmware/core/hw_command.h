@@ -9,7 +9,8 @@
 #include "hw_logic.h"
 
 // MAV_CMD_USER_2: param1 = peripheral id (periph_id_t), param2 = mode (0 auto, 1 on, 2 off), param3 = value (CPU
-// ceiling in MHz for `cpu`; for `color`: 0 leaves the LED brightness alone, 1..101 sets it to 0..100 %), param4 = 1 confirms an estimator pause (needed for imu off). Signed commands only.
+// ceiling in MHz for `cpu`; for `color` it must be 0 because brightness is unsupported).
+// Param4 = 1 confirms an estimator pause (required for imu off). Signed commands only.
 // The full reset is MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN with param1 = 3 (param1 = 1 stays the plain reboot).
 #define OPENMBOT_CMD_PERIPHERAL 31011
 #define OPENMBOT_REBOOT_FULL 3
@@ -22,6 +23,9 @@
 // boot); 0 restores the previous pin after the tone. Signed and disarmed only (HWCMD_BUSY while armed, driving or a
 // test runs). The command is acknowledged when the test starts; the outcome is om_spkpin / om_spkerr (NAMED_VALUE_INT).
 #define OPENMBOT_CMD_AUDIO_TEST 31013
+// MAV_CMD_USER_5: param1 holds the onboard parking sound on for 1..2000 ms; zero disables it.
+// The signed command carries no distance, pitch or motor data.
+#define OPENMBOT_CMD_PARK_SOUND 31014
 
 typedef enum {
     HWCMD_OK = 0,
@@ -41,3 +45,4 @@ bool openmbot_hw_reset_request_level(int level);
 bool openmbot_selftest_request(bool motors);
 // Provided by peripherals.c (stub in the host harness): audio.c's test request. 0 started, 1 busy, 2 unavailable, 3 bad.
 int openmbot_hw_audio_test(int pin, int hz, int ms, bool keep);
+bool openmbot_hw_park_sound(uint32_t hold_ms);

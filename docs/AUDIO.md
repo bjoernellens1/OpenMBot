@@ -32,6 +32,10 @@ playing it wakes once per 10 ms DMA block. The engine (`audio_synth.c`, pure C, 
 - Synthesizer: notes (sine, square, triangle, optional linear sweep, ADSR, rest) queued in a 32-entry ring and
   rendered inside the playback task, mixed with the PCM and scaled by the software volume. Integer only, no
   allocation after start-up (the engine and rings are allocated on first use).
+- Built-in effects use compact note scores with default envelope fields omitted. The 34 notes in the emoji
+  library store 186 parameters and play for 5.28 seconds. Storing the same duration as 16 kHz, 16-bit mono
+  PCM would use 168,960 bytes. The complete audio helper compiles to about 2.6 KB with MicroPython 1.29.
+  The renderer uses a shared sine table with integer interpolation.
 - Volume: quadratic curve, 0..100 (default 60).
 - Microphone: capture ring 32 KiB; `mic_level()` is the RMS about the mean over the last 100 ms (ten 10 ms slots,
   offset-insensitive); the microphone runs only while it is being used and stops after 5 s.
@@ -80,6 +84,43 @@ else the audio driver error, 0 ok) and the active pin is `om_spkpin` (NAMED_VALU
 `native_core.health()['audio']` (`dout`, `error`, `test`). The stored pin is applied at the first audio use after
 boot (before any `audio_pins` call), so emoji sounds and `beep` work after a reboot with no startup script.
 `--save PIN` stores a pin without playing. `MavlinkRobot.audio_test(pin, hz, ms, keep=False)` is the host method.
+
+### Onboard parking alert
+
+The dashboard's **Park sound** switch also enables the CyberPi speaker on a robot that supports
+the signed `MAV_CMD_USER_5` (31014). Parameter 1 gives the enable duration in milliseconds (1–2000),
+or zero to silence it. The alert expires if the dashboard stops renewing it. The C audio task
+reads the onboard sonar cache and synthesizes each tone locally. The interval varies from
+850 ms at 40 cm to 150 ms at 8 cm. Sound stops above 44 cm or when the sonar data is stale.
+Parking sounds yield to other playback and follow the current speaker volume.
+
+The parking alert uses 1 kHz at amplitude 28. In a stationary CyberPi microphone sweep with
+speaker volume at 59%, this setting measured 49.4 dB above the ambient level at 1 kHz, with a
+peak of −9.8 dBFS and no clipped samples. For a USB maintenance bench test, record a quiet
+baseline and play the same envelope directly with
+`native_core.audio_tone(1000, 85, 0, 0, 28, 8, 24, 70, 28)`. Use `native_core.mic_read()`
+to check peak level, clipping, and decay.
+See the [onboard behavior plan](BEHAVIOR.md) for additional expressions.
+
+### Speaker tuning from the onboard microphone
+
+A 15-frequency sweep at volume 60 and note amplitude 55 showed a strong response around 1–1.2 kHz.
+Relative to 1 kHz, 500 Hz was about 36 dB down and 1.16 kHz was about 0.6 dB up. For a 1 kHz
+tone at amplitude 90, volume 45 peaked at −3.4 dBFS without clipping in the microphone capture.
+Volumes 60, 70, and 80 clipped that test signal at the microphone. These are measurements of
+the onboard speaker-to-microphone path, including the microphone and the chassis.
+
+- Use volume 45 as a baseline for loud effects and near-full-scale audio. Volume 60 works with
+  moderate note amplitudes such as the parking alert's 28.
+- For recorded audio, start with a 350 Hz high-pass filter and a −4 dB bell at 1.1 kHz (Q ≈ 2).
+  Keep the source peak around −6 dBFS while comparing the result by ear at driving distance.
+  These EQ settings are starting points from the sweep and have not been tested on speech.
+- The ESP32 already drives the speaker via I2S0 DMA and its 8-bit DAC. Its hardware cosine
+  generator can render a continuous single tone, but uses the same DAC channel as the DMA path.
+  The integer synthesizer covers short effects with envelopes and chirps on the existing path.
+  For optional real-time EQ, ESP-DSP provides ESP32-optimized CPU routines.
+  [ESP-IDF DAC guide](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/peripherals/dac.html)
+  [ESP-DSP library](https://docs.espressif.com/projects/esp-dsp/en/latest/esp32/esp-dsp-library.html)
 
 ## Python API (`/audio.py`)
 

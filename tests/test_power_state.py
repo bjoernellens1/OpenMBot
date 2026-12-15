@@ -413,9 +413,9 @@ def test_mavlink_robot_status_flags_include_power():
     robot = mavlink_robot.MavlinkRobot.__new__(mavlink_robot.MavlinkRobot)
     robot._power = robot._power_mav = None
     robot._state = __import__("threading").Condition()
-    robot._read_private(_power_packet(), 5.0)
+    robot._read_power(bytearray(_power_packet()), 5.0)
     assert robot._power[1]["chassis"] == "off" and robot._power[1]["usb"] == "power_only"
-    robot._read_private(b"\xfd\x00" + bytes(20), 6.0)  # junk is ignored
+    robot._read_power(bytearray(b"\xfd\x00" + bytes(20)), 6.0)  # junk is ignored
     assert robot._power[0] == 5.0
     assert "chassis off" in mavlink_robot.STOP_REASONS and "chassis is switched off" in mavlink_robot.REASONS
 

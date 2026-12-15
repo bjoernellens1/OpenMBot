@@ -26,19 +26,34 @@ const mats = {
 const mesh = (parent, geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
 
 // ---- lights, eyes, screen at their frames
-const screenImg = new Image(), screenTex = new THREE.Texture(screenImg);
+const screenTex = new THREE.Texture();
+let screenMesh = null, screenDirty = false, requestedScreen = 0;
 screenTex.colorSpace = THREE.SRGBColorSpace; screenTex.magFilter = screenTex.minFilter = THREE.NearestFilter; screenTex.generateMipmaps = false;
-screenImg.onload = () => { screenTex.needsUpdate = true; };
-export const setScreen = (v) => { screenImg.src = '/screen.png?v=' + v + (TOKEN ? '&token=' + encodeURIComponent(TOKEN) : ''); };
+export function setScreen(v) {
+  const request = ++requestedScreen, image = new Image();
+  image.onload = () => {
+    if (request !== requestedScreen) return;
+    screenTex.image = image; screenTex.needsUpdate = true; screenDirty = true;
+    if (screenMesh) screenMesh.visible = true;
+  };
+  image.src = '/screen.png?v=' + v + (TOKEN ? '&token=' + encodeURIComponent(TOKEN) : '');
+}
+export function takeScreenUpdate() { const dirty = screenDirty; screenDirty = false; return dirty; }
 export const accentMats = [];   // materials tinted with the backend accent colour (sim cyan / real blue)
 
 function buildLights() {
+  const bar = N.cyberpi_led_2;
+  if (bar) {
+    const bezel = new THREE.MeshStandardMaterial({ color: 0x18202b, metalness: 0.25, roughness: 0.42 });
+    mesh(bar, new RoundedBoxGeometry(0.037, 0.0052, 0.001, 2, 0.00045), bezel, 0, 0, -0.0004).castShadow = false;
+  }
+  const lightSegment = new RoundedBoxGeometry(0.0058, 0.0030, 0.00085, 2, 0.0004);
   for (let k = 0; k < 5; k++) {
     const f = N['cyberpi_led_' + k]; if (!f) continue;
     const m = new THREE.MeshBasicMaterial({ color: 0x050607 });
-    mesh(f, new THREE.SphereGeometry(0.0027, 12, 8), m).castShadow = false;
+    mesh(f, lightSegment, m).castShadow = false;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: HALO, color: 0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    sp.position.z = 0.004; sp.scale.setScalar(0.04); sp.visible = false; f.add(sp); leds.push({ m, sp });
+    sp.position.z = 0.002; sp.scale.setScalar(0.017); sp.visible = false; f.add(sp); leds.push({ m, sp });
   }
   for (let k = 0; k < 8; k++) {
     const f = N['sonar_eye_' + k]; if (!f) continue;
@@ -46,7 +61,12 @@ function buildLights() {
     eyes.push(m);
   }
   const s = N.cyberpi_screen, sz = (J.cyberpi_screen && J.cyberpi_screen.size_m) || [0.03, 0.03];
-  if (s) { const m = new THREE.Mesh(new THREE.PlaneGeometry(sz[0], sz[1]), new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false })); s.add(m); }
+  if (s) {
+    screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(sz[0], sz[1]),
+      new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
+    screenMesh.visible = !!screenTex.image;
+    s.add(screenMesh);
+  }
 }
 const lg = (v) => Math.pow(Math.max(0, Math.min(1, v / 255)), 0.6);          // dim LEDs stay visible
 let lastLed = null;
@@ -85,10 +105,11 @@ function procedural() {
 // GLB meshes (generated from the same spec) replace the procedural body; the glTF Y-up node transform is undone once per mesh
 export async function loadMeshes() {
   try {
-    const files = (await (await fetch('/meshes/index.json')).json()).files || [];
+    const { files = [], version } = await (await fetch('/meshes/index.json')).json();
     const body = files.find((f) => /body|chassis/i.test(f)), wheel = files.find((f) => /wheel/i.test(f));
     if (!body || !wheel) return false;
-    const loader = new GLTFLoader(), [b, w] = await Promise.all([loader.loadAsync('/meshes/' + body), loader.loadAsync('/meshes/' + wheel)]);
+    const loader = new GLTFLoader(), asset = (name) => '/meshes/' + name + (version ? '?v=' + version : '');
+    const [b, w] = await Promise.all([loader.loadAsync(asset(body)), loader.loadAsync(asset(wheel))]);
     for (const g of [N.base_link, N.caster_link, ...wheelSides.map((s) => N[s])]) for (const c of [...g.children]) if (c.isMesh) g.remove(c);
     const hold = (obj, link) => { const h = new THREE.Group(); h.rotation.x = Math.PI / 2; h.add(obj); link.add(h); };
     b.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; if (/^led_/.test(o.material.name)) o.visible = false; } });

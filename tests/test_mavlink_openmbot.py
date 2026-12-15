@@ -96,6 +96,15 @@ def test_battery_reports_tolerate_missed_updates_and_expire():
     assert rx.battery_snapshot(now=6.1) == {"battery_v": None, "battery_percent": None}
 
 
+def test_batched_common_and_private_telemetry_and_pose_notification():
+    rx = mt.MavlinkTelemetry("127.0.0.1")
+    batched = b"".join([*stream(), *private_packets().values()])
+    rx.feed(batched, now=1.0)
+    tel = rx.snapshot(now=1.1)
+    assert rx.pose_ready.is_set() and tel["pose_t_us"] == 6_000_000
+    assert tel["battery_percent"] == 70 and tel["colors_raw"] == [10, 20, 30, 40]
+
+
 def test_stale_messages_become_null():
     rx = mt.MavlinkTelemetry("127.0.0.1")
     for data in stream():
@@ -103,7 +112,7 @@ def test_stale_messages_become_null():
     tel = rx.snapshot(now=1.0 + mt.STALE_S + 0.1)
     assert tel["tilt"] is None and tel["pose"] is None
     assert tel["battery_v"] == pytest.approx(3.9)
-    assert rx.snapshot(now=1.0 + mt.POWER_STALE_S + 0.1)["battery_v"] is None
+    assert rx.snapshot(now=1.0 + mt.BATTERY_STALE_S + 0.1)["battery_v"] is None
 
 
 def test_old_firmware_and_garbage_never_crash():
@@ -219,7 +228,7 @@ def test_change_messages_copy_snapshots_only():
         assert not re.search(r"\b(malloc|calloc|free|printf|vTaskDelay|xSemaphore\w+|i2c_\w+|uart_\w+|"
                              r"board_io_leds|mbuild_\w+|openmbot_imu_read|esp_i2c\w*)\s*\(", body), name
         assert "CHANGE_MIN_US" in body and "KEEPALIVE_US" in body      # rate limit + keep-alive
-        assert "sendto" not in body and "send_message()" in body       # one non-blocking unicast send
+        assert "sendto" not in body and "batch_message()" in body     # queued for this tick's non-blocking send
     assert "openmbot_presentation_read()" in SOURCE and "quad_color_read(" in SOURCE
     assert not re.search(r"portENTER_CRITICAL|xSemaphoreTake", SOURCE)  # no lock held in the task itself
 

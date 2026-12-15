@@ -48,9 +48,6 @@ enum {
 };
 size_t mbuild_frame_report_mode(uint8_t *out, uint8_t block, uint16_t type, uint8_t command,
                                 uint8_t mode, uint32_t period_ms);
-// Colour-sensor light as a triple: set_rgb_color (17) with three raw 7-bit BYTEs (r, g, b). PROVISIONAL: the
-// registry lists one BYTE; whether the module takes three is what the brightness probe finds out.
-size_t mbuild_frame_color_rgb(uint8_t *out, uint8_t block, uint16_t model, uint8_t r, uint8_t g, uint8_t b);
 // Request without parameters (e.g. quad colour get_color), same envelope as the others.
 size_t mbuild_frame_query(uint8_t *out, uint8_t block, uint16_t type, uint8_t command);
 // Raw command with one raw 7-bit BYTE parameter (color_light_raw exploration).

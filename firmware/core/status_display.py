@@ -213,7 +213,7 @@ class CarLights:
     """Derives CRUISE / BRAKE / REVERSE from signed mean wheel speed; pure apart from inputs."""
 
     MOVING = 0.3        # rad/s, about 1 cm/s
-    BRAKE_HOLD_MS = 800
+    BRAKE_HOLD_MS = 300
 
     def __init__(self):
         self.last = None
@@ -231,10 +231,13 @@ class CarLights:
             self.last = cur
         else:
             self.last = None
+            self.rate = 0.0
         self.brake_left_ms = max(0, self.brake_left_ms - dt_ms)
         if rate is not None and abs(rate) < 100:
             prev, self.rate = self.rate, rate
-            if abs(prev) > 2 * self.MOVING and (abs(rate) < 0.6 * abs(prev) or not driving):
+            if driving and abs(rate) > self.MOVING and (prev * rate < 0 or abs(rate) > abs(prev) + self.MOVING):
+                self.brake_left_ms = 0
+            elif abs(prev) > 2 * self.MOVING and (abs(rate) < 0.6 * abs(prev) or not driving):
                 self.brake_left_ms = self.BRAKE_HOLD_MS
         if self.brake_left_ms:
             return "BRAKE"
@@ -605,6 +608,14 @@ def collect(speed=None, wlan=None):
     return st
 
 
+def _update_led_motion(st, info):
+    """Refresh motion fields on the LED tick, independently of the slower LCD scan."""
+    for key, native_key in (("owner", "motion_owner"), ("driving", "driving"), ("maintenance", "maintenance"),
+                            ("stop", "stop_reason"), ("tcp_open", "tcp_open"), ("tcp_armed", "tcp_armed")):
+        if native_key in info:
+            st[key] = info[native_key]
+
+
 class Lcd:
     """ST7789 CyberPi panel: SPI for pixels, AW9523B (I2C) for D/C, RESET and backlight."""
 
@@ -902,6 +913,7 @@ def _run():
     st = {}
     tick = 0
     start_ms = time.ticks_ms()
+    last_led_tick = start_ms
     _boot_ms = start_ms
     panel_asleep = False
     try:
@@ -975,15 +987,11 @@ def _run():
                 pass
             if tick % 5 == 0:
                 _poll_selftest()
-            if tick % 5 == 0 and not standby and not panel_asleep:  # LCD at 2 Hz; standby keeps the backlight off
+            redraw = tick % 5 == 0 and not standby and not panel_asleep
+            if redraw:  # The LCD is sampled at 2 Hz; flush after the LED write.
                 st = collect(speed, _wlan)
                 if "speed" in st and st["speed"] is not None:
                     st["speed"] = round(st["speed"], 1)
-                if st != shown:
-                    render(canvas, st)
-                    lcd.flush(canvas.buffer)
-                    _present_screen(mode_of(st)[0])
-                    shown = st
             if leds is not None:  # LEDs at 10 Hz
                 if standby and frame_leds:  # one slow breathe on LED 3 only
                     t_ms = time.ticks_diff(time.ticks_ms(), start_ms)
@@ -993,17 +1001,29 @@ def _run():
                         last_led = frame
                 else:
                     import native_core
-                    lights = car.update(native_core.encoders(), native_core.status().get("driving", False), 100)
+                    now_ms = time.ticks_ms()
+                    elapsed = max(0, time.ticks_diff(now_ms, last_led_tick))
+                    last_led_tick = now_ms
+                    info = native_core.status()
+                    # Keep the LCD snapshot separate. Mutating shown would hide changes on its next redraw.
+                    led_state = dict(st)
+                    _update_led_motion(led_state, info)
+                    lights = car.update(native_core.encoders(), led_state.get("driving", False), elapsed)
                     if frame_leds:
-                        t_ms = time.ticks_diff(time.ticks_ms(), start_ms)
-                        leds.show_frame(led_frame(st, lights, t_ms, booting=t_ms < 1500))
+                        t_ms = time.ticks_diff(now_ms, start_ms)
+                        leds.show_frame(led_frame(led_state, lights, t_ms, booting=t_ms < 1500))
                         last_led = None
                     else:  # SoftI2C fallback keeps the mode words
-                        word = mode_of(st)[0]
+                        word = mode_of(led_state)[0]
                         if lights and word not in ("FAULT", "MAINT"):
                             word = lights
                         leds.show(word)
                         last_led = None
+            if redraw and st != shown:
+                render(canvas, st)
+                lcd.flush(canvas.buffer)
+                _present_screen(mode_of(st)[0])
+                shown = st
         except Exception:
             shown = None
         tick += 1

@@ -14,6 +14,7 @@ if it stops (tab hidden, page closed, network gap) the robot stops within 0.3 s.
 """
 import argparse
 import hashlib
+import ipaddress
 import collections
 import json
 import math
@@ -76,6 +77,13 @@ class AnalogTeleop(T.Teleop):
         self.analog = None  # (forward, turn, deadline) with forward/turn in [-1, 1]
         self.hold_until = 0.0  # commands are ignored briefly after a mode switch
         self.trace = None      # optional callable(kind, **fields): DebugLog.log
+        self._control_lock = threading.Lock()
+        self._require_neutral = False
+
+    def step(self, start):
+        # A control tick must finish on the same connection it used when selecting the command.
+        with self._control_lock:
+            super().step(start)
 
     def target(self, now):
         with self.lock:
@@ -92,17 +100,27 @@ class AnalogTeleop(T.Teleop):
 
     def switch_mode(self, mode):
         """Stop, drop the lease/deadman state, then route commands to the other backend."""
+        with self._control_lock:
+            self.halt()
+            self.robot.set_mode(mode)
+            self._reset_controls()
+
+    def connect_address(self, address):
+        with self._control_lock:
+            self.halt()
+            self.robot.connect_address(address)
+            self._reset_controls(require_neutral=True)
+
+    def _reset_controls(self, require_neutral=False):
         self.halt()
-        self.robot.set_mode(mode)
         with self.lock:
-            self.analog = None
             self.armed = False
             self.refusals = 0
             self.sample = None
             self.error = ""
             self.status = "STOPPED"
             self.hold_until = time.monotonic() + MODE_HOLD_S
-        self.halt()
+            self._require_neutral |= require_neutral
 
 
 class FakeRobot:
@@ -196,11 +214,17 @@ class ModeRobot:
 
     MODES = ("sim", "real")
 
-    def __init__(self, sim, real, mode="sim"):
+    def __init__(self, sim, real, mode="sim", real_factory=None):
         if mode not in self.MODES:
             raise ValueError(f"unknown mode {mode!r}")
         self.sim, self.real, self.mode = sim, real, mode
+        self._real_factory = real_factory
+        self.generation = 0
         self._lock = threading.RLock()
+
+    @property
+    def robot_address(self):
+        return getattr(self.real, "address", None) if self._real_factory is not None else None
 
     def _active(self):
         return self.sim if self.mode == "sim" else self.real
@@ -233,7 +257,7 @@ class ModeRobot:
                 return
             old = self._active()
             try:
-                old.stop()
+                getattr(old, "stop_if_connected", old.stop)()
             except Exception:
                 pass
             if self.mode == "real":
@@ -244,11 +268,26 @@ class ModeRobot:
         # Both backends take their own snapshot lock. Never hold up the viewer for a radio ACK.
         return self._active().telemetry()
 
+    def connect_address(self, address):
+        """Stop the previous session and give the new host a clean connection and telemetry reader."""
+        with self._lock:
+            replacement = self._real_factory(address)
+            if self.mode == "real":
+                self.set_mode("sim")
+            else:
+                self.real.close()
+            self.real = replacement
+            self.generation += 1
+            self.set_mode("real")
+
     def note_browser_activity(self):
         if self.mode == "real":
             note = getattr(self.real, "note_browser_activity", None)
             if note is not None:
                 note()
+
+    def set_park_sound(self, enabled):
+        return self.mode == "real" and self.real.set_park_sound(enabled)
 
     def reset_sim(self):
         with self._lock:
@@ -269,7 +308,9 @@ class ModeDiagnostics:
         self._robot, self._diag = mode_robot, {"sim": sim_diag, "real": real_diag}
 
     def __getattr__(self, name):
-        return getattr(self._diag[self._robot.mode], name)
+        mode = self._robot.mode
+        diag = getattr(self._robot.real, "diagnostics", None) if mode == "real" else None
+        return getattr(diag or self._diag[mode], name)
 
 
 class ReconnectingRobot:
@@ -321,6 +362,11 @@ class ReconnectingRobot:
     def arm(self): return self._call("arm")
     def stop(self): return self._call("stop")
     def command_velocity(self, *args): return self._call("command_velocity", *args)
+
+    def stop_if_connected(self):
+        if self._robot is not None:
+            self.stop()
+
     def read_sensors(self):
         start = time.monotonic()
         sample = self._call("read_sensors")
@@ -353,6 +399,11 @@ class ReconnectingRobot:
         if note is not None:
             note()
 
+    def set_park_sound(self, enabled):
+        # This runs on the separate audio HTTP request. Reuse the current radio session.
+        set_sound = getattr(self._robot, "set_park_sound", None)
+        return set_sound is not None and set_sound(enabled)
+
     def close(self):
         if self.mavlink is not None:
             self.mavlink.stop()          # no-op when it never opened its own socket
@@ -373,6 +424,7 @@ def make_real_robot(host, protocol="mavlink", key=None, port=None, connect=None)
     robot = ReconnectingRobot(lambda: connect(host, protocol, key=key, timeout_s=3.0, port=port),
                               mavlink=MavlinkTelemetry(host, port) if (protocol == "mavlink" and port) else MavlinkTelemetry(host))
     robot.protocol = protocol
+    robot.address = host
     return robot
 
 
@@ -441,7 +493,7 @@ class TelemetryHub:
     Link client and no extra robot traffic. Fields the backend does not provide are None.
     """
 
-    MAP_PERIOD_S = 0.2
+    MAP_PERIOD_S = 0.10
 
     def __init__(self, teleop, sonar_offset=None, rate_hz=30.0, calibration=None, quad_palette=None):
         from openmbot.sparse_map import PoseTrack, SparseMap
@@ -472,8 +524,10 @@ class TelemetryHub:
         except Exception:  # the robot display code needs the repo's scripts; telemetry works without it
             pass
         self.cv = threading.Condition()
-        self.seq, self.payload, self.mode = 0, b"", None
+        self.seq, self.payload, self.mode, self.generation = 0, b"", None, 0
         self._last_sample, self._map_t, self._rates, self._screen_sent = None, 0.0, [], 0
+        self._last_pose_us = None
+        self._map_stats = self.map.stats()
         self.running = True
 
     def reset(self):
@@ -486,26 +540,31 @@ class TelemetryHub:
         self._echo_t = None
         self._imu_alignment = None
         self.map.clear()
+        self._map_stats = self.map.stats()
         self.track = type(self.track)()
         self.tilt = type(self.tilt)()
         self._last_sample = None
+        self._last_pose_us = None
 
     def clear_map(self):
         self.map.clear()
+        self._map_stats = self.map.stats()
 
     def step(self):
         from openmbot.telemetry import range_to_m
         robot = self.teleop.robot
         mode = getattr(robot, "mode", "sim")
-        if mode != self.mode:
-            self.mode = mode
+        generation = getattr(robot, "generation", 0)
+        changed_target = generation != self.generation
+        if mode != self.mode or changed_target:
+            self.mode, self.generation = mode, generation
             self.reset()
             map_cal = self.calibration if mode == "real" else _CAL
             self.map.beam_half = map_cal.sonar_beam_width_rad / 2
             self.map.carve_max = map_cal.sonar_max_range_m
         led, screen = None, 0
         tel = robot.telemetry() if hasattr(robot, "telemetry") else {}
-        if mode != getattr(robot, "mode", "sim"):
+        if mode != getattr(robot, "mode", "sim") or generation != getattr(robot, "generation", 0):
             return False
         if self.mirror is not None:
             from openmbot.robot_mirror import state_from
@@ -513,16 +572,25 @@ class TelemetryHub:
                 state_from(self.teleop, self.teleop.diagnostics.snapshot(), tel), time.monotonic(), tel)
         self._map_events(robot)
         s = self.teleop.sample
-        if s is None or s is self._last_sample:
+        pose_us = tel.get("pose_t_us") if mode == "real" else None
+        new_device_pose = pose_us is not None and pose_us != self._last_pose_us
+        if not new_device_pose and (s is None or s is self._last_sample):
+            if changed_target:
+                self._publish({"mode": mode, "robot_generation": generation})
+                return True
             if led is None and screen == self._screen_sent:
                 return False
             self._screen_sent = screen
             self._publish({"led": led, "screen": screen})   # lights/screen changed between samples
             return True
         self._last_sample = s
+        self._last_pose_us = pose_us
         self._screen_sent = screen
+        if s is None:
+            s = SensorSample(None, None, None, time.monotonic(), "host_receipt")
         cal = self.calibration
-        t_s = s.device_time_us / 1e6 if s.device_time_us is not None else s.timestamp_s
+        wheel_us = s.device_time_us if s.device_time_us is not None else pose_us
+        t_s = wheel_us / 1e6 if wheel_us is not None else s.timestamp_s
         raw_range = s.range_m if s.range_m is not None else tel.get("range_m")
         rng = range_to_m(raw_range)
         if rng is not None and mode == "real":
@@ -595,6 +663,7 @@ class TelemetryHub:
         if self.map.dirty and now - self._map_t >= self.MAP_PERIOD_S:
             self._map_t = now
             diff = {"epoch": self.map.epoch, "rev": self.map.rev, "blocks": self.map.take_diff()}
+            self._map_stats = self.map.stats()
         d = self.teleop.diagnostics.snapshot()
         self._rates = [t for t in self._rates if now - t < 2.0] + [now]
         colors = tel.get("colors")
@@ -604,7 +673,8 @@ class TelemetryHub:
             if any(color is None for color in colors):
                 colors = None
         payload = {
-            "t_dev_us": s.device_time_us, "t_host_us": int(s.timestamp_s * 1e6),
+            "t_dev_us": s.device_time_us, "pose_t_us": (pose_t_us or None) if x is not None else None,
+            "t_host_us": int(s.timestamp_s * 1e6),
             "pose": None if x is None else {"x": x, "y": y, "yaw": yaw}, "pose_source": source,
             "roll": roll, "pitch": pitch, "yaw_imu": None if imu is None else _wrap(imu),
             "yaw_imu_odom": None if imu is None or self._imu_alignment is None else _wrap(imu + self._imu_alignment),
@@ -623,8 +693,9 @@ class TelemetryHub:
             "sound": tel.get("sound"), "battery_v": tel.get("battery_v"),
             "battery_percent": d.get("battery_percent") if mode == "sim" else tel.get("battery_percent", d.get("battery_percent")),
             "power": _power_view(tel.get("power")), "rtt_ms": d.get("rtt_ms"),
-            "arena": tel.get("arena"), "mode": mode, "link": d.get("state"),
-            "led": list(self.mirror.led) if self.mirror is not None else None, "eyes": tel.get("eyes"), "screen": screen, "map": diff, "map_stats": {**self.map.stats(), "hz": round(len(self._rates) / 2.0, 1)},
+            "arena": tel.get("arena"), "mode": mode, "link": d.get("state"), "robot_generation": generation,
+            "led": list(self.mirror.led) if self.mirror is not None else None, "eyes": tel.get("eyes"), "screen": screen,
+            "map": diff, "map_stats": {**self._map_stats, "hz": round(len(self._rates) / 2.0, 1)},
         }
         self._publish(payload)
         if self.debug is not None and now - self._debug_t >= 0.2:
@@ -668,12 +739,24 @@ class TelemetryHub:
             self.cv.notify_all()
 
     def run(self):
+        deadline = time.monotonic()
         while self.running and self.teleop.running:
             try:
                 self.step()
             except Exception as error:  # telemetry must never take the control loop down
                 self.last_error = f"{type(error).__name__}: {error}"
-            time.sleep(self.rate_s)
+            now = time.monotonic()
+            if deadline <= now:
+                deadline += self.rate_s
+                if deadline <= now:
+                    deadline = now + self.rate_s
+            radio = getattr(getattr(self.teleop.robot, "real", None), "mavlink", None)
+            pose_ready = getattr(radio, "pose_ready", None)
+            if pose_ready is not None and getattr(self.teleop.robot, "mode", None) == "real":
+                pose_ready.wait(deadline - now)
+                pose_ready.clear()
+            else:
+                time.sleep(deadline - now)
 
     def wait(self, seq, timeout):
         with self.cv:
@@ -694,6 +777,8 @@ def state_of(teleop):
         "speed": teleop.speed, "turn": teleop.turn, "refusals": teleop.refusals,
         "rearms": getattr(teleop, "rearms", 0),
         "error": teleop.error, "mode": getattr(teleop.robot, "mode", "sim"),
+        "robot_address": getattr(teleop.robot, "robot_address", None),
+        "robot_generation": getattr(teleop.robot, "generation", 0),
         "left_deg": math.degrees(s.left_encoder_rad) if ok else None,
         "right_deg": math.degrees(s.right_encoder_rad) if ok else None,
         "diagnostics": teleop.diagnostics.snapshot(),
@@ -704,6 +789,11 @@ def make_handler(teleop, token=None, hub=None, frames=None):
     page = (PAGE.replace("MAXS", str(T.MAX_SPEED)).replace("MAXT", str(T.MAX_TURN))
             .replace("WHEELR", str(_CAL.wheel_radius_m)).replace("WHEELT", str(_CAL.wheel_track_m)).encode())
     version = assets_version()
+    mesh_files = sorted(MESHES.glob("*.glb"))
+    mesh_version = hashlib.sha256()
+    for path in mesh_files:
+        mesh_version.update(path.read_bytes())
+    mesh_index = json.dumps({"files": [p.name for p in mesh_files], "version": mesh_version.hexdigest()[:12]}).encode()
     frames_json = json.dumps(frames if frames is not None else {"root": None, "links": [], "joints": []}).encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -780,8 +870,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
             elif path == "/frames.json":
                 self.reply(200, frames_json, "application/json", "no-cache")
             elif path == "/meshes/index.json":
-                names = sorted(p.name for p in MESHES.glob("*.glb")) if MESHES.is_dir() else []
-                self.reply(200, json.dumps({"files": names}).encode(), "application/json")
+                self.reply(200, mesh_index, "application/json")
             elif path.startswith("/meshes/"):
                 self._file(MESHES, path[len("/meshes/"):], "public, max-age=3600")
             elif path in ("/state", "/telemetry", "/map"):
@@ -800,7 +889,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path not in ("/cmd", "/mode", "/sim/reset", "/map/clear"):
+            if path not in ("/cmd", "/mode", "/sim/reset", "/map/clear", "/park", "/robot/address"):
                 return self.reply(404, b"not found", "text/plain")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -821,20 +910,24 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                 teleop.trace("http_cmd", forward=forward, turn=turn, speed=speed, turnrate=turnrate,
                              status=teleop.status, refusals=teleop.refusals, rearms=teleop.rearms)
             deadline = now + DEADMAN_S
-            if now < teleop.hold_until:  # just switched backend: a held stick must not drive it
-                forward = turn = 0.0
+            generation = body.get("robot_generation", 0)
             with teleop.lock:
-                if isinstance(speed, (int, float)) and math.isfinite(speed):
-                    teleop.speed = min(max(float(speed), 0.02), T.MAX_SPEED)
-                if isinstance(turnrate, (int, float)) and math.isfinite(turnrate):
-                    teleop.turn = min(max(float(turnrate), 0.1), T.MAX_TURN)
-                teleop.analog = (forward, turn, deadline)
-                held = {(0, 0): math.inf}
-                if forward:
-                    held[(forward, 0)] = deadline
-                if turn:
-                    held[(0, turn)] = deadline
-                teleop.held = held
+                if type(generation) is int and generation == getattr(teleop.robot, "generation", 0):
+                    if now < teleop.hold_until or teleop._require_neutral:
+                        if now >= teleop.hold_until and not forward and not turn:
+                            teleop._require_neutral = False
+                        forward = turn = 0.0
+                    if isinstance(speed, (int, float)) and math.isfinite(speed):
+                        teleop.speed = min(max(float(speed), 0.02), T.MAX_SPEED)
+                    if isinstance(turnrate, (int, float)) and math.isfinite(turnrate):
+                        teleop.turn = min(max(float(turnrate), 0.1), T.MAX_TURN)
+                    teleop.analog = (forward, turn, deadline)
+                    held = {(0, 0): math.inf}
+                    if forward:
+                        held[(forward, 0)] = deadline
+                    if turn:
+                        held[(0, turn)] = deadline
+                    teleop.held = held
             note = getattr(teleop.robot, "note_browser_activity", None)
             if note is not None:
                 note()
@@ -842,7 +935,30 @@ def make_handler(teleop, token=None, hub=None, frames=None):
 
         def _control(self, path, body):
             robot = teleop.robot
-            if path == "/mode":
+            if path == "/robot/address":
+                if getattr(robot, "robot_address", None) is None:
+                    return self.reply(409, b'{"error":"Robot address cannot be changed in this session."}',
+                                      "application/json")
+                try:
+                    raw = body.get("address")
+                    address = ipaddress.IPv4Address(raw.strip()) if isinstance(raw, str) else None
+                except ValueError:
+                    address = None
+                if address is None or address.is_loopback or address.is_multicast or address.is_reserved or address.is_unspecified:
+                    return self.reply(400, b'{"error":"Enter a unicast IPv4 address for the robot."}', "application/json")
+                teleop.connect_address(str(address))
+                return self.reply(200, json.dumps(state_of(teleop)).encode(), "application/json")
+            if path == "/park":
+                enabled = body.get("enabled")
+                if not isinstance(enabled, bool):
+                    return self.reply(400, b'{"error":"expected boolean enabled"}', "application/json")
+                try:
+                    accepted = getattr(robot, "set_park_sound", lambda _: False)(enabled)
+                except (ConnectionError, OSError, TimeoutError):
+                    accepted = False
+                return self.reply(200 if accepted else 503, json.dumps({"onboard": accepted}).encode(),
+                                  "application/json")
+            elif path == "/mode":
                 mode = body.get("mode")
                 if not hasattr(robot, "set_mode") or mode not in ("sim", "real"):
                     return self.reply(400, b'{"error":"bad mode"}', "application/json")
@@ -1057,23 +1173,25 @@ def main(argv=None):
             calibration = Calibration(**{"gyro_weight": _CAL.gyro_weight, **fields})
         except (OSError, ValueError, TypeError, AttributeError) as error:
             ap.error(f"Cannot load calibration: {error}")
-    from openmbot.robot_factory import connect_robot
     host_name = args.host or "10.42.0.230"
     sim = SimBackend()
-    from openmbot.mavlink_telemetry import MavlinkTelemetry
-    real = make_real_robot(host_name, args.protocol, os.path.expanduser(args.key), args.port)
     debug = None
     if args.debug_log:
         from openmbot.debug_log import DebugLog
         debug = DebugLog(args.debug_log)
         debug.log("start", argv=sys.argv[1:], host=host_name, protocol=args.protocol)
-        real.debug = debug.log
-    real_diag = LinkDiagnostics(real, host=host_name)
-    real.diagnostics = real_diag
+
+    def real_factory(address):
+        real = make_real_robot(address, args.protocol, os.path.expanduser(args.key), args.port)
+        real.debug = debug.log if debug is not None else None
+        real.diagnostics = LinkDiagnostics(real, host=address)
+        return real
+
+    real = real_factory(host_name)
     configured = bool(args.host) or os.path.exists(os.path.expanduser(args.key))
     mode = "sim" if args.fake else (args.mode or ("real" if configured else "sim"))
-    robot = ModeRobot(sim, real, mode)
-    diagnostics = ModeDiagnostics(robot, SimDiagnostics(sim), real_diag)
+    robot = ModeRobot(sim, real, mode, real_factory=real_factory)
+    diagnostics = ModeDiagnostics(robot, SimDiagnostics(sim), real.diagnostics)
     host, _, port = args.listen.rpartition(":")
     token = args.token or (None if host in LOOPBACK else new_token())
     context = tls_context() if args.https else None

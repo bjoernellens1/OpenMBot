@@ -28,7 +28,6 @@
 #include "mbuild.h"
 #include "mbuild_frames.h"
 #include "drivers.h"
-#include "color_light.h"
 #include "quad_color.h"
 #include "shield_motor.h"
 #include "ultrasonic.h"
@@ -825,63 +824,14 @@ static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_obj, 1, 4, core_color_light);
 
-#if OPENMBOT_HW
-// color_light_brightness([pct[, auto]]) -> (pct, auto, (r, g, b), frame): brightness of the colour sensor's LEDs, 0..100 %
-// (gamma-aware scaling of the colour triple, 0 = off value), with auto (default True) capping it by what the robot is
-// doing (off when the sensor is off or nobody reads color_sensor() for 10 s, dimmed in IDLE, off in STANDBY).
-// PROVISIONAL: the module's reaction to scaled values is verified with scripts/peripheral_probe.py. No argument
-// only reads. The tuple shows what the firmware computes and sends (7-bit channel values, frame bytes).
+// color_light_brightness(...): scaled set_rgb_color values changed colour in the hardware sweep.
+// Keep the entry point so callers get a clear error for the unsupported brightness operation.
 static mp_obj_t core_color_light_brightness(size_t n_args, const mp_obj_t *args) {
-    if (n_args > 0 && args[0] != mp_const_none) {
-        mp_int_t pct = mp_obj_get_int(args[0]);
-        if (pct < 0 || pct > 100) {
-            mp_raise_ValueError(MP_ERROR_TEXT("pct 0..100"));
-        }
-        const bool autom = n_args > 1 ? mp_obj_is_true(args[1]) : true;
-        openmbot_color_light_set_brightness((int)pct, autom);
-    } else if (n_args > 1) {
-        openmbot_color_light_set_brightness(-1, mp_obj_is_true(args[1]));
-    }
-    const openmbot_color_light_state_t state = openmbot_color_light_state();
-    color_light_t view;
-    color_light_init(&view, 0);
-    view.r = state.r; view.g = state.g; view.b = state.b;
-    uint8_t values[3], frame[MBUILD_FRAME_MAX];
-    color_light_values(&view, state.user_pct, values);
-    const size_t length = mbuild_frame_color_rgb(frame, g_quad_color.block ? g_quad_color.block : 1,
-        MBUILD_TYPE_QUAD_COLOR, values[0], values[1], values[2]);
-    mp_obj_t channels[3] = {MP_OBJ_NEW_SMALL_INT(values[0]), MP_OBJ_NEW_SMALL_INT(values[1]), MP_OBJ_NEW_SMALL_INT(values[2])};
-    mp_obj_t fields[] = {MP_OBJ_NEW_SMALL_INT(state.user_pct), mp_obj_new_bool(state.autom),
-        mp_obj_new_tuple(3, channels), mp_obj_new_bytes(frame, length)};
-    return mp_obj_new_tuple(MP_ARRAY_SIZE(fields), fields);
+    (void)n_args;
+    (void)args;
+    mp_raise_NotImplementedError(MP_ERROR_TEXT("quad colour LED brightness is unsupported; see docs/DRIVERS.md"));
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_brightness_obj, 0, 2, core_color_light_brightness);
-
-// color_light_rgb(r, g, b) -> same tuple: the colour triple (0..255 each) at full brightness; the stored brightness
-// scales it. color_light_off_value(v): the per-channel value sent at 0 % (7-bit, default 0), for a module that
-// does not accept 0,0,0.
-static mp_obj_t core_color_light_rgb(mp_obj_t r, mp_obj_t g, mp_obj_t b) {
-    mp_int_t values[3] = {mp_obj_get_int(r), mp_obj_get_int(g), mp_obj_get_int(b)};
-    for (int i = 0; i < 3; ++i) {
-        if (values[i] < 0 || values[i] > 255) {
-            mp_raise_ValueError(MP_ERROR_TEXT("r, g, b 0..255"));
-        }
-    }
-    openmbot_color_light_set_rgb((uint8_t)values[0], (uint8_t)values[1], (uint8_t)values[2]);
-    return core_color_light_brightness(0, NULL);
-}
-static MP_DEFINE_CONST_FUN_OBJ_3(core_color_light_rgb_obj, core_color_light_rgb);
-
-static mp_obj_t core_color_light_off_value(mp_obj_t value) {
-    mp_int_t v = mp_obj_get_int(value);
-    if (v < 0 || v > 127) {
-        mp_raise_ValueError(MP_ERROR_TEXT("value 0..127"));
-    }
-    openmbot_color_light_set_off_value((uint8_t)v);
-    return mp_const_none;
-}
-static MP_DEFINE_CONST_FUN_OBJ_1(core_color_light_off_value_obj, core_color_light_off_value);
-#endif
+static MP_DEFINE_CONST_FUN_OBJ_VAR(core_color_light_brightness_obj, 0, core_color_light_brightness);
 
 // present_screen(tag): the display code calls it after each redraw; the Link telemetry reports the
 // redraw counter and the 16-bit content tag (docs/MAVLINK.md).
@@ -914,9 +864,6 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_raw_obj, 2, 4, core_
 // color_sensor() -> (values, receipt_us, sequence, validity): the four raw BYTE values of the
 // quad colour sensor's get_color frame (pushed or polled); values are not interpreted yet.
 static mp_obj_t core_color_sensor(void) {
-    #if OPENMBOT_HW
-    openmbot_color_light_note_consumer();  // somebody reads the colour sensor: its LEDs stay on
-    #endif
     uint8_t values[4];
     int64_t receipt_us;
     uint32_t sequence;
@@ -2045,11 +1992,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_present_screen), MP_ROM_PTR(&core_present_screen_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light_raw), MP_ROM_PTR(&core_color_light_raw_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_sensor), MP_ROM_PTR(&core_color_sensor_obj) },
-    #if OPENMBOT_HW
     { MP_ROM_QSTR(MP_QSTR_color_light_brightness), MP_ROM_PTR(&core_color_light_brightness_obj) },
-    { MP_ROM_QSTR(MP_QSTR_color_light_rgb), MP_ROM_PTR(&core_color_light_rgb_obj) },
-    { MP_ROM_QSTR(MP_QSTR_color_light_off_value), MP_ROM_PTR(&core_color_light_off_value_obj) },
-    #endif
     { MP_ROM_QSTR(MP_QSTR_report_mode), MP_ROM_PTR(&core_report_mode_obj) },
     { MP_ROM_QSTR(MP_QSTR_drivers), MP_ROM_PTR(&core_drivers_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },

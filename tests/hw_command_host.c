@@ -57,6 +57,10 @@ int openmbot_hw_audio_test(int pin, int hz, int ms, bool keep) {
 }
 void t_audio_result(int code) { audio_result = code; audio_calls = 0; }
 int t_audio_last(int *out) { memcpy(out, audio_args, sizeof(audio_args)); return audio_calls; }
+
+static int park_hold_ms = -1;
+bool openmbot_hw_park_sound(uint32_t hold_ms) { park_hold_ms = (int)hold_ms; return true; }
+int t_park_hold_ms(void) { return park_hold_ms; }
 int t_known(uint16_t command) { return openmbot_hw_command_known(command); }
 
 int t_pack_hw(uint8_t *out, const uint8_t *actual, const uint8_t *mode) {

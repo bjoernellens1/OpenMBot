@@ -1,8 +1,8 @@
 """CyberPi speaker and microphone: beeps, emoji sounds, PCM playback, recording (docs/AUDIO.md).
 
 Install as /audio.py. The synthesizer, ring and I2S driver live in native_core (C); this module only
-queues short notes, so a sound costs no Python time while it plays. The speaker data-out pin and the
-microphone mode are unconfirmed on the hardware: set them with audio.pins(...) after the probe.
+queues short notes, so a sound costs no Python time while it plays. Use audio.pins(...) after a pin
+probe when testing a different board configuration.
 """
 import time
 
@@ -17,30 +17,47 @@ except AttributeError:  # host tests
     def _sleep_ms(ms):
         time.sleep(ms / 1000)
 
-# Emoji sounds: each is a tuple of notes (hz, hz_end, ms, wave, amp, attack, decay, sustain, release).
-# hz 0 is a rest. Procedural, no samples; the C synthesizer renders them while Python is free.
+# A score stores the oscillator parameters and omits trailing zeros from the optional envelope.
+# Each note is (hz, hz_end, ms, wave, amp[, attack, decay, sustain, release]).
 _SINE, _SQR, _TRI = 0, 1, 2
+_ENVELOPE_DEFAULTS = (0, 0, 0, 0)
 SOUNDS = {
-    "happy": ((600, 1000, 110, _SINE, 100, 0, 0, 0, 0), (900, 1500, 140, _SINE, 100, 0, 0, 0, 0)),
+    "happy": ((600, 1000, 110, _SINE, 100), (900, 1500, 140, _SINE, 100)),
     "sad": ((700, 280, 450, _SINE, 80, 20, 0, 0, 120),),
-    "surprised": ((500, 0, 80, _SINE, 100, 0, 0, 0, 0), (0, 0, 30, 0, 0, 0, 0, 0, 0),
-                  (1000, 0, 180, _SINE, 100, 0, 0, 0, 0)),
-    "alert": ((1800, 0, 90, _SQR, 60, 0, 0, 0, 0), (0, 0, 70, 0, 0, 0, 0, 0, 0),
-              (1800, 0, 90, _SQR, 60, 0, 0, 0, 0), (0, 0, 70, 0, 0, 0, 0, 0, 0),
-              (1800, 0, 90, _SQR, 60, 0, 0, 0, 0)),
+    "surprised": ((500, 0, 80, _SINE, 100), (0, 0, 30, 0, 0), (1000, 0, 180, _SINE, 100)),
+    "alert": (
+        (1800, 0, 90, _SQR, 60),
+        (0, 0, 70, 0, 0),
+        (1800, 0, 90, _SQR, 60),
+        (0, 0, 70, 0, 0),
+        (1800, 0, 90, _SQR, 60),
+    ),
     "sleepy": ((420, 300, 600, _TRI, 50, 120, 0, 0, 150), (300, 190, 700, _TRI, 40, 80, 0, 0, 300)),
-    "wake": ((523, 0, 90, _SINE, 100, 0, 0, 0, 0), (659, 0, 90, _SINE, 100, 0, 0, 0, 0),
-             (784, 0, 90, _SINE, 100, 0, 0, 0, 0), (1047, 0, 220, _SINE, 100, 0, 0, 0, 0)),
-    "error": ((150, 0, 220, _SQR, 70, 0, 0, 0, 0), (0, 0, 40, 0, 0, 0, 0, 0, 0),
-              (110, 0, 320, _SQR, 70, 0, 0, 0, 0)),
+    "wake": (
+        (523, 0, 90, _SINE, 100),
+        (659, 0, 90, _SINE, 100),
+        (784, 0, 90, _SINE, 100),
+        (1047, 0, 220, _SINE, 100),
+    ),
+    "error": ((150, 0, 220, _SQR, 70), (0, 0, 40, 0, 0), (110, 0, 320, _SQR, 70)),
     "ok": ((1568, 0, 380, _SINE, 100, 2, 340, 0, 20),),
-    "love": ((700, 950, 110, _SINE, 70, 0, 0, 0, 0), (950, 700, 110, _SINE, 70, 0, 0, 0, 0),
-             (700, 950, 110, _SINE, 70, 0, 0, 0, 0), (950, 650, 220, _SINE, 70, 0, 0, 0, 0)),
-    "laugh": ((520, 0, 70, _TRI, 90, 0, 0, 0, 0), (0, 0, 45, 0, 0, 0, 0, 0, 0),
-              (480, 0, 70, _TRI, 90, 0, 0, 0, 0), (0, 0, 45, 0, 0, 0, 0, 0, 0),
-              (440, 0, 70, _TRI, 90, 0, 0, 0, 0), (0, 0, 45, 0, 0, 0, 0, 0, 0),
-              (400, 0, 70, _TRI, 90, 0, 0, 0, 0), (0, 0, 45, 0, 0, 0, 0, 0, 0),
-              (360, 0, 120, _TRI, 90, 0, 0, 0, 0)),
+    "love": (
+        (700, 950, 110, _SINE, 70),
+        (950, 700, 110, _SINE, 70),
+        (700, 950, 110, _SINE, 70),
+        (950, 650, 220, _SINE, 70),
+    ),
+    "laugh": (
+        (520, 0, 70, _TRI, 90),
+        (0, 0, 45, 0, 0),
+        (480, 0, 70, _TRI, 90),
+        (0, 0, 45, 0, 0),
+        (440, 0, 70, _TRI, 90),
+        (0, 0, 45, 0, 0),
+        (400, 0, 70, _TRI, 90),
+        (0, 0, 45, 0, 0),
+        (360, 0, 120, _TRI, 90),
+    ),
 }
 # Emoji characters and aliases (the variation selector U+FE0F is stripped before lookup).
 ALIASES = {
@@ -133,7 +150,8 @@ def emoji(name, wait=False):
     key = name.replace("️", "")
     key = ALIASES.get(key, key)
     notes = SOUNDS[key]
-    for n in notes:
+    for note in notes:
+        n = note + _ENVELOPE_DEFAULTS[len(note) - 5:]
         if not _core.audio_tone(n[0], n[2], n[3], n[1], n[4], n[5], n[6], n[7], n[8]):
             raise OSError("audio note queue full")
     if wait:

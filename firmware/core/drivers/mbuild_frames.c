@@ -92,14 +92,6 @@ size_t mbuild_frame_color_light(uint8_t *out, uint8_t block, uint16_t model, uin
     return finish(out, end);
 }
 
-size_t mbuild_frame_color_rgb(uint8_t *out, uint8_t block, uint16_t model, uint8_t r, uint8_t g, uint8_t b) {
-    uint8_t *end = begin_for(out, block, model, 0x11);
-    *end++ = r & 0x7f;
-    *end++ = g & 0x7f;
-    *end++ = b & 0x7f;
-    return finish(out, end);
-}
-
 size_t mbuild_frame_report_mode(uint8_t *out, uint8_t block, uint16_t type, uint8_t command,
                                 uint8_t mode, uint32_t period_ms) {
     uint8_t *end = begin_for(out, block, type, command);

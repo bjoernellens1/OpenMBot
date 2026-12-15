@@ -439,6 +439,15 @@ openmbot_fusion_t openmbot_fusion_read(void) {
     return copy;
 }
 
+// One critical section for both published structs (they are written together): callers that need a
+// consistent wheel/fusion pair, e.g. the 20 Hz ODOMETRY stream, get one atomic snapshot.
+void openmbot_estimation_fusion_read(openmbot_estimation_t *state, openmbot_fusion_t *fusion) {
+    portENTER_CRITICAL(&lock);
+    *state = published;
+    *fusion = published_fusion;
+    portEXIT_CRITICAL(&lock);
+}
+
 // native_core.odometry(): None before the first pair, else a dict. Only the wheel-only
 // estimate always exists; gyro_only / fused are (x, y, yaw, v, w) tuples once the gyro has
 // contributed (else None), and imu is a dict of stats ("stationary" included).

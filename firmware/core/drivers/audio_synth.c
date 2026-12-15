@@ -279,6 +279,19 @@ bool audio_mix(audio_engine_t *e, int16_t *out, uint32_t n) {
 
 /* ---- microphone level ---- */
 
+uint32_t audio_park_period_ms(int32_t range_mm, bool already_near) {
+    if (range_mm <= 0 || range_mm > (already_near ? 440 : 400)) {
+        return 0;
+    }
+    if (range_mm <= 80) {
+        return 150;
+    }
+    if (range_mm >= 400) {
+        return 850;
+    }
+    return 150 + 700 * (range_mm - 80) / 320;
+}
+
 void audio_level_init(audio_level_t *l) {
     memset(l, 0, sizeof(*l));
 }
