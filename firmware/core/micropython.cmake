@@ -54,6 +54,7 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_ESTIMATION=1)
         target_sources(usermod_openmbot_core INTERFACE
             ${CMAKE_CURRENT_LIST_DIR}/estimation.c
+            ${CMAKE_CURRENT_LIST_DIR}/attitude_logic.c
             ${CMAKE_CURRENT_LIST_DIR}/history.c
             ${CMAKE_CURRENT_LIST_DIR}/recording.c)
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_HISTORY=1)
