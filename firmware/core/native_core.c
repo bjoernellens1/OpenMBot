@@ -14,8 +14,12 @@
 #include "core_state.h"
 #include "debug_gates.h"
 #include "native_link.h"
+#include "presentation.h"
 #if OPENMBOT_LINK_TCP
 #include "native_ota.h"
+#endif
+#if OPENMBOT_POWER
+#include "power.h"
 #endif
 #if OPENMBOT_MAVLINK
 #include "native_mavlink.h"
@@ -135,6 +139,10 @@ static void acquire(void *arg) {
     uint8_t frame[MBUILD_FRAME_MAX];
     // Motor-safe startup.
     mbuild_write_motor(frame, mbuild_frame_car_stop(frame));
+    // Re-engage both wheel motors at speed 0: a shield left released by an earlier firmware keeps
+    // ignoring car_spd_mode frames until it gets a speed command per port.
+    mbuild_write_motor(frame, mbuild_frame_encoder_speed(frame, 1, 0.0f));
+    mbuild_write_motor(frame, mbuild_frame_encoder_speed(frame, 2, 0.0f));
     shield_motor_init(&motor_driver);
     drivers_set_present(DRV_SHIELD_MOTOR, true, 1, 0);
     #endif
@@ -349,6 +357,9 @@ void app_main(void) {
     #if OPENMBOT_GAMEPAD
     openmbot_gamepad_start();
     #endif
+    #if OPENMBOT_POWER
+    openmbot_power_start();
+    #endif
     openmbot_micropython_main();
 }
 
@@ -513,6 +524,7 @@ static mp_obj_t core_sonar_eyes(size_t n_args, const mp_obj_t *args) {
     uint8_t frame[MBUILD_FRAME_MAX];
     size_t length = mbuild_frame_sonar_eyes(frame,
         light_block(n_args, args, 1, MBUILD_TYPE_LED_ULTRASONIC), levels);
+    openmbot_presentation_eyes(levels);
     return queue_light(LIGHT_SONAR, frame, length);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_sonar_eyes_obj, 1, 2, core_sonar_eyes);
@@ -656,9 +668,18 @@ static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
     size_t length = mbuild_frame_color_light(frame,
         light_block(n_args, args, 1, MBUILD_TYPE_QUAD_COLOR), (uint16_t)model,
         (uint8_t)mode, n_args > 3 && mp_obj_is_true(args[3]));
+    openmbot_presentation_quad((uint8_t)mode);
     return queue_light(LIGHT_COLOR, frame, length);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_obj, 1, 4, core_color_light);
+
+// present_screen(tag): the display code calls it after each redraw; the Link telemetry reports the
+// redraw counter and the 16-bit content tag (docs/MAVLINK.md).
+static mp_obj_t core_present_screen(mp_obj_t tag) {
+    openmbot_presentation_screen((uint16_t)mp_obj_get_int(tag));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_present_screen_obj, core_present_screen);
 
 // color_light_raw(cmd, value[, block][, model]): exploration aid. Sends one quad-colour
 // command with one raw 7-bit BYTE parameter (cmd 16 set_light_color, 17 set_rgb_color, ...)
@@ -907,10 +928,109 @@ static mp_obj_t core_mavlink_start(size_t n_args, const mp_obj_t *args) {
     if (port < 1 || port > UINT16_MAX) {
         mp_raise_ValueError(MP_ERROR_TEXT("invalid port"));
     }
-    openmbot_mavlink_start(port);
+    // Optional 32-byte Link key: derives the M3 message-signing key. Without it only stop is accepted.
+    uint8_t key[32];
+    bool have_key = false;
+    if (n_args > 1 && args[1] != mp_const_none) {
+        mp_buffer_info_t buffer;
+        mp_get_buffer_raise(args[1], &buffer, MP_BUFFER_READ);
+        if (buffer.len != sizeof(key)) {
+            mp_raise_ValueError(MP_ERROR_TEXT("key must be 32 bytes"));
+        }
+        memcpy(key, buffer.buf, sizeof(key));
+        have_key = true;
+    }
+    openmbot_mavlink_start(port, have_key ? key : NULL);
+    memset(key, 0, sizeof(key));
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_mavlink_start_obj, 0, 1, core_mavlink_start);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_mavlink_start_obj, 0, 2, core_mavlink_start);
+#endif
+
+#if OPENMBOT_POWER
+// power_config(**kwargs) -> dict: read, or adjust, the power policy thresholds at runtime
+// (idle_after_ms, standby_after_ms, deep_after_ms with 0 disabling deep sleep,
+// deep_no_wifi_after_ms, checkin_interval_s, low_battery_checkin_s, low_battery_percent).
+static const struct {
+    const char *name;
+    power_config_key_t key;
+} power_config_keys[] = {
+    {"idle_after_ms", POWER_CFG_IDLE_AFTER_MS},
+    {"standby_after_ms", POWER_CFG_STANDBY_AFTER_MS},
+    {"deep_after_ms", POWER_CFG_DEEP_AFTER_MS},
+    {"deep_no_wifi_after_ms", POWER_CFG_DEEP_NO_WIFI_AFTER_MS},
+    {"checkin_interval_s", POWER_CFG_CHECKIN_INTERVAL_S},
+    {"low_battery_checkin_s", POWER_CFG_LOW_BATTERY_CHECKIN_S},
+    {"low_battery_percent", POWER_CFG_LOW_BATTERY_PERCENT},
+};
+
+static mp_obj_t power_config_dict(void) {
+    power_config_t config;
+    openmbot_power_config_get(&config);
+    mp_obj_t dict = mp_obj_new_dict(0);
+    const uint32_t values[POWER_CFG_COUNT] = {
+        config.idle_after_ms, config.standby_after_ms, config.deep_after_ms,
+        config.deep_no_wifi_after_ms, config.checkin_interval_s,
+        config.low_battery_checkin_s, config.low_battery_percent,
+    };
+    for (unsigned i = 0; i < POWER_CFG_COUNT; ++i) {
+        mp_obj_dict_store(dict, mp_obj_new_str(power_config_keys[i].name,
+            strlen(power_config_keys[i].name)), mp_obj_new_int_from_uint(values[i]));
+    }
+    return dict;
+}
+
+static mp_obj_t core_power_config(size_t n_args, const mp_obj_t *args, mp_map_t *kw_args) {
+    (void)n_args;
+    (void)args;
+    for (mp_map_elem_t *slot = kw_args->table, *end = slot + kw_args->alloc; slot < end; ++slot) {
+        if (slot->key == MP_OBJ_NULL) {
+            continue;
+        }
+        const char *name = mp_obj_str_get_str(slot->key);
+        mp_int_t value = mp_obj_get_int(slot->value);
+        if (value < 0 || value > (mp_int_t)UINT32_MAX) {
+            mp_raise_ValueError(MP_ERROR_TEXT("power config value 0..4294967295"));
+        }
+        bool known = false;
+        for (unsigned i = 0; i < POWER_CFG_COUNT; ++i) {
+            if (strcmp(name, power_config_keys[i].name) == 0) {
+                known = openmbot_power_config_set(power_config_keys[i].key, (uint32_t)value);
+                break;
+            }
+        }
+        if (!known) {
+            mp_raise_ValueError(MP_ERROR_TEXT("unknown power config key"));
+        }
+    }
+    return power_config_dict();
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(core_power_config_obj, 0, core_power_config);
+
+// power_level() -> 'active' | 'idle' | 'standby' | 'deep'.
+static mp_obj_t core_power_level(void) {
+    const char *name = power_level_name(openmbot_power_level());
+    return mp_obj_new_str(name, strlen(name));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_power_level_obj, core_power_level);
+
+// power_keep_awake(seconds): hard-hold the robot awake until the deadline expires.
+static mp_obj_t core_power_keep_awake(mp_obj_t seconds_obj) {
+    mp_int_t seconds = mp_obj_get_int(seconds_obj);
+    if (seconds < 0 || seconds > 3600) {
+        mp_raise_ValueError(MP_ERROR_TEXT("seconds 0..3600"));
+    }
+    openmbot_power_keep_awake((uint32_t)seconds);
+    return mp_const_true;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_power_keep_awake_obj, core_power_keep_awake);
+
+// power_checkin_pending() -> bool: the last boot woke on the RTC timer and the check-in task
+// has not answered it yet.
+static mp_obj_t core_power_checkin_pending(void) {
+    return mp_obj_new_bool(openmbot_power_checkin_pending());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_power_checkin_pending_obj, core_power_checkin_pending);
 #endif
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
@@ -1025,6 +1145,17 @@ static mp_obj_t core_health(void) {
     openmbot_fusion_t fusion = openmbot_fusion_read();
     STORE(MP_QSTR_imu_ok, mp_obj_new_bool(imu.ok));
     UINT(MP_QSTR_imu_who_am_i, imu.who_am_i);
+    #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
+    {
+        uint32_t counts[16];
+        openmbot_motion_stop_counts(counts);
+        mp_obj_t items[16];
+        for (int i = 0; i < 16; ++i) {
+            items[i] = mp_obj_new_int_from_uint(counts[i]);
+        }
+        STORE(MP_QSTR_stop_counts, mp_obj_new_tuple(16, items));
+    }
+    #endif
     UINT(MP_QSTR_imu_mode, imu.mode);
     UINT(MP_QSTR_imu_fifo_overflows, imu.fifo_overflows);
     UINT(MP_QSTR_imu_fifo_misaligned, imu.fifo_misaligned);
@@ -1057,6 +1188,13 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_gamepad_pairing_left_s, pad.pairing_left_s);
     UINT(MP_QSTR_gamepad_radio_changes, pad.radio_changes);
     #endif
+    #if OPENMBOT_POWER
+    STORE(MP_QSTR_power_level, MP_OBJ_NEW_SMALL_INT(openmbot_power_level()));
+    UINT(MP_QSTR_power_last_change_ms, openmbot_power_last_change_ms());
+    UINT(MP_QSTR_wake_cause, openmbot_power_wake_cause());
+    UINT(MP_QSTR_deep_sleep_count, openmbot_power_deep_sleep_count());
+    STORE(MP_QSTR_power_pm_enabled, mp_obj_new_bool(openmbot_power_pm_enabled()));
+    #endif
     #undef UINT
     #undef STORE
     return dict;
@@ -1081,12 +1219,21 @@ static mp_obj_t core_leds(size_t n_args, const mp_obj_t *args) {
         }
         rgb[i] = (uint8_t)value;
     }
-    return mp_obj_new_bool(board_io_leds(rgb, n_args > 1 && mp_obj_is_true(args[1])));
+    bool shown = board_io_leds(rgb, n_args > 1 && mp_obj_is_true(args[1]));
+    if (shown) {
+        openmbot_presentation_leds(rgb);
+    }
+    return mp_obj_new_bool(shown);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_leds_obj, 1, 2, core_leds);
 
 static mp_obj_t core_leds_off(size_t n_args, const mp_obj_t *args) {
-    return mp_obj_new_bool(board_io_leds_off(n_args > 0 && mp_obj_is_true(args[0])));
+    bool shown = board_io_leds_off(n_args > 0 && mp_obj_is_true(args[0]));
+    if (shown) {
+        static const uint8_t dark[BOARD_IO_LEDS * 3];
+        openmbot_presentation_leds(dark);
+    }
+    return mp_obj_new_bool(shown);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_leds_off_obj, 0, 1, core_leds_off);
 
@@ -1258,6 +1405,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
     { MP_ROM_QSTR(MP_QSTR_modules), MP_ROM_PTR(&core_modules_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light), MP_ROM_PTR(&core_color_light_obj) },
+    { MP_ROM_QSTR(MP_QSTR_present_screen), MP_ROM_PTR(&core_present_screen_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light_raw), MP_ROM_PTR(&core_color_light_raw_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_sensor), MP_ROM_PTR(&core_color_sensor_obj) },
     { MP_ROM_QSTR(MP_QSTR_report_mode), MP_ROM_PTR(&core_report_mode_obj) },
@@ -1305,6 +1453,12 @@ static const mp_rom_map_elem_t core_globals[] = {
     #endif
     #if OPENMBOT_MAVLINK
     { MP_ROM_QSTR(MP_QSTR_mavlink_start), MP_ROM_PTR(&core_mavlink_start_obj) },
+    #endif
+    #if OPENMBOT_POWER
+    { MP_ROM_QSTR(MP_QSTR_power_config), MP_ROM_PTR(&core_power_config_obj) },
+    { MP_ROM_QSTR(MP_QSTR_power_level), MP_ROM_PTR(&core_power_level_obj) },
+    { MP_ROM_QSTR(MP_QSTR_power_keep_awake), MP_ROM_PTR(&core_power_keep_awake_obj) },
+    { MP_ROM_QSTR(MP_QSTR_power_checkin_pending), MP_ROM_PTR(&core_power_checkin_pending_obj) },
     #endif
 };
 static MP_DEFINE_CONST_DICT(core_dict, core_globals);

@@ -1,0 +1,459 @@
+"""MAVLink 2 robot client with the public API of NativeRobot (docs/MAVLINK.md, stage M3).
+
+One UDP socket, one reader thread and one sender thread. Commands (arm, setpoints, reboot) are signed with
+a key derived from the Link key; telemetry is read unsigned. Acknowledgements of authenticated requests are
+signed by the robot and an accepted ack is only trusted when its signature verified.
+"""
+
+import hashlib
+import socket
+import threading
+import time
+from collections.abc import Callable
+from math import isfinite
+from time import monotonic
+
+from pymavlink.dialects.v20 import common as mavlink
+
+from .clock_sync import ClockSync
+from .sensors import SensorSample
+
+DEFAULT_KEY_PATH = "~/.config/openmbot/link.key"
+DEFAULT_PORT = 14550
+ROBOT_SYSTEM, ROBOT_COMPONENT = 1, mavlink.MAV_COMP_ID_AUTOPILOT1
+HOST_SYSTEM, HOST_COMPONENT = 255, mavlink.MAV_COMP_ID_MISSIONPLANNER
+SIGNING_LABEL = b"openmbot-mavlink-sign"
+EPOCH_2015 = 1420070400  # MAVLink signing timestamps count 10 microsecond units from 2015-01-01
+WHEEL_RADIUS_M = 0.0325
+TYPE_MASK = 0x5F7  # velocity vx + yaw rate only (docs/MAVLINK.md)
+MAX_LINEAR_MPS, MAX_ANGULAR_RPS, MAX_DURATION_S = 0.85, 4.0, 0.5
+
+# Refusal codes of firmware/core/native_mavlink_cmd.h (COMMAND_ACK.result_param2, "om_lastref").
+REASONS = ("ok", "unsigned", "bad parameters", "busy (another controller holds motion)", "maintenance",
+           "not ready", "not armed", "bad frame", "bad type mask", "out of range", "not the arming source",
+           "robot has no signing key", "refused by motion authority", "armed", "unsupported")
+STOP_REASONS = ("idle", "requested", "expired", "encoder stale", "wheel stalled", "session changed", "vm reset",
+                "maintenance", "watchdog", "link lost")
+OWNER_NAMES = {0: "none", 1: "link usb", 2: "python", 3: "link tcp", 4: "gamepad", 5: "mavlink"}
+
+
+def derive_signing_key(link_key: bytes) -> bytes:
+    """SHA-256("openmbot-mavlink-sign" || link key): the 32-byte MAVLink 2 signing secret."""
+    return hashlib.sha256(SIGNING_LABEL + bytes(link_key)).digest()
+
+
+def load_link_key(key=None) -> bytes:
+    """A 32-byte key, or a path to a key file (default ~/.config/openmbot/link.key)."""
+    if key is None:
+        key = DEFAULT_KEY_PATH
+    if not isinstance(key, (bytes, bytearray)):
+        import os
+        with open(os.path.expanduser(os.fspath(key)), "rb") as handle:
+            key = handle.read()
+    if len(key) != 32:
+        raise ValueError("Link key must be 32 bytes")
+    return bytes(key)
+
+
+class MavlinkRobot:
+    """Own one MAVLink UDP session and expose the NativeRobot interface."""
+
+    LIVENESS_S = 3.0        # no message from the robot for this long: the session is lost
+    SETPOINT_PERIOD_S = 0.05  # 20 Hz setpoint and keep-alive stream (robot lease 300 ms, silence limit 250 ms)
+    ACK_TIMEOUT_S = 1.0
+    SYNC_ROUNDS = 8
+    SYNC_INTERVAL_S = 1.0
+    STALE_WHEELS_S = 0.5
+    STALE_RANGE_S = 1.0
+
+    def __init__(self, sock, signing_key: bytes, *, clock: Callable[[], float] = monotonic,
+                 timeout_s: float = 2.0):
+        self._sock = sock
+        self._clock = clock
+        self._timeout_s = timeout_s
+        self._mav = mavlink.MAVLink(None, HOST_SYSTEM, HOST_COMPONENT)
+        self._mav.robust_parsing = True
+        signing = self._mav.signing
+        signing.secret_key = signing_key
+        signing.sign_outgoing = True
+        signing.link_id = 0
+        signing.timestamp = int((time.time() - EPOCH_2015) * 1e5)
+        signing.allow_unsigned_callback = lambda mav, msgid: True  # telemetry is unsigned
+        self._mav_lock = threading.Lock()   # pack/parse both advance the signing state
+        self._state = threading.Condition()
+        self._closing = threading.Event()
+        self._wake = threading.Event()
+        self._closed = False
+        self.clock_sync = ClockSync()
+        self._last_sync_s = None
+        self._pending_sync = {}
+        self._sync_count = 0
+        self._last_beat = 0.0
+        # Telemetry and session state, guarded by self._state.
+        self._last_rx = None
+        self._heartbeat = None      # (receipt_s, armed, owner)
+        self._wheels = None         # (receipt_s, device_us, left_rad, right_rad)
+        self._range = None          # (receipt_s, device_us, metres)
+        self._acks = {}             # command -> (receipt_s, message)
+        self._armed = False
+        self._armed_at = None
+        self._stop_reason = None
+        self._refusals = 0
+        self._refusals_reported = 0
+        self._last_refusal = None
+        self._values = {}           # NAMED_VALUE_INT
+        self._target = None         # (linear_mps, yaw_rate_frd, deadline_s)
+        self._threads = [threading.Thread(target=self._read_loop, name="mavlink-rx", daemon=True),
+                         threading.Thread(target=self._send_loop, name="mavlink-tx", daemon=True)]
+
+    # ------------------------------------------------------------------ construction
+
+    @classmethod
+    def connect(cls, host: str, key=None, port: int = DEFAULT_PORT, *, timeout_s: float = 2.0,
+                clock: Callable[[], float] = monotonic) -> "MavlinkRobot":
+        """Open a MAVLink session; `key` is the 32-byte Link key or a key file path (default link.key)."""
+        if not isinstance(host, str) or not host.strip():
+            raise ValueError("Provide an explicit robot host")
+        if not isfinite(timeout_s) or timeout_s <= 0:
+            raise ValueError("MAVLink timeout must be finite and positive")
+        signing_key = derive_signing_key(load_link_key(key))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect((host, port))
+        except BaseException:
+            sock.close()
+            raise
+        robot = cls(sock, signing_key, clock=clock, timeout_s=timeout_s)
+        robot._start()
+        try:
+            robot._await_robot()
+        except BaseException:
+            robot.close()
+            raise
+        return robot
+
+    def _start(self):
+        self._sock.settimeout(0.2)
+        for thread in self._threads:
+            thread.start()
+
+    def _await_robot(self):
+        # Any packet teaches the robot our address; it answers with its heartbeat and the telemetry streams.
+        deadline = self._clock() + self._timeout_s
+        with self._state:
+            while self._heartbeat is None:
+                self._send_heartbeat()
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    raise TimeoutError("no MAVLink heartbeat from the robot")
+                self._state.wait(min(0.25, remaining))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        with self._state:
+            armed, self._target, self._armed = self._armed, None, False
+        if armed:
+            try:
+                self._send(self._mav.command_long_encode(ROBOT_SYSTEM, ROBOT_COMPONENT,
+                    mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0, 0))  # courtesy disarm
+            except OSError:
+                pass
+        self._closing.set()
+        self._wake.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        for thread in self._threads:
+            if thread.is_alive() and thread is not threading.current_thread():
+                thread.join(1.0)
+        with self._state:
+            self._state.notify_all()
+
+    # ------------------------------------------------------------------ wire
+
+    def _send(self, message):
+        with self._mav_lock:
+            data = message.pack(self._mav)
+        try:
+            self._sock.send(data)
+        except ConnectionRefusedError:
+            pass  # ICMP port unreachable while the robot is rebooting: the liveness check reports it
+        except OSError:
+            if not self._closing.is_set():
+                raise
+
+    def _send_heartbeat(self):
+        self._send(self._mav.heartbeat_encode(mavlink.MAV_TYPE_GCS, mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0))
+
+    def _send_setpoint(self, vx, yaw_rate):
+        self._send(self._mav.set_position_target_local_ned_encode(
+            0, ROBOT_SYSTEM, ROBOT_COMPONENT, mavlink.MAV_FRAME_BODY_FRD, TYPE_MASK,
+            0, 0, 0, vx, 0, 0, 0, 0, 0, 0, yaw_rate))
+
+    def _send_timesync(self):
+        ts1 = time.time_ns()
+        with self._state:
+            self._pending_sync[ts1] = self._clock()
+            if len(self._pending_sync) > 32:
+                self._pending_sync.pop(next(iter(self._pending_sync)))
+        self._send(self._mav.timesync_encode(0, ts1))
+
+    def _read_loop(self):
+        while not self._closing.is_set():
+            try:
+                data = self._sock.recv(2048)
+            except socket.timeout:
+                continue
+            except ConnectionRefusedError:
+                time.sleep(0.05)
+                continue
+            except OSError:
+                return
+            with self._mav_lock:
+                messages = self._mav.parse_buffer(data) or []
+            now = self._clock()
+            for message in messages:
+                if message.get_srcSystem() == ROBOT_SYSTEM:
+                    self._on_message(message, now)
+
+    def _on_message(self, message, now):
+        kind = message.get_type()
+        with self._state:
+            self._last_rx = now
+            if kind == "HEARTBEAT":
+                armed = bool(message.base_mode & mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
+                owner = message.custom_mode
+                self._heartbeat = (now, armed, owner)
+                # Trust the robot over our belief once an arm had time to show in a heartbeat.
+                if self._armed and (self._armed_at is None or now - self._armed_at > 1.5) \
+                        and not (armed and owner == 5):
+                    self._armed = False
+            elif kind == "WHEEL_DISTANCE" and message.count >= 2:
+                self._wheels = (now, message.time_usec, message.distance[0] / WHEEL_RADIUS_M,
+                                message.distance[1] / WHEEL_RADIUS_M)
+            elif kind == "DISTANCE_SENSOR":
+                self._range = (now, message.time_boot_ms * 1000, message.current_distance / 100.0)
+            elif kind == "COMMAND_ACK":
+                self._acks[message.command] = (now, message)
+            elif kind == "STATUSTEXT":
+                text = message.text
+                if text.startswith("M3 stop:"):
+                    self._armed = False
+                    self._target = None
+                    self._stop_reason = text[8:].strip()
+                elif text.startswith("M3 refuse:"):
+                    self._refusals += 1
+                    self._last_refusal = text[10:].strip()
+            elif kind == "NAMED_VALUE_INT":
+                self._values[message.name] = message.value
+            elif kind == "TIMESYNC" and message.tc1 != 0:
+                sent = self._pending_sync.pop(message.ts1, None)
+                if sent is not None:
+                    device_us = message.tc1 / 1000.0
+                    # The robot stamps one instant (no separate receive time): it counts as both.
+                    if self.clock_sync.add(sent, now, device_us, device_us):
+                        self._last_sync_s = now
+                        self._sync_count += 1
+            self._state.notify_all()
+
+    def _send_loop(self):
+        next_sync = 0.0
+        while not self._closing.is_set():
+            self._wake.wait(self.SETPOINT_PERIOD_S)
+            self._wake.clear()
+            if self._closing.is_set():
+                return
+            now = self._clock()
+            with self._state:
+                target, armed = self._target, self._armed
+                if target is not None and now >= target[2]:
+                    self._target = None  # duration over: stop below (as the Link lease expiry disarms)
+                    self._armed = False
+            try:
+                if target is not None and now < target[2]:
+                    self._send_setpoint(target[0], target[1])
+                elif target is not None:
+                    self._send_setpoint(0.0, 0.0)
+                elif armed or now - self._last_beat >= 1.0:
+                    self._send_heartbeat()
+                    self._last_beat = now
+                if now >= next_sync:
+                    self._send_timesync()
+                    next_sync = now + self.SYNC_INTERVAL_S
+            except OSError:
+                if self._closing.is_set():
+                    return
+
+    # ------------------------------------------------------------------ helpers
+
+    def _require_open(self):
+        if self._closed:
+            raise ConnectionError("MAVLink session is closed")
+        with self._state:
+            last = self._last_rx
+        if last is None or self._clock() - last > self.LIVENESS_S:
+            raise ConnectionError("MAVLink telemetry lost")
+
+    def _command(self, command, *params, trust_unsigned=False):
+        """Send a signed COMMAND_LONG and wait for its acknowledgement, resending every 250 ms.
+
+        An accepted ack must be signed unless `trust_unsigned` (stop: it is safe to believe, and the firmware
+        answers an unsigned stop with an unsigned ack).
+        """
+        self._require_open()
+        params = (list(params) + [0.0] * 7)[:7]
+        deadline = self._clock() + self.ACK_TIMEOUT_S
+        sent_at = self._clock()
+        with self._state:
+            self._acks.pop(command, None)
+        confirmation = 0
+        while True:
+            self._send(self._mav.command_long_encode(ROBOT_SYSTEM, ROBOT_COMPONENT, command, confirmation, *params))
+            confirmation = min(confirmation + 1, 255)
+            with self._state:
+                end = min(deadline, self._clock() + 0.25)
+                while True:
+                    entry = self._acks.get(command)
+                    if entry is not None and entry[0] >= sent_at:
+                        ack = entry[1]
+                        if ack.result == mavlink.MAV_RESULT_ACCEPTED and not ack.get_signed() and not trust_unsigned:
+                            self._acks.pop(command, None)  # an unsigned "accepted" cannot be trusted
+                        else:
+                            return ack
+                    remaining = end - self._clock()
+                    if remaining <= 0:
+                        break
+                    self._state.wait(remaining)
+            if self._clock() >= deadline:
+                raise TimeoutError(f"no authenticated acknowledgement for MAVLink command {command}")
+
+    @staticmethod
+    def _reason(ack):
+        code = ack.result_param2
+        return REASONS[code] if 0 <= code < len(REASONS) else f"code {code}"
+
+    # ------------------------------------------------------------------ NativeRobot interface
+
+    def arm(self) -> None:
+        """Arm managed motion for this session (signed; refused while another controller holds motion)."""
+        ack = self._command(mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 1.0)
+        if ack.result != mavlink.MAV_RESULT_ACCEPTED:
+            raise RuntimeError(f"robot refused arm: {self._reason(ack)}")
+        with self._state:
+            self._armed = True
+            self._armed_at = self._clock()
+            self._stop_reason = None
+            self._refusals_reported = self._refusals
+        self._wake.set()
+
+    def command_velocity(self, linear_mps: float, angular_rps: float, duration_s: float) -> None:
+        """Drive with a finite velocity (SI, counter-clockwise positive) for at most `duration_s`.
+
+        The first setpoint goes out now; a sender thread repeats it at 20 Hz until the duration ends and then
+        sends a zero setpoint, which stops the robot (the Link lease expiry disarms the same way). The robot's
+        refusals arrive asynchronously and are raised by the next call.
+        """
+        if not all(map(isfinite, (linear_mps, angular_rps, duration_s))):
+            raise ValueError("Motion parameters must be finite")
+        if (abs(linear_mps) > MAX_LINEAR_MPS or abs(angular_rps) > MAX_ANGULAR_RPS
+                or not 0.001 <= duration_s <= MAX_DURATION_S):
+            raise ValueError("Motion parameters exceed the command bounds")
+        if round(linear_mps * 1000) == round(angular_rps * 1000) == 0:
+            self.stop()
+            return
+        self._require_open()
+        with self._state:
+            if self._refusals > self._refusals_reported:
+                self._refusals_reported = self._refusals
+                raise RuntimeError(f"robot refused command: {self._last_refusal}")
+            if not self._armed:
+                raise RuntimeError(f"robot is not armed ({self._stop_reason or 'arm first'})")
+            # MAVLink body frame is FRD: yaw rate is clockwise positive, the Link/SI convention is counter-clockwise.
+            self._target = (float(linear_mps), -float(angular_rps), self._clock() + duration_s)
+        self._send_setpoint(float(linear_mps), -float(angular_rps))
+        self._wake.set()
+
+    def stop(self) -> None:
+        """Clear the setpoint stream and disarm; waits for the robot's acknowledgement."""
+        with self._state:
+            self._target = None
+            self._armed = False
+        self._send_setpoint(0.0, 0.0)  # an immediate stop even if the ack is lost
+        ack = self._command(mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0.0, trust_unsigned=True)
+        if ack.result != mavlink.MAV_RESULT_ACCEPTED:
+            raise RuntimeError(f"robot refused stop: {self._reason(ack)}")
+
+    def status_flags(self) -> dict:
+        """Armed/driving flags from the heartbeat; maintenance is a USB Link concept (always False here)."""
+        self._require_open()
+        with self._state:
+            heartbeat, target = self._heartbeat, self._target
+            armed = heartbeat is not None and heartbeat[1]
+            owner = heartbeat[2] if heartbeat is not None else 0
+            stop = self._stop_reason
+        return {"maintenance": False, "armed": armed, "driving": armed and target is not None,
+                "maintenance_idle_s": 0, "owner": OWNER_NAMES.get(owner, str(owner)), "stop_reason": stop}
+
+    def reboot(self) -> None:
+        """Ask the robot to restart (signed, accepted while disarmed). Closes the session."""
+        ack = self._command(mavlink.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1.0)
+        if ack.result != mavlink.MAV_RESULT_ACCEPTED:
+            reason = self._reason(ack)
+            raise RuntimeError("robot is armed; reboot refused" if ack.result_param2 == 13 else f"reboot refused: {reason}")
+        self.close()
+
+    def say(self, text: str, **_) -> float:
+        raise NotImplementedError("speech streaming uses Link TCP; connect with protocol='link' for say()")
+
+    def sync_clock(self, rounds: int | None = None) -> ClockSync:
+        """Run TIMESYNC exchanges to (re)fit the device-to-host clock."""
+        self._require_open()
+        rounds = rounds or self.SYNC_ROUNDS
+        with self._state:
+            before = self._sync_count
+        for _ in range(rounds):
+            self._send_timesync()
+            time.sleep(0.02)
+        deadline = self._clock() + 1.0
+        with self._state:
+            while self._sync_count < before + rounds and self._clock() < deadline:
+                self._state.wait(0.05)
+        return self.clock_sync
+
+    def read_sensors(self) -> SensorSample:
+        """Latest wheel angles and range in SI units, stamped on the host clock via TIMESYNC."""
+        self._require_open()
+        # Fit the clock before taking the snapshot so the sample is as fresh as the stamp conversion.
+        if not self.clock_sync.ready:
+            self.sync_clock(self.SYNC_ROUNDS)
+        elif self._last_sync_s is None or self._clock() - self._last_sync_s >= self.SYNC_INTERVAL_S * 5:
+            self.sync_clock(1)
+        deadline = self._clock() + self._timeout_s
+        with self._state:
+            while self._wheels is None and self._range is None and self._clock() < deadline:
+                self._state.wait(0.05)
+            wheels, ranged = self._wheels, self._range
+        now = self._clock()
+        left = right = range_m = None
+        encoder_us = range_us = None
+        receipt = None
+        if wheels is not None and now - wheels[0] <= self.STALE_WHEELS_S:
+            receipt, encoder_us, left, right = wheels
+        if ranged is not None and now - ranged[0] <= self.STALE_RANGE_S:
+            range_m, range_us = ranged[2], ranged[1]
+            receipt = receipt if receipt is not None else ranged[0]
+        primary = encoder_us if encoder_us is not None else range_us
+        if primary is not None and self.clock_sync.ready:
+            return SensorSample(left, right, range_m, self.clock_sync.device_to_host(primary), "device_synced",
+                                encoder_us, range_us)
+        return SensorSample(left, right, range_m, now if receipt is None else receipt, "host_receipt",
+                            encoder_us, range_us)

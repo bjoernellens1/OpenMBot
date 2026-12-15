@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<!-- OpenMBot private MAVLink dialect (docs/MAVLINK.md), standalone: it needs no include because it only uses primitive fields. Ids 42000..42099 are this dialect (42100..42149 belong to the M3 command messages). -->
+<mavlink>
+  <version>0</version>
+  <dialect>0</dialect>
+  <messages>
+    <message id="42000" name="OPENMBOT_STATE">
+      <description>Estimator and sensor state that has no standard message: gyro-only yaw, quad colour sensor, motion stop reason. Sent on change (at most 10 Hz) and at 1 Hz otherwise.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Robot clock (esp_timer) of the newest sample.</field>
+      <field type="float" name="yaw_gyro" units="rad">Gyro-only yaw, clockwise positive like ATTITUDE.yaw (FRD); 0 until the gyro has contributed.</field>
+      <field type="uint8_t[4]" name="colour">Quad colour sensor get_color BYTE values, raw (meaning not yet mapped by the firmware).</field>
+      <field type="uint8_t" name="quad_light">Last colour-sensor light mode written (0..127), 255 = none yet.</field>
+      <field type="uint8_t" name="stop_reason">motion_stop_t of the latest disarm: 0 idle, 1 requested, 2 expired, 3 encoder stale, 4 wheel stalled, 5 session changed, 6 VM reset, 7 maintenance, 8 watchdog failure, 9 link lost.</field>
+      <field type="uint8_t" name="flags">bit0 driving, bit1 armed, bit2 colour valid (fresh), bit3 gyro yaw valid, bit4 maintenance.</field>
+    </message>
+    <message id="42001" name="OPENMBOT_PRESENTATION">
+      <description>What the robot is presenting: LED frame, eye segments, screen redraw counter and sound events. Sent on change (at most 10 Hz) and at 1 Hz otherwise.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Robot clock (esp_timer) of the newest change.</field>
+      <field type="uint32_t" name="screen_counter">Screen redraws since boot.</field>
+      <field type="uint32_t" name="sound_counter">Sounds started since boot (tone, PCM play, speech stream).</field>
+      <field type="uint16_t" name="screen_tag">16-bit content tag of the last redraw (hash of the mode word).</field>
+      <field type="uint16_t" name="sound_a">Last tone: Hz; 0 for PCM and streams.</field>
+      <field type="uint16_t" name="sound_b" units="ms">Last tone: duration; 0 for PCM and streams.</field>
+      <field type="uint8_t[15]" name="led_rgb">LED 1..5 R,G,B of the last accepted frame, before the global brightness.</field>
+      <field type="uint8_t[8]" name="eyes">Eye segment levels 0..100 (module scale).</field>
+      <field type="uint8_t" name="quad_light">Last colour-sensor light mode written, 255 = none yet.</field>
+      <field type="uint8_t" name="brightness">LED global brightness 0..100.</field>
+      <field type="uint8_t" name="sound_kind">0 none, 1 tone, 2 PCM play, 3 speech stream.</field>
+      <field type="uint8_t" name="flags">bit0 LED frame known, bit1 eyes known.</field>
+    </message>
+  </messages>
+</mavlink>

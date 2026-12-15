@@ -28,7 +28,7 @@ typedef struct {
 #define GYRO_Z_SIGN 1.0f
 
 typedef struct {
-    bool gyro_valid;    // the gyro has contributed at least once
+    bool gyro_valid;    // the gyro has contributed at least once (latched; health uses gyro_valid && gyro_fresh)
     bool gyro_fresh;    // the last pair had gyro data (otherwise yaw advanced from the wheels)
     bool bias_valid;    // bias was measured at rest (otherwise a prior)
     bool stationary;    // wheels still, accel at 1 g and steady, gyro quiet for the window
@@ -40,6 +40,7 @@ typedef struct {
     // Internal rest-window state.
     float still_s, still_rate_s, rest_min_g, rest_max_g;
     uint8_t slip_pairs;
+    bool hold;          // gyro lost (off/stuck/saturated): yaw follows the wheels until the bias is re-measured
 } openmbot_fusion_t;
 
 // Fixed-point mirror of the latest pair for the RAM history (history.c), converted once per pair

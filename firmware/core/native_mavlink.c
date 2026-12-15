@@ -5,8 +5,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -21,9 +23,17 @@
 #include "third_party/mavlink/common/mavlink.h"
 #pragma GCC diagnostic pop
 
+#include "mavlink/mavlink_msg_openmbot_presentation.h"  // private dialect, mavlink/openmbot.xml
+#include "mavlink/mavlink_msg_openmbot_state.h"
+
 #include "core_state.h"
 #include "debug_gates.h"
 #include "motion.h"
+#include "presentation.h"
+#include "quad_color.h"
+#if OPENMBOT_BOARD_IO
+#include "board_io.h"
+#endif
 #if OPENMBOT_ESTIMATION
 #include "estimation.h"
 #if OPENMBOT_IMU
@@ -34,11 +44,23 @@
 #include "gamepad.h"
 #endif
 #include "native_mavlink.h"
+#include "checkin.h"
+#include "esp_netif.h"
+#if OPENMBOT_POWER
+#include "power.h"
+#else
+// Builds without the power manager: no deep sleep, so no check-in; the stay-awake command is acknowledged only.
+static bool openmbot_power_checkin_pending(void) { return false; }
+static void openmbot_power_checkin_done(void) {}
+static void openmbot_power_keep_awake(uint32_t seconds) { (void)seconds; }
+static uint32_t openmbot_power_deep_sleep_count(void) { return 0; }
+#endif
+#include "native_mavlink_cmd.h"
 
 enum {
     MAV_CORE = 1,
     MAV_PRIORITY = 3,
-    STACK_BYTES = 4096,
+    STACK_BYTES = 6144,  // M3: signature check and command handling run on this stack
     SYSTEM_ID = 1,
     TICK_MS = 10,
 };
@@ -51,7 +73,6 @@ enum {
 
 static StaticTask_t mav_task;
 static TaskHandle_t mav_handle;
-static StackType_t mav_stack[STACK_BYTES / sizeof(StackType_t)];
 static bool started;
 static uint16_t udp_port;
 // Single writer (the task); readers take unlocked word-sized snapshots for health display.
@@ -109,6 +130,16 @@ static void send_heartbeat(void) {
     send_message();
 }
 
+// Gyro health for SYS_STATUS / SCALED_IMU / ATTITUDE: the driver sees plausible data (not off, stuck
+// or saturated) and the estimator is not holding yaw while it re-measures the bias.
+static bool gyro_healthy(void) {
+    #if OPENMBOT_ESTIMATION && OPENMBOT_IMU
+    return openmbot_imu_read().gyro_valid && !openmbot_fusion_read().hold;
+    #else
+    return false;
+    #endif
+}
+
 static void send_battery(int64_t now_us, bool sys_status, bool battery_status) {
     core_sample_t battery;
     openmbot_core_snapshot(MBUILD_BATTERY, 1, &battery);
@@ -116,9 +147,14 @@ static void send_battery(int64_t now_us, bool sys_status, bool battery_status) {
         && battery.result == MBUILD_SAMPLE;
     int32_t mv = fresh ? battery.wire_value : 0;
     uint32_t sensors = fresh ? MAV_SYS_STATUS_SENSOR_BATTERY : 0;
+    uint32_t present = sensors, health = sensors;
+    #if OPENMBOT_ESTIMATION && OPENMBOT_IMU
+    present |= MAV_SYS_STATUS_SENSOR_3D_GYRO;
+    health |= gyro_healthy() ? MAV_SYS_STATUS_SENSOR_3D_GYRO : 0;
+    #endif
     if (sys_status) {
         mavlink_msg_sys_status_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
-            sensors, sensors, sensors, 0, fresh ? (uint16_t)mv : UINT16_MAX, -1,
+            present, present, health, 0, fresh ? (uint16_t)mv : UINT16_MAX, -1,
             fresh ? battery_percent(mv) : -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         send_message();
     }
@@ -200,18 +236,22 @@ static void send_imu(int64_t now_us) {
     const float rad = 0.017453292519943295f / imu.gyro_lsb_per_dps;
     const float ag = 1.0f / imu.accel_lsb_per_g;
     const float ax = imu.ax * ag, ay = imu.ay * ag, az = imu.az * ag;  // g, chip = FLU
-    const float gz_ccw = GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps;                 // rad/s, CCW positive
+    // An invalid gyro (off, stuck, saturated, bias being re-measured) is published as zero rates;
+    // SYS_STATUS carries the health bit, so zeros are never mistaken for a real standstill.
+    const bool gyro_ok = imu.gyro_valid && !fusion.hold;
+    const float gx = gyro_ok ? imu.gx * rad : 0.0f, gy = gyro_ok ? imu.gy * rad : 0.0f;
+    const float gz_ccw = gyro_ok ? GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps : 0.0f;  // rad/s, CCW positive
     const uint32_t boot_ms = (uint32_t)(imu.sample_us / 1000);  // acquisition time of the newest sample
     mavlink_msg_scaled_imu_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
         (int16_t)(ax * 1000.0f), (int16_t)(-ay * 1000.0f), (int16_t)(-az * 1000.0f),
-        (int16_t)(imu.gx * rad * 1000.0f), (int16_t)(-imu.gy * rad * 1000.0f), (int16_t)(-gz_ccw * 1000.0f),
+        (int16_t)(gx * 1000.0f), (int16_t)(-gy * 1000.0f), (int16_t)(-gz_ccw * 1000.0f),
         0, 0, 0, 0);
     send_message();
     const float roll = atan2f(ay, az);
-    const float pitch = atan2f(ax, sqrtf(ay * ay + az * az));
-    const float yaw = fusion.gyro_valid ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
+    const float pitch = atan2f(-ax, sqrtf(ay * ay + az * az));  // nose-up positive (FRD): forward accel reads -sin(pitch)
+    const float yaw = fusion.gyro_valid && gyro_ok ? -fusion.fyaw_rad : 0.0f;  // FRD: clockwise positive
     mavlink_msg_attitude_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
-        roll, pitch, yaw, imu.gx * rad, -imu.gy * rad, -gz_ccw);
+        roll, pitch, yaw, gx, -gy, -gz_ccw);
     send_message();
 }
 #endif
@@ -235,30 +275,180 @@ static void send_sonar(int64_t now_us) {
     send_message();
 }
 
-// Reads at most one datagram; learns the peer from any valid packet and answers TIMESYNC.
-static void receive(void) {
+static int32_t battery_mv_now(int64_t now_us) {
+    core_sample_t battery;
+    openmbot_core_snapshot(MBUILD_BATTERY, 1, &battery);
+    bool fresh = openmbot_core_sample_current(MBUILD_BATTERY, &battery, now_us)
+        && battery.result == MBUILD_SAMPLE;
+    return fresh ? battery.wire_value : 0;
+}
+
+// Sends a message prepared by the M3 command handler (acks, status text, counters) to the peer.
+static void send_prepared(const mavlink_message_t *message) {
+    uint16_t length = mavlink_msg_to_send_buffer(out_buffer, message);
+    if (length > 0 && sendto(sock, out_buffer, length, 0, (struct sockaddr *)&peer, sizeof(peer)) == (ssize_t)length) {
+        ++tx_count;
+    }
+}
+
+// Stay-awake command (MAV_CMD_USER_1 = 31010, docs/CHECKIN.md): the M3 handler validates and
+// acknowledges it unsigned (it only prevents sleep) and calls this hook.
+void openmbot_mavlink_cmd_stay_awake(uint32_t seconds) {
+    openmbot_power_keep_awake(seconds);
+}
+
+// Drains up to 4 datagrams; learns the peer from any valid packet, remembers it for the check-in,
+// answers TIMESYNC and hands every valid message to the M3 command handler (stay-awake, signing
+// verdict and motion commands, native_mavlink_cmd.c). Returns true when a valid packet arrived.
+static bool receive(void) {
     uint8_t datagram[MAVLINK_MAX_PACKET_LEN];
-    struct sockaddr_in from;
-    socklen_t from_length = sizeof(from);
-    ssize_t received = recvfrom(sock, datagram, sizeof(datagram), 0, (struct sockaddr *)&from, &from_length);
-    for (ssize_t i = 0; i < received; ++i) {
-        if (mavlink_parse_char(MAVLINK_COMM_0, datagram[i], &in_message, &in_status) != MAVLINK_FRAMING_OK) {
-            continue;
+    bool seen = false;
+    for (unsigned n = 0; n < 4; ++n) {
+        struct sockaddr_in from;
+        socklen_t from_length = sizeof(from);
+        ssize_t received = recvfrom(sock, datagram, sizeof(datagram), 0, (struct sockaddr *)&from, &from_length);
+        if (received <= 0) {
+            break;
         }
-        ++rx_count;
-        peer = from;
-        have_peer = true;
-        last_peer_us = esp_timer_get_time();
-        if (in_message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
-            mavlink_timesync_t request;
-            mavlink_msg_timesync_decode(&in_message, &request);
-            if (request.tc1 == 0) {
-                mavlink_msg_timesync_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
-                    esp_timer_get_time() * 1000, request.ts1, in_message.sysid, in_message.compid);
-                send_message();
+        for (ssize_t i = 0; i < received; ++i) {
+            if (mavlink_parse_char(MAVLINK_COMM_0, datagram[i], &in_message, &in_status) != MAVLINK_FRAMING_OK) {
+                continue;
             }
+            ++rx_count;
+            peer = from;
+            have_peer = true;
+            last_peer_us = esp_timer_get_time();
+            seen = true;
+            openmbot_checkin_remember(from.sin_addr.s_addr, ntohs(from.sin_port));
+            if (in_message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
+                mavlink_timesync_t request;
+                mavlink_msg_timesync_decode(&in_message, &request);
+                if (request.tc1 == 0) {
+                    mavlink_msg_timesync_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+                        esp_timer_get_time() * 1000, request.ts1, in_message.sysid, in_message.compid);
+                    send_message();
+                }
+            }
+            openmbot_mavlink_cmd_handle(&in_message, last_peer_us);
         }
     }
+    return seen;
+}
+
+static bool wifi_has_ip(void) {
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t info;
+    return netif != NULL && esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr != 0;
+}
+
+// Check-in after a deep-sleep timer wake: STANDBY heartbeat plus "checkin <boot count> <battery mV>"
+// to the last known ground station (or broadcast), then listen for OPENMBOT_CHECKIN_LISTEN_MS. Any
+// packet from a peer (a task is waiting) holds the robot awake for the default stay-awake time.
+static void run_checkin(void) {
+    uint32_t addr_be;
+    uint16_t port;
+    peer.sin_port = htons(udp_port);
+    peer.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    if (openmbot_checkin_recall(&addr_be, &port)) {
+        peer.sin_addr.s_addr = addr_be;
+        peer.sin_port = htons(port);
+    }
+    int64_t now_us = esp_timer_get_time();
+    mavlink_msg_heartbeat_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+        MAV_TYPE_GROUND_ROVER, MAV_AUTOPILOT_GENERIC, MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, 0, MAV_STATE_STANDBY);
+    send_message();
+    char text[50];
+    snprintf(text, sizeof(text), "checkin %u %d", (unsigned)openmbot_power_deep_sleep_count(),
+        (int)battery_mv_now(now_us));
+    mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, MAV_SEVERITY_INFO, text, 0, 0);
+    send_message();
+    int64_t end_us = now_us + (int64_t)OPENMBOT_CHECKIN_LISTEN_MS * 1000;
+    while (esp_timer_get_time() < end_us) {
+        if (receive()) {
+            openmbot_power_keep_awake(OPENMBOT_STAY_AWAKE_DEFAULT_S);
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+    }
+    if (!have_peer) {
+        peer.sin_addr.s_addr = htonl(INADDR_BROADCAST);  // nobody answered: back to broadcast
+        peer.sin_port = htons(udp_port);
+    }
+    openmbot_power_checkin_done();
+}
+
+// OPENMBOT_STATE and OPENMBOT_PRESENTATION (mavlink/openmbot.xml): values with no standard message.
+// Both copy from published snapshots (fusion, quad colour driver, motion status, presentation
+// struct); no I/O and no allocation. Sent only when the content changed, at most every
+// CHANGE_MIN_US, and as a keep-alive once per second so a late joiner and a lossy link recover.
+enum { CHANGE_MIN_US = 100000, KEEPALIVE_US = 1000000, COLOUR_FRESH_US = 1000000 };
+
+static void send_state(int64_t now_us, int64_t *last_sent_us, uint8_t *last_key) {
+    uint8_t colour[4] = {0};
+    int64_t colour_us = 0;
+    uint32_t colour_sequence = 0;
+    bool colour_any = quad_color_read(&g_quad_color, colour, &colour_us, &colour_sequence);
+    const bool colour_valid = colour_any && now_us - colour_us < COLOUR_FRESH_US;
+    if (!colour_valid) {
+        memset(colour, 0, sizeof(colour));
+    }
+    const openmbot_presentation_t present = openmbot_presentation_read();
+    openmbot_motion_status_t motion = openmbot_motion_status();
+    float yaw_gyro = 0.0f;
+    bool gyro_valid = false;
+    #if OPENMBOT_ESTIMATION
+    const openmbot_fusion_t fusion = openmbot_fusion_read();
+    gyro_valid = fusion.gyro_valid && fusion.gyro_fresh && gyro_healthy();
+    yaw_gyro = gyro_valid ? -fusion.gyaw_rad : 0.0f;  // FRD: clockwise positive
+    #endif
+    const uint8_t flags = (motion.driving ? 1 : 0) | (motion.owner != 0 ? 2 : 0) | (colour_valid ? 4 : 0)
+        | (gyro_valid ? 8 : 0) | (motion.maintenance ? 16 : 0);
+    // Change key: gyro yaw at 0.1 degree, colour, light, stop reason, flags. Packed for a memcmp.
+    uint8_t key[12];
+    const int16_t yaw_tenth = (int16_t)(yaw_gyro * (1800.0f / 3.14159265f));
+    memcpy(key, &yaw_tenth, 2);
+    memcpy(key + 2, colour, 4);
+    key[6] = present.quad_valid ? present.quad_mode : 255;
+    key[7] = (uint8_t)motion.stop;
+    key[8] = flags;
+    const int64_t since = now_us - *last_sent_us;
+    if ((memcmp(key, last_key, 9) == 0 || since < CHANGE_MIN_US) && since < KEEPALIVE_US) {
+        return;
+    }
+    memcpy(last_key, key, 9);
+    *last_sent_us = now_us;
+    mavlink_msg_openmbot_state_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+        (uint32_t)(now_us / 1000), yaw_gyro, colour, key[6], key[7], flags);
+    send_message();
+}
+
+static void send_presentation(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key) {
+    const openmbot_presentation_t present = openmbot_presentation_read();
+    uint8_t brightness = 100;
+    #if OPENMBOT_BOARD_IO
+    brightness = board_io_brightness();
+    #endif
+    // Change key: a cheap sum over everything the message carries.
+    uint32_t key = present.screen_counter * 2654435761u ^ present.sound_counter * 40503u ^ brightness;
+    for (unsigned i = 0; i < sizeof(present.led_rgb); ++i) {
+        key = key * 31u + present.led_rgb[i];
+    }
+    for (unsigned i = 0; i < sizeof(present.eyes); ++i) {
+        key = key * 31u + present.eyes[i];
+    }
+    key = key * 31u + (present.quad_valid ? present.quad_mode : 255);
+    const int64_t since = now_us - *last_sent_us;
+    if ((key == *last_key || since < CHANGE_MIN_US) && since < KEEPALIVE_US) {
+        return;
+    }
+    *last_key = key;
+    *last_sent_us = now_us;
+    mavlink_msg_openmbot_presentation_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
+        (uint32_t)(present.last_us / 1000), present.screen_counter, present.sound_counter,
+        present.screen_tag, present.sound_a, present.sound_b, present.led_rgb, present.eyes,
+        present.quad_valid ? present.quad_mode : 255, brightness, present.sound_kind,
+        (present.led_valid ? 1 : 0) | (present.eyes_valid ? 2 : 0));
+    send_message();
 }
 
 static int open_socket(void) {
@@ -318,6 +508,9 @@ static void serve(void *arg) {
     #if OPENMBOT_IMU
     schedule_t imu_stream = {IMU_FULL_US, 5000};
     #endif
+    int64_t state_sent_us = 0, present_sent_us = 0;
+    uint8_t state_key[12] = {0};
+    uint32_t present_key = 0;
     for (;;) {
         if (sock < 0) {
             // Wi-Fi may not be up yet: retry until the stack accepts the bind.
@@ -327,8 +520,12 @@ static void serve(void *arg) {
                 continue;
             }
         }
+        if (openmbot_power_checkin_pending() && wifi_has_ip()) {
+            run_checkin();
+        }
         receive();
         int64_t now_us = esp_timer_get_time();
+        openmbot_mavlink_cmd_poll(now_us);  // M3 silence watchdog, before any early continue
         #if OPENMBOT_GAMEPAD
         bool want_bt = MAV_BT_PROFILE && openmbot_gamepad_radio_busy();
         if (want_bt != bt_profile) {
@@ -365,6 +562,7 @@ static void serve(void *arg) {
         }
         if (due(&status, now_us)) {
             send_battery(now_us, true, true);
+            openmbot_mavlink_cmd_telemetry(now_us);
         }
         if (due(&wheels, now_us)) {
             send_wheels(now_us);
@@ -382,23 +580,34 @@ static void serve(void *arg) {
         if (due(&sonar, now_us)) {
             send_sonar(now_us);
         }
+        send_state(now_us, &state_sent_us, state_key);
+        send_presentation(now_us, &present_sent_us, &present_key);
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
     }
 }
 
-void openmbot_mavlink_start(uint16_t port) {
+void openmbot_mavlink_start(uint16_t port, const uint8_t *psk) {
     if (started) {
         return;
     }
     udp_port = port;
+    // Without the Link key (psk NULL) only stop is accepted; arm, drive and reboot are refused.
+    openmbot_mavlink_cmd_init(send_prepared, psk);
+    openmbot_mavlink_cmd_attach(mavlink_get_channel_status(MAVLINK_COMM_0));  // this translation unit's parser state
     // Until a peer speaks, telemetry goes to the limited broadcast address on the same port.
     peer = (struct sockaddr_in){
         .sin_family = AF_INET,
         .sin_port = htons(port),
         .sin_addr.s_addr = htonl(INADDR_BROADCAST),
     };
-    mav_handle = xTaskCreateStaticPinnedToCore(serve, "mavlink", sizeof(mav_stack), NULL,
-        MAV_PRIORITY, mav_stack, &mav_task, MAV_CORE);
+    // One-time stack from the internal heap: the 6144-byte M3 stack as static .bss overflowed
+    // dram0_0_seg by 2488 bytes. Never freed; the task loop itself allocates nothing.
+    StackType_t *stack = heap_caps_malloc(STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (stack == NULL) {
+        return;
+    }
+    mav_handle = xTaskCreateStaticPinnedToCore(serve, "mavlink", STACK_BYTES / sizeof(StackType_t), NULL,
+        MAV_PRIORITY, stack, &mav_task, MAV_CORE);
     if (mav_handle != NULL) {
         started = true;
     }

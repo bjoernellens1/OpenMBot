@@ -4,6 +4,9 @@
 #include <string.h>
 
 #include "driver/uart.h"
+#ifdef CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "sdkconfig.h"
@@ -111,6 +114,27 @@ static mbuild_stream_t rx_stream;  // every received byte goes through this one 
 static bool engine_ready;
 static mbuild_bus_t bus_published;
 
+// Light-sleep safety: the automatic light sleep stops the APB clock, which breaks UART2
+// (mBuild bus at 921600) mid-transfer and loses bytes that arrive while the chip sleeps.
+// Hold ESP_PM_NO_LIGHT_SLEEP while requests are outstanding (or a fast push-mode module is
+// streaming) and release it once the bus is quiescent again.
+#ifdef CONFIG_PM_ENABLE
+static esp_pm_lock_handle_t pm_lock;
+static bool pm_held;
+static volatile bool push_active;  // a module in push mode with a period below 100 ms is streaming
+
+static void pm_update(void) {
+    bool want = pm_lock != NULL && engine_ready && (engine.outstanding > 0 || push_active);
+    if (want && !pm_held) {
+        esp_pm_lock_acquire(pm_lock);
+        pm_held = true;
+    } else if (!want && pm_held) {
+        esp_pm_lock_release(pm_lock);
+        pm_held = false;
+    }
+}
+#endif
+
 // Forget in-flight requests and partial frames (after a bring-up path flushed the ring).
 static void engine_resync(void) {
     memset(&rx_stream, 0, sizeof(rx_stream));
@@ -137,7 +161,8 @@ static void engine_start(int64_t now_us) {
         bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
         mbuild_engine_set_slot(&engine, sensor, query->bytes + 1, encoder ? (int8_t)(sensor - MBUILD_LEFT_ENCODER) : -1,
             (uint8_t)(4 + query->payload_length + 1), sched[sensor].period_us, sched[sensor].timeout_us,
-            sched[sensor].max_backoff_us, now_us + sensor * 3000);
+            sched[sensor].max_backoff_us,
+            now_us + (sensor == MBUILD_RIGHT_ENCODER ? 10000 : sensor * 3000));  // right wheel half a period after the left
     }
     engine_ready = true;
 }
@@ -224,6 +249,19 @@ void mbuild_set_polled(mbuild_sensor_t sensor, bool polled) {
     }
 }
 
+// Push-mode modules (ultrasonic / quad colour, period below 100 ms) stream frames at any
+// time: keep the no-light-sleep lock held so UART2 stays on the APB clock between polls.
+// TODO: call this where push mode is enabled/disabled (that state lives in ultrasonic.c /
+// quad_color.c, outside the file scope of the light-sleep change).
+void mbuild_set_push_active(bool active) {
+#ifdef CONFIG_PM_ENABLE
+    push_active = active;
+    pm_update();
+#else
+    (void)active;
+#endif
+}
+
 size_t mbuild_poll(int64_t now_us, unsigned extra_outstanding, int wait_ticks,
                    mbuild_completion_t *out, size_t capacity) {
     if (!engine_ready) {
@@ -256,6 +294,7 @@ size_t mbuild_poll(int64_t now_us, unsigned extra_outstanding, int wait_ticks,
     if (sent == 0 && count == 0 && wait_ticks > 0) {
         pump(wait_ticks, out, capacity, &count);
     }
+    pm_update();  // hold while requests are outstanding; release once none are left
     publish_bus();
     return count;
 }
@@ -433,6 +472,12 @@ esp_err_t mbuild_init(void) {
         uart_set_rx_full_threshold(MBUILD_UART, 2);
         uart_set_rx_timeout(MBUILD_UART, 2);
     }
+#ifdef CONFIG_PM_ENABLE
+    if (error == ESP_OK) {
+        // Created once at UART init; pm_update() acquires/releases it around bus activity.
+        error = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "mbuild", &pm_lock);
+    }
+#endif
     return error;
 }
 

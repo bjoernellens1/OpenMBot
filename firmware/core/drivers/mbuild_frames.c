@@ -65,6 +65,13 @@ size_t mbuild_frame_encoder_speed(uint8_t *out, uint8_t port, float rpm) {
     return finish(out, end);
 }
 
+size_t mbuild_frame_encoder_release(uint8_t *out, uint8_t port) {
+    // encoder_motor_release (command 21): one raw 7-bit BYTE parameter, the motor port (1 or 2).
+    uint8_t *end = begin(out, 0x15);
+    *end++ = port & 0x7f;
+    return finish(out, end);
+}
+
 /* Module lights. Command ids and argument types are from the owner's private registry
  * (makeblock/mbuild/registry.py:76-90 for 0x630F, :91-113 and :341-363 for 0x6311/0x6320).
  * No light has been observed on hardware; see docs/LED.md. */

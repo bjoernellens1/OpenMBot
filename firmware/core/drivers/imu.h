@@ -16,6 +16,8 @@ enum { IMU_MODE_NONE = 0, IMU_MODE_FIFO = 1, IMU_MODE_DIRECT = 2 };
 typedef struct {
     bool ok;                // configured and delivering
     bool burst;             // multi-byte reads verified; false = byte-wise reads
+    bool gyro_valid;        // gyro delivers plausible data (imu_gyro_check.h); false while off/stuck/saturated
+    uint32_t gyro_bad;      // cumulative samples taken while the gyro was not valid (window rejection)
     uint8_t mode;
     uint8_t who_am_i;
     uint8_t gyro_cfg, accel_cfg;  // read back after configuration
@@ -47,3 +49,8 @@ esp_err_t openmbot_imu_reg_write(uint8_t reg, uint8_t value);
 uint16_t openmbot_imu_wom_threshold(int mg);
 // Short critical section copying the struct; no allocation, safe from any task.
 openmbot_imu_t openmbot_imu_read(void);
+// Low-power request (power manager, before deep sleep): only sets a flag; the IMU task applies it
+// between cycles. Low power: gyro off (PWR_MGMT_2 0x6C = 0x07), FIFO disabled, accel kept with
+// wake-on-motion armed (ACCEL_INTEL_CTRL 0x69 = 0xC0, WOM INT_ENABLE bits), and the task polls
+// only INT_STATUS every 200 ms. Clearing the request re-runs configure() (full 200 Hz FIFO).
+void openmbot_imu_set_low_power(bool on);

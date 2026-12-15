@@ -83,7 +83,7 @@ def _compile():
     text = SOURCE.read_text()
     header = (ROOT / "firmware/core/estimation.h").read_text()
     fn = lambda name: re.search(r"static \w+ %s\(.*?\n}\n" % name, text, re.S).group(0)
-    funcs = "\n".join(fn(n) for n in ("wheel_increments", "integrate", "clampf", "advance", "fuse_step"))
+    funcs = "\n".join(fn(n) for n in ("wheel_increments", "integrate", "clampf", "advance", "rest_step", "fusion_gyro_lost", "fuse_step"))
     consts = "\n".join(re.findall(r"#define (?:WHEEL_RADIUS_M|HALF_TRACK_M|DEG_TO_RAD|GYRO_BIAS_PRIOR_RPS|BIAS_CLAMP_RPS|REST_\w+|BIAS_TAU_S|FUSE_GYRO_WEIGHT|SLIP_\w+) .*", text))
     consts += "\n" + "\n".join(re.findall(r"#define GYRO_Z_SIGN .*", header))
     limits = re.search(r"enum \{\s*WAIT_MS.*?MAX_RATE_GAP_US = \d+,", text, re.S).group(0) + "};"
@@ -103,6 +103,8 @@ void loop(openmbot_estimation_t *s, int32_t l, int32_t r, int64_t dt, long n) {{
   for (long i = 0; i < n; ++i) integrate(s, l, r, dt); }}
 void fuse(openmbot_fusion_t *f, float ds, float dyaw_w, float dt, bool still, float gdt, float grate, float acc, float gxy) {{
   fuse_step(f, ds, dyaw_w, dt, still, gdt, grate, acc, gxy); }}
+void lost(openmbot_fusion_t *f) {{ fusion_gyro_lost(f); }}
+void rest(openmbot_fusion_t *f, float dt, float grate, float acc, float gxy) {{ rest_step(f, true, dt, grate, acc, gxy); }}
 void fuse_loop(openmbot_fusion_t *f, long n) {{
   for (long i = 0; i < n; ++i) fuse_step(f, 0.002f, 0.01f, 0.04f, false, 0.04f, 0.2f, 1.0f, 0.001f); }}
 """
@@ -120,12 +122,14 @@ void fuse_loop(openmbot_fusion_t *f, long n) {{
     class Fusion(c.Structure):
         _fields_ = [(n, c.c_bool) for n in ("gyro_valid", "gyro_fresh", "bias_valid", "stationary", "slip")] + [
             (n, c.c_float) for n in ("bias", "gx", "gy", "gyaw", "gw", "fx", "fy", "fyaw", "fw", "accel_g",
-                                     "still_s", "still_rate_s", "rest_min", "rest_max")] + [("slip_pairs", c.c_uint8)]
+                                     "still_s", "still_rate_s", "rest_min", "rest_max")] + [("slip_pairs", c.c_uint8), ("hold", c.c_bool)]
 
     lib.step.argtypes = [c.POINTER(State), c.c_int32, c.c_int32, c.c_int64]
     lib.loop.argtypes = lib.step.argtypes + [c.c_long]
     lib.fuse.argtypes = [c.POINTER(Fusion)] + [c.c_float] * 2 + [c.c_float, c.c_bool] + [c.c_float] * 4
     lib.fuse_loop.argtypes = [c.POINTER(Fusion), c.c_long]
+    lib.lost.argtypes = [c.POINTER(Fusion)]
+    lib.rest.argtypes = [c.POINTER(Fusion)] + [c.c_float] * 4
     lib.State, lib.Fusion = State, Fusion
     return lib, State
 
@@ -387,3 +391,55 @@ def test_build_wiring():
     assert "schedule_t imu_stream = {IMU_FULL_US," in mav and "IMU_FULL_US = 20000" in mav and "use_fused" in mav
     assert "imu.c" in cmake and "OPENMBOT_IMU" in cmake
     assert "schedule_t odometry = {ODOMETRY_FULL_US," in mav
+
+
+def test_gyro_loss_holds_yaw_then_rest_remeasures_bias():
+    lib, _ = _compile()
+    f = lib.Fusion()
+    f.bias = PRIOR
+    for _ in range(60):  # healthy: wheels still, gyro at the bias, bias measured
+        lib.fuse(ctypes.byref(f), 0, 0, DT, True, DT, -0.2 * DEG, 1.0, 0.001)
+    assert f.bias_valid and f.gyro_fresh and not f.hold
+    yaw = f.gyaw
+    lib.lost(ctypes.byref(f))
+    assert f.hold and not f.bias_valid
+    # While held a (bogus) high rate must not be integrated; yaw follows the wheels.
+    lib.fuse(ctypes.byref(f), 0, 0.001, DT, False, DT, 8.7, 1.0, 0.001)
+    assert not f.gyro_fresh and f.gyaw == pytest.approx(yaw + 0.001, abs=1e-6)
+    for _ in range(40):  # ~1.6 s at rest: bias re-measured, the gyro is trusted again
+        lib.fuse(ctypes.byref(f), 0, 0, DT, True, DT, -0.2 * DEG, 1.0, 0.001)
+    assert f.bias_valid and not f.hold and f.gyro_fresh
+    assert f.bias == pytest.approx(-0.2 * DEG, abs=1e-4)
+
+
+def test_bias_reestimated_from_accel_rest_alone_without_encoders():
+    lib, _ = _compile()
+    f = lib.Fusion()
+    f.bias = PRIOR
+    lib.lost(ctypes.byref(f))
+    for _ in range(9):  # 0.9 s: not yet enough
+        lib.rest(ctypes.byref(f), 0.1, 0.4 * DEG, 1.0, 0.001)
+    assert not f.bias_valid and f.hold
+    for _ in range(3):
+        lib.rest(ctypes.byref(f), 0.1, 0.4 * DEG, 1.0, 0.001)
+    assert f.bias_valid and not f.hold and f.stationary
+    assert f.bias == pytest.approx(0.4 * DEG, abs=1e-4)
+
+
+def test_accel_motion_blocks_encoderless_rest():
+    lib, _ = _compile()
+    f = lib.Fusion()
+    f.bias = PRIOR
+    lib.lost(ctypes.byref(f))
+    for i in range(40):  # accel not at 1 g (being carried): no bias
+        lib.rest(ctypes.byref(f), 0.1, 0.4 * DEG, 1.3 if i % 2 else 0.7, 0.001)
+    assert not f.bias_valid and f.hold
+
+
+def test_encoderless_rest_and_validity_wiring_static():
+    text = _text()
+    assert "idle_rest(&fusion, &idle_base, &idle_since_us, now)" in text
+    assert "imu->gyro_bad != base->gyro_bad" in text and "fusion_gyro_lost(&fusion)" in text
+    mav = (ROOT / "firmware/core/native_mavlink.c").read_text()
+    assert "MAV_SYS_STATUS_SENSOR_3D_GYRO" in mav and "gyro_healthy()" in mav
+    assert "const bool gyro_ok = imu.gyro_valid && !fusion.hold;" in mav

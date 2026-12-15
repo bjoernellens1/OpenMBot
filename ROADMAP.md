@@ -69,6 +69,8 @@ Per [PR #133](https://github.com/bjoernellens1/OpenMBot/pull/133): reuse existin
 
 MAVLink 2 becomes the primary protocol ([PR #132](https://github.com/bjoernellens1/OpenMBot/pull/132)): upstream generated C library on the robot, `pymavlink` on the host, common dialect plus a small OpenMBot dialect only where needed, async telemetry, parameter protocol, MAVLink FTP, TIMESYNC, MAVLink over ESP-NOW; A/B updates and ROM recovery unchanged; ROS 2 through the host bridge, optional micro-ROS later. Stages: M1 heartbeat + read-only telemetry, M2 sensors/odometry/diagnostics, M3 managed motion + acks, M4 parameters/FTP/maintenance, M5 Wi-Fi/ESP-NOW, M6 optional micro-ROS. OpenMBot Link stays operational until MAVLink reaches parity, then retires as the production protocol. One native state, one acquisition pipeline and one motor authority; protocols and transports are adapters. Because USB UART0 carries Link until parity, M1 runs first over Wi-Fi UDP (14550) next to Link TCP, then moves to USB when Link hands over.
 
+**Stage status (2026-12-15):** M1 and M2 telemetry run over Wi-Fi UDP. M3 (signed managed motion with acks, `MavlinkRobot`, `connect_robot` factory; [docs/MAVLINK.md](docs/MAVLINK.md#stage-m3-managed-motion-acknowledgements-and-signing)) is implemented and passes the host tests with the real command logic; hardware qualification (supervised raised-wheel run) is pending. Apps can then switch to MAVLink only; Link stays as the USB maintenance fallback until M4.
+
 ## Native firmware size
 
 Use MicroPython 1.29.0 / ESP-IDF 5.5.6 as the primary candidate, qualified in QEMU in [#100](https://github.com/bjoernellens1/OpenMBot/pull/100); exact board qualification remains pending. Keep 5.5.4 and 1.28.0/5.4.2 as recorded fallbacks. Do not build every combination by default. Keep original ESP32 revision 1.0, SPIRAM workarounds, the small dependency set and at least 32 KiB application reserve. Target Core <=1.25 MiB and Connected <=1.50 MiB, adjusted only with evidence.
@@ -141,6 +143,16 @@ Measure only a demonstrated bottleneck or a requirement: fresh sample age/rate, 
 ## Not in this release
 
 Full Blockly/browser IDE, mandatory micro-ROS (optional adapter is MAVLink stage M6), advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+
+### Deferred follow-up: sparse-sensing SLAM (noted 2026-12-15)
+
+When picked up, prototype in the simulator arena first (known ground truth, measured error):
+- backbone: the on-device fused odometry (wheels + gyro);
+- a sweep behaviour that turns in place every ~1 m or when uncertain, to build a 360° sonar "multi-scan" (in the spirit of Beevers & Huang, *SLAM with sparse sensing*, ICRA 2006);
+- a host-side Rao-Blackwellised grid particle filter (50–100 particles) on the device-stamped samples, with the existing `openmbot/mapping.py` / `openmbot/sparse_map.py` grids as maps;
+- optional exact loop closures from coloured floor marks read by the quad colour sensor, and Wi-Fi RSSI as a weak prior later.
+
+Expected: room-scale maps, walls to ~5–10 cm. Long featureless corridors and clutter stay weak. Show the result in the 3D web teleop map view.
 
 ### Deferred educational companion: OpenMBot Arena
 

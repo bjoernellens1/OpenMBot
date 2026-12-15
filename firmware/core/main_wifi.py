@@ -41,7 +41,7 @@ def _start():
         native_core.link_tcp_start(7447, key, 7448)
         print("wifi-link: tcp 7447, ota 7448 on", wlan.ifconfig()[0])
     try:
-        native_core.mavlink_start(14550)
+        native_core.mavlink_start(14550, key)  # key derives the signing key for M3 motion commands
         print("wifi-link: mavlink udp 14550")
     except AttributeError:
         pass
