@@ -33,11 +33,12 @@ for (const c of fx.cases) {
 // --- interpolation: smooth, ~50 ms behind, snaps over a gap, shortest-way angles
 {
   const b = new TelemetryBuffer(); const out = {};
-  const S = (x, yaw = 0) => ({ x, y: 0, yaw, roll: 0, pitch: 0, left: x, right: x });
+  const S = (x, yaw = 0) => ({ x, y: 0, z: x / 10, yaw, roll: 0, pitch: 0, left: x, right: x });
   for (let i = 0; i <= 10; i++) b.push(i * 50, 1000 + i * 50, S(i * 0.05));   // 1 m/s, 20 Hz
   assert.ok(b.sample(1000 + 500 + 50, out));                                  // display = newest + 50 ms - 50 ms delay
   near(out.x, 0.5, 1e-6, 'x at newest');
   b.sample(1000 + 275 + 50, out); near(out.x, 0.275, 1e-6, 'x interpolated');
+  near(out.z, 0.0275, 1e-6, 'z interpolated in the same pose sample');
   b.sample(1000 + 500 + 150, out); near(out.x, 0.6, 1e-6, 'extrapolation capped at 100 ms');
   const g = new TelemetryBuffer();
   g.push(0, 0, S(0)); g.push(50, 50, S(0.05)); g.push(1000, 1000, S(2));        // 950 ms gap
@@ -134,7 +135,7 @@ console.log('js ok');
   assert.equal(setXYZ(v, 1, NaN, 3), false); assert.equal(v.p, undefined); assert.equal(setXYZ(v, 1, 2, 3), true);
   assert.equal(staleSeconds(5000, 4500), null); assert.equal(staleSeconds(5000, 2000), 3); assert.equal(staleSeconds(5000, null), Infinity);
   const b = new TelemetryBuffer(), out = {};
-  const S = (x, o = {}) => Object.assign({ x, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 }, o);
+  const S = (x, o = {}) => Object.assign({ x, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 }, o);
   assert.equal(b.push(100, 1000, S(NaN)), false); assert.equal(b.push(null, 1000, S(1)), false); assert.equal(b.n, 0);
   for (let i = 0; i < 10; i++) b.push(1000 + i * 50, 2000 + i * 50, S(i));
   for (let i = 0; i < 40; i++) { b.sample(2000 + i * 13, out); for (const k of Object.keys(out)) assert.ok(Number.isFinite(out[k]), `sample ${k}`); }

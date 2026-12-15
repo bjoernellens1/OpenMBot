@@ -6,7 +6,7 @@
 # Usage: scripts/build_firmware.sh [--work DIR] [--out FILE] [--usb-only] [--clean]
 #                                  [--install HOST] [--dry-run]
 #
-# No sudo. Network use: one git clone (MicroPython v1.29.0) and the container image pull.
+# No sudo. Network use: MicroPython, its pinned ESP32 submodules, and the container image.
 set -euo pipefail
 
 # ---- pinned facts (do not change without updating docs/BUILD.md and tests) ----
@@ -110,6 +110,7 @@ create_tree() {
     note "git apply firmware/core/$p"
     git -C "$WORK/source" apply "$CORE/$p"
   done
+  git -C "$WORK/source" submodule update --init --depth 1 lib/berkeley-db-1.xx lib/micropython-lib lib/tinyusb
   cp "$CORE/partitions-openmbot.csv" "$WORK/source/ports/esp32/partitions-openmbot.csv"
   cat "$CORE/sdkconfig.cyberpi" >> "$WORK/source/ports/esp32/boards/sdkconfig.spiram_esp32"
   current_stamp > "$STAMP"

@@ -20,6 +20,9 @@
 #include "attitude_logic.h"
 #include "estimation.h"
 #include "imu.h"
+#if OPENMBOT_MAVLINK
+#include "native_mavlink.h"
+#endif
 
 enum {
     WAIT_MS = 15,  // notification timeout; the old 10 ms poll cadence is only the fallback
@@ -69,6 +72,7 @@ static openmbot_estimation_t published;
 static openmbot_fusion_t published_fusion;
 static openmbot_pose_fixed_t published_fixed;
 static openmbot_attitude_t published_attitude;
+static openmbot_attitude_t published_pose_attitude;
 static history_t *history;
 static uint64_t history_written;
 static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
@@ -456,10 +460,14 @@ static void estimate(void *arg) {
                 published_fixed = fixed;
                 published_fusion = fusion;
                 memcpy(&published_attitude.x_m, pos6, sizeof(pos6));  // x y z path: contiguous tail
+                published_pose_attitude = published_attitude;
                 if (history != NULL) {
                     history[history_written++ % HISTORY_RECORDS] = record;
                 }
                 portEXIT_CRITICAL(&lock);
+                #if OPENMBOT_MAVLINK
+                openmbot_mavlink_pose_ready();
+                #endif
             }
         }
     }
@@ -513,7 +521,7 @@ openmbot_fusion_t openmbot_fusion_read(void) {
 }
 
 // One critical section for both published structs (they are written together): callers that need a
-// consistent wheel/fusion pair, e.g. the 20 Hz ODOMETRY stream, get one atomic snapshot.
+// consistent wheel/fusion pair get one atomic snapshot.
 void openmbot_estimation_fusion_read(openmbot_estimation_t *state, openmbot_fusion_t *fusion) {
     portENTER_CRITICAL(&lock);
     *state = published;
@@ -525,7 +533,7 @@ void openmbot_estimation_pose_read(openmbot_estimation_t *state, openmbot_fusion
     portENTER_CRITICAL(&lock);
     *state = published;
     *fusion = published_fusion;
-    *att = published_attitude;
+    *att = published_pose_attitude;
     portEXIT_CRITICAL(&lock);
 }
 

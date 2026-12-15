@@ -88,7 +88,7 @@ enum {
 #define SONAR_MAX_CM 300
 
 static StaticTask_t mav_task;
-static TaskHandle_t mav_handle;
+static volatile TaskHandle_t mav_handle;
 static bool started;
 static uint16_t udp_port;
 // Single writer (the task); readers take unlocked word-sized snapshots for health display.
@@ -118,12 +118,14 @@ openmbot_mavlink_health_t openmbot_mavlink_health(void) {
     return health;
 }
 
-static void send_message(void) {
+static bool send_message(void) {
     uint16_t length = mavlink_msg_to_send_buffer(out_buffer, &out_message);
     // Nonblocking: a full queue drops this sample, the next period replaces it.
     if (sendto(sock, out_buffer, length, 0, (struct sockaddr *)&peer, sizeof(peer)) == (ssize_t)length) {
         ++tx_count;
+        return true;
     }
+    return false;
 }
 
 // Datagram batching for the scheduled sensor streams only: packets packed in one scheduler tick
@@ -264,12 +266,12 @@ static void send_wheels(int64_t now_us) {
 // right, z down). The estimator's y and counter-clockwise yaw are negated; velocity is in
 // MAV_FRAME_BODY_FRD. Unknown covariance is NaN in the first element. Sent immediately (never
 // batched), with one locked snapshot so the wheel and fusion structs cannot mix generations.
-static void send_odometry(int64_t now_us) {
+static void send_odometry(int64_t now_us, int64_t *sent_stamp_us) {
     openmbot_estimation_t state;
     openmbot_fusion_t fusion;
     openmbot_attitude_t att;
     openmbot_estimation_pose_read(&state, &fusion, &att);
-    if (!state.valid || now_us - state.oldest_receipt_us > 80000) {
+    if (!state.valid || state.time_us == *sent_stamp_us || now_us - state.oldest_receipt_us > 80000) {
         return;
     }
     // Fused (gyro yaw) once the gyro has latched: the estimator then advances yaw from the wheels
@@ -277,7 +279,7 @@ static void send_odometry(int64_t now_us) {
     // Position is the 6D estimate (att.x/y/z, level = identical to the planar fused x/y); before
     // the gyro latches the wheel-only planar pose is sent with roll = pitch = 0.
     const bool use_fused = fusion.gyro_valid;
-    const bool tilt = use_fused && att.valid;
+    const bool tilt = use_fused && att.valid && now_us - att.time_us <= 80000;
     const float x = use_fused ? att.x_m : state.x_m;
     const float y = use_fused ? att.y_m : state.y_m;
     const float z_up = use_fused ? att.z_m : 0.0f;
@@ -309,7 +311,9 @@ static void send_odometry(int64_t now_us) {
         state.rate_valid ? state.v_mps : NAN, 0.0f, 0.0f,
         tilt ? att.roll_rate_rps : NAN, tilt ? -att.pitch_rate_rps : NAN, state.rate_valid ? -w : NAN,
         pose_covariance, velocity_covariance, 0, MAV_ESTIMATOR_TYPE_NAIVE, 0);
-    send_message();
+    if (send_message()) {
+        *sent_stamp_us = state.time_us;
+    }
 }
 
 #if OPENMBOT_IMU
@@ -780,8 +784,7 @@ typedef struct {
 #define MAV_BT_PROFILE 1  // 0 keeps the full rates while Bluetooth is on
 enum {
     WHEELS_FULL_US = 50000, WHEELS_BT_US = 100000,
-    ODOMETRY_FULL_US = 50000, ODOMETRY_BT_US = 100000,
-    IMU_FULL_US = 20000, IMU_BT_US = 100000,
+    IMU_FULL_US = 40000, IMU_BT_US = 100000,
 };
 
 static bool due(schedule_t *entry, int64_t now_us) {
@@ -842,7 +845,7 @@ static void serve(void *arg) {
     schedule_t wheels = {WHEELS_FULL_US, 0};
     schedule_t sonar = {100000, 30000};
     #if OPENMBOT_ESTIMATION
-    schedule_t odometry = {ODOMETRY_FULL_US, 20000};
+    int64_t pose_stamp_sent_us = 0;
     #endif
     #if OPENMBOT_IMU
     schedule_t imu_stream = {IMU_FULL_US, 5000};
@@ -881,9 +884,6 @@ static void serve(void *arg) {
         if (want_bt != bt_profile) {
             bt_profile = want_bt;
             wheels.period_us = want_bt ? WHEELS_BT_US : WHEELS_FULL_US;
-            #if OPENMBOT_ESTIMATION
-            odometry.period_us = want_bt ? ODOMETRY_BT_US : ODOMETRY_FULL_US;
-            #endif
             #if OPENMBOT_IMU
             imu_stream.period_us = want_bt ? IMU_BT_US : IMU_FULL_US;
             #endif
@@ -902,8 +902,18 @@ static void serve(void *arg) {
             heartbeat_owner = owner_now;
             send_heartbeat();
         }
+        const bool streaming = debug_gate_open(DEBUG_GATE_MAVLINK);
+        #if OPENMBOT_ESTIMATION
+        // A newly published pose goes first, in its own datagram. The command receive,
+        // watchdog and authority heartbeat above retain priority.
+        if (streaming && have_peer) {
+            send_odometry(now_us, &pose_stamp_sent_us);
+        } else {
+            pose_stamp_sent_us = 0;
+        }
+        #endif
         send_events(now_us, &event_next, &event_was_peer, &mem_sent_us);
-        if (!debug_gate_open(DEBUG_GATE_MAVLINK)) {
+        if (!streaming) {
             // Debug mode: the heartbeat above stays, every other stream is off.
             vTaskDelay(pdMS_TO_TICKS(TICK_MS));
             continue;
@@ -915,13 +925,6 @@ static void serve(void *arg) {
             vTaskDelay(pdMS_TO_TICKS(TICK_MS));
             continue;
         }
-        // Encode the dedicated pose and command diagnostics before filling the sensor datagram,
-        // so packet sequence numbers follow the order in which the frames actually leave.
-        #if OPENMBOT_ESTIMATION
-        if (due(&odometry, now_us)) {
-            send_odometry(now_us);
-        }
-        #endif
         if (due(&status, now_us)) {
             openmbot_mavlink_cmd_telemetry(now_us);
             send_battery(now_us, true, true);
@@ -945,7 +948,14 @@ static void serve(void *arg) {
         send_power(now_us, &power_sent_us, &power_key);
         #endif
         flush_batch();  // this tick's scheduled sensor packets leave as one datagram
-        vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TICK_MS));
+    }
+}
+
+void openmbot_mavlink_pose_ready(void) {
+    TaskHandle_t task = mav_handle;
+    if (task != NULL) {
+        xTaskNotifyGive(task);
     }
 }
 

@@ -44,17 +44,18 @@ MIN_RANGE_M = 0.03
 
 
 class PoseTrack:
-    """Short history of timestamped poses; at(t) interpolates (yaw along the shortest arc)."""
+    """Interpolate timestamped poses, including optional height, roll and pitch."""
 
     def __init__(self, maxlen=96):
         self.h = deque(maxlen=maxlen)
 
-    def add(self, t, x, y, yaw):
+    def add(self, t, x, y, yaw, *spatial):
+        sample = (t, x, y, yaw, *spatial)
         if self.h and t <= self.h[-1][0]:
             if t == self.h[-1][0]:
-                self.h[-1] = (t, x, y, yaw)
+                self.h[-1] = sample
             return
-        self.h.append((t, x, y, yaw))
+        self.h.append(sample)
 
     def at(self, t):
         h = self.h
@@ -64,11 +65,22 @@ class PoseTrack:
             return h[-1][1:]
         if t <= h[0][0]:
             return h[0][1:]
-        for (t0, x0, y0, a0), (t1, x1, y1, a1) in zip(h, list(h)[1:]):
+        for before, after in zip(h, list(h)[1:]):
+            t0, x0, y0, a0, *sp0 = before
+            t1, x1, y1, a1, *sp1 = after
             if t0 <= t <= t1:
                 f = (t - t0) / (t1 - t0)
-                da = math.atan2(math.sin(a1 - a0), math.cos(a1 - a0))
-                return x0 + f * (x1 - x0), y0 + f * (y1 - y0), a0 + f * da
+                planar = x0 + f * (x1 - x0), y0 + f * (y1 - y0), a0 + f * math.remainder(a1 - a0, math.tau)
+                if f == 0:
+                    return before[1:]
+                if f == 1:
+                    return after[1:]
+                if sp0 and sp1:
+                    z0, roll0, pitch0 = sp0
+                    z1, roll1, pitch1 = sp1
+                    return (*planar, z0 + f * (z1 - z0), roll0 + f * math.remainder(roll1 - roll0, math.tau),
+                            pitch0 + f * math.remainder(pitch1 - pitch0, math.tau))
+                return planar
         return h[-1][1:]
 
     def bracketed_at(self, t, max_delta_s=0.25):
@@ -79,6 +91,21 @@ class PoseTrack:
         if t - preceding > max_delta_s:
             return None
         return self.at(t)
+
+
+def project_sonar(range_m, mount, axle_height, z, roll, pitch):
+    """Return horizontal sensor offset and range in FLU, or None for a likely floor echo."""
+    forward, left, up = mount
+    c, s = math.cos(roll), math.sin(roll)
+    left, up = c * left - s * up, s * left + c * up
+    c, s = math.cos(pitch), math.sin(pitch)
+    height = z + axle_height - s * forward + c * up
+    # Use the beam axis with a small pitch allowance. The full cone touches the floor
+    # even when the robot is level, which would discard ordinary wall returns.
+    downward = math.sin(pitch + math.radians(0.5))
+    if c <= 0 or height <= 0 or (downward > 0 and range_m * downward >= height):
+        return None
+    return (c * forward + s * up, left), range_m * c
 
 
 class SparseMap:

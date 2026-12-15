@@ -47,10 +47,10 @@ class SlamSession:
         dx, dy = x - ox, y - oy
         return c * dx + s * dy, -s * dx + c * dy, math.remainder(yaw - oyaw, math.tau)
 
-    def add_sample(self, stamp_us, pose, echo):
+    def add_sample(self, stamp_us, pose, echo, sonar_offset=None):
         if self.origin is None:
             self.origin = pose
-        self.estimator.add_sample(stamp_us / 1e6, self.local_pose(pose), echo)
+        self.estimator.add_sample(stamp_us / 1e6, self.local_pose(pose), echo, sonar_offset)
 
     def pose(self):
         ox, oy, oyaw = self.origin
@@ -74,14 +74,14 @@ class LiveSlam:
         self._worker = threading.Thread(target=self._run, name="sonar-slam", daemon=True)
         self._worker.start()
 
-    def submit(self, stamp_us, pose, echo):
+    def submit(self, stamp_us, pose, echo, sonar_offset=None):
         with self._cv:
             if stamp_us <= self._last_stamp or not self._running:
                 return
             self._last_stamp = stamp_us
             if len(self._queue) == self._queue.maxlen:
                 self._dropped += 1
-            self._queue.append((stamp_us, pose, echo, time.monotonic()))
+            self._queue.append((stamp_us, pose, echo, sonar_offset, time.monotonic()))
             self._cv.notify()
 
     def reset(self):
@@ -123,7 +123,7 @@ class LiveSlam:
                 self._cv.wait_for(lambda: self._queue or not self._running)
                 if not self._running:
                     return
-                stamp, odom, echo, received = self._queue.popleft()
+                stamp, odom, echo, sonar_offset, received = self._queue.popleft()
                 if epoch != self._epoch:
                     epoch, session, failed = self._epoch, None, False
             try:
@@ -134,7 +134,7 @@ class LiveSlam:
                 estimator = session.estimator
                 scans = estimator.scans
                 start = time.monotonic()
-                session.add_sample(stamp, odom, echo)
+                session.add_sample(stamp, odom, echo, sonar_offset)
                 compute_ms = 1000 * (time.monotonic() - start)
                 if estimator.scans != scans:
                     scan_ms = compute_ms
@@ -151,7 +151,7 @@ class LiveSlam:
                 }
                 if self._debug is not None:
                     self._debug("slam_input", epoch=epoch, stamp_us=stamp, odom=odom, range_m=echo,
-                                scan_ms=stats["scan_ms"], scans=estimator.scans)
+                                sonar_offset=sonar_offset, scan_ms=stats["scan_ms"], scans=estimator.scans)
                 failed = False
             except Exception:
                 # The odometry and mapper remain live even if the experimental filter fails.

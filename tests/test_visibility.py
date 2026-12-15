@@ -339,7 +339,7 @@ def test_mavlink_replays_the_ring_when_a_peer_appears():
     assert "have_peer && !*was_peer" in body and "openmbot_event_oldest()" in body
     assert "mavlink_msg_statustext_pack" in body and '"om_iram"' in body and '"om_ifree"' in body
     serve = source[source.index("static void serve("):]
-    assert serve.index("send_events(") < serve.index("debug_gate_open(DEBUG_GATE_MAVLINK)")  # also in debug mode
+    assert serve.index("send_events(") < serve.index("if (!streaming)")  # also in debug mode
 
 
 def test_native_core_exposes_errors_event_and_mem():

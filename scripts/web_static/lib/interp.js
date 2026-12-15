@@ -2,7 +2,7 @@
 // sample and interpolates (or extrapolates briefly), snapping after a gap > 0.5 s. No allocations
 // after construction: sample() writes into a caller-supplied output object.
 
-const FIELDS = ['x', 'y', 'yaw', 'roll', 'pitch', 'left', 'right'];
+const FIELDS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right'];
 const ANGLES = new Set(['yaw', 'roll', 'pitch']);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 

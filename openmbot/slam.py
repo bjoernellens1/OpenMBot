@@ -301,7 +301,7 @@ class GridSlam:
         self._close_scan(weigh=True)
         self._sweeping = False
 
-    def add_sample(self, t, odom_pose, range_m):
+    def add_sample(self, t, odom_pose, range_m, sonar_offset=None):
         """One sonar sample (device time t, odometry pose of the robot reference point, range or None)."""
         self._move(t, odom_pose)
         if self._scan is None:
@@ -318,7 +318,7 @@ class GridSlam:
         sc["last"] = odom_pose
         ox, oy, oyaw = sc["origin"]
         c, s = math.cos(oyaw), math.sin(oyaw)
-        forward, left = self.sonar_offset
+        forward, left = self.sonar_offset if sonar_offset is None else sonar_offset
         cy, sy = math.cos(yaw), math.sin(yaw)
         sx, sy = x + forward * cy - left * sy - ox, y + forward * sy + left * cy - oy
         r = float("nan") if range_m is None else float(range_m)

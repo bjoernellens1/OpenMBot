@@ -18,9 +18,9 @@ Stage M1 of the [MAVLink 2 plan](../ROADMAP.md): a native heartbeat and read-onl
 | SYS_STATUS | 1 Hz | `voltage_battery` in mV from the shield sample; `battery_remaining` linear from 3.3 V (0 %) to 4.2 V (100 %); unknown values are reported as invalid |
 | BATTERY_STATUS | 1 Hz | cell voltage 0 in mV, remaining percent |
 | WHEEL_DISTANCE | 20 Hz | two wheels, distance = encoder angle (rad) x 0.0325 m, `time_usec` = receipt time of the newer sample; sent only while both samples are current |
-| ODOMETRY | 20 Hz | fused odometry (wheel-only while the gyro is not fresh), see below; sent only while the last encoder pair is at most 80 ms old |
-| SCALED_IMU | 50 Hz | onboard IMU, FRD axes; accel mG, gyro mrad/s (z bias-corrected); sent only while the IMU is delivering |
-| ATTITUDE | 50 Hz | roll/pitch of the fused estimate (gyro-aided, acceleration-compensated, gated; same state as ODOMETRY; `atan2(-gx, hypot(gy, gz))` convention as before), yaw = fused yaw (clockwise positive); same gating. Raw accelerometer tilt while the filter has not started |
+| ODOMETRY | on each new encoder pair, nominally 50 Hz | primary fused 6D pose. The estimator wakes the MAVLink task after publishing one snapshot. The task handles control and the deadman first, then sends the newest pose in its own datagram before auxiliary telemetry. A packet older than 80 ms is discarded. |
+| SCALED_IMU | 25 Hz | onboard IMU, FRD axes; accel mG, gyro mrad/s (z bias-corrected); sent only while the IMU is delivering |
+| ATTITUDE | 25 Hz | auxiliary roll/pitch and fused yaw in FRD. Raw accelerometer tilt while the filter has not started |
 | DISTANCE_SENSOR | 10 Hz | forward ultrasound, centimetres clamped to 3 to 300; sent only while the sonar sample is current |
 
 | OPENMBOT_STATE (42000) | on change, at most 10 Hz, keep-alive 1 Hz | gyro-only yaw, quad colour sensor raw bytes, last colour-light mode, motion stop reason, driving/armed/maintenance flags (private dialect, below) |

@@ -11,12 +11,12 @@ the official Espressif container. Two one-command scripts reproduce the build:
 
 - **podman** (or **docker** as a fallback): the build runs entirely inside
   `docker.io/espressif/idf:v5.5.6`.
-- **git** (for the two pinned clones).
+- **git** (for the pinned sources and ESP32 submodules).
 - **~10 GB of free disk** (source tree, build tree, managed components cache; the gamepad
   add-on adds another checkout of Bluepad32/BTstack under `<work>/gamepad`).
 - **~10 minutes for the first build** on a 4-core machine; later builds are incremental.
-- No `sudo` anywhere, and no network beyond the two pinned git clones and the container
-  image pull.
+- No `sudo` anywhere. The build downloads the pinned source trees, their required submodules
+  and the container image.
 
 ## Standard image
 
@@ -39,7 +39,8 @@ Options:
 The script is idempotent: it clones MicroPython `v1.29.0`
 (`0fd6c573ea815774668bbb16b8e197c8822368b2`, the commit is verified), applies
 `firmware/core/micropython-v1.29.0-{qemu-core,native-link,motion-reset,wifi-link}.patch` in that
-order, copies `partitions-openmbot.csv` into `ports/esp32/`, appends
+order, initializes the pinned Berkeley DB, MicroPython library and TinyUSB submodules,
+copies `partitions-openmbot.csv` into `ports/esp32/`, appends
 `firmware/core/sdkconfig.cyberpi` to `ports/esp32/boards/sdkconfig.spiram_esp32`, builds
 `mpy-cross` and then `ports/esp32` (`BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM`) inside the
 container. If the recorded patch hashes in the work dir match, the tree is reused instead of

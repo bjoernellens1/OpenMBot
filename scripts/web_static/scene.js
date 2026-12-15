@@ -14,12 +14,12 @@ import * as W from './world.js';
 import * as fx from './fx.js';
 import { xr, xrFrame, initXR } from './xr.js';
 
-const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
+const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
 const parkButton = $('park-sound');
 const park = parkButton ? parkingAlert(parkButton, enabled => postJson('/park', { enabled })) : null;
 const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', robotGeneration: 0, led: null, ledDirty: false, eyes: null, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
-const DISP_KEYS = ['x', 'y', 'yaw', 'roll', 'pitch', 'left', 'right'], goodDisp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
+const DISP_KEYS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right'], goodDisp = { ...disp };
 let goodAt = null;            // performance.now() of the last sample with a usable pose and device time (null: none yet)
 const lastGood = { roll: 0, pitch: 0, left: 0, right: 0 };
 
@@ -62,12 +62,14 @@ function onTelemetry(p) {
   if (pose && isNum(pose.x) && isNum(pose.y) && isNum(pose.yaw) && isNum(tDev)) {
     const w = p.wheel || {};
     // null / NaN roll, pitch and wheel angles hold their last good value instead of becoming 0 or NaN
-    if (isNum(p.roll)) lastGood.roll = p.roll; if (isNum(p.pitch)) lastGood.pitch = p.pitch;
+    if (isNum(pose.roll ?? p.roll)) lastGood.roll = pose.roll ?? p.roll;
+    if (isNum(pose.pitch)) lastGood.pitch = pose.pitch; else if (isNum(p.pitch)) lastGood.pitch = -p.pitch;
     if (isNum(w.left_rad)) lastGood.left = w.left_rad; if (isNum(w.right_rad)) lastGood.right = w.right_rad;
-    const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, yaw: pose.yaw, roll: lastGood.roll, pitch: lastGood.pitch, left: lastGood.left, right: lastGood.right };
+    const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, z: isNum(pose.z) ? pose.z : 0, yaw: pose.yaw,
+      roll: lastGood.roll, pitch: lastGood.pitch, left: lastGood.left, right: lastGood.right };
     goodAt = now;
     if (buf.push(tMs, now, s)) {       // a stationary robot repeats itself: pulse, paint and stamp only on change
-      const moved = !lastS || Math.abs(s.x - lastS.x) + Math.abs(s.y - lastS.y) + Math.abs(s.yaw - lastS.yaw) > 1e-4 || rangeChanged;
+      const moved = !lastS || ['x', 'y', 'z', 'yaw', 'roll', 'pitch'].some(k => Math.abs(s[k] - lastS[k]) > 1e-4) || rangeChanged;
       lastS = s;
       if (moved) {
         fresh = true; cur.colorsFresh = !cur.onStand;
@@ -159,7 +161,7 @@ function updateHudDom(now) {
   if (now - hudT < 100) return; hudT = now;
   const nd = $('nodata'); if (nd) { const st = cur.mode === 'sim' || !TELE.sceneReady ? null : (goodAt === null ? Infinity : (now - goodAt > 1000 ? (now - goodAt) / 1000 : null)); nd.hidden = st === null; if (st !== null) nd.textContent = st === Infinity ? 'NO DATA' : `NO DATA (stale ${st.toFixed(1)}s)`; }
   const sb = $('standbadge'); if (sb) sb.hidden = !cur.onStand;
-  $('hr').textContent = deg(disp.roll); $('hp').textContent = deg(disp.pitch); $('hy').textContent = deg(disp.yaw);
+  $('hr').textContent = deg(disp.roll); $('hp').textContent = deg(-disp.pitch); $('hy').textContent = deg(disp.yaw);
   $('hi').textContent = cur.yawImu == null ? '--' : deg(wrapA(cur.yawImu)); $('hd').textContent = cur.range == null ? 'no echo' : cur.range.toFixed(2) + ' m';
   sw.forEach((s, k) => {
     const c = cur.colors?.[k], raw = cur.colorsRaw?.[k];
@@ -187,7 +189,7 @@ function frame(time, xrFrameObj) {
   const lcdUpdated = takeScreenUpdate();
   const idle = now - activeAt > 1500 && !cur.ledDirty && !lcdUpdated;  // never defer changed LCD/LED data
   if (idle && now - lastDraw < 1000) return;
-  N.base_footprint.position.set(disp.x, disp.y, 0); N.base_footprint.rotation.set(0, 0, disp.yaw); N.base_link.rotation.set(disp.roll, disp.pitch, 0, 'ZYX');
+  N.base_footprint.position.set(disp.x, disp.y, disp.z); N.base_footprint.rotation.set(0, 0, disp.yaw); N.base_link.rotation.set(disp.roll, disp.pitch, 0, 'ZYX');
   N.left_wheel.rotation.y = disp.left; N.right_wheel.rotation.y = disp.right;
   W.floorTick(disp.x, disp.y, cur.mode, xr.active && xr.mode === 'ar');
   sensors.tick(cur, disp, now, dt, fresh); fresh = false; cur.colorsFresh = false;

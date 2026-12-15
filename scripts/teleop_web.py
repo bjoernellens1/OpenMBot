@@ -43,6 +43,7 @@ from openmbot.sim_arena import TRACK, ArenaRobot  # noqa: E402
 _CAL = Calibration(gyro_weight=0.95)
 from openmbot.model import mbot2_spec  # noqa: E402
 SONAR_LINK_XY = tuple(mbot2_spec.FRAME["sonar_link"].xyz[:2])   # base_link -> sonar_link, single source
+SONAR_LINK_Z = mbot2_spec.FRAME["sonar_link"].xyz[2]
 
 DEADMAN_S = 0.3
 MODE_HOLD_S = 0.6  # a held joystick must not drive the new backend right after a switch
@@ -552,7 +553,7 @@ class TelemetryHub:
 
     MAP_PERIOD_S = 0.10
 
-    def __init__(self, teleop, sonar_offset=None, rate_hz=30.0, calibration=None, quad_palette=None,
+    def __init__(self, teleop, sonar_offset=None, rate_hz=60.0, calibration=None, quad_palette=None,
                  slam_preview=False, debug=None):
         from openmbot.sparse_map import PoseTrack, SparseMap
         from openmbot.telemetry import LiftDetector, PoseSelector, TiltFilter, WheelOdometry, YawUnwrapper
@@ -675,6 +676,7 @@ class TelemetryHub:
             left_rps *= cal.left_encoder_scale
             right_rps *= cal.right_encoder_scale
         pose = tel.get("pose")
+        spatial = (pose["z"], pose["roll"], pose["pitch"]) if pose and "pitch" in pose else ()
         quality, lifted = "ok", False
         pose_t_us = s.device_time_us or 0
         if pose and tel.get("pose_source", "simulator") != "device-estimate":
@@ -683,7 +685,7 @@ class TelemetryHub:
             # Device pose and host odometry both use the wheels for translation. Hold either source on slip.
             lifted = self.lift.lifted
             if have_wheels:
-                tilt = tel.get("tilt")
+                tilt = (spatial[1], -spatial[2]) if spatial else tel.get("tilt")
                 echo = None
                 if (rng is not None and s.range_device_time_us is not None and s.device_time_us is not None
                         and abs(s.device_time_us - t_echo) <= 250_000 and imu is not None):
@@ -698,15 +700,18 @@ class TelemetryHub:
             out, source, quality = self.selector.update(
                 t_s, dev, (ox, oy, oyaw) if have_wheels else None,
                 (fx, fy, fyaw) if have_wheels and self.imu_yaw.value is not None else None,
-                hold=lifted, device_stamp_us=tel.get("pose_t_us"), prefer_host=cal != _CAL)
+                hold=lifted, device_stamp_us=tel.get("pose_t_us"), prefer_host=cal != _CAL and not spatial)
             x, y, yaw = out if out is not None else (None, None, None)
             if source == "device-estimate" and tel.get("pose_t_us") is not None:
                 pose_t_us = tel["pose_t_us"]
         else:
             x = y = yaw = None
             source = None
+        spatial = spatial if source == "device-estimate" else ()
         roll = pitch = None
-        if tel.get("tilt"):
+        if spatial:
+            roll, pitch = spatial[1], -spatial[2]  # HUD has always used nose-up positive
+        elif tel.get("tilt"):
             roll, pitch = self.tilt.update(*tel["tilt"])
         if self._imu_alignment is None and yaw is not None and imu is not None:
             self._imu_alignment = _wrap(yaw - imu)
@@ -719,7 +724,7 @@ class TelemetryHub:
                 if self.slam is not None:
                     self.slam.reset()
             self._track_t = t_pose
-            self.track.add(t_pose, x, y, yaw)
+            self.track.add(t_pose, x, y, yaw, *spatial)
             # Metered samples can repeat the last sonar packet. Feed the median and map only distinct echoes.
             if mode == "real" and not lifted:
                 self._real_echo(t_echo, raw_range, rng, source if s.range_device_time_us is not None else None)
@@ -742,10 +747,13 @@ class TelemetryHub:
             colors = [self.quad_palette.get(code) for code in codes]
             if any(color is None for color in colors):
                 colors = None
+        display_pose = None if x is None else {"x": x, "y": y, "yaw": yaw}
+        if display_pose is not None and spatial:
+            display_pose.update(z=spatial[0], roll=spatial[1], pitch=spatial[2])
         payload = {
             "t_dev_us": s.device_time_us, "pose_t_us": (pose_t_us or None) if x is not None else None,
             "t_host_us": int(s.timestamp_s * 1e6),
-            "pose": None if x is None else {"x": x, "y": y, "yaw": yaw}, "pose_source": source,
+            "pose": display_pose, "pose_source": source,
             "roll": roll, "pitch": pitch, "yaw_imu": None if imu is None else _wrap(imu),
             "yaw_imu_odom": None if imu is None or self._imu_alignment is None else _wrap(imu + self._imu_alignment),
             "yaw_odom": yaw if x is not None else None, "pose_quality": quality, "on_stand": lifted,
@@ -783,13 +791,16 @@ class TelemetryHub:
             info.update(real.source_info() or {})
         return info or None
 
-    def _map_sample(self, t, x, y, yaw, rng):
+    def _map_sample(self, t, x, y, yaw, rng, sonar_offset=None):
         """One echo at its own device time from the (interpolated) body pose x, y, yaw."""
-        sx = x + self.sonar_offset[0] * math.cos(yaw) - self.sonar_offset[1] * math.sin(yaw)
-        sy = y + self.sonar_offset[0] * math.sin(yaw) + self.sonar_offset[1] * math.cos(yaw)
+        forward, left = self.sonar_offset if sonar_offset is None else sonar_offset
+        sx = x + forward * math.cos(yaw) - left * math.sin(yaw)
+        sy = y + forward * math.sin(yaw) + left * math.cos(yaw)
         self.map.add_sample(t, sx, sy, yaw, rng, pivot=(x, y))
 
     def _real_echo(self, stamp_us, raw_range, rng, source):
+        from openmbot.sparse_map import project_sonar
+
         if stamp_us is None or (self._echo_t is not None and stamp_us <= self._echo_t):
             return
         # A miss is ambiguous, including the firmware's saturated 3 m values.
@@ -800,9 +811,22 @@ class TelemetryHub:
         if pose is None:
             return
         self._echo_t = stamp_us
-        self._map_sample(timestamp, *pose, rng)
+        planar, spatial = pose[:3], pose[3:]
+        offset = None
+        if spatial:
+            projection = project_sonar(rng, (*self.sonar_offset, SONAR_LINK_Z),
+                                       self.calibration.wheel_radius_m, *spatial)
+            if projection is None:
+                return
+            offset, rng = projection
+            self._map_sample(timestamp, *planar, rng, offset)
+        else:
+            self._map_sample(timestamp, *planar, rng)
         if self.slam is not None and source in ("device-estimate", "host-odometry+imu"):
-            self.slam.submit(stamp_us, pose, rng)
+            if offset is None:
+                self.slam.submit(stamp_us, planar, rng)
+            else:
+                self.slam.submit(stamp_us, planar, rng, offset)
 
     def _map_events(self, robot):
         """Sim: integrate every ultrasonic sample since the last tick at its own timestamp and pose."""

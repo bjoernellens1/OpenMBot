@@ -263,12 +263,21 @@ class MavlinkTelemetry:
             tel["imu_yaw"] = -attitude.yaw  # FRD clockwise positive -> counter-clockwise like the pose
         odometry = self._get("ODOMETRY", now)
         if odometry is not None and math.isfinite(odometry.x) and math.isfinite(odometry.y):
-            w, _, _, z = odometry.q
-            yaw = -2.0 * math.atan2(z, w)  # yaw-only quaternion of the FRD yaw (clockwise positive)
-            yaw = math.atan2(math.sin(yaw), math.cos(yaw))
-            tel["pose"] = {"x": round(odometry.x, 4), "y": round(-odometry.y, 4), "yaw": round(yaw, 4)}
-            tel["pose_source"] = "device-estimate"
-            tel["pose_t_us"] = int(odometry.time_usec)
+            w, qx, qy, qz = odometry.q
+            norm = math.hypot(w, qx, qy, qz)
+            if norm > 1e-6 and math.isfinite(norm):
+                # Both the parent and body frames change from forward-right-down to forward-left-up.
+                w, qx, qy, qz = w / norm, qx / norm, -qy / norm, -qz / norm
+                yaw = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))
+                pose = {"x": round(odometry.x, 4), "y": round(-odometry.y, 4), "yaw": round(yaw, 4)}
+                covariance = odometry.pose_covariance
+                if math.isfinite(odometry.z) and all(0 < covariance[i] < math.inf for i in (11, 15, 18)):
+                    roll = math.atan2(2 * (w * qx + qy * qz), 1 - 2 * (qx * qx + qy * qy))
+                    pitch = math.asin(max(-1.0, min(1.0, 2 * (w * qy - qz * qx))))
+                    pose.update(z=-odometry.z, roll=roll, pitch=pitch)
+                tel["pose"] = pose
+                tel["pose_source"] = "device-estimate"
+                tel["pose_t_us"] = int(odometry.time_usec)
         imu = self._get("SCALED_IMU", now)
         if imu is not None:
             tel["accel_x_g"] = imu.xacc / 1000.0   # FRD x forward, same sign as the robot's forward

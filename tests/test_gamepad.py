@@ -471,10 +471,11 @@ def test_coex_follows_sniff_state():
 def test_mavlink_rate_profile_switches_on_bluetooth_power():
     mav = _strip((CORE / "native_mavlink.c").read_text())
     assert "openmbot_gamepad_radio_busy()" in mav and "MAV_BT_PROFILE" in mav
-    for name in ("WHEELS", "ODOMETRY", "IMU"):
+    for name in ("WHEELS", "IMU"):
         full = int(re.search(rf"{name}_FULL_US = (\d+)", mav).group(1))
         bt = int(re.search(rf"{name}_BT_US = (\d+)", mav).group(1))
         assert bt == 100000 and bt >= full
+    assert "send_odometry(now_us, &pose_stamp_sent_us);" in mav
     # Heartbeat and status keep their rates in both profiles.
     assert "schedule_t heartbeat = {1000000, 0};" in mav and "schedule_t status = {1000000, 100000};" in mav
     gamepad = _strip(SOURCE.read_text())

@@ -370,6 +370,26 @@ def test_real_echo_uses_bracketed_device_time_and_ignores_saturated_sonar():
     assert map_samples[0] == pytest.approx((2.1, *pose, echo))
 
 
+def test_6d_sonar_uses_interpolated_pose_and_rejects_floor_echo_for_map_and_slam():
+    from types import SimpleNamespace
+
+    hub = teleop_web.TelemetryHub(SimpleNamespace(diagnostics=None), sonar_offset=(0.10, 0.0))
+    samples, map_samples = [], []
+    hub.slam = SimpleNamespace(submit=lambda *sample: samples.append(sample))
+    hub._map_sample = lambda *sample: map_samples.append(sample)
+    hub.track.add(2.0, 0.0, 0.0, 0.0, 0.05, 0.0, -0.3)
+    hub.track.add(2.2, 0.4, 0.0, 0.0, 0.05, 0.0, -0.1)
+    hub._real_echo(2_100_000, 0.8, 0.8, "device-estimate")
+    hub.track.add(2.4, 0.4, 0.0, 0.0, 0.0, 0.0, 0.3)
+    hub._real_echo(2_400_000, 0.8, 0.8, "device-estimate")
+    assert len(samples) == len(map_samples) == 1
+    stamp, pose, distance, offset = samples[0]
+    assert stamp == 2_100_000 and pose == pytest.approx((0.2, 0.0, 0.0))
+    assert distance == pytest.approx(0.8 * math.cos(0.2))
+    assert offset[0] == pytest.approx(0.10 * math.cos(0.2) - teleop_web.SONAR_LINK_Z * math.sin(0.2))
+    assert map_samples[0] == (2.1, *pose, distance, offset)
+
+
 # ---- telemetry maths ---------------------------------------------------------------------------
 def test_tilt_and_range_mapping_and_odometry():
     assert telemetry.tilt_from_accel(0, 0, 1) == (0.0, 0.0)

@@ -88,6 +88,26 @@ def test_standard_messages_fill_telemetry():
     assert tel["range_device_ms"] == 5100
 
 
+def test_full_odometry_uses_one_frd_pose_and_converts_it_to_flu():
+    rx = mt.MavlinkTelemetry("127.0.0.1")
+    roll, pitch, yaw = 0.3, 0.2, -0.7
+    c, s = math.cos, math.sin
+    cr, sr, cp, sp, cy, sy = c(roll/2), s(roll/2), c(pitch/2), s(pitch/2), c(yaw/2), s(yaw/2)
+    q = (cr*cp*cy + sr*sp*sy, sr*cp*cy - cr*sp*sy, cr*sp*cy + sr*cp*sy, cr*cp*sy - sr*sp*cy)
+    covariance = [math.nan] * 21
+    for i in (0, 6, 11, 15, 18, 20):
+        covariance[i] = 0.01
+    for packet in stream(include=("ATTITUDE",)):
+        rx.feed(packet, now=1.0)
+    msg = _encoder.odometry_encode(6_000_000, mav.MAV_FRAME_LOCAL_FRD, mav.MAV_FRAME_BODY_FRD,
+                                   1.2, -0.5, -0.09, q, 0, 0, 0, 0, 0, 0, covariance, covariance, 0, 0, 0)
+    rx.feed(pack(msg), now=1.1)
+    out = rx.snapshot(now=1.2)
+    assert out["pose_t_us"] == 6_000_000
+    assert out["pose"] == pytest.approx({"x": 1.2, "y": 0.5, "z": 0.09, "roll": roll,
+                                        "pitch": -pitch, "yaw": -yaw}, abs=1e-6)
+
+
 def test_battery_reports_tolerate_missed_updates_and_expire():
     rx = mt.MavlinkTelemetry("127.0.0.1")
     status = _encoder.sys_status_encode(0, 0, 0, 0, 4072, -1, 85, 0, 0, 0, 0, 0, 0)

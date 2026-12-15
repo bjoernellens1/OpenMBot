@@ -388,9 +388,11 @@ def test_build_wiring():
     mav = (ROOT / "firmware/core/native_mavlink.c").read_text()
     assert "mavlink_msg_odometry_pack(" in mav and "MAV_FRAME_LOCAL_FRD" in mav
     assert "mavlink_msg_scaled_imu_pack(" in mav and "mavlink_msg_attitude_pack(" in mav
-    assert "schedule_t imu_stream = {IMU_FULL_US," in mav and "IMU_FULL_US = 20000" in mav and "use_fused" in mav
+    assert "schedule_t imu_stream = {IMU_FULL_US," in mav and "IMU_FULL_US = 40000" in mav and "use_fused" in mav
     assert "imu.c" in cmake and "OPENMBOT_IMU" in cmake
-    assert "schedule_t odometry = {ODOMETRY_FULL_US," in mav
+    assert "openmbot_mavlink_pose_ready();" in _text()
+    assert "state.time_us == *sent_stamp_us" in mav
+    assert mav.index("openmbot_mavlink_cmd_poll(now_us)") < mav.index("send_odometry(now_us, &pose_stamp_sent_us)")
 
 
 def test_gyro_loss_holds_yaw_then_rest_remeasures_bias():
