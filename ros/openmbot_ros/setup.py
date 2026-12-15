@@ -11,6 +11,7 @@ setup(
         ("share/openmbot_ros/launch", ["launch/sim.launch.py", "launch/twin.launch.py"]),
         ("share/openmbot_ros/rviz", ["rviz/sim.rviz", "rviz/twin.rviz"]),
         ("share/openmbot_ros/urdf", ["urdf/mbot2.urdf.xacro"]),
+        ("share/openmbot_ros/meshes", ["meshes/mbot2_body.glb", "meshes/mbot2_wheel.glb"]),
     ],
     install_requires=["setuptools"],
     entry_points={

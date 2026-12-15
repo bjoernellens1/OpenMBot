@@ -2,42 +2,43 @@
   "configById": {
     "3D!top": {
       "cameraState": {
-        "distance": 1.6,
         "perspective": false,
-        "phi": 0,
-        "thetaOffset": 90,
-        "targetOffset": [
-          0,
-          0,
-          0
-        ],
-        "target": [
-          0,
-          0,
-          0
-        ],
+        "near": 0.01,
+        "far": 5000,
+        "fovy": 40,
         "targetOrientation": [
           0,
           0,
           0,
           1
         ],
-        "fovy": 45,
-        "near": 0.01,
-        "far": 5000
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "distance": 0.7,
+        "phi": 0,
+        "thetaOffset": 90
       },
       "followMode": "follow-position",
-      "followTf": "base_footprint",
+      "followTf": "base_link",
       "scene": {
         "backgroundColor": "#070b10",
         "enableStats": false,
         "labelScaleFactor": 0.6,
         "transforms": {
           "showLabel": false,
-          "axisScale": 0.15,
+          "axisScale": 0.1,
           "editable": false
         },
-        "meshUpAxis": "z_up"
+        "meshUpAxis": "y_up",
+        "ignoreColladaUpAxis": false
       },
       "transforms": {
         "frame:left_wheel": {
@@ -46,7 +47,7 @@
         "frame:right_wheel": {
           "visible": false
         },
-        "frame:caster": {
+        "frame:caster_link": {
           "visible": false
         },
         "frame:imu_link": {
@@ -66,13 +67,16 @@
         }
       },
       "topics": {
+        "/robot_model": {
+          "visible": true
+        },
         "/path": {
           "visible": true,
           "type": "line",
-          "lineWidth": 0.015,
+          "lineWidth": 0.007,
           "gradient": [
-            "#00e5ffff",
-            "#00e5ffff"
+            "#00d5f0ff",
+            "#00d5f0ff"
           ]
         },
         "/scene": {
@@ -87,9 +91,9 @@
           "layerId": "foxglove.Grid",
           "visible": true,
           "frameId": "odom",
-          "size": 10,
-          "divisions": 50,
-          "color": "#1b2a3aff",
+          "size": 6,
+          "divisions": 60,
+          "color": "#16283a",
           "lineWidth": 1,
           "position": [
             0,
@@ -102,15 +106,6 @@
             0
           ],
           "order": 1
-        },
-        "robot": {
-          "layerId": "foxglove.Urdf",
-          "sourceType": "url",
-          "url": "http://localhost:8766/mbot2.urdf",
-          "visible": true,
-          "displayMode": "auto",
-          "fallbackColor": "#dfe6eeff",
-          "order": 2
         }
       },
       "publish": {
@@ -121,16 +116,39 @@
         "poseEstimateXDeviation": 0.5,
         "poseEstimateYDeviation": 0.5,
         "poseEstimateThetaDeviation": 0.26
-      }
+      },
+      "foxglovePanelTitle": "Robot",
+      "lichtblickPanelTitle": "Robot"
+    },
+    "RawMessages!diagnostics": {
+      "topicPath": "/diagnostics",
+      "diffEnabled": false,
+      "expansion": "all",
+      "showFullMessageForDiff": false,
+      "foxglovePanelTitle": "Link diagnostics",
+      "lichtblickPanelTitle": "Link diagnostics"
+    },
+    "StateTransitions!link": {
+      "paths": [
+        {
+          "value": "/diagnostics.state",
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "isSynced": true,
+      "foxglovePanelTitle": "Link state",
+      "lichtblickPanelTitle": "Link state"
     },
     "Plot!wheels": {
+      "foxglovePanelTitle": "Wheel speed (rpm)",
+      "lichtblickPanelTitle": "Wheel speed (rpm)",
       "title": "Wheel speed (rpm)",
       "paths": [
         {
           "value": "/wheels.left_rpm",
           "enabled": true,
           "timestampMethod": "receiveTime",
-          "label": "left rpm",
+          "label": "left (rpm)",
           "color": "#4cc9f0",
           "lineSize": 2
         },
@@ -138,7 +156,7 @@
           "value": "/wheels.right_rpm",
           "enabled": true,
           "timestampMethod": "receiveTime",
-          "label": "right rpm",
+          "label": "right (rpm)",
           "color": "#ffb703",
           "lineSize": 2
         }
@@ -147,20 +165,22 @@
       "showYAxisLabels": true,
       "showLegend": true,
       "legendDisplay": "floating",
-      "showPlotValuesInLegend": false,
+      "showPlotValuesInLegend": true,
       "isSynced": true,
       "xAxisVal": "timestamp",
-      "followingViewWidth": 15,
+      "followingViewWidth": 20,
       "sidebarDimension": 240
     },
     "Plot!motion": {
+      "foxglovePanelTitle": "Body velocity",
+      "lichtblickPanelTitle": "Body velocity",
       "title": "Body velocity",
       "paths": [
         {
           "value": "/speed.linear_mps",
           "enabled": true,
           "timestampMethod": "receiveTime",
-          "label": "linear m/s",
+          "label": "linear (m/s)",
           "color": "#4cc9f0",
           "lineSize": 2
         },
@@ -168,7 +188,7 @@
           "value": "/speed.angular_rps",
           "enabled": true,
           "timestampMethod": "receiveTime",
-          "label": "angular rad/s",
+          "label": "turn (rad/s)",
           "color": "#ffb703",
           "lineSize": 2
         }
@@ -177,20 +197,22 @@
       "showYAxisLabels": true,
       "showLegend": true,
       "legendDisplay": "floating",
-      "showPlotValuesInLegend": false,
+      "showPlotValuesInLegend": true,
       "isSynced": true,
       "xAxisVal": "timestamp",
-      "followingViewWidth": 15,
+      "followingViewWidth": 20,
       "sidebarDimension": 240
     },
     "Plot!range": {
+      "foxglovePanelTitle": "Ultrasonic range (m)",
+      "lichtblickPanelTitle": "Ultrasonic range (m)",
       "title": "Ultrasonic range (m)",
       "paths": [
         {
           "value": "/range.range_m",
           "enabled": true,
           "timestampMethod": "receiveTime",
-          "label": "range m",
+          "label": "range (m)",
           "color": "#4cc9f0",
           "lineSize": 2
         }
@@ -199,23 +221,83 @@
       "showYAxisLabels": true,
       "showLegend": true,
       "legendDisplay": "floating",
-      "showPlotValuesInLegend": false,
+      "showPlotValuesInLegend": true,
       "isSynced": true,
       "xAxisVal": "timestamp",
-      "followingViewWidth": 15,
+      "followingViewWidth": 20,
       "sidebarDimension": 240,
       "minYValue": 0,
-      "maxYValue": 3
+      "maxYValue": 3.2
+    },
+    "Plot!battery": {
+      "foxglovePanelTitle": "Battery (%)",
+      "lichtblickPanelTitle": "Battery (%)",
+      "title": "Battery (%)",
+      "paths": [
+        {
+          "value": "/diagnostics.battery_percent",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "battery (%)",
+          "color": "#2fbf71",
+          "lineSize": 2
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20,
+      "sidebarDimension": 240,
+      "minYValue": 0,
+      "maxYValue": 100
+    },
+    "Plot!pose": {
+      "foxglovePanelTitle": "Odometry position (m)",
+      "lichtblickPanelTitle": "Odometry position (m)",
+      "title": "Odometry position (m)",
+      "paths": [
+        {
+          "value": "/speed.x_m",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "x (m)",
+          "color": "#4cc9f0",
+          "lineSize": 2
+        },
+        {
+          "value": "/speed.y_m",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "y (m)",
+          "color": "#ffb703",
+          "lineSize": 2
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20,
+      "sidebarDimension": 240
     },
     "Plot!yaw": {
-      "title": "Fused yaw (deg)",
+      "foxglovePanelTitle": "Odometry yaw (deg)",
+      "lichtblickPanelTitle": "Odometry yaw (deg)",
+      "title": "Odometry yaw (deg)",
       "paths": [
         {
           "value": "/speed.yaw_deg",
           "enabled": true,
           "timestampMethod": "receiveTime",
-          "label": "yaw deg",
-          "color": "#4cc9f0",
+          "label": "yaw (deg)",
+          "color": "#c77dff",
           "lineSize": 2
         }
       ],
@@ -223,17 +305,45 @@
       "showYAxisLabels": true,
       "showLegend": true,
       "legendDisplay": "floating",
-      "showPlotValuesInLegend": false,
+      "showPlotValuesInLegend": true,
       "isSynced": true,
       "xAxisVal": "timestamp",
-      "followingViewWidth": 15,
-      "sidebarDimension": 240
+      "followingViewWidth": 20,
+      "sidebarDimension": 240,
+      "minYValue": -180,
+      "maxYValue": 180
     },
-    "RawMessages!diagnostics": {
-      "topicPath": "/diagnostics",
-      "diffEnabled": false,
-      "expansion": "all",
-      "showFullMessageForDiff": false
+    "Plot!enc": {
+      "foxglovePanelTitle": "Wheel encoders (rad)",
+      "lichtblickPanelTitle": "Wheel encoders (rad)",
+      "title": "Wheel encoders (rad)",
+      "paths": [
+        {
+          "value": "/wheels.left_rad",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "left (rad)",
+          "color": "#4cc9f0",
+          "lineSize": 2
+        },
+        {
+          "value": "/wheels.right_rad",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "right (rad)",
+          "color": "#ffb703",
+          "lineSize": 2
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20,
+      "sidebarDimension": 240
     }
   },
   "globalVariables": {},
@@ -246,25 +356,45 @@
     "first": {
       "direction": "column",
       "first": "3D!top",
-      "second": "RawMessages!diagnostics",
-      "splitPercentage": 70
+      "second": {
+        "direction": "column",
+        "first": "RawMessages!diagnostics",
+        "second": "StateTransitions!link",
+        "splitPercentage": 78
+      },
+      "splitPercentage": 55
     },
     "second": {
       "direction": "column",
-      "first": "Plot!wheels",
+      "first": {
+        "direction": "row",
+        "first": "Plot!wheels",
+        "second": "Plot!motion",
+        "splitPercentage": 50
+      },
       "second": {
         "direction": "column",
-        "first": "Plot!motion",
-        "second": {
-          "direction": "column",
+        "first": {
+          "direction": "row",
           "first": "Plot!range",
-          "second": "Plot!yaw",
+          "second": "Plot!battery",
           "splitPercentage": 50
         },
-        "splitPercentage": 34
+        "second": {
+          "direction": "column",
+          "first": {
+            "direction": "row",
+            "first": "Plot!pose",
+            "second": "Plot!yaw",
+            "splitPercentage": 50
+          },
+          "second": "Plot!enc",
+          "splitPercentage": 66
+        },
+        "splitPercentage": 50
       },
-      "splitPercentage": 25
+      "splitPercentage": 34
     },
-    "splitPercentage": 50
+    "splitPercentage": 36
   }
 }

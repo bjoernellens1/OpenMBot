@@ -21,6 +21,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -35,6 +36,7 @@ from openmbot_ros.twin_core import (  # noqa: E402
 from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
 
 URDF_PATH = ROOT / "ros" / "openmbot_ros" / "urdf" / "mbot2.urdf.xacro"
+MESH_DIR = ROOT / "ros" / "openmbot_ros" / "meshes"
 PATH_CAPACITY = 500
 DEFAULT_PORT = 8765
 DEFAULT_RATE_HZ = 20.0
@@ -44,6 +46,8 @@ DEFAULT_RATE_HZ = 20.0
 SIM_LINEAR_MPS = 0.10
 SIM_ANGULAR_RPS = 0.60
 SIM_LEASE_S = 0.25
+SIM_BATTERY_START_PCT = 90.0
+SIM_BATTERY_DRAIN_PCT_S = 0.0625  # 75 % over 20 minutes
 
 
 # --------------------------------------------------------------------------
@@ -208,6 +212,10 @@ def odom_message(x: float, y: float, yaw: float, timestamp_ns: int) -> dict:
     }
 
 
+# The sonar_link frame sits 0.05 m above the axle; the transducers of the model are lower.
+SONAR_BEAM_Z_M = -0.018
+
+
 def sonar_scene(range_m: float, timestamp_ns: int) -> dict:
     """foxglove/SceneUpdate: a beam line and a small cone marker in sonar_link."""
     return {
@@ -217,11 +225,12 @@ def sonar_scene(range_m: float, timestamp_ns: int) -> dict:
             "_type": "SceneEntity",
             "frame_id": "sonar_link",
             "id": "sonar_beam",
+            "frame_locked": True,
             "lifetime": {"_type": "Duration", "sec": 0, "nsec": 500_000_000},
             "lines": [{
                 "_type": "LinePrimitive",
-                "pose": {"position": {"x": 0.0, "y": 0.0, "z": 0.0}},
-                "thickness": 0.004,
+                "pose": {"position": {"x": 0.0, "y": 0.0, "z": SONAR_BEAM_Z_M}},
+                "thickness": 0.003,
                 "scale_invariant": False,
                 "points": [
                     {"_type": "Point3", "x": 0.0, "y": 0.0, "z": 0.0},
@@ -232,16 +241,64 @@ def sonar_scene(range_m: float, timestamp_ns: int) -> dict:
             "cylinders": [{
                 "_type": "CylinderPrimitive",
                 "pose": {
-                    "position": {"x": 0.015, "y": 0.0, "z": 0.0},
+                    "position": {"x": 0.015, "y": 0.0, "z": SONAR_BEAM_Z_M},
                     "orientation": {"x": 0.0, "y": 0.70710678, "z": 0.0, "w": 0.70710678},
                 },
-                "size": {"x": 0.03, "y": 0.03, "z": 0.12},
+                "size": {"x": 0.024, "y": 0.024, "z": 0.10},
                 "bottom_scale": 0.2,
                 "top_scale": 1.0,
-                "color": {"r": 0.9, "g": 0.6, "b": 0.1, "a": 0.5},
+                "color": {"r": 0.9, "g": 0.6, "b": 0.1, "a": 0.35},
             }],
         }],
     }
+
+
+_MODEL_PARTS = (  # (entity id, frame, GLB file)
+    ("robot_body", "base_link", "mbot2_body.glb"),
+    ("robot_wheel_left", "left_wheel", "mbot2_wheel.glb"),
+    ("robot_wheel_right", "right_wheel", "mbot2_wheel.glb"),
+)
+_model_cache: dict = {}
+# Set when a viewer subscribes to /robot_model: the ~750 KB model is sent on demand, not periodically.
+_MODEL_WANTED = threading.Event()
+_MODEL_WANTED.set()
+MODEL_REFRESH_S = 60.0
+
+
+def _model_listener():
+    from foxglove.websocket import ServerListener
+
+    class _Listener(ServerListener):
+        def on_subscribe(self, client, channel):
+            if getattr(channel, "topic", "") == "/robot_model":
+                _MODEL_WANTED.set()
+    return _Listener()
+
+
+def robot_model_scene(timestamp_ns: int, mesh_dir=MESH_DIR) -> dict:
+    """foxglove/SceneUpdate with the GLB robot model (embedded, original colours) attached to the
+    base_link / wheel frames, so it follows /tf including wheel rotation. The 3D panel's URDF layer
+    ignores GLB colours, hence the model is shipped as ModelPrimitive data instead."""
+    entities = []
+    for entity_id, frame, name in _MODEL_PARTS:
+        key = (str(mesh_dir), name)
+        if key not in _model_cache:
+            _model_cache[key] = (Path(mesh_dir) / name).read_bytes()
+        entities.append({
+            "_type": "SceneEntity", "frame_id": frame, "id": entity_id, "frame_locked": True,
+            "models": [{
+                "_type": "ModelPrimitive",
+                "pose": {"position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                         "orientation": {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0}},
+                "scale": {"x": 1.0, "y": 1.0, "z": 1.0},
+                "color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0},
+                "override_color": False,
+                "url": "",
+                "media_type": "model/gltf-binary",
+                "data": _model_cache[key],
+            }],
+        })
+    return {"_type": "SceneUpdate", "entities": entities}
 
 
 # --------------------------------------------------------------------------
@@ -257,8 +314,13 @@ class SimSource:
             robot = sim.Robot()
         self._robot = robot
         self.diagnostics = LinkDiagnostics(None)  # no Link session: state "sim"
+        self._elapsed_s = 0.0
 
     def sample(self, dt_s: float):
+        # Plausible slow drain (about 4.1 V -> 3.7 V is roughly 90 % -> 15 %), published on
+        # /diagnostics.battery_percent exactly where the real robot reports it.
+        self._elapsed_s += dt_s
+        self.diagnostics.note_battery(max(5.0, SIM_BATTERY_START_PCT - SIM_BATTERY_DRAIN_PCT_S * self._elapsed_s))
         self._robot.command_velocity(SIM_LINEAR_MPS, SIM_ANGULAR_RPS, SIM_LEASE_S)
         self._robot.advance(dt_s)
         return self._robot.read_sensors()
@@ -336,7 +398,8 @@ class _Sink:
             return timestamp_ns
 
     _FIELD_TYPES = {"translation": "Vector3", "position": "Vector3", "orientation": "Quaternion",
-                    "rotation": "Quaternion", "pose": "Pose", "size": "Vector3", "color": "Color"}
+                    "rotation": "Quaternion", "pose": "Pose", "size": "Vector3", "scale": "Vector3",
+                    "color": "Color"}
 
     def _typed(self, key, value):
         if isinstance(value, dict) and "_type" not in value and key in self._FIELD_TYPES:
@@ -426,7 +489,7 @@ def open_sinks(port: int | None = None, record: str | None = None) -> list:
     if record:
         sinks.append(_Sink(foxglove.open_mcap(record), messages))
     if port is not None:
-        sinks.append(_Sink(foxglove.start_server(port=port), messages))
+        sinks.append(_Sink(foxglove.start_server(port=port, server_listener=_model_listener()), messages))
     if not sinks:
         raise SystemExit("Nothing to publish to: pass --port and/or --record")
     return sinks
@@ -475,6 +538,7 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
     description = None
     previous = None  # (t_monotonic, left_rad, right_rad)
     scene_ok = True
+    model_ok = True
     stop_at = None if duration_s is None else time.monotonic() + duration_s
     tick_count = 0
     diag = getattr(source, "diagnostics", None)
@@ -509,6 +573,8 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
                        "left_rpm": left_rpm, "right_rpm": right_rpm}
         range_json = {"range_m": sample.range_m}
 
+        send_model = _MODEL_WANTED.is_set() or tick_count % max(1, int(MODEL_REFRESH_S / period_s)) == 0
+        _MODEL_WANTED.clear()
         for sink in sinks:
             sink.publish("/tf", {"_type": "FrameTransforms", "transforms": build_tf(
                 x, y, yaw, left, right, timestamp_ns)})
@@ -530,6 +596,12 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
             if description is None or tick_count % max(1, int(2.0 / period_s)) == 0:
                 description = description or load_robot_description()
                 sink.publish_json("/robot_description", {"data": description})
+            if model_ok and send_model:
+                try:
+                    sink.publish("/robot_model", robot_model_scene(timestamp_ns))
+                except Exception as exc:
+                    model_ok = False
+                    print(f"warning: robot model scene unavailable ({exc})", flush=True)
             sink.publish_json("/speed", {"linear_mps": odom.linear, "angular_rps": odom.angular,
                                          "linear_kmh": odom.linear * 3.6,
                                          "yaw_deg": math.degrees(yaw), "x_m": x, "y_m": y})
@@ -556,27 +628,40 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
 
 
 def serve_robot_model(port: int):
-    """Serve the expanded URDF at http://localhost:PORT/mbot2.urdf with CORS, for the 3D panel's URDF layer."""
+    """Serve the expanded URDF (http://localhost:PORT/mbot2.urdf) and the GLB meshes (/meshes/*.glb) with CORS."""
     import http.server
     import threading
 
-    body = load_robot_description().encode()
+    urdf = load_robot_description()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
-        def do_GET(self):
-            if self.path.split("?")[0] not in ("/mbot2.urdf", "/robot_description"):
-                self.send_response(404)
-                self.end_headers()
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "application/xml")
+        def _send(self, code, ctype=None, body=b""):
+            self.send_response(code)
+            if ctype:
+                self.send_header("Content-Type", ctype)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def do_OPTIONS(self):
+            self._send(204)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in ("/mbot2.urdf", "/robot_description"):
+                self._send(200, "application/xml", urdf.encode())
+            elif path.startswith("/meshes/") and path.endswith(".glb") and path.count("/") == 2:
+                mesh = MESH_DIR / path.rsplit("/", 1)[1]
+                if mesh.is_file():
+                    self._send(200, "model/gltf-binary", mesh.read_bytes())
+                else:
+                    self._send(404)
+            else:
+                self._send(404)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

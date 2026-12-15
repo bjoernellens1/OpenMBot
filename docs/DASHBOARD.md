@@ -89,15 +89,24 @@ The end-to-end `--sim` run that records a non-empty MCAP file is skipped
 automatically when `foxglove-sdk` is not installed.
 ## Saved layouts
 
-Two Lichtblick/Foxglove layouts live in `docs/lichtblick/`. In Lichtblick open **Layouts → Import layout** and pick the file:
+Three Lichtblick/Foxglove layouts live in `docs/lichtblick/`. In Lichtblick open **Layouts -> Import from file** and pick the file:
 
-The 3D panels load the robot model from `http://localhost:8766/mbot2.urdf`, which the dashboard serves (CORS enabled; `--model-port 0` turns it off).
-
-- `openmbot-drive.json` — dark chase-camera 3D view that follows the robot (URDF model, driven path, sonar beam), speed / range / battery gauges, link-state indicator and a speed plot.
-- `openmbot-diagnostics.json` — top-down 3D view, wheel-rpm, body-velocity, range and fused-yaw plots, and the `/diagnostics` key/values.
+- `openmbot-drive.json` - chase-camera 3D view following `base_link` (robot model, driven path, sonar beam), speed / sonar range / battery gauges, link / motion / battery indicators and a speed-and-turn-rate plot.
+- `openmbot-diagnostics.json` - top-down 3D view, `/diagnostics` key/values, link-state timeline and plots for wheel rpm, body velocity, sonar range, battery, odometry position and yaw, and wheel encoders. There is no IMU topic yet, so yaw is odometry only.
+- `openmbot-overview.json` - large 3D view with the three key gauges.
 
 ![Drive layout](img/lichtblick-drive.png)
 ![Diagnostics layout](img/lichtblick-diagnostics.png)
+![Overview layout](img/lichtblick-overview.png)
+![Robot close-up](img/lichtblick-robot-closeup.png)
+
+## Robot model
+
+The 3D view shows a procedural, original mBot2 model (blue anodised chassis, CyberPi-style controller with screen, LEDs and joystick, ultrasonic module, colour-sensor board, motors, tyres with tread, ball caster). `scripts/gen_robot_mesh.py` regenerates the two GLB files in `ros/openmbot_ros/meshes/` (`mbot2_body.glb`, `mbot2_wheel.glb`, about 0.75 MB in total, deterministic).
+
+Lichtblick's URDF layer ignores the colours inside GLB meshes (every URDF mesh gets one flat colour), so the dashboard publishes the GLB files embedded in a `foxglove.SceneUpdate` (`ModelPrimitive`) on `/robot_model` every 5 s, attached to `base_link`, `left_wheel` and `right_wheel`; the wheels spin with `/tf`. The layouts therefore need no URL and no URDF layer. `ros/openmbot_ros/urdf/mbot2.urdf.xacro` keeps simple primitive visuals so RViz works unchanged.
+
+The dashboard also serves `http://localhost:8766/mbot2.urdf` and `http://localhost:8766/meshes/*.glb` (CORS enabled; `--model-port 0` turns it off) for tools that want a URDF layer or the raw meshes. `--sim` drains a simulated battery (about 90 % downward) on `/diagnostics.battery_percent`, where the real robot reports it.
 
 `/speed` also carries `yaw_deg`, `x_m`, `y_m` (odometry pose). Chrome 142+ asks permission for a https page to reach `ws://localhost`; allow it (headless: `--disable-features=LocalNetworkAccessChecks`). The dashboard speaks only `foxglove.sdk.v1`, which current Lichtblick offers.
 
