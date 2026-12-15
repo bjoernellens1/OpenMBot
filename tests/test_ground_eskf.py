@@ -307,3 +307,46 @@ def test_synthetic_ground_run_vs_truth():
     yaw_err = 2 * np.arctan2(abs(dq[3]), abs(dq[0]))
     assert yaw_err < 0.15                                   # rad, bounded drift
     assert np.all(np.isfinite(f.P))
+
+
+def test_longitudinal_aiding_rejects_equal_wheel_spin_and_preserves_dropout_rejection():
+    from openmbot.ground_eskf import WheelFusionTuning
+
+    tuning = WheelFusionTuning(longitudinal_agree=0.08)
+    aided = GroundESKF(adaptive=True, wheel_tuning=tuning)
+    baseline = GroundESKF(adaptive=True)
+    still = (0.0, 0.0, 9.81)
+    for filt in (aided, baseline):
+        filt.predict(DT, np.zeros(3), 0.0, wheel_yaw_rate=0.0, specific_force=still)
+        for _ in range(10):
+            filt.predict(DT, np.zeros(3), 0.5 * DT, wheel_yaw_rate=0.0, specific_force=still)
+
+    assert baseline.p[0] > 0.0
+    assert aided.wheel_confidence == 0.0
+    assert aided.p[0] == pytest.approx(0.0)
+    assert aided.P[0, 0] > baseline.P[0, 0]
+    aided.predict(DT, np.zeros(3), 0.5 * DT, wheel_yaw_rate=0.0)
+    assert aided.wheel_confidence == 0.0
+    assert aided.p[0] == pytest.approx(0.0)
+
+
+def test_longitudinal_inertial_travel_stops_after_the_configured_horizon():
+    from openmbot.ground_eskf import WheelFusionTuning
+
+    tuning = WheelFusionTuning(longitudinal_agree=0.08, longitudinal_horizon_s=0.15)
+    filt = GroundESKF(adaptive=True, wheel_tuning=tuning)
+    still = (0.0, 0.0, 9.81)
+    for _ in range(40):
+        filt.predict(DT, np.zeros(3), 0.5 * DT, wheel_yaw_rate=0.0, specific_force=still)
+
+    before = filt.p[0]
+    filt.predict(DT, np.zeros(3), 0.0, wheel_yaw_rate=0.0, specific_force=still)
+    assert filt.wheel_confidence == 0.0
+    assert filt.p[0] > before
+    for _ in range(40):
+        filt.predict(DT, np.zeros(3), 0.0, wheel_yaw_rate=0.0, specific_force=still)
+    stopped = filt.p[0]
+    assert before < stopped < before + 0.5 * (tuning.longitudinal_horizon_s + DT)
+    for _ in range(10):
+        filt.predict(DT, np.zeros(3), 0.0, wheel_yaw_rate=0.0, specific_force=still)
+    assert filt.p[0] == pytest.approx(stopped)

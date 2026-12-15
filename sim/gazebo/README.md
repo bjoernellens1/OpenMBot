@@ -140,3 +140,63 @@ derive noise and repeatability from stationary segments, then use independent
 motion-capture runs for bias drift, contact and slip. Preserve timing gaps,
 repeated readings and echo outliers as stress cases. Record the seeds and
 keep the physical data used to choose parameters outside the held-out runs.
+
+## Adaptive pose replay
+
+`replay` compares the fixed reference, the existing adaptive reference and
+a simulator-tuned variant on the same IMU and encoder samples. Wheels are
+replayed from completed encoder intervals, without interpolating future wheel
+samples. Initial pose alignment and scoring use the Gazebo truth. The sensor
+streams alone supply travel during the replay.
+
+The simulator profile starts to reduce wheel trust at a 0.08 m/s disagreement
+between encoder and acceleration-predicted forward speed. It fully discounts that
+wheel speed at 0.30 m/s and limits continued inertial travel to 0.44 s since
+confirmed agreement. This can catch simultaneous slip on both wheels, where
+wheel yaw by itself still agrees with the gyro. A softer yaw rejection and an
+80 ms recovery time reduce loss of legitimate travel around normal turns.
+Use `replay --wheel-tuning` with a JSON object to check another parameter set.
+
+The fit used flat, ramp and two-surface braking and reversal traces. With the
+profile frozen, the held-out simulation changed the seed (263), slick friction
+(0.16), slip compliance (0.020) and transient command scale (0.78). Position
+RMS moved from 88 to 25 mm on the normal lane and 93 to 39 mm on the slick
+lane. The slick run's final displacement error rose from 84 to 96 mm. This
+profile is an offline reference, with a larger motion-capture tuning set
+needed for deployment.
+
+## Surface and limit runs
+
+Generate a world with `--limit-fixtures --surface office` (or `gravel`, `sand`,
+`carpet`). Office uses the normal rigid calibration floor. Gravel adds fixed
+pebbles with up to 7 mm protruding above the supporting plane. Sand combines
+lower grip, more slip and higher rotational resistance. Carpet adds grip and
+rotational resistance. These are effective contact profiles. The sand and
+carpet geometry stay rigid. The slick reference strip remains in every world
+for a split-traction crossing.
+
+Run the simulation with `--seed 509` on a private Gazebo partition, then run
+`python3 -m sim.gazebo.bench --limits --surface-label office --out limits-office.jsonl`
+with the same label as the generator. The suite records full throttle,
+a complete spin, tight turns, split traction, 8 mm and 12 mm steps, a
+left-wheel chock and hard reversal into a turn. Every lane has a segment
+marker. Each trace records commands, motor torque, encoder increments, IMU,
+sonar, RGB, contact and separate simulated pose truth. The limit manoeuvres
+are designed to expose estimator failures. Snapshot findings from these
+traces should preserve the surface, seed and estimator profile.
+
+Use `--manoeuvre left_wheel_chock` to record the sustained jam alone. The fixture
+keeps the tyre in its chocks while the opposite wheel is free. The narrow cap
+limits tyre climb-out. The small-obstacle run is separate from the constrained-wheel run.
+
+An extreme suite with seed 509 ran all seven manoeuvres on all four surfaces.
+The office straight run commanded 0.85 m/s, temporarily reached 0.98 m/s and
+produced a 7.0 m/s² 99th-percentile longitudinal acceleration. The spin
+completed 366° on the office floor. A hard reverse and turn reached 27° nose-up.
+With the capped office chock, the left tyre stayed stalled under commanded
+torque for about 0.73 s. These are sim-only measurements. The estimator
+profile is useful through many fast manoeuvres but can accumulate extra
+position error during tip recovery. The candidate reduced RMS error in the office split-traction case from 399 to
+138 mm. On sand, the small-step case rose from 117 to 301 mm and the tip
+recovery from 93 to 333 mm. This is a reason to keep the simulator profile
+opt-in while developing a separate contact check for low grip and impacts.

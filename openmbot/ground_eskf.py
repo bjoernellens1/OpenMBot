@@ -31,23 +31,22 @@ openmbot module imports this file; there is no production wiring here.
 from __future__ import annotations
 
 from collections import deque
+from dataclasses import dataclass
+import math
 
 try:  # numpy is optional for import; required only when the filter is used
     import numpy as np
 except ImportError:  # pragma: no cover - exercised only without numpy
     np = None
 
-__all__ = ["GroundESKF", "retract_state", "error_from_pair", "skew",
+__all__ = ["GroundESKF", "WheelFusionTuning", "retract_state", "error_from_pair", "skew",
            "q_mul", "q_normalize", "q_exp", "rot_from_q"]
 
 _WORLD_DOWN = (0.0, 0.0, -1.0)  # FLU: z up, gravity points along -z
 _I3 = np.eye(3) if np is not None else None
 _I9 = np.eye(9) if np is not None else None
 _SKEW_X = np.array(((0.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0))) if np is not None else None
-# Initial replay settings. Wheel rate thresholds are rad/s; acceleration is in g.
-_WHEEL_DISAGREE = 0.18
-_WHEEL_REJECT = 0.80
-_WHEEL_RECOVERY_S = 0.35
+# Initial gravity replay settings. Acceleration norm thresholds are in g.
 _GRAVITY_FULL_G = 0.02
 _GRAVITY_REJECT_G = 0.30
 _GRAVITY_CONTEXT_R_MAX = 25.0
@@ -138,6 +137,65 @@ def error_from_pair(p_p, q_p, bg_p, p_n, q_n, bg_n):
     return np.concatenate([dp, dth, db])
 
 
+@dataclass(frozen=True)
+class WheelFusionTuning:
+    """Wheel consistency thresholds in rad/s, m/s and seconds."""
+
+    yaw_agree: float = 0.18
+    yaw_reject: float = 0.80
+    yaw_recovery_s: float = 0.35
+    longitudinal_agree: float | None = None
+    longitudinal_reject: float = 0.30
+    longitudinal_horizon_s: float = 0.44
+
+    def __post_init__(self):
+        if not (0 <= self.yaw_agree < self.yaw_reject < math.inf and
+                0 < self.yaw_recovery_s < math.inf):
+            raise ValueError("invalid wheel yaw thresholds or recovery")
+        if self.longitudinal_agree is not None and not (
+            0 <= self.longitudinal_agree < self.longitudinal_reject < math.inf and
+            0 < self.longitudinal_horizon_s < math.inf
+        ):
+            raise ValueError("invalid longitudinal wheel thresholds or horizon")
+
+
+class _LongitudinalTravel:
+    """Compare encoder forward speed with a short, rolling inertial reference."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.speed = None
+        self.filtered_accel = 0.0
+        self.age = 0.0
+        self.agreement_time = 0.0
+        self.loss = 0.0
+
+    def predict(self, dt, wheel_speed, acceleration, gyro_yaw_rate, tuning):
+        if self.speed is None:
+            self.speed = wheel_speed
+        self.filtered_accel += dt / (0.022 + dt) * (acceleration - self.filtered_accel)
+        self.speed = max(-1.0, min(1.0, self.speed + self.filtered_accel * dt))
+        residual = abs(wheel_speed - self.speed)
+        agree = tuning.longitudinal_agree
+        target_loss = max(0.0, min(1.0, (residual - agree) / (tuning.longitudinal_reject - agree)))
+        self.age += dt
+        if residual < agree and abs(gyro_yaw_rate) < 1.0:
+            self.speed += dt / (0.07 + dt) * (wheel_speed - self.speed)
+            self.agreement_time += dt
+            if self.agreement_time >= 0.045:
+                self.age = 0.0
+        else:
+            self.agreement_time = 0.0
+        if target_loss >= self.loss:
+            self.loss = target_loss
+        else:
+            self.loss += dt / (0.12 + dt) * (target_loss - self.loss)
+        inertial_distance = self.speed * dt if self.age < tuning.longitudinal_horizon_s else 0.0
+        return 1.0 - self.loss, self.loss * inertial_distance
+
+
 class GroundESKF:
     """Compact offline 9-error-state ground-constrained ESKF (reference only).
 
@@ -157,7 +215,8 @@ class GroundESKF:
                  bg0=(0.0, 0.0, 0.0), P0=None, *, sigma_gyro=0.01,
                  sigma_bg_rw=0.002, sigma_wheel=0.01, sigma_wheel0=0.002,
                  sigma_lift=0.5, sigma_rest_gyro=0.005, sigma_grav=0.02, gate=9.0,
-                 rest_window=20, rest_rate=0.02, rest_wheel=0.01, adaptive=False):
+                 rest_window=20, rest_rate=0.02, rest_wheel=0.01, adaptive=False,
+                 wheel_tuning=None):
         _require_np()
         self.p = np.array(p0, float)
         self.q = q_normalize(np.array(q0, float))
@@ -180,6 +239,10 @@ class GroundESKF:
         self.rest_rate = float(rest_rate)
         self.rest_wheel = float(rest_wheel)
         self.adaptive = bool(adaptive)
+        self.wheel_tuning = WheelFusionTuning() if wheel_tuning is None else wheel_tuning
+        self._yaw_confidence = 1.0
+        self._longitudinal_travel = (_LongitudinalTravel() if self.adaptive
+                                    and self.wheel_tuning.longitudinal_agree is not None else None)
         self.gyro_available = True
         self.wheel_confidence = 1.0
         self.gravity_r_scale = 1.0
@@ -193,7 +256,8 @@ class GroundESKF:
         self.P = 0.5 * (self.P + self.P.T)
 
     # -- prediction ------------------------------------------------------
-    def predict(self, dt, gyro, wheel_distance, contact=True, *, wheel_yaw_rate=None):
+    def predict(self, dt, gyro, wheel_distance, contact=True, *, wheel_yaw_rate=None,
+                specific_force=None):
         """Propagate nominal state and covariance by ``dt`` seconds.
 
         ``gyro`` is the raw body rate [rad/s]; ``wheel_distance`` the trusted
@@ -202,7 +266,10 @@ class GroundESKF:
         by ``sigma_lift``. In adaptive mode a fresh ``wheel_yaw_rate`` (body
         +z rad/s) is a consistency check against the bias-corrected gyro.
         Disagreement can reduce trusted travel and increase process noise.
-        It does not identify which sensor failed or observe equal-wheel slip.
+        A tuned longitudinal cue can additionally take a fresh body-FLU
+        accelerometer sample in m/s² (including gravity at rest). It bridges
+        temporary wheel inconsistency with bounded, gyro-projected acceleration.
+        This does not observe steady slip or unconstrained translation.
         Pass ``gyro=None`` for a missing gyro sample. Both position
         and orientation are held while uncertainty grows.
         """
@@ -210,6 +277,14 @@ class GroundESKF:
         if not np.isfinite(dt) or dt <= 0.0:
             raise ValueError("dt must be finite and positive")
         self.gyro_available = gyro is not None and bool(np.isfinite(gyro).all())
+        usable = self.gyro_available and bool(contact) and wheel_distance is not None and np.isfinite(wheel_distance)
+        wheel_ds = float(wheel_distance) if usable else 0.0
+        forward_accel = None
+        if self._longitudinal_travel is not None and usable and specific_force is not None:
+            force_x = float(specific_force[0])
+            if math.isfinite(force_x):
+                w, x, y, z = self.q
+                forward_accel = force_x - 9.81 * (2 * (x * z - w * y))
         step_q = None
         if self.gyro_available:
             rate = np.asarray(gyro, float) - self.bg
@@ -217,13 +292,26 @@ class GroundESKF:
             self.q = q_normalize(q_mul(self.q, step_q))
         else:
             rate = np.zeros(3)
-        usable = self.gyro_available and bool(contact) and wheel_distance is not None and np.isfinite(wheel_distance)
-        wheel_ds = float(wheel_distance) if usable else 0.0
-        self.wheel_confidence = float(usable) if not self.adaptive else self._wheel_quality(
-            dt, rate[2], wheel_yaw_rate, usable
-        )
+        self._yaw_confidence = (self._wheel_quality(dt, rate[2], wheel_yaw_rate, usable)
+                                if self.adaptive else float(usable))
+        longitudinal_confidence = 1.0
+        inertial_ds = 0.0
+        if self._longitudinal_travel is not None:
+            if not usable:
+                self._longitudinal_travel.reset()
+            elif forward_accel is None:
+                # A missing accelerometer sample must neither supply inertial
+                # travel nor release the last observed wheel rejection.
+                self._longitudinal_travel.age += dt
+                self._longitudinal_travel.agreement_time = 0.0
+                longitudinal_confidence = 1.0 - self._longitudinal_travel.loss
+            else:
+                longitudinal_confidence, inertial_ds = self._longitudinal_travel.predict(
+                    dt, wheel_ds / dt, forward_accel, rate[2], self.wheel_tuning
+                )
+        self.wheel_confidence = longitudinal_confidence * self._yaw_confidence
         self._gravity_elapsed = min(0.1, self._gravity_elapsed + dt)
-        ds = self.wheel_confidence * wheel_ds
+        ds = self.wheel_confidence * wheel_ds + self._yaw_confidence * inertial_ds
         rotation = rot_from_q(self.q) if ds != 0.0 else None
         if rotation is not None:
             self.p = self.p + ds * rotation[:, 0]
@@ -241,14 +329,15 @@ class GroundESKF:
         target = 1.0
         if wheel_yaw_rate is not None:
             if not np.isfinite(wheel_yaw_rate):
-                return self.wheel_confidence
+                return self._yaw_confidence
             disagreement = abs(float(wheel_yaw_rate) - gyro_yaw_rate)
-            target = min(1.0, max(0.0, (_WHEEL_REJECT - disagreement) / (_WHEEL_REJECT - _WHEEL_DISAGREE)))
+            agree, reject = self.wheel_tuning.yaw_agree, self.wheel_tuning.yaw_reject
+            target = min(1.0, max(0.0, (reject - disagreement) / (reject - agree)))
         # Reduce trust immediately. Recover gradually to avoid a pose jump
         # when contact or sensor consistency returns.
-        if target <= self.wheel_confidence:
+        if target <= self._yaw_confidence:
             return target
-        return self.wheel_confidence + dt / (_WHEEL_RECOVERY_S + dt) * (target - self.wheel_confidence)
+        return self._yaw_confidence + dt / (self.wheel_tuning.yaw_recovery_s + dt) * (target - self._yaw_confidence)
 
     def _jacobian(self, dt, rate, ds, contact, q_post, *, step_q=None, rotation=None):
         """Analytic discrete 9x9 error transition F for e = [dp, dth, dbg].
