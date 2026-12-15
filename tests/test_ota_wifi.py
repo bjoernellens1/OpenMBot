@@ -53,7 +53,21 @@ class FakeRobot:
             except (ConnectionError, OSError) as error:
                 self.errors.append(error)
             finally:
-                sock.close()
+                self.drain_and_close(sock)
+
+    @staticmethod
+    def drain_and_close(sock):
+        # Closing with unread client bytes makes the OS send RST, which can discard
+        # the reply still in flight. Half-close, then read until the client closes.
+        try:
+            sock.shutdown(socket.SHUT_WR)
+            sock.settimeout(2)
+            while sock.recv(4096):
+                pass
+        except OSError:
+            pass
+        finally:
+            sock.close()
 
     def reply(self, sock, state, status, extra=b""):
         payload = bytes((status,)) + extra
