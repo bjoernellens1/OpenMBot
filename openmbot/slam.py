@@ -254,7 +254,8 @@ class GridSlam:
         """Log-odds of absolute cells (cx, cy) in the maps of particles pn (broadcast arrays), and the in-window mask."""
         bx, by = (cx >> 4) - self.bx0, (cy >> 4) - self.by0
         ok = (bx >= 0) & (bx < self.nbx) & (by >= 0) & (by < self.nby)
-        slot = self.tab[pn, np.clip(by, 0, self.nby - 1), np.clip(bx, 0, self.nbx - 1)]
+        index = np.where(ok, by * self.nbx + bx, 0)
+        slot = self.tab.reshape(self.n, -1)[pn, index]
         return np.where(ok, self.pool[slot, cy & 15, cx & 15], 0.0), ok
 
     def _own(self, pid, bx, by):
@@ -436,11 +437,25 @@ class GridSlam:
         scan frame) minus a prior that keeps the unshifted pose on ties."""
         ang = p0[2] + dyaw
         c, s = np.cos(ang)[:, None, None], np.sin(ang)[:, None, None]
-        cx = np.floor((p0[0] + dx[:, None, None] + c * ex - s * ey) / self.res).astype(np.int64) - self.bx0 * BLOCK
-        cy = np.floor((p0[1] + dy[:, None, None] + s * ex + c * ey) / self.res).astype(np.int64) - self.by0 * BLOCK
+        x = p0[0] + dx[:, None, None] + c * ex
+        x -= s * ey
+        x /= self.res
+        cx = np.floor(x, out=x).astype(np.int64)
+        cx -= self.bx0 * BLOCK
+        del x
+        y = p0[1] + dy[:, None, None] + s * ex
+        y += c * ey
+        y /= self.res
+        cy = np.floor(y, out=y).astype(np.int64)
+        cy -= self.by0 * BLOCK
+        del y
         h, w = field.shape
-        ok = (cx >= 0) & (cx < w) & (cy >= 0) & (cy < h)
-        val = np.where(ok, field[np.clip(cy, 0, h - 1), np.clip(cx, 0, w - 1)], 0.0).max(axis=2).sum(axis=1)
+        outside = (cx < 0) | (cx >= w) | (cy < 0) | (cy >= h)
+        index = cy * w + cx
+        index[outside] = 0
+        evidence = field.ravel()[index]
+        evidence[outside] = 0.0
+        val = evidence.max(axis=2).sum(axis=1)
         return val - self.match_prior * ((dx ** 2 + dy ** 2) / rxy ** 2 + (dyaw / ryaw) ** 2)
 
     def _match_scan(self, p0, lx, ly, lh, r):

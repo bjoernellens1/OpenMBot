@@ -217,17 +217,31 @@ class SparseMap:
         reach = min(range_m + max(tol, trunc), self.carve_max + trunc) if hit else self.carve_max
         cx0, cx1 = math.floor((sx - reach) / res), math.floor((sx + reach) / res)
         cy0, cy1 = math.floor((sy - reach) / res), math.floor((sy + reach) / res)
-        cxs, cys = np.meshgrid(np.arange(cx0, cx1 + 1), np.arange(cy0, cy1 + 1))
-        dx, dy = (cxs + 0.5) * res - sx, (cys + 0.5) * res - sy
+        if 0.0 <= half < math.pi / 2 and math.ulp(yaw) * reach <= res / 4:
+            # A forward cone projects at most reach along its axis and at most
+            # reach * sin(half) to either side. Pad the enclosing box by a cell
+            # for rounding, then use the same per-cell angular test as before.
+            c, s = math.cos(yaw), math.sin(yaw)
+            along_x, along_y = reach * c, reach * s
+            lateral = reach * math.sin(half)
+            pad_x, pad_y = lateral * abs(s), lateral * abs(c)
+            cx0 = max(cx0, math.floor((sx + min(0.0, along_x) - pad_x) / res) - 1)
+            cx1 = min(cx1, math.floor((sx + max(0.0, along_x) + pad_x) / res) + 1)
+            cy0 = max(cy0, math.floor((sy + min(0.0, along_y) - pad_y) / res) - 1)
+            cy1 = min(cy1, math.floor((sy + max(0.0, along_y) + pad_y) / res) + 1)
+        columns, rows = np.arange(cx0, cx1 + 1), np.arange(cy0, cy1 + 1)
+        dx = (columns[None, :] + 0.5) * res - sx
+        dy = (rows[:, None] + 0.5) * res - sy
         d = np.hypot(dx, dy)
         ang = np.arctan2(dy, dx) - yaw
         ang = (ang + np.pi) % (2 * np.pi) - np.pi
         cone = (d >= MIN_RANGE_M) & (d <= reach) & (np.abs(ang) <= half)
         if hit:
             cone &= d <= min(self.carve_max, range_m) + max(tol, trunc)
-        if not cone.any():
+        iy, ix = np.nonzero(cone)
+        if not ix.size:
             return 0
-        cxs, cys, d, ang = cxs[cone], cys[cone], d[cone], ang[cone]
+        cxs, cys, d, ang = columns[ix], rows[iy], d[iy, ix], ang[iy, ix]
         fang = np.exp(-0.5 * (ang / half) ** 2)                 # 1 on the axis, 0.6 at the edge
         dl = np.zeros(d.shape)
         tw = np.zeros(d.shape)
