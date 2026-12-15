@@ -1,0 +1,242 @@
+"""Generate the Gazebo Harmonic bench from the OpenMBot robot geometry."""
+
+import argparse
+import math
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from openmbot.model import mbot2_spec as spec
+
+
+def element(parent, tag, value=None, **attributes):
+    child = ET.SubElement(parent, tag, attributes)
+    if value is not None:
+        child.text = " ".join(f"{n:.9g}" for n in value) if isinstance(value, tuple) else str(value)
+    return child
+
+
+def plugin(parent, system, name, **parameters):
+    node = element(parent, "plugin", filename=f"gz-sim-{system}-system", name=f"gz::sim::systems::{name}")
+    for tag, value in parameters.items():
+        element(node, tag, value)
+    return node
+
+
+def shape(parent, name, dimensions, pose=None, *, color=None, friction=None):
+    item = element(parent, "collision" if color is None else "visual", name=name)
+    if pose is not None:
+        element(item, "pose", pose)
+    geometry = element(item, "geometry")
+    for kind, properties in dimensions.items():
+        primitive = element(geometry, kind)
+        for tag, value in properties.items():
+            element(primitive, tag, value)
+    if color is not None:
+        material = element(item, "material")
+        element(material, "ambient", color)
+        element(material, "diffuse", color)
+    if friction is not None:
+        ode = element(element(element(item, "surface"), "friction"), "ode")
+        element(ode, "mu", friction)
+        element(ode, "mu2", friction)
+    return item
+
+
+def mesh_visual(link, name, uri):
+    geometry = element(element(link, "visual", name=name), "geometry")
+    element(element(geometry, "mesh"), "uri", uri)
+
+
+def inertia(link, mass, moments, centre=None):
+    node = element(link, "inertial")
+    if centre is not None:
+        element(node, "pose", (*centre, 0, 0, 0))
+    element(node, "mass", mass)
+    diagonal = element(node, "inertia")
+    for axis, value in zip(("ixx", "iyy", "izz"), moments):
+        element(diagonal, axis, value)
+
+
+def box(size):
+    return {"box": {"size": size}}
+
+
+def stage(parent, name, pose, size, color, friction=0.8):
+    model = element(parent, "model", name=name)
+    element(model, "static", "true")
+    element(model, "pose", pose)
+    link = element(model, "link", name="surface")
+    shape(link, "paint", box(size), color=color)
+    if friction is not None:
+        shape(link, "surface", box(size), friction=friction)
+
+
+def sensor(parent, name, kind, rate, topic, pose=None):
+    node = element(parent, "sensor", name=name, type=kind)
+    if pose is not None:
+        element(node, "pose", pose)
+    element(node, "always_on", "true")
+    element(node, "update_rate", rate)
+    element(node, "topic", f"/openmbot/{topic}")
+    return node
+
+
+def camera(link, name, topic, pose, resolution, rate, fov):
+    node = element(sensor(link, name, "camera", rate, topic, pose), "camera")
+    element(node, "horizontal_fov", fov)
+    element(node, "camera_info_topic", f"/openmbot/{topic}/camera_info")
+    image = element(node, "image")
+    element(image, "width", resolution[0])
+    element(image, "height", resolution[1])
+    element(image, "format", "R8G8B8")
+    clip = element(node, "clip")
+    element(clip, "near", 0.003)
+    element(clip, "far", 12 if name == "overview" else 0.12)
+
+
+def sonar(link):
+    origin = (spec.SONAR_TUBE_FRONT_X + 0.001, 0, spec.SONAR_EYE_Z, 0, 0, 0)
+    node = element(sensor(link, "sonar_geometry", "gpu_lidar", 20, "sonar/raw", origin), "lidar")
+    scan = element(node, "scan")
+    for direction in ("horizontal", "vertical"):
+        axis = element(scan, direction)
+        element(axis, "samples", 19)
+        element(axis, "resolution", 1)
+        element(axis, "min_angle", -math.pi / 10)
+        element(axis, "max_angle", math.pi / 10)
+    ranges = element(node, "range")
+    element(ranges, "min", 0.03)
+    element(ranges, "max", spec.SONAR_MAX_RANGE_M)
+    element(ranges, "resolution", 0.001)
+
+
+def robot(world, kp, slip):
+    model = element(world, "model", name="openmbot", canonical_link="base_link")
+    radius = spec.WHEEL_RADIUS_M
+    element(model, "pose", (0, 0, radius + 0.0005, 0, 0, 0))
+    chassis = element(model, "link", name="base_link")
+    size = spec.BODY_BOX_M
+    mass = spec.BODY_MASS_KG
+    moments = tuple(mass * (size[(i+1) % 3]**2 + size[(i+2) % 3]**2) / 12 for i in range(3))
+    inertia(chassis, mass, moments, spec.BODY_BOX_CENTER_M)
+    # The outer envelope includes the wheels. Keep the aluminium deck above the contact plane.
+    shape(chassis, "chassis", box((size[0], 0.087, 0.081)),
+          (spec.BODY_BOX_CENTER_M[0], 0, 0.0216, 0, 0, 0), friction=0.55)
+    meshdir = Path(__file__).resolve().parents[2] / "ros/openmbot_ros/meshes"
+    mesh_visual(chassis, "body", (meshdir / "mbot2_body.dae").as_uri())
+    imu = element(sensor(chassis, "imu", "imu", 200, "imu"), "imu")
+    # Quiet MAVLink captures provide a starting noise level at rest.
+    for kind, stddevs in (("angular_velocity", (0.0006, 0.0005, 0.0003)),
+                          ("linear_acceleration", (0.017, 0.017, 0.025))):
+        axes = element(imu, kind)
+        for axis, stddev in zip("xyz", stddevs):
+            noise = element(element(axes, axis), "noise", type="gaussian")
+            element(noise, "stddev", stddev)
+            if kind == "angular_velocity" and axis == "x":
+                element(noise, "mean", 0.0065)
+    sonar(chassis)
+    for index, y in enumerate(spec.QUAD_SPOT_Y):
+        camera(chassis, f"ground_{index}", f"ground/{index}", (spec.QUAD_X, y, spec.QUAD_SPOT_Z, 0, math.pi / 2, 0),
+               (8, 8), 25, 0.30)
+    caster = element(model, "link", name="caster_link")
+    r = spec.CASTER_RADIUS_M
+    element(caster, "pose", (spec.CASTER_X_M, 0, r - radius, 0, 0, 0))
+    inertia(caster, spec.CASTER_MASS_KG, (0.4 * spec.CASTER_MASS_KG * r**2,) * 3)
+    shape(caster, "ball", {"sphere": {"radius": r}}, friction=0.5)
+    shape(caster, "ball_visual", {"sphere": {"radius": r}}, color=(0.45, 0.48, 0.52, 1))
+    joint = element(model, "joint", name="caster_joint", type="ball")
+    element(joint, "parent", "base_link")
+    element(joint, "child", "caster_link")
+    contact = element(sensor(caster, "contact", "contact", 100, "contacts"), "contact")
+    element(contact, "collision", "ball")
+    element(contact, "topic", "/openmbot/contacts")
+
+    tires = plugin(model, "wheel-slip", "WheelSlip")
+    publisher = plugin(model, "joint-state-publisher", "JointStatePublisher",
+                       topic="/openmbot/joints", update_rate=50)
+    width, mass = spec.WHEEL_WIDTH_M, spec.WHEEL_MASS_KG
+    transverse = mass * (3 * radius**2 + width**2) / 12
+    for side, sign in (("left", 1), ("right", -1)):
+        name = f"{side}_wheel"
+        link = element(model, "link", name=f"{name}_link")
+        element(link, "pose", (0, sign * spec.HALF_TRACK_M, 0, 0, 0, 0))
+        inertia(link, mass, (transverse, 0.5 * mass * radius**2, transverse))
+        shape(link, "tire", {"cylinder": {"radius": radius, "length": width}},
+              (0, 0, 0, math.pi / 2, 0, 0), friction=0.86)
+        mesh_visual(link, "wheel_mesh", (meshdir / "mbot2_wheel.dae").as_uri())
+        joint = element(model, "joint", name=f"{name}_joint", type="revolute")
+        element(joint, "parent", "base_link")
+        element(joint, "child", f"{name}_link")
+        axis = element(joint, "axis")
+        element(axis, "xyz", (0, 1, 0))
+        limit = element(axis, "limit")
+        element(limit, "effort", 0.12)
+        element(limit, "velocity", 250 * math.tau / 60)
+        element(element(axis, "dynamics"), "damping", 0.00012)
+        plugin(model, "joint-controller", "JointController", joint_name=f"{name}_joint",
+               topic=f"/openmbot/{side}/cmd_rad_s", use_force_commands="true",
+               p_gain=kp, i_gain=0.035, d_gain=0, cmd_max=0.12, cmd_min=-0.12)
+        wheel = element(tires, "wheel", link_name=f"{name}_link")
+        element(wheel, "slip_compliance_lateral", 0.045)
+        element(wheel, "slip_compliance_longitudinal", slip)
+        element(wheel, "wheel_radius", radius)
+        normal_force = 9.81 * (spec.BODY_MASS_KG * (1 - spec.BODY_BOX_CENTER_M[0] / spec.CASTER_X_M)
+                               + 2 * spec.WHEEL_MASS_KG) / 2
+        element(wheel, "wheel_normal_force", normal_force)
+        element(publisher, "joint_name", f"{name}_joint")
+
+
+def build(kp, slip):
+    sdf = ET.Element("sdf", version="1.10")
+    world = element(sdf, "world", name="bench")
+    physics = element(world, "physics", name="dart", type="dart")
+    element(physics, "max_step_size", 0.001)
+    element(physics, "real_time_factor", 1)
+    plugin(world, "physics", "Physics")
+    plugin(world, "user-commands", "UserCommands")
+    plugin(world, "scene-broadcaster", "SceneBroadcaster")
+    plugin(world, "imu", "Imu")
+    plugin(world, "contact", "Contact")
+    plugin(world, "sensors", "Sensors", render_engine="ogre2")
+    scene = element(world, "scene")
+    element(scene, "ambient", (0.60, 0.60, 0.60, 1))
+    element(scene, "background", (0.16, 0.20, 0.25, 1))
+    sun = element(world, "light", name="sun", type="directional")
+    element(sun, "direction", (-0.3, 0.3, -1))
+    element(sun, "diffuse", (0.7, 0.7, 0.7, 1))
+    element(sun, "cast_shadows", "true")
+    floor = (0.55, 0.57, 0.60, 1)
+    wall = (0.40, 0.56, 0.71, 1)
+    stage(world, "floor", (0, -0.5, -0.025, 0, 0, 0), (3.4, 2.0, 0.05), floor)
+    stage(world, "slick", (0, 0.90, -0.025, 0, 0, 0), (3.4, 0.8, 0.05), (0.59, 0.69, 0.73, 1), 0.11)
+    stage(world, "front_wall", (1.525, 0, 0.15, 0, 0, 0), (0.05, 2.6, 0.3), wall)
+    stage(world, "back_wall", (-1.63, 0, 0.15, 0, 0, 0), (0.06, 2.6, 0.3), wall)
+    stage(world, "left_wall", (0, 1.32, 0.15, 0, 0, 0), (3.2, 0.04, 0.3), wall)
+    stage(world, "right_wall", (0, -1.52, 0.15, 0, 0, 0), (3.2, 0.04, 0.3), wall)
+    stage(world, "angled_target", (1.08, 0.74, 0.10, 0, 0, -0.70), (0.035, 0.35, 0.2), (0.83, 0.53, 0.27, 1))
+    stage(world, "ramp", (0.58, -0.85, 0.030, 0, -0.14, 0), (0.62, 0.33, 0.020), (0.34, 0.63, 0.40, 1))
+    for index, paint in enumerate(((0.78, 0.14, 0.12, 1), (0.14, 0.28, 0.85, 1), (0.05, 0.06, 0.07, 1))):
+        stage(world, f"stripe_{index}", (0.12 + index * 0.07, 0, 0.0001, 0, 0, 0),
+              (0.026, 0.38, 0.0001), paint, None)
+    view = element(world, "model", name="overview")
+    element(view, "static", "true")
+    camera(element(view, "link", name="camera_link"), "overview", "overview",
+           (-2.05, 0.02, 2.15, 0, 0.78, 0.0), (640, 480), 10, 1.12)
+    robot(world, kp, slip)
+    ET.indent(sdf)
+    return ET.ElementTree(sdf)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--kp", type=float, default=0.01)
+    parser.add_argument("--wheel-slip", type=float, default=0.01)
+    args = parser.parse_args()
+    if not math.isfinite(args.kp) or args.kp <= 0 or not math.isfinite(args.wheel_slip) or args.wheel_slip < 0:
+        parser.error("kp must be positive and wheel-slip must be nonnegative; both must be finite")
+    build(args.kp, args.wheel_slip).write(args.out, encoding="utf-8", xml_declaration=True)
+
+
+if __name__ == "__main__":
+    main()

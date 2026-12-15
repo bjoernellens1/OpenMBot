@@ -1,0 +1,3 @@
+FROM docker.io/osrf/ros:jazzy-desktop
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ros-jazzy-ros-gz python3-numpy && rm -rf /var/lib/apt/lists/*

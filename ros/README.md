@@ -133,6 +133,12 @@ podman run --rm -it --net=host -e ROS_DOMAIN_ID=63 -e ROS_AUTOMATIC_DISCOVERY_RA
 
 Verified in the Jazzy container: colcon build, `check_urdf`, sim backend topics (`/joint_states`, `/odom`, `/tf`, `/robot_description`) and wheel angles advancing under `/cmd_vel_unstamped`, `test/smoke.py`, and the foxglove port. The robot backend logic is unit-tested with a fake robot (`python -m pytest ros/openmbot_ros/test/test_twin_core.py`); it has not been run against hardware.
 
+## Gazebo physics bench
+
+The optional [Gazebo Harmonic bench](../sim/gazebo/README.md) runs the shared
+mBot2 geometry with rigid-body dynamics and produces sensor traces for replay.
+Its Jazzy bridge publishes the simulation clock, IMU, wheel joints and overview camera.
+
 ## ROS contract
 
 | Topic | Type | Rate | Frame |
