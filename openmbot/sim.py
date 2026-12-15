@@ -4,14 +4,15 @@ from dataclasses import dataclass
 from itertools import chain
 import math
 
+from .model import mbot2_spec
 from .sensors import SensorSample
 
 
-_WHEEL_TRACK_M = 0.12
-_WHEEL_RADIUS_M = 0.03
-_BODY_RADIUS_M = 0.08
+_WHEEL_TRACK_M = mbot2_spec.NOMINAL_WHEEL_TRACK_M
+_WHEEL_RADIUS_M = mbot2_spec.NOMINAL_WHEEL_RADIUS_M
+_BODY_RADIUS_M = mbot2_spec.BODY_RADIUS_M
 _WALL_CONTACT_TOLERANCE_M = 1e-12
-_SONAR_RANGE_M = 3.0
+_SONAR_RANGE_M = mbot2_spec.SONAR_MAX_RANGE_M
 _SONAR_OFFSETS_RAD = tuple(map(math.radians, (-15, -7.5, 0, 7.5, 15)))
 
 

@@ -36,7 +36,10 @@ from openmbot_ros.twin_core import (  # noqa: E402
 from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
 
 URDF_PATH = ROOT / "ros" / "openmbot_ros" / "urdf" / "mbot2.urdf.xacro"
+SIMPLE_URDF_PATH = ROOT / "ros" / "openmbot_ros" / "urdf" / "mbot2_simple.urdf"
+FRAMES_PATH = ROOT / "ros" / "openmbot_ros" / "frames.json"
 MESH_DIR = ROOT / "ros" / "openmbot_ros" / "meshes"
+MESH_TYPES = {".glb": "model/gltf-binary", ".dae": "model/vnd.collada+xml"}
 PATH_CAPACITY = 500
 DEFAULT_PORT = 8765
 DEFAULT_RATE_HZ = 20.0
@@ -594,7 +597,8 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
             # Re-sent every ~2 s so viewers that connect later still load the robot model.
             # {"data": ...} matches std_msgs/String, which the Lichtblick/Foxglove URDF layer reads.
             if description is None or tick_count % max(1, int(2.0 / period_s)) == 0:
-                description = description or load_robot_description()
+                # Primitive URDF: package:// mesh URIs would not resolve in a viewer.
+                description = description or load_robot_description(SIMPLE_URDF_PATH)
                 sink.publish_json("/robot_description", {"data": description})
             if model_ok and send_model:
                 try:
@@ -628,11 +632,16 @@ def run_dashboard(source, sinks, rate_hz: float, duration_s: float | None = None
 
 
 def serve_robot_model(port: int):
-    """Serve the expanded URDF (http://localhost:PORT/mbot2.urdf) and the GLB meshes (/meshes/*.glb) with CORS."""
+    """Serve the URDF (/mbot2.urdf), meshes (/meshes/*.glb|dae) and /frames.json with CORS.
+
+    The URDF's package://openmbot_ros/meshes/ URIs are rewritten to this server's mesh URL so
+    URDF layers that cannot resolve ROS packages (Lichtblick) can fetch them.
+    """
     import http.server
     import threading
 
     urdf = load_robot_description()
+    holder = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -653,17 +662,23 @@ def serve_robot_model(port: int):
         def do_GET(self):
             path = self.path.split("?")[0]
             if path in ("/mbot2.urdf", "/robot_description"):
-                self._send(200, "application/xml", urdf.encode())
-            elif path.startswith("/meshes/") and path.endswith(".glb") and path.count("/") == 2:
+                base = f"http://127.0.0.1:{holder['server'].server_address[1]}/meshes/"
+                text = urdf.replace("package://openmbot_ros/meshes/", base)
+                self._send(200, "application/xml", text.encode())
+            elif path == "/frames.json":
+                self._send(200, "application/json", FRAMES_PATH.read_bytes())
+            elif path.startswith("/meshes/") and path.count("/") == 2 \
+                    and path.rsplit(".", 1)[-1] in ("glb", "dae"):
                 mesh = MESH_DIR / path.rsplit("/", 1)[1]
                 if mesh.is_file():
-                    self._send(200, "model/gltf-binary", mesh.read_bytes())
+                    self._send(200, MESH_TYPES[mesh.suffix], mesh.read_bytes())
                 else:
                     self._send(404)
             else:
                 self._send(404)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    holder["server"] = server
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

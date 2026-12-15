@@ -2,8 +2,8 @@
 
 import math
 
-WHEEL_RADIUS_M = 0.0325
-HALF_TRACK_M = 0.056
+from openmbot.model.mbot2_spec import HALF_TRACK_M, WHEEL_RADIUS_M  # noqa: F401 - single source
+
 COMMAND_LIFETIME_S = 0.3
 MAX_LINEAR_MPS = 0.85  # openmbot._motion_wire.MAX_LINEAR_MM_S / 1000
 MAX_ANGULAR_RPS = 4.0

@@ -102,11 +102,11 @@ Three Lichtblick/Foxglove layouts live in `docs/lichtblick/`. In Lichtblick open
 
 ## Robot model
 
-The 3D view shows a procedural, original mBot2 model (blue anodised chassis, CyberPi-style controller with screen, LEDs and joystick, ultrasonic module, colour-sensor board, motors, tyres with tread, ball caster). `scripts/gen_robot_mesh.py` regenerates the two GLB files in `ros/openmbot_ros/meshes/` (`mbot2_body.glb`, `mbot2_wheel.glb`, about 0.75 MB in total, deterministic).
+The 3D view shows a procedural, original mBot2 model (blue anodised chassis, CyberPi-style controller with square 128x128 screen, LED domes and joystick, ultrasonic module with eye LEDs, colour-sensor board, motors, tyres with tread, ball caster). It is generated from one spec; see [ROBOT-MODEL.md](ROBOT-MODEL.md) for the formats, frames and how to regenerate (`python3 scripts/gen_robot_model.py`).
 
-Lichtblick's URDF layer ignores the colours inside GLB meshes (every URDF mesh gets one flat colour), so the dashboard publishes the GLB files embedded in a `foxglove.SceneUpdate` (`ModelPrimitive`) on `/robot_model` every 5 s, attached to `base_link`, `left_wheel` and `right_wheel`; the wheels spin with `/tf`. The layouts therefore need no URL and no URDF layer. `ros/openmbot_ros/urdf/mbot2.urdf.xacro` keeps simple primitive visuals so RViz works unchanged.
+Lichtblick's URDF layer ignores the colours inside GLB meshes (every URDF mesh gets one flat colour), so the dashboard publishes the GLB files embedded in a `foxglove.SceneUpdate` (`ModelPrimitive`) on `/robot_model` every 5 s, attached to `base_link`, `left_wheel` and `right_wheel`; the wheels spin with `/tf`. The layouts therefore need no URL and no URDF layer. `ros/openmbot_ros/urdf/mbot2.urdf.xacro` references the Collada meshes for RViz; the `/robot_description` topic carries the primitive-only `mbot2_simple.urdf` because a viewer cannot resolve `package://`.
 
-The dashboard also serves `http://localhost:8766/mbot2.urdf` and `http://localhost:8766/meshes/*.glb` (CORS enabled; `--model-port 0` turns it off) for tools that want a URDF layer or the raw meshes. `--sim` drains a simulated battery (about 90 % downward) on `/diagnostics.battery_percent`, where the real robot reports it.
+The dashboard also serves `http://localhost:8766/mbot2.urdf` (mesh URIs rewritten to the server's own `/meshes/` URL), `/meshes/*.glb|dae` and `/frames.json` (every frame in `base_link`, screen, LED and eye metadata) (CORS enabled; `--model-port 0` turns it off) for tools that want a URDF layer or the raw meshes. `--sim` drains a simulated battery (about 90 % downward) on `/diagnostics.battery_percent`, where the real robot reports it.
 
 `/speed` also carries `yaw_deg`, `x_m`, `y_m` (odometry pose). Chrome 142+ asks permission for a https page to reach `ws://localhost`; allow it (headless: `--disable-features=LocalNetworkAccessChecks`). The dashboard speaks only `foxglove.sdk.v1`, which current Lichtblick offers.
 
