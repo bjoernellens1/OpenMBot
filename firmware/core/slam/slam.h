@@ -8,6 +8,15 @@
 #include <stdint.h>
 #include "slam_core.h"
 
+// Where the static state lives. Default: ordinary .bss. The on-device bench image (internal DRAM has no room for the ~60 kB of state) defines
+// SLAM_STATE_IN_PSRAM and enables CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY, so the state is in PSRAM (slower: the bench measures that case).
+#ifdef SLAM_STATE_IN_PSRAM
+#include "esp_attr.h"
+#define SLAM_BSS EXT_RAM_BSS_ATTR
+#else
+#define SLAM_BSS
+#endif
+
 #ifndef SLAM_LOCK
 #define SLAM_LOCK() ((void)0)
 #define SLAM_UNLOCK() ((void)0)

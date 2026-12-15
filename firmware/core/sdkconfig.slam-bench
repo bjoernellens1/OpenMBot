@@ -1,0 +1,3 @@
+# Extra sdkconfig of the temporary SLAM bench image only (OPENMBOT_SLAM_BENCH=1, docs/SLAM.md "On-device bench"): the SLAM state (about 60 kB) does not
+# fit the internal DRAM left by the gamepad profile, so static data tagged EXT_RAM_BSS_ATTR (SLAM_BSS) is placed in PSRAM.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y

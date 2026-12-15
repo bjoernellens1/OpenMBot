@@ -19,6 +19,9 @@
 #include "motion.h"
 #include "native_ota.h"
 #include "native_link.h"
+#if OPENMBOT_SLAM_BENCH
+#include "slam_bench_task.h"
+#endif
 
 enum {
     MAC_BYTES = 32,
@@ -39,6 +42,7 @@ enum {
     OP_END = 3,
     OP_CONFIRM = 0x10,
     OP_STATE = 0x11,
+    OP_SLAM_BENCH = 0x12,  // OPENMBOT_SLAM_BENCH image only: read-only
     ST_OK = 0,
     ST_BAD_REQUEST = 1,
     ST_ARMED = 2,
@@ -74,7 +78,12 @@ static ota_t ota = {.fd = -1};
 static int64_t reboot_at_us;
 static uint8_t rx_buffer[HEADER_BYTES + MAX_PAYLOAD + TAG_BYTES];
 static uint8_t mac_input[1 + 4 + HEADER_BYTES + MAX_PAYLOAD];
-static uint8_t tx_buffer[HEADER_BYTES + 1 + OPENMBOT_OTA_LABEL_MAX + 1 + TAG_BYTES];
+#if OPENMBOT_SLAM_BENCH
+#define REPLY_EXTRA_MAX (1 + sizeof(slam_bench_result_t))
+#else
+#define REPLY_EXTRA_MAX (OPENMBOT_OTA_LABEL_MAX + 1)
+#endif
+static uint8_t tx_buffer[HEADER_BYTES + 1 + REPLY_EXTRA_MAX + TAG_BYTES];
 
 static bool md_start(mbedtls_md_context_t *md, const uint8_t *key) {
     mbedtls_md_init(md);
@@ -270,6 +279,22 @@ static uint8_t handle(const uint8_t *payload, size_t length, bool *reboot) {
             memcpy(extra + 1, label, n);
             return reply(ST_OK, extra, 1 + n) ? 0xFF : ST_FLASH;  // 0xFF: reply already sent
         }
+        #if OPENMBOT_SLAM_BENCH
+        case OP_SLAM_BENCH: {
+            if (ota.phase != PHASE_IDLE || length != 1) {
+                return ST_STATE;
+            }
+            // extra: bench state byte, then the result struct once the state is DONE
+            uint8_t extra[1 + sizeof(slam_bench_result_t)];
+            extra[0] = openmbot_slam_bench_state();
+            size_t n = 1;
+            if (extra[0] == OPENMBOT_SLAM_BENCH_DONE) {
+                memcpy(extra + 1, openmbot_slam_bench_result(), sizeof(slam_bench_result_t));
+                n += sizeof(slam_bench_result_t);
+            }
+            return reply(ST_OK, extra, n) ? 0xFF : ST_FLASH;
+        }
+        #endif
         default:
             return ST_BAD_REQUEST;
     }

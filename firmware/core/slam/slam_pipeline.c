@@ -30,7 +30,7 @@ typedef struct { float a0, d0, tol; } start_t;                           // tol 
 typedef struct { float al, d, va, vd; int n; uint32_t bits[NBITS]; } cand_t;
 typedef struct { float al, d, va, vd, t0, t1; int n; uint8_t edge; } wall_t;
 
-static struct {
+static SLAM_BSS struct {
     float x[S], P[S * S];
     slam_noise_t q;
     int n, frame_set, odo_ok, z0_set, sweeping, joint;
@@ -64,16 +64,16 @@ static struct {
     slam_stats_t st;
 } G;
 
-static float sw_t[SLAM_MAX_SAMPLES], sw_ox[SLAM_MAX_SAMPLES], sw_oy[SLAM_MAX_SAMPLES], sw_yaw[SLAM_MAX_SAMPLES],
+static SLAM_BSS float sw_t[SLAM_MAX_SAMPLES], sw_ox[SLAM_MAX_SAMPLES], sw_oy[SLAM_MAX_SAMPLES], sw_yaw[SLAM_MAX_SAMPLES],
     sw_r[SLAM_MAX_SAMPLES], sw_cp[SLAM_MAX_SAMPLES];                       // raw samples; assembled in place: sw_t = beta, sw_ox/sw_oy = px/py
-static float cb[SLAM_MAX_SAMPLES], cr[SLAM_MAX_SAMPLES], cx[SLAM_MAX_SAMPLES], cy[SLAM_MAX_SAMPLES];   // compacted run for the refit
-static uint16_t cmap[SLAM_MAX_SAMPLES], cg_id[SLAM_MAX_SAMPLES];
-static float cg_off[SLAM_MAX_SAMPLES], tmpf[SLAM_MAX_SAMPLES];
-static uint8_t inl[SLAM_MAX_SAMPLES], inl2[SLAM_MAX_SAMPLES], run[SLAM_MAX_SAMPLES], used[SLAM_MAX_SAMPLES];
-static start_t starts[MAX_STARTS];
-static cand_t cand[MAX_CAND];
-static wall_t walls[MAX_WALLS];
-static slam_fit_t fit;
+static SLAM_BSS float cb[SLAM_MAX_SAMPLES], cr[SLAM_MAX_SAMPLES], cx[SLAM_MAX_SAMPLES], cy[SLAM_MAX_SAMPLES];   // compacted run for the refit
+static SLAM_BSS uint16_t cmap[SLAM_MAX_SAMPLES], cg_id[SLAM_MAX_SAMPLES];
+static SLAM_BSS float cg_off[SLAM_MAX_SAMPLES], tmpf[SLAM_MAX_SAMPLES];
+static SLAM_BSS uint8_t inl[SLAM_MAX_SAMPLES], inl2[SLAM_MAX_SAMPLES], run[SLAM_MAX_SAMPLES], used[SLAM_MAX_SAMPLES];
+static SLAM_BSS start_t starts[MAX_STARTS];
+static SLAM_BSS cand_t cand[MAX_CAND];
+static SLAM_BSS wall_t walls[MAX_WALLS];
+static SLAM_BSS slam_fit_t fit;
 
 static float wrapf(float a) { return a - 2.0f * PI_F * floorf((a + PI_F) / (2.0f * PI_F)); }
 static float sigma_range(float r) { return 0.004f + 0.006f * r; }
@@ -337,7 +337,7 @@ static void ph_starts(void) {
         G.cur = end;
         if (G.cur < 72) return;
     } else {
-        static float D[SLAM_MAX_SAMPLES];
+        static SLAM_BSS float D[SLAM_MAX_SAMPLES];
         static int16_t cnt[MAX_BINS], sm[MAX_BINS];
         static uint8_t pk[MAX_BINS];
         float a0 = (float)G.cur * HP - G.x[2], ca = cosf(a0), sa = sinf(a0);

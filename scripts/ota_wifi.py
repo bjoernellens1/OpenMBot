@@ -159,7 +159,7 @@ def load_key(path):
     return key
 
 
-def run(host, key, image, *, port=PORT, out=print, **wait):
+def run(host, key, image, *, port=PORT, out=print, confirm=True, **wait):
     started = time.monotonic()
     session = Session.connect(host, key, port)
     try:
@@ -175,6 +175,10 @@ def run(host, key, image, *, port=PORT, out=print, **wait):
     try:
         if not pending:
             raise OtaError("new slot %s is not pending verification" % label)
+        if not confirm:
+            # Temporary / bench images: leave the slot pending-verify so that the next reset rolls back to the old confirmed slot.
+            out("running %s (pending verify); NOT confirmed: the next reset rolls back to %s" % (label, old_label))
+            return label, time.monotonic() - started
         session.confirm()
         label_after, pending_after = session.state()
         if pending_after:
@@ -192,10 +196,12 @@ def main(argv=None):
     ap.add_argument("--host", default="10.42.0.230")
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--key", default="~/.config/openmbot/link.key")
+    ap.add_argument("--no-confirm", action="store_true",
+                    help="stay pending-verify after the reboot (bench / temporary images); the next reset rolls back to the old slot")
     args = ap.parse_args(argv)
     image = Path(args.image).read_bytes()
     try:
-        run(args.host, load_key(args.key), image, port=args.port)
+        run(args.host, load_key(args.key), image, port=args.port, confirm=not args.no_confirm)
     except (OtaError, OSError, ConnectionError) as error:
         raise SystemExit("OTA failed: %s" % error)
 

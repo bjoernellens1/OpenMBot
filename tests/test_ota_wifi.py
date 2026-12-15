@@ -144,6 +144,15 @@ class OtaWifiTests(unittest.TestCase):
         self.assertFalse(self.robot.pending)
         self.assertTrue(any("KiB/s" in line for line in lines))
 
+    def test_no_confirm_leaves_the_new_slot_pending_verify(self):
+        lines = []
+        label, _ = ota_wifi.run("127.0.0.1", KEY, self.image, port=self.robot.port, out=lines.append, confirm=False,
+                                poll_s=0.01, timeout_s=5)
+        self.assertEqual(self.robot.written, self.image)
+        self.assertEqual(label, "ota_1")
+        self.assertTrue(self.robot.pending)
+        self.assertTrue(any("NOT confirmed" in line for line in lines))
+
     def test_record_framing_and_tag(self):
         record = ota_wifi.encode_record(KEY, 3, 7, b"\x02abc")
         self.assertEqual(record[:2], struct.pack("<H", 4))

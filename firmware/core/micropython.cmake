@@ -173,3 +173,19 @@ if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
     # esp_coexist.h (Wi-Fi/Bluetooth airtime preference); the component is linked, only the include path is missing.
     target_include_directories(usermod_openmbot_core INTERFACE $ENV{IDF_PATH}/components/esp_coex/include)
 endif()
+
+# Temporary SLAM bench image (docs/SLAM.md, "On-device bench"): replays frozen sweeps once at a pending-verify boot and serves the result
+# on the read-only OTA op 0x12. Opt-in (OPENMBOT_SLAM_BENCH=1 in the environment, as the other profiles); the default source list is unchanged.
+if("$ENV{OPENMBOT_SLAM_BENCH}" STREQUAL "1")
+    if(NOT "$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1")
+        message(FATAL_ERROR "OPENMBOT_SLAM_BENCH reads its result over the OTA channel: it requires OPENMBOT_LINK_TCP")
+    endif()
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SLAM_BENCH=1 SLAM_STATE_IN_PSRAM=1 SLAM_BENCH_ESP=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_SLAM_BENCH=1)
+    target_sources(usermod_openmbot_core INTERFACE
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_core.c
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_pipeline.c
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_bench.c
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_bench_task.c)
+    target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/slam)
+endif()

@@ -435,6 +435,9 @@ void openmbot_recording_start(void);
 #if OPENMBOT_SIM_ODOMETRY
 void openmbot_odometry_start(void);
 #endif
+#if OPENMBOT_SLAM_BENCH
+#include "slam_bench_task.h"
+#endif
 
 void app_main(void) {
     #if OPENMBOT_HW
@@ -475,6 +478,9 @@ void app_main(void) {
     #endif
     #if OPENMBOT_HW
     openmbot_peripherals_start();
+    #endif
+    #if OPENMBOT_SLAM_BENCH
+    openmbot_slam_bench_start();  // temporary bench image only: replays frozen sweeps once, pending-verify boots only
     #endif
     openmbot_micropython_main();
 }
