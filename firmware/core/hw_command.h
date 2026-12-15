@@ -9,7 +9,8 @@
 #include "hw_logic.h"
 
 // MAV_CMD_USER_2: param1 = peripheral id (periph_id_t), param2 = mode (0 auto, 1 on, 2 off), param3 = value (CPU
-// ceiling in MHz for `cpu`; for `color` it must be 0: the quad colour module has no brightness control, any other value is refused), param4 = 1 confirms an estimator pause (needed for imu off). Signed commands only.
+// ceiling in MHz for `cpu`; for `color` it must be 0 because brightness is unsupported).
+// Param4 = 1 confirms an estimator pause (required for imu off). Signed commands only.
 // The full reset is MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN with param1 = 3 (param1 = 1 stays the plain reboot).
 #define OPENMBOT_CMD_PERIPHERAL 31011
 #define OPENMBOT_REBOOT_FULL 3

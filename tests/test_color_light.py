@@ -1,5 +1,4 @@
-"""The quad colour module has no brightness control (a scaled set_rgb_color triple changed its colour on hardware):
-the firmware never sends a light frame on its own, the brightness API only raises, and every surface says so."""
+"""The peripheral loop does not send the former brightness frames, and the API declines brightness requests."""
 import pathlib
 import re
 
@@ -28,7 +27,7 @@ def test_brightness_api_raises_and_rgb_helpers_are_removed():
     core = code("native_core.c")
     assert "MP_QSTR_color_light_brightness" in core
     assert "mp_raise_NotImplementedError" in core
-    assert "the quad colour module has no brightness control; see docs/DRIVERS.md" in core
+    assert "quad colour LED brightness is unsupported; see docs/DRIVERS.md" in core
     assert "MP_QSTR_color_light_rgb" not in core and "MP_QSTR_color_light_off_value" not in core
     assert "MP_QSTR_color_light_raw" in core and "MP_QSTR_color_light)" in core        # the honest raw helpers stay
 
@@ -42,4 +41,4 @@ def test_peripheral_command_refuses_a_colour_value_and_hw_reports_unsupported():
 
 def test_docs_state_the_finding():
     text = (ROOT / "docs/DRIVERS.md").read_text()
-    assert "LED brightness: there is none" in text and "color_mode_scan" in text
+    assert "LED brightness is unsupported" in text and "colour or preset selector" in text

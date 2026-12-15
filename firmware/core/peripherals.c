@@ -318,7 +318,7 @@ periph_set_result_t openmbot_peripheral_set(periph_id_t id, periph_mode_t mode, 
         return PERIPH_SET_BAD_VALUE;
     }
     if (id == PERIPH_COLOR && value != 0) {
-        return PERIPH_SET_BAD_VALUE;  // the quad colour module has no brightness control (docs/DRIVERS.md)
+        return PERIPH_SET_BAD_VALUE;  // quad colour LED brightness is unsupported (docs/DRIVERS.md)
     }
     if (id == PERIPH_IMU && mode == PERIPH_MODE_OFF && !force) {
         return PERIPH_SET_NEEDS_FORCE;  // always-on estimation: only an explicit pause may stop the gyro

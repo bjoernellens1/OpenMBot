@@ -824,12 +824,12 @@ static mp_obj_t core_color_light(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_color_light_obj, 1, 4, core_color_light);
 
-// color_light_brightness(...): the quad colour module has no brightness control (a scaled set_rgb_color triple
-// changed its COLOUR on hardware), so this only raises. Kept so a caller gets a clear message.
+// color_light_brightness(...): scaled set_rgb_color values changed colour in the hardware sweep.
+// Keep the entry point so callers get a clear error for the unsupported brightness operation.
 static mp_obj_t core_color_light_brightness(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
     (void)args;
-    mp_raise_NotImplementedError(MP_ERROR_TEXT("the quad colour module has no brightness control; see docs/DRIVERS.md"));
+    mp_raise_NotImplementedError(MP_ERROR_TEXT("quad colour LED brightness is unsupported; see docs/DRIVERS.md"));
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR(core_color_light_brightness_obj, 0, core_color_light_brightness);
 

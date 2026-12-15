@@ -578,7 +578,7 @@ static void send_hw(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key, i
         mode[i] = (uint8_t)periph.mode[i];
         key = key * 31u + actual[i] * 3u + mode[i];
     }
-    // Index 11 (no peripheral): colour-sensor LED brightness; the quad colour module has none, so 255 = unsupported.
+    // Index 11 is reserved for colour-sensor LED brightness. 255 = unsupported.
     actual[11] = 255;
     mode[11] = 0;
     key = key * 31u + periph.cpu_mhz + openmbot_hw_reset_running();
