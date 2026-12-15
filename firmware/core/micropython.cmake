@@ -10,6 +10,8 @@ target_sources(usermod_openmbot_core INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/drivers/quad_color.c
     ${CMAKE_CURRENT_LIST_DIR}/drivers/shield_motor.c
     ${CMAKE_CURRENT_LIST_DIR}/native_link.c
+    ${CMAKE_CURRENT_LIST_DIR}/uart0_pm.c
+    ${CMAKE_CURRENT_LIST_DIR}/uart0_pm_logic.c
     ${CMAKE_CURRENT_LIST_DIR}/presentation.c
     ${CMAKE_CURRENT_LIST_DIR}/events.c
     ${CMAKE_CURRENT_LIST_DIR}/event_ring.c

@@ -108,6 +108,38 @@ Light sleep wakes on Wi-Fi DTIM beacons, UART activity, and internal timers. The
 stays reachable over the network without additional delay. No IMU intervention is needed
 at this level.
 
+**USB and light sleep (`uart0_pm.c`, `uart0_pm_logic.c`).**
+Automatic light sleep stops the APB clock that clocks UART0 (the CH340 USB Link / REPL). The Link and the
+MicroPython REPL drive UART0 through the raw HAL, so they took no power-management lock: TX bytes were cut
+mid-character (the host saw garbage after the first characters, then no startup delimiters or HELLO) and bytes
+the host sent while the chip slept were lost. The ROM and bootloader output is not affected (the application
+and its power manager are not running yet); the garbled capture came from the application's output. The
+following keep USB usable (`uart0_pm_hold()`, pure and host-tested):
+
+| Hold (ESP_PM_NO_LIGHT_SLEEP "uart0") | Window |
+|---|---|
+| after boot | first 30 s (a host that opens the port resets the board and can always connect) |
+| after any UART0 RX byte | 30 s, renewed by every byte |
+| around every UART0 TX write (`link_uart_write`, the only Link TX path) | write + 50 ms FIFO drain |
+| Link MAINTENANCE (raw REPL) | the whole session; REPL stdout only reaches UART0 in maintenance |
+| USB Link frame seen (power-state `usb` host_active evidence) | 30 s after the frame |
+
+`esp_sleep_enable_uart_wakeup(UART_NUM_0)` with `uart_set_wakeup_threshold(UART_NUM_0, 3)` wakes the chip on the
+first host bytes; those bytes may be lost. The host tools (`LinkClient.open_usb_session`, used by
+`NativeRobot.connect_usb`, `scripts/robot_repl.py`, `provision_wifi.py`, `usb_install.py`) therefore send a wake
+preamble of four zero delimiters (ignored by the Link decoder), wait for the startup delimiters only as a hint and
+retry HELLO four times with 0.25 s doubling backoff, repeating the preamble.
+
+mBuild UART2 push mode (ultrasonic, quad colour; report period below 100 ms) streams frames at any time. The
+lock in `mbuild.c` for it (`mbuild_set_push_active`) had no caller; the power task now sets it from the driver
+state every 100 ms, so UART2 stays on the APB clock while a fast push is active. Slower pushes (STANDBY sonar 200 ms,
+quad colour 100 ms) are not held: a frame landing in light sleep is lost and the drivers fall back to polling.
+
+Power cost: the lock only blocks light sleep inside the windows above (idle robot with no USB host: boot 30 s only,
+then none). Not yet measured on the robot; measure with `scripts/power_watch.py` as STANDBY current with the USB
+cable plugged but no port open (should equal the previous value) against a port opened and closed once (extra
+current for 30 s, then back).
+
 ---
 
 ## 5. Host Reachability — "Say Hi"

@@ -36,6 +36,9 @@ bool openmbot_core_sample_current(mbuild_sensor_t sensor, const core_sample_t *s
     return true;
 }
 void openmbot_mavlink_cmd_stay_awake(uint32_t seconds) { (void)seconds; }
+void openmbot_uart0_pm_init(void) {}
+void openmbot_uart0_pm_tx(void) {}
+void openmbot_uart0_pm_service(void) {}
 bool openmbot_link_uart_write(const uint8_t *bytes, size_t length) { (void)bytes; (void)length; return true; }
 void openmbot_host_restart(void) {}
 _Atomic uint32_t openmbot_debug_open = ~0u;

@@ -20,6 +20,7 @@
 #include "core_state.h"
 #include "native_link.h"
 #include "motion.h"
+#include "uart0_pm.h"
 
 enum {
     LINK_VERSION = 1,
@@ -176,6 +177,11 @@ void IRAM_ATTR openmbot_link_note_rx(size_t length) {
     }
 }
 
+uint32_t openmbot_link_rx_age_ms(void) {
+    uint32_t then = last_rx_us;
+    return then == 0 ? UINT32_MAX : ((uint32_t)esp_timer_get_time() - then) / 1000u;
+}
+
 uint32_t openmbot_link_maintenance_remaining_s(void) {
     if (!openmbot_link_maintenance || !maint_timer_running) {
         return 0;
@@ -245,8 +251,16 @@ static size_t decode_cobs(const uint8_t *encoded, size_t length, uint8_t *raw) {
     return written;
 }
 
+// The only UART0 TX path of the Link: light sleep must not stop the UART clock while the FIFO drains.
+static bool link_uart_write(const uint8_t *bytes, size_t length) {
+    openmbot_uart0_pm_tx();
+    bool ok = openmbot_link_uart_write(bytes, length);
+    openmbot_uart0_pm_tx();  // the drain window counts from the end of the write
+    return ok;
+}
+
 static bool uart_sink(void *context, const uint8_t *encoded, size_t length) {
-    return openmbot_link_uart_write(encoded, length);
+    return link_uart_write(encoded, length);
 }
 
 static bool write_frame(link_state_t *link, const uint8_t *raw, size_t length) {
@@ -501,6 +515,7 @@ static void dispatch(link_state_t *link) {
         // The ACK is already in the FIFO, ahead of any REPL output.
         start_maintenance_idle_timer();
         openmbot_link_maintenance = true;
+        openmbot_uart0_pm_service();  // hold the no-light-sleep lock for the whole REPL session
     }
     if (sent && reboot) {
         schedule_restart();
@@ -531,7 +546,7 @@ bool openmbot_link_session_frame(link_state_t *session, const uint8_t *encoded, 
 static void transport(void *arg) {
     link_state_t link = {.sink = uart_sink, .motion_owner = MOTION_LINK};
     static const uint8_t startup[4];
-    openmbot_link_uart_write(startup, sizeof(startup));
+    link_uart_write(startup, sizeof(startup));
     for (;;) {
         bool drained = false;
         for (unsigned budget = 0; budget < RX_BUDGET; ++budget) {
@@ -555,6 +570,7 @@ static void transport(void *arg) {
                 link.bytes[link.length++] = byte;
             }
         }
+        openmbot_uart0_pm_service();
         if (!drained) {
             vTaskDelay(1);  // budget exhausted with bytes pending: yield one tick, as before
         } else if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(NOTIFY_TIMEOUT_MS)) != 0) {
@@ -566,6 +582,7 @@ static void transport(void *arg) {
 }
 
 void openmbot_link_start(void) {
+    openmbot_uart0_pm_init();
     transport_handle = xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
         NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE);
     if (transport_handle == NULL) {
@@ -574,5 +591,6 @@ void openmbot_link_start(void) {
         openmbot_motion_set_maintenance(true);
         #endif
         openmbot_link_maintenance = true;
+        openmbot_uart0_pm_service();
     }
 }

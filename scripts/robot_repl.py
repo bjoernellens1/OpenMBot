@@ -64,8 +64,7 @@ def run(device, code, timeout=30.0):
     port = open_port(device, 10.0)
     try:
         client = LinkClient(_SerialLinkWire(port, 10.0), timeout_s=10.0)
-        client.wait_for(link.STARTUP_DELIMITERS)
-        client.hello(resync=True)
+        client.open_usb_session(wait_for_startup=True)  # wake preamble + HELLO retries (light sleep)
         client.request(link.MAINTENANCE)
         client.wait_for(b">>> ")
         port.write(b"\r\x01")

@@ -24,6 +24,8 @@ class _FixtureWire:
         self.path = path
 
     def sendall(self, data):
+        if not any(data):
+            return  # USB wake preamble (empty Link frames)
         (request,) = [frame for value in data if (frame := self.decoder.push(value)) is not None]
         operation, session, sequence, payload = request
         self.exchanges.append((operation, payload))
