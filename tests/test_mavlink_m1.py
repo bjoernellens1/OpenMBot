@@ -54,7 +54,7 @@ def test_priority_below_control_and_locks_not_held_over_sockets():
     motion = (ROOT / "firmware/core/motion.c").read_text()
     control = int(re.search(r'"core_control",[^;]*?NULL,\s*(\d+)', motion, re.S).group(1))
     assert mavlink < control
-    assert re.search(r"STACK_BYTES\s*=\s*(\d+)", text) and int(re.search(r"STACK_BYTES\s*=\s*(\d+)", text).group(1)) <= 4096
+    assert re.search(r"STACK_BYTES\s*=\s*(\d+)", text) and int(re.search(r"STACK_BYTES\s*=\s*(\d+)", text).group(1)) <= 6144  # M3 grew it from 4096 for the signature check
     assert not re.search(r"xSemaphoreTake|portENTER_CRITICAL|taskENTER_CRITICAL", text)
 
 
