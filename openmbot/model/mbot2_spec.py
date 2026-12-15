@@ -233,8 +233,8 @@ def body_parts():
         P.append(_p("alu_edge", "rbox", size=(0.020, 0.004, 0.012), radius=0.0012,
                     center=(0, side * 0.0390, -0.0055), n=2))
     # battery / shield box with vent ribs and a terminal block
-    P.append(_p("plastic", "rbox", size=(0.108, 0.084, 0.0595), radius=0.0035,
-                center=(0.025, 0, z1 + 0.02975), n=3))
+    P.append(_p("plastic", "rbox", size=(0.108, 0.084, 0.0200), radius=0.0035,
+                center=(0.025, 0, z1 + 0.0100), n=3))
     # smoked transparent shell over the shield (measured x -0.029..+0.079, y ±0.042, 50-88 mm above ground)
     P.append(_p("shell_smoke", "rbox", size=(0.110, 0.086, 0.040), radius=0.006,
                 center=(0.025, 0, 0.0371), n=3))
@@ -245,8 +245,8 @@ def body_parts():
     P.append(_p("pcb", "rbox", size=(0.012, 0.030, 0.010), radius=0.0015,
                 center=(-0.058, 0, 0.0035), n=2))
     # CyberPi controller: board, bezel, square 128x128 screen with a stylised UI
-    P.append(_p("pcb", "rbox", size=(0.084, 0.058, 0.0095), radius=0.0030,
-                center=(-0.004, 0, zb + 0.00475), n=3))
+    P.append(_p("pcb", "rbox", size=(0.034, 0.086, 0.0095), radius=0.0030,
+                center=(-0.011, 0, zb + 0.00475), n=3))
     P.append(_p("plastic", "rbox", size=(0.0375, 0.0345, 0.0016), radius=0.0020,
                 center=(SCREEN_X, 0, zt + 0.0004), n=2))
     h = SCREEN_SIZE_M / 2
