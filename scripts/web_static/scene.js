@@ -1,6 +1,8 @@
 // 3D background for the teleop page: telemetry timeline, camera, adaptive quality and the frame loop.
 // Reads TELE (set by ui.js) and the telemetry stream; never sends commands (XR input goes through TELE.xr).
-import { THREE, renderer, scene, camera, rig, key, toThree, Q, tier, $, ACC, reflect } from './core.js';
+import { THREE, renderer, scene, camera, rig, key, toThree, Q, tier, $, ACC, reflect, L } from './core.js';
+// beams and their hit glow are not mirrored into the floor (the mirrored cone showed as a huge loop)
+const noReflect = (o) => o && o.traverse((c) => c.layers.disable(L.refl));
 import { TELE } from './lib/tele.js';
 import { TelemetryBuffer } from './lib/interp.js';
 import { startStream } from './telemetry.js';
@@ -151,9 +153,9 @@ xr.onEnd = () => { fx.bg.visible = true; renderer.setClearColor(0, 0); W.setGrid
 addEventListener('visibilitychange', () => { last = performance.now(); });
 (async () => {
   let frames; try { frames = await (await fetch('/frames.json')).json(); } catch (e) { return; }
-  buildTree(frames); buildRobot(); buildSensors(); W.applyMapStyle(); reflect(N.base_footprint);
+  buildTree(frames); buildRobot(); buildSensors(); W.applyMapStyle(); reflect(N.base_footprint); noReflect(N.sonar_link);
   resize(); fx.setBackdrop(cur.mode);
-  loadMeshes().then((ok) => { TELE.glb = ok; reflect(N.base_footprint); });
+  loadMeshes().then((ok) => { TELE.glb = ok; reflect(N.base_footprint); noReflect(N.sonar_link); });
   if (tier === 'desktop') fx.loadPost(W_, H_, Q.dpr).then(applyQuality).catch(() => {});
   startStream(onTelemetry, (snap) => W.onMap(snap)); initXR();
   renderer.setAnimationLoop(frame); TELE.sceneReady = true;

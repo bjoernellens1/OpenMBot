@@ -19,6 +19,7 @@ const sprite = (size, o = 1) => { const s = new THREE.Sprite(new THREE.SpriteMat
 // HC-SR04-class transducer: about +-15 deg effective beam (30 deg cone), 0.03-3 m. Drawn as a faint, slim cone to the filtered
 // range with a small soft footprint patch of the true size (range * tan 15 deg) where it meets the obstacle.
 const HALF = THREE.MathUtils.degToRad(15), TH = Math.tan(HALF), NOECHO_LEN = 1.0, TAU_S = 0.12;
+const HIT_R = 0.025;   // hit glow radius (m)
 const beamMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   uniforms: { uColor: { value: new THREE.Color('#4cc9f0') }, uK: { value: 1 }, uFade: { value: 0 } },
@@ -52,7 +53,7 @@ function updateSonar(range, now, fresh, dt) {
   const r = s.r, col = echo ? ramp(r) : sonarCol.set('#6fb8d6');
   s.cone.scale.set(r, r, r); beamMat.uniforms.uColor.value.copy(col); beamMat.uniforms.uFade.value = echo ? 0 : 1; beamMat.uniforms.uK.value = echo ? 1 : 0.6;
   s.disc.visible = s.label.visible = echo;
-  const fp = r * TH * (1 + 0.08 * s.pulse);               // true cone footprint radius at this range (+ a small pulse)
+  const fp = HIT_R * (1 + 0.15 * s.pulse);                // small fixed-size hit glow (the true footprint is the cone's end)
   s.disc.position.x = r - 0.003; s.disc.scale.setScalar(fp); s.disc.material.color.copy(col);
   s.label.position.set(r, 0, TH * r + 0.03);
   if (echo && now - s.lastT > 200) { s.lastT = now; const t = r.toFixed(2) + ' m'; if (t !== s.txt) { s.txt = t; drawLabel(t); } }
@@ -204,7 +205,7 @@ function buildRing() {
 export function buildSensors() {
   buildSonar(); buildColor(); buildRing();
   N.base_footprint.add(pathMesh); odom.add(trail, hitPts);
-  reflect(sonar.root); for (const s of shafts) reflect(s.f); reflect(pathMesh); reflect(trail); reflect(hitPts);
+  for (const s of shafts) reflect(s.f); reflect(pathMesh); reflect(trail); reflect(hitPts);
 }
 export const resetSensors = () => { hitT.fill(-1e9); stampT.fill(-1e9); trN = 0; };
 export const sensors = { addHit, tick(cur, disp, now, dt, fresh) {
