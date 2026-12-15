@@ -446,7 +446,8 @@ def test_slam_browser_replays_walls_for_late_join_and_clears_on_reset():
                     "pose": {"x": 1, "y": 0, "yaw": 0, "z": 0, "pitch": 0, "roll": 0, "q": (1, 0, 0, 0)}}
 
         def slam_control(self, action, generation):
-            assert action in (3, 4) and generation == self.walls.map_generation
+            assert action in (3, 4, 5) and generation == self.walls.map_generation
+            self.calls.append(action)
             if action == 3:
                 self.walls = SimpleNamespace(map_generation=generation + 1, cycle=1, time_us=5_100_000, rows=())
             return {"accepted": True, "duplicate": False, "result": 0, "reason": 0}
@@ -473,6 +474,7 @@ def test_slam_browser_replays_walls_for_late_join_and_clears_on_reset():
                 page.locator("#drawerbtn").click()
             page.locator("#slam-sweep").click(timeout=5000)
             playwright.expect(page.locator("#slam-request")).to_have_text("Accepted by robot. Waiting for state…")
+            assert [action for action in peer.calls if action in (4, 5)] == [5, 4]
             peer.sweep_active = True
             playwright.expect(page.locator("#slam-sweep")).to_have_text("End sweep")
             page.locator("#slam-reset").click(timeout=5000)

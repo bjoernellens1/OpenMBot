@@ -262,8 +262,11 @@ async function requestSlam(action,applied){
   $('slam-request').textContent='Sending to robot…';
   renderSlam(TELE.s);
   try{
-    const r=await postJson('/api/slam',{action,map_generation:slam.map_generation,robot_generation:TELE.tel.robot_generation});
-    const ack=await r.json();
+    const command={action,map_generation:slam.map_generation,robot_generation:TELE.tel.robot_generation};
+    const latched=action===4&&slam.sweep_auto_ended;
+    let ack=latched?await (await postJson('/api/slam',{...command,action:5})).json():null;
+    if(slamPending!==pending)return;
+    if(!ack||ack.accepted)ack=await (await postJson('/api/slam',command)).json();
     if(slamPending!==pending)return;
     if(!ack.accepted){$('slam-request').textContent=ack.error||`Robot declined the request (${ack.reason}).`;slamPending=null;return}
     Object.assign(pending,{applied,until:performance.now()+3000});

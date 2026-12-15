@@ -255,14 +255,14 @@ class MavlinkRobot:
                 messages = self._mav.parse_buffer(data) or []
             now = self._clock()
             for message in messages:
-                if message.get_srcSystem() == ROBOT_SYSTEM:
-                    kind = message.get_type()
-                    if kind == "UNKNOWN_42220":
-                        self._read_power(message.get_msgbuf(), now)
-                    elif kind in ("UNKNOWN_42260", "UNKNOWN_42261"):
-                        self._read_slam(message.get_msgbuf(), now)
-                    else:
-                        self._on_message(message, now)
+                kind = message.get_type()
+                # pymavlink's common parser keeps raw bytes but drops the source header of unknown IDs.
+                if kind == "UNKNOWN_42220":
+                    self._read_power(message.get_msgbuf(), now)
+                elif kind in ("UNKNOWN_42260", "UNKNOWN_42261"):
+                    self._read_slam(message.get_msgbuf(), now)
+                elif message.get_srcSystem() == ROBOT_SYSTEM:
+                    self._on_message(message, now)
             # Dispatch command acknowledgements before optional observer work on the same socket.
             tap = self.on_datagram
             if tap is not None:
@@ -275,7 +275,9 @@ class MavlinkRobot:
                 from . import mavlink_openmbot
                 self._power_mav = mavlink_openmbot.MAVLink(None)
                 self._power_mav.robust_parsing = True
-            message = self._power_mav.decode(frame)
+            message = self._power_mav.decode(bytearray(frame))
+            if message.get_srcSystem() != ROBOT_SYSTEM or message.get_srcComponent() != ROBOT_COMPONENT:
+                return
             decoded = power_state.decode(message)
             with self._state:
                 self._power = (now, decoded)
@@ -290,6 +292,8 @@ class MavlinkRobot:
                 self._power_mav = mavlink_openmbot.MAVLink(None)
                 self._power_mav.robust_parsing = True
             message = self._power_mav.decode(bytearray(frame))
+            if message.get_srcSystem() != ROBOT_SYSTEM or message.get_srcComponent() != ROBOT_COMPONENT:
+                return
             kind = message.get_type()
             with self._state:
                 if message.frame_id != 1 or not self.clock_sync.device_stamp_possible(message.time_us, now):

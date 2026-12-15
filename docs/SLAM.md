@@ -501,6 +501,6 @@ Gazebo Harmonic seed 42120 recorded a flat route with three sweeps, a forward di
 | Recorded sensors | 2.0 cm / 1.28° | 1.0 cm / 0.45° |
 | Injected wheel scale and gyro bias | 7.8 cm / 9.83° | 1.5 cm / 0.60° |
 
-The C and Python pipelines found four matching walls in both replays. Their terminal positions agreed within 1 µm. This single route exercises simulated direct echoes, including missed returns. It leaves Gazebo multipath, real sonar, slip during sweeps and the installed firmware unqualified.
+The C and Python pipelines found four matching walls in both replays. Their terminal positions agreed within 1 µm. A third replay removed 86 valid echoes in bursts and added 0.45 m to another 27 echoes. With the injected wheel and gyro errors, SLAM kept four walls and finished 2.6 cm and 0.98° from Gazebo truth. These synthetic range faults exercise dropout and delayed-return behavior. Real sonar, physical slip during sweeps and the installed firmware still need bench validation.
 
 The next localization step is to apply a quality-gated, timestamp-matched map-to-odometry transform to the global map. The controller and local obstacle map should retain continuous fused odometry. Feeding SLAM corrections back into the onboard estimate needs separate validation of innovations, dropouts, false wall matches and relocalization against independent pose truth.

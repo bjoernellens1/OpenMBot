@@ -2,6 +2,7 @@
 release"): packets packed by the firmware's generated C headers decode to the documented values, cycles assemble atomically, late and
 rebooted datagrams are handled, and a concurrent reader never sees a mixed cycle or generation."""
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -23,12 +24,12 @@ DEC = dialect.MAVLink(None)
 DEC.robust_parsing = True
 
 
-def state_frame(time_us=1_000_000, gen=1, walls=0, cycle=1, flags=1, **kw):
+def state_frame(time_us=1_000_000, gen=1, walls=0, cycle=1, flags=1, encoder=ENC, **kw):
     f = dict(time_us=time_us, pose_time_us=time_us - 1000, x=0.0, y=0.0, yaw=0.0, cov_x=0.0, cov_y=0.0, cov_yaw=0.0, wheel_scale=1.0,
              gyro_bias=0.0, cpu_us_per_s=0, sweeps=0, closures=0, rejected=0, ring_drops=0, bracket_rejects=0, map_generation=gen,
              walls=walls, wall_cycle=cycle, stack_free_bytes=3000, frame_id=1, flags=flags)
     f.update(kw)
-    return dialect.MAVLink_openmbot_slam_state_message(**f).pack(ENC)
+    return dialect.MAVLink_openmbot_slam_state_message(**f).pack(encoder)
 
 
 def wall_frame(index, count, gen=1, cycle=1, time_us=1_000_000, x0=0.0, last_obs_us=5, k=0, obs=3):
@@ -79,6 +80,29 @@ def test_c_headers_and_python_decoder_agree(tmp_path):
     assert ENC is not None and dialect.MAVLINK_MSG_ID_OPENMBOT_SLAM_STATE == slam_wire.MSG_ID_SLAM_STATE == 42260
     assert dialect.MAVLINK_MSG_ID_OPENMBOT_SLAM_WALL == slam_wire.MSG_ID_SLAM_WALL == 42261
     assert mav2.MAV_CMD_USER_5 != slam_wire.MAV_CMD_SLAM_CONTROL == 42120
+
+
+def test_private_packets_reach_the_snapshot_over_udp(robot):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        receiver.bind(("127.0.0.1", 0))
+        receiver.settimeout(0.1)
+        robot._sock = receiver
+        received = threading.Event()
+        robot.on_datagram = lambda _data, _now: received.set()
+        thread = threading.Thread(target=robot._read_loop)
+        thread.start()
+        try:
+            foreign = dialect.MAVLink(None, 2, 1)
+            packet = state_frame(encoder=foreign, time_us=2_000_000, gen=9)
+            packet += state_frame(walls=1, flags=9) + wall_frame(0, 1)
+            sender.sendto(packet, receiver.getsockname())
+            assert received.wait(2.0)
+            state, walls = robot.slam_snapshot()
+            assert state["pose_valid"] and state["map_generation"] == walls.map_generation == 1
+            assert len(walls.rows) == 1
+        finally:
+            robot._closing.set()
+            thread.join(2.0)
 
 
 def test_snapshot_is_a_copy_and_walls_are_immutable(robot):

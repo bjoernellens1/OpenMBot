@@ -339,6 +339,26 @@ def test_control_records_use_the_reserve_when_samples_fill_the_ring(feed_lib):
     assert types[-1] == 1 and types.count(1) == 1                                        # the BEGIN marker got in although samples were dropped
 
 
+def test_accepted_reset_waits_for_a_slot_even_when_reserve_is_full(feed_lib):
+    f = Feed(feed_lib)
+    f.enable()
+    f.pose(1_000_000)
+    f.pose(1_010_000)
+    for _ in range(119):
+        f.sonar(1_005_000)
+    for _ in range(8):
+        assert feed_lib.slam_ctl_request(3, 0) == 0
+    f.pose(1_020_000)
+    assert feed_lib.slam_feed_pending() == 128
+    assert feed_lib.slam_ctl_request(3, 0) == 0
+    generation = feed_lib.slam_ctl_generation()
+    f.pose(1_030_000)
+    assert len(f.pop_all()) == 128
+    f.pose(1_040_000)
+    assert [(r.type, r.gen) for r in f.pop_all()] == [(3, generation)]
+    assert feed_lib.slam_feed_drops() == 0
+
+
 def test_markers_stay_in_order_with_samples_and_wait_for_a_pending_sample(feed_lib):
     f = Feed(feed_lib)
     f.enable()

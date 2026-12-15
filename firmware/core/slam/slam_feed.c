@@ -37,6 +37,10 @@ static int ctl_post(int action) {                                     // command
     unsigned h = atomic_load_explicit(&ctl_qh, memory_order_relaxed);
     if (h - atomic_load_explicit(&ctl_qt, memory_order_acquire) >= CTLQ) return 0;
     ctl_q[h % CTLQ] = (uint8_t)action;
+    if (action == SLAM_ACT_ENABLE || action == SLAM_ACT_RESET) {
+        atomic_store(&ctl_want_sweep, 0);
+        atomic_fetch_add(&ctl_gen, 1u);
+    }
     atomic_store_explicit(&ctl_qh, h + 1u, memory_order_release);
     return 1;
 }
@@ -50,8 +54,6 @@ int slam_ctl_request(int action, unsigned guard) {
     case SLAM_ACT_ENABLE:
         if (enabled) return SLAM_CTL_DUPLICATE;
         if (!ctl_post(action)) return SLAM_CTL_BUSY;
-        atomic_store(&ctl_want_sweep, 0);
-        atomic_fetch_add(&ctl_gen, 1u);                              // a fresh map: odometry continuity was lost while disabled
         atomic_store_explicit(&ctl_enabled, 1, memory_order_release);
         return SLAM_CTL_OK;
     case SLAM_ACT_DISABLE:
@@ -62,8 +64,6 @@ int slam_ctl_request(int action, unsigned guard) {
     case SLAM_ACT_RESET:
         if (!enabled) return SLAM_CTL_NOT_ENABLED;
         if (!ctl_post(action)) return SLAM_CTL_BUSY;
-        atomic_store(&ctl_want_sweep, 0);
-        atomic_fetch_add(&ctl_gen, 1u);
         return SLAM_CTL_OK;
     case SLAM_ACT_SWEEP_BEGIN:
     case SLAM_ACT_SWEEP_END:
@@ -146,6 +146,7 @@ static int sync_control(void) {
         if (t == atomic_load_explicit(&ctl_qh, memory_order_acquire)) break;
         int action = ctl_q[t % CTLQ];
         if ((action == SLAM_ACT_SWEEP_BEGIN || action == SLAM_ACT_SWEEP_END) && n_pend != 0) break;   // a marker never overtakes an older sonar sample
+        if (slam_feed_pending() >= SLAM_FEED_RING) return 0;           // leave the accepted request queued until it can enter the ring
         atomic_store_explicit(&ctl_qt, t + 1u, memory_order_release);
         if (action == SLAM_ACT_ENABLE || action == SLAM_ACT_RESET) {
             reset_record();
@@ -208,6 +209,7 @@ static void settle_pending(void) {
 void slam_feed_pose(int64_t t_us, float x, float y, float z, const float q[4]) {
     if (!sync_control()) return;
     if (last_pose_t != 0 && (t_us < last_pose_t || t_us - last_pose_t > SLAM_FEED_SESSION_GAP_US)) {
+        if (slam_feed_pending() >= SLAM_FEED_RING) return;             // retry the reset with the next pose
         atomic_fetch_add(&ctl_gen, 1u);                              // estimator reset, sleep or wake: the old map does not continue
         atomic_fetch_add_explicit(&n_auto, 1u, memory_order_relaxed);
         reset_record();
