@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from openmbot import sim_arena, slam, slam_lines  # noqa: E402
+slim = slam_lines
 from openmbot.sim_arena import ArenaRobot  # noqa: E402
 from test_sparse_map_quality import box_distance, metrics, occupied_cells  # noqa: E402
 
@@ -41,7 +42,7 @@ class Clock:
 
 def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, scale=1.03, gyro_bias_rps=0.0015,
               res=0.04, max_s=600.0, steer="truth", algo="grid", boxes=sim_arena.DEFAULT_BOXES, room=None,
-              sweep_m=1.0, planner_kw=None, **pf_args):
+              sweep_m=1.0, planner_kw=None, tilt=None, **pf_args):
     """Drive the waypoints with a sweep every metre; returns a dict with the trace, both filters and the arena.
     steer="truth" aims with the simulator's ground-truth pose (the tests); steer="own" aims with the filter's own
     slam.pose() and stops and sweeps when the sonar sees something closer than STOP_RANGE_M."""
@@ -100,8 +101,11 @@ def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, sca
             if ev["kind"] == "sonar":
                 last_range = ev["range_m"]
                 od = odo.update(t, ev["pose"])
+                rng_m, att = ev["range_m"], None
+                if tilt:
+                    rng_m, att = tilted(tilt, t - 100.0, ev["range_m"])
                 for f in filters:
-                    f.add_sample(t, od, ev["range_m"])
+                    f.add_sample(t, od, rng_m, att) if att is not None and f is pf else f.add_sample(t, od, ev["range_m"])
                 trace.append((t, ev["pose"], od, pf.pose()))
                 tx, ty, tyaw = ev["pose"]
                 sx, sy = tx + slam.SENSOR_FORWARD_M * math.cos(tyaw), ty + slam.SENSOR_FORWARD_M * math.sin(tyaw)
@@ -143,12 +147,35 @@ L_ROOM_WAYPOINTS = [(0.3, -1.0), (0.3, -2.3), (-0.6, -3.0), (-2.4, -3.0), (-2.4,
 SCENARIOS = {
     "arena": {},
     "laps": {"waypoints": WAYPOINTS * 3, "scale": 1.05, "gyro_bias_rps": 0.004, "max_s": 1500.0},      # 3 laps, 1.7x the drift
-    # closure stress: sweeps only every 4 m (and no uncertainty trigger) over 3 laps with the strong drift, so the pose is
+    # closure stress: sweeps only every 2 m (and no uncertainty trigger) over 3 laps with the strong drift, so the pose is
     # metres off before a wall is seen again
-    "sparse": {"waypoints": WAYPOINTS * 3, "scale": 1.05, "gyro_bias_rps": 0.004, "max_s": 1500.0, "sweep_m": 4.0,
+    "sparse": {"waypoints": WAYPOINTS * 3, "scale": 1.05, "gyro_bias_rps": 0.004, "max_s": 1500.0, "sweep_m": 2.0,
                "planner_kw": {"sigma_m": 9.0, "sigma_yaw_rad": 9.0}},
+    # 6D pose input: 2.5 deg pitch / 1.5 deg roll wobble all the time, a 6 deg bump (jolt flag) 0.4 s every 7 s and a 15 deg nose-down phase of 3 s every 25 s (floor echoes at 0.23 m)
+    "tilt": {"tilt": {"wobble_deg": 2.5, "nose_down": (25.0, 3.0, 15.0), "jolt": (7.0, 0.4)}},
     "lroom": {"waypoints": L_ROOM_WAYPOINTS, "boxes": L_ROOM_BOXES, "max_s": 900.0},
 }
+
+
+def tilted(tilt, t, range_m):
+    """Simulated 6D attitude and the sonar range the tilted chassis really returns: a pitch/roll wobble (`wobble_deg`, 0.7 / 0.9 Hz),
+    nose-down phases `nose_down` = (period s, duration s, pitch deg) and the measured slant range, or the floor echo when the beam
+    axis hits the floor first. Returns (range, (roll, pitch, z, jolt))."""
+    w = math.radians(tilt.get("wobble_deg", 0.0))
+    pitch, roll = w * math.sin(2 * math.pi * 0.7 * t), 0.6 * w * math.sin(2 * math.pi * 0.9 * t + 1.0)
+    nd = tilt.get("nose_down")
+    if nd and t % nd[0] < nd[1] and t > nd[0]:
+        pitch = -math.radians(nd[2])
+    jolt = False
+    jt = tilt.get("jolt")
+    if jt and t % jt[0] < jt[1] and t > jt[0]:                         # a bump: 6 deg pitch spike, jolt flag set
+        pitch, jolt = math.radians(6.0), True
+    if range_m is None:
+        range_m = math.inf
+    slant = range_m / math.cos(pitch)
+    if pitch < 0.0 and slim.SENSOR_HEIGHT_M / math.sin(-pitch) < slant:
+        slant = slim.SENSOR_HEIGHT_M / math.sin(-pitch)                  # floor echo
+    return (slant if slant <= 3.0 else None), (roll, pitch, 0.0, jolt)
 
 
 def pose_errors(trace, which):

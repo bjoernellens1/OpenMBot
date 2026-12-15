@@ -21,6 +21,11 @@ import numpy as np
 from .model import mbot2_spec
 
 SENSOR_FORWARD_M = mbot2_spec.FRAME["sonar_link"].xyz[0]
+SENSOR_HEIGHT_M = mbot2_spec.FRAME["sonar_link"].xyz[2] + mbot2_spec.WHEEL_RADIUS_M    # above the floor
+VHALF = math.radians(0.5)          # pitch uncertainty added to the beam axis in the floor test (the beam fan itself is treated as flat:
+                                   # a level robot would otherwise see the floor beyond 0.7 m; real floor echoes come with a tilted nose)
+TILT_MAX = math.radians(3.0)       # no RCD / line samples above this roll or pitch
+Z_FLAT_M = 0.05                    # |z - z at start| above this contradicts the flat-floor assumption
 HALF = math.radians(15.0)                  # sonar cone half angle
 MAX_INC = math.radians(38.0)               # no echo beyond this incidence
 HALF_PI = 0.5 * math.pi
@@ -209,8 +214,17 @@ def extract_walls(beta, r, px, py, prior=None):
         ray = np.where(off <= HALF, al, beta[inl] + np.sign(wrap_arr(al - beta[inl])) * HALF)
         hx, hy = px[inl] + r[inl] * np.cos(ray), py[inl] + r[inl] * np.sin(ray)
         tau = -math.sin(al) * hx + math.cos(al) * hy
-        walls.append({"al": al, "d": d, "cov": cov, "n": n, "tau": (float(tau.min()), float(tau.max()))})
+        walls.append({"al": al, "d": d, "cov": cov, "n": n, "tau": (float(tau.min()), float(tau.max())),
+                      "edge": bool(tau.min() > -0.05 or tau.max() < 0.05)})   # the foot of the perpendicular is at the end of the surface
     return walls
+
+
+def quat_to_ypr(w, x, y, z):
+    """(yaw, pitch, roll) [rad] of a unit quaternion, ZYX order."""
+    yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    pitch = math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x))))
+    roll = math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+    return yaw, pitch, roll
 
 
 def wrap_arr(a):
@@ -255,6 +269,9 @@ class LineSlam:
         self.mark_updates = 0
         self.last_range = None
         self._joint = True
+        self._z0 = None
+        self.gated = 0
+        self.floor_rejects = 0
 
     # -- interface of GridSlam ------------------------------------------------------------------------------------
     def pose(self):
@@ -275,15 +292,42 @@ class LineSlam:
             self.sweeping = False
             self._process_sweep()
 
-    def add_sample(self, t, odo_pose, range_m):
+    def add_sample(self, t, odo_pose, range_m, att=None):
+        """One sonar sample at odometry pose (x, y, yaw). att = (roll, pitch[, z[, jolt]]) from the fused 6D pose (pitch > 0 nose
+        up, rad; z m above the start; jolt: truthy while the chassis is jolted) or None for a level robot. With att the ray is
+        projected in 3D (slant range r -> horizontal r cos(pitch), sensor offset rotated), echoes the beam axis +- VHALF could only
+        have got from the floor are dropped, and samples at |roll|, |pitch| > TILT_MAX, in a jolt or with z off the flat floor are
+        dropped for the wall map (the pose still predicts)."""
         self._predict(t, odo_pose)
         self.last_range = range_m
         if range_m is None:
             return
+        cp = 1.0
+        if att is not None:
+            roll, pitch = att[0], att[1]
+            z = att[2] if len(att) > 2 else 0.0
+            if len(att) > 3 and att[3]:
+                self.gated += 1
+                return
+            if self._z0 is None:
+                self._z0 = z
+            low = pitch - VHALF                                   # elevation of the lowest ray of the beam axis
+            if low < 0.0 and range_m * math.sin(-low) >= SENSOR_HEIGHT_M - 0.01:       # it reaches the floor before range_m
+                self.floor_rejects += 1
+                return
+            if abs(roll) > TILT_MAX or abs(pitch) > TILT_MAX or abs(z - self._z0) > Z_FLAT_M:
+                self.gated += 1
+                return
+            cp = math.cos(pitch)
         if self.sweeping:
-            self._buf.append((t, self._odo[0], self._odo[1], self._yaw, range_m))
+            self._buf.append((t, self._odo[0], self._odo[1], self._yaw, range_m * cp, cp))
         elif self.n:
-            self._forward(range_m)
+            self._forward(range_m * cp)
+
+    def add_odometry6(self, t, x, y, z, quat, range_m, jolt=False):
+        """MAVLink ODOMETRY input: position, quaternion (w, x, y, z; ZYX, yaw CCW) and the sonar range of the same instant."""
+        yaw, pitch, roll = quat_to_ypr(*quat)
+        self.add_sample(t, (x, y, yaw), range_m, (roll, pitch, z, jolt))
 
     # -- prediction --------------------------------------------------------------------------------------------------
     def _predict(self, t, odo):
@@ -338,14 +382,14 @@ class LineSlam:
         self._buf = []
         if len(buf) < 60:
             return
-        t, ox, oy, yaw, r = (np.array(c, np.float64) for c in zip(*buf))
+        t, ox, oy, yaw, r, cp = (np.array(c, np.float64) for c in zip(*buf))
         t1, ox1, oy1, yaw1 = self._t, self._odo[0], self._odo[1], self._yaw
         bias, kap = float(self.x[4]), float(self.x[3])
         psi = (yaw - yaw1) + bias * (t1 - t)                     # sensor heading in the end frame
         c1, s1 = math.cos(yaw1), math.sin(yaw1)
         cx = ((ox - ox1) * c1 + (oy - oy1) * s1) * (1 + kap)
         cy = (-(ox - ox1) * s1 + (oy - oy1) * c1) * (1 + kap)
-        px, py = cx + SENSOR_FORWARD_M * np.cos(psi), cy + SENSOR_FORWARD_M * np.sin(psi)
+        px, py = cx + SENSOR_FORWARD_M * cp * np.cos(psi), cy + SENSOR_FORWARD_M * cp * np.sin(psi)
         prior = [k * HALF_PI - float(self.x[2]) for k in range(4)] if self.frame_set else None
         walls = extract_walls(psi, r, px, py, prior)
         self.sweeps += 1
@@ -384,6 +428,8 @@ class LineSlam:
             return
         med = sorted(ry[i] for i in cand)[len(cand) // 2]
         for i in cand:
+            if walls[i]["edge"]:
+                continue
             sig = max(math.sqrt(walls[i]["cov"][0, 0]), math.radians(0.8)) * 1.3
             if abs(ry[i] - med) > math.radians(2.5) + 3.0 * sig:
                 continue
@@ -412,7 +458,8 @@ class LineSlam:
         k = int(round((th + w["al"]) / HALF_PI)) % 4
         a = k * HALF_PI
         ry = wrap(th + w["al"] - a)
-        if abs(ry) > math.radians(8.0):                              # not a Manhattan wall (after the heading update)
+        tol = math.radians(8.0) if not self._joint else math.radians(2.0) + 3.0 * math.sqrt(max(float(self.P[2, 2]), 0.0) + math.radians(1.0) ** 2)
+        if abs(ry) > min(tol, math.radians(8.0)):                    # not a Manhattan wall (a box corner, a skewed object)
             self.skipped += 1
             return "skip"
         ca, sa = math.cos(a), math.sin(a)
@@ -420,6 +467,8 @@ class LineSlam:
         ext = self._map_extent(w, a)
         sig_d = max(math.sqrt(w["cov"][1, 1]), 0.008) * 1.3
         sig_a = max(math.sqrt(w["cov"][0, 0]), math.radians(0.8)) * 1.3
+        if w["edge"]:                      # a surface edge / box corner next to the robot biases the bearing: distance only
+            sig_a = math.radians(6.0)
         R = np.array([[sig_d ** 2]], self.dt) if not self._joint else np.array([[sig_a ** 2, 0.0], [0.0, sig_d ** 2]], self.dt)
         d_pred_base = -ca * px - sa * py
         best = None
