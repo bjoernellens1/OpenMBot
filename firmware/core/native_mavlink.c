@@ -578,13 +578,9 @@ static void send_hw(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key, i
         mode[i] = (uint8_t)periph.mode[i];
         key = key * 31u + actual[i] * 3u + mode[i];
     }
-    {
-        // Index 11 (no peripheral): colour-sensor LED brightness the firmware applies, percent 0..100.
-        const openmbot_color_light_state_t light = openmbot_color_light_state();
-        actual[11] = light.effective_pct;
-        mode[11] = light.autom ? 0 : 1;  // 0 auto (capped by the robot state), 1 fixed at the user's brightness
-        key = key * 31u + actual[11] * 5u + mode[11];
-    }
+    // Index 11 (no peripheral): colour-sensor LED brightness; the quad colour module has none, so 255 = unsupported.
+    actual[11] = 255;
+    mode[11] = 0;
     key = key * 31u + periph.cpu_mhz + openmbot_hw_reset_running();
     const int64_t since = now_us - *last_sent_us;
     if (shield.needs_power_cycle && now_us - *last_text_us >= 10000000) {
