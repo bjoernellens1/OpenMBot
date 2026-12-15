@@ -244,6 +244,12 @@ class ModeRobot:
         # Both backends take their own snapshot lock. Never hold up the viewer for a radio ACK.
         return self._active().telemetry()
 
+    def note_browser_activity(self):
+        if self.mode == "real":
+            note = getattr(self.real, "note_browser_activity", None)
+            if note is not None:
+                note()
+
     def reset_sim(self):
         with self._lock:
             self.sim.reset()
@@ -338,6 +344,12 @@ class ReconnectingRobot:
     def telemetry(self):
         """MAVLink-sourced fields of the real robot; {} until streams arrive or without pymavlink."""
         return self.mavlink.snapshot() if self.mavlink is not None else {}
+
+    def note_browser_activity(self):
+        # Snapshot the open session. Browser presence does not start a connection or wait for an ACK.
+        note = getattr(self._robot, "note_browser_activity", None)
+        if note is not None:
+            note()
 
     def close(self):
         if self.mavlink is not None:
@@ -496,6 +508,8 @@ class TelemetryHub:
         self._last_sample = s
         self._screen_sent = screen
         t_s = s.device_time_us / 1e6 if s.device_time_us is not None else s.timestamp_s
+        rng = range_to_m(s.range_m if s.range_m is not None else tel.get("range_m"))
+        t_echo = s.range_device_time_us if s.range_device_time_us is not None else s.device_time_us
         have_wheels = s.left_encoder_rad is not None and s.right_encoder_rad is not None
         imu = tel.get("imu_yaw")
         imu_ok = imu is not None and tel.get("yaw_gyro") is not None   # a gyro flagged invalid publishes yaw 0
@@ -508,15 +522,22 @@ class TelemetryHub:
         if pose and tel.get("pose_source", "simulator") != "device-estimate":
             x, y, yaw, source = pose["x"], pose["y"], pose["yaw"], tel.get("pose_source", "simulator")
         elif pose or have_wheels:
-            # Real robot: the device estimate is used unless it contradicts the wheels (stuck at the origin while
-            # they turn) or is missing; then host odometry fused with the IMU yaw takes over, per sample.
+            # Device pose and host odometry both use the wheels for translation. Hold either source on slip.
+            lifted = self.lift.lifted
             if have_wheels:
+                tilt = tel.get("tilt")
+                echo = None
+                if (rng is not None and s.range_device_time_us is not None and s.device_time_us is not None
+                        and abs(s.device_time_us - t_echo) <= 250_000 and imu is not None):
+                    echo = (t_echo / 1e6, rng, imu)
                 lifted = self.lift.update(s.timestamp_s, self.odom.left_rad_s, self.odom.right_rad_s, tel.get("gyro_z"),
-                                          tel.get("accel_x_g"), _CAL.wheel_radius_m, _CAL.wheel_track_m)
+                                          tel.get("accel_x_g"), _CAL.wheel_radius_m, _CAL.wheel_track_m,
+                                          pitch=tilt[1] if tilt is not None else None, near_echo=echo)
             dev = (pose["x"], pose["y"], pose["yaw"]) if pose else None
             out, source, quality = self.selector.update(
                 s.timestamp_s, dev, (ox, oy, oyaw) if have_wheels else None,
-                (fx, fy, fyaw) if have_wheels and imu_cont is not None else None, hold=lifted)
+                (fx, fy, fyaw) if have_wheels and imu_cont is not None else None,
+                hold=lifted, device_stamp_us=tel.get("pose_t_us"))
             x, y, yaw = out if out is not None else (None, None, None)
             if source == "device-estimate" and tel.get("pose_t_us") is not None:
                 pose_t_us = tel["pose_t_us"]
@@ -526,7 +547,6 @@ class TelemetryHub:
         roll = pitch = None
         if tel.get("tilt"):
             roll, pitch = self.tilt.update(*tel["tilt"])
-        rng = range_to_m(s.range_m if s.range_m is not None else tel.get("range_m"))
         if x is not None and not self._sim_stream:
             # real link: pose and sample both carry device time; map at the pose interpolated to the echo's stamp
             t_pose = (tel["pose_t_us"] if tel.get("pose_t_us") is not None and source == "device-estimate" else pose_t_us) / 1e6
@@ -534,7 +554,6 @@ class TelemetryHub:
                 self.track = type(self.track)()
             self._track_t = t_pose
             self.track.add(t_pose, x, y, yaw)
-            t_echo = (s.range_device_time_us if s.range_device_time_us is not None else s.device_time_us)
             if not lifted:       # on a stand the body does not move: no new map evidence
                 px, py, pyaw = self.track.at(t_echo / 1e6) if t_echo is not None else (x, y, yaw)
                 self._map_sample(t_echo / 1e6 if t_echo is not None else t_s, px, py, pyaw, rng)
@@ -770,6 +789,9 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                 if turn:
                     held[(0, turn)] = deadline
                 teleop.held = held
+            note = getattr(teleop.robot, "note_browser_activity", None)
+            if note is not None:
+                note()
             self.reply(200, json.dumps(state_of(teleop)).encode(), "application/json")
 
         def _control(self, path, body):

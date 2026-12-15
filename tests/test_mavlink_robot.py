@@ -37,6 +37,7 @@ class FakeRobot:
         self.streaming = True        # False: only the heartbeat, like a robot whose peer was taken by someone else
         self.setpoint_times = []     # host receipt times of SET_POSITION_TARGET_LOCAL_NED
         self.heartbeat_rx = 0        # heartbeats from the host
+        self.stay_awake_commands = []  # (hold seconds, signed) received from the browser's session
         self.answer_timesync = True  # False: a lost TIMESYNC reply (Wi-Fi), which used to stall the control loop
         self.audio_commands = []     # (params) of MAV_CMD_USER_4 received
         self.audio_result = mav2.MAV_RESULT_ACCEPTED
@@ -98,6 +99,9 @@ class FakeRobot:
                             self.setpoint_times.append((self.clock or time.monotonic)())
                         elif message.get_type() == "HEARTBEAT":
                             self.heartbeat_rx += 1
+                        elif message.get_type() == "COMMAND_LONG" and message.command == 31010:
+                            self.stay_awake_commands.append(
+                                (message.param1, bool(message.get_msgbuf()[2] & 1)))  # MAVLink 2 signed incompat flag
                         if message.get_type() == "TIMESYNC" and message.tc1 == 0 and self.answer_timesync:
                             reply = self.encoder.timesync_encode(self.device_us() * 1000, message.ts1)
                             self.sock.sendto(reply.pack(self.encoder), self.peer)

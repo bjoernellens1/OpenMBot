@@ -221,5 +221,6 @@ export function buildSensors() {
 export const resetSensors = () => { hitT.fill(-1e9); stampT.fill(-1e9); trN = 0; };
 export const sensors = { addHit, tick(cur, disp, now, dt, fresh) {
   updatePath(dt); ring.position.set(disp.x, disp.y, 0); yawArm.rotation.z = disp.yaw; imuArm.visible = cur.yawImu != null; imuArm.rotation.z = cur.yawImu || 0;
-  pushTrail(disp.x, disp.y); updateSonar(cur.range, now, fresh, dt); updateColor(cur.colors, cur.colorsFresh, now); fadeHits(now);
+  if (!cur.onStand) pushTrail(disp.x, disp.y);
+  updateSonar(cur.range, now, fresh, dt); updateColor(cur.colors, cur.colorsFresh, now); fadeHits(now);
 } };

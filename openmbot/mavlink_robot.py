@@ -69,6 +69,9 @@ class MavlinkRobot:
     STALE_RANGE_S = 1.0
     STREAM_QUIET_S = 1.0    # no stream message for this long: re-assert ourselves as the robot's peer
     REASSERT_PERIOD_S = 0.25
+    VIEWER_ACTIVE_S = 2.0
+    VIEWER_WAKE_PERIOD_S = 15.0
+    VIEWER_WAKE_HOLD_S = 45.0
 
     def __init__(self, sock, signing_key: bytes, *, clock: Callable[[], float] = monotonic,
                  timeout_s: float = 2.0):
@@ -114,6 +117,7 @@ class MavlinkRobot:
         self._last_refusal = None
         self._values = {}           # NAMED_VALUE_INT
         self._target = None         # (linear_mps, yaw_rate_frd, deadline_s)
+        self._viewer_until = float("-inf")
         self.on_datagram = None     # optional tap(datagram, receipt_s): lets a telemetry reader share this one socket
         self._threads = [threading.Thread(target=self._read_loop, name="mavlink-rx", daemon=True),
                          threading.Thread(target=self._send_loop, name="mavlink-tx", daemon=True)]
@@ -316,6 +320,7 @@ class MavlinkRobot:
 
     def _send_loop(self):
         next_sync = 0.0
+        next_wake = 0.0
         while not self._closing.is_set():
             self._wake.wait(self.SETPOINT_PERIOD_S)
             self._wake.clear()
@@ -324,6 +329,7 @@ class MavlinkRobot:
             now = self._clock()
             with self._state:
                 target, armed = self._target, self._armed
+                viewer_active = now < self._viewer_until
                 if target is not None and now >= target[2]:
                     self._target = None  # duration over: stop below (as the Link lease expiry disarms)
                     self._armed = False
@@ -345,6 +351,12 @@ class MavlinkRobot:
                 if now >= next_sync:
                     self._send_timesync()
                     next_sync = now + self.SYNC_INTERVAL_S
+                if viewer_active and now >= next_wake:
+                    self._trace("tx_stay_awake", hold_s=self.VIEWER_WAKE_HOLD_S)
+                    self._send(self._mav.command_long_encode(
+                        ROBOT_SYSTEM, ROBOT_COMPONENT, mavlink.MAV_CMD_USER_1, 0,
+                        self.VIEWER_WAKE_HOLD_S, 0, 0, 0, 0, 0, 0))
+                    next_wake = now + self.VIEWER_WAKE_PERIOD_S
             except OSError:
                 if self._closing.is_set():
                     return
@@ -416,6 +428,11 @@ class MavlinkRobot:
         return REASONS[code] if 0 <= code < len(REASONS) else f"code {code}"
 
     # ------------------------------------------------------------------ NativeRobot interface
+
+    def note_browser_activity(self):
+        """Renew a short, power-only hold while the web controller is present."""
+        with self._state:
+            self._viewer_until = self._clock() + self.VIEWER_ACTIVE_S
 
     def arm(self) -> None:
         """Arm managed motion for this session (signed; refused while another controller holds motion)."""

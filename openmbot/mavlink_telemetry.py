@@ -93,11 +93,12 @@ class MavlinkTelemetry:
     def start(self):
         if not available() or self._thread is not None:
             return self
-        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._sock.bind(self._bind)
-        self._sock.settimeout(0.2)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(self._bind)
+        sock.settimeout(0.2)
+        self._sock = sock
         self._running = True
-        self._thread = threading.Thread(target=self._run, name="mavlink-telemetry", daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(sock,), name="mavlink-telemetry", daemon=True)
         self._thread.start()
         return self
 
@@ -110,18 +111,18 @@ class MavlinkTelemetry:
             self._sock.close()
             self._sock = None
 
-    def _run(self):
+    def _run(self, sock):
         next_heartbeat = 0.0
-        while self._running:
+        while self._running and self._sock is sock:
             now = self._clock()
             if now >= next_heartbeat:
                 next_heartbeat = now + 1.0
                 try:
-                    self._send_hello()
+                    self._send_hello(sock)
                 except OSError:
                     pass
             try:
-                data, _ = self._sock.recvfrom(2048)
+                data, _ = sock.recvfrom(2048)
             except (socket.timeout, BlockingIOError):
                 continue
             except OSError:
@@ -130,12 +131,12 @@ class MavlinkTelemetry:
                 continue
             self.feed(data, self._clock())
 
-    def _send_hello(self):
+    def _send_hello(self, sock):
         heartbeat = self._common.heartbeat_encode(_common.MAV_TYPE_GCS, _common.MAV_AUTOPILOT_INVALID, 0, 0,
                                                   _common.MAV_STATE_ACTIVE)
         sync = self._common.timesync_encode(0, time.time_ns())
         for message in (heartbeat, sync):
-            self._sock.sendto(message.pack(self._common), (self.host, self.port))
+            sock.sendto(message.pack(self._common), (self.host, self.port))
 
     # ---- parsing ----
     def feed(self, datagram, now=None):

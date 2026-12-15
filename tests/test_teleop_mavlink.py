@@ -60,3 +60,27 @@ def test_factory_protocol_choice_is_passed_through():
     real._get()
     assert seen[0][0] == ("h", "link") and real.protocol == "link"
     real.close()
+
+
+def test_real_browser_requests_a_short_wake_hold_without_arming_or_waiting_for_ack(peer, monkeypatch):
+    monkeypatch.setattr(MavlinkRobot, "VIEWER_ACTIVE_S", 0.3)
+    monkeypatch.setattr(MavlinkRobot, "VIEWER_WAKE_PERIOD_S", 0.12)
+    real, robot, parts, base = _stack(peer)
+    try:
+        assert wait_for(lambda: real._robot is not None, 2.0)
+        assert peer.stay_awake_commands == []
+        _cmd(base, 0)
+        assert wait_for(lambda: len(peer.stay_awake_commands) >= 2, 1.0)
+        assert set(peer.stay_awake_commands) == {(45.0, True)}
+        assert peer.motion()["owner"] == 0 and not peer.setpoint_times
+        time.sleep(0.35)
+        count = len(peer.stay_awake_commands)
+        time.sleep(0.2)
+        assert len(peer.stay_awake_commands) == count
+        robot.set_mode("sim")
+        for _ in range(5):
+            _cmd(base, 0)
+            time.sleep(0.05)
+        assert len(peer.stay_awake_commands) == count
+    finally:
+        teleop_web.shutdown(robot, *parts)

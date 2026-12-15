@@ -70,6 +70,21 @@ def test_selector_hold_freezes_the_pose_and_realigns_afterwards():
     assert out[40] == pytest.approx(out[19]) and out[41] - out[40] == pytest.approx(0.1, abs=1e-6)
 
 
+def test_selector_rejects_jumps_between_device_odometry_frames():
+    selector = T.PoseSelector()
+    poses, sources = [], []
+    for i, offset in enumerate((0, 0, 2, 0, 0, 0)):
+        wheel = (0.02 * i, 0.0, 0.0)
+        device = (wheel[0] + offset, 0.0, 0.0)
+        pose, source, quality = selector.update(0.05 * i, device, wheel, device_stamp_us=50_000 * i)
+        if 2 <= i <= 3:
+            assert quality == "device-jump"
+        poses.append(pose[0])
+        sources.append(source)
+    assert sources == ["device-estimate"] * 2 + ["wheel-odometry"] * 2 + ["device-estimate"] * 2
+    assert all(0 <= b - a <= 0.021 for a, b in zip(poses, poses[1:]))
+
+
 def test_imu_yaw_unwraps_and_wheel_odometry_follows_the_gyro():
     unwrap, wrapped = T.YawUnwrapper(), None
     for k in range(0, 400, 10):                       # firmware yaw grows without bound
@@ -184,6 +199,49 @@ def test_hub_flags_on_stand_freezes_pose_and_pauses_the_map():
     blocks = hub.map.stats()["cells"]
     _run(hub, tp, mode, 20)
     assert hub.map.stats()["cells"] == blocks, "map integrated while on the stand"
+
+
+def test_hub_rejects_straight_stand_spin_and_realigns_when_range_confirms_motion():
+    tel = {"pose": None, "pose_source": "device-estimate", "imu_yaw": 0.0, "yaw_gyro": None,
+           "accel_x_g": -0.063, "tilt": (0.0, 0.064)}
+    mode, tp, hub = _hub(tel)
+    pose_x = 0.0
+    r = teleop_web._CAL.wheel_radius_m
+
+    def drive(start, end, range_at):
+        nonlocal pose_x
+        out = []
+        for i in range(start, end):
+            stamp = 5_000_000 + i * 50_000
+            pose_x += 0.0215
+            mode.real.tel["pose"] = {"x": pose_x, "y": 0.0, "yaw": 0.0}
+            mode.real.tel["pose_t_us"] = stamp
+            tp.sample = SensorSample(pose_x / r, pose_x / r, range_at(i), 100.0 + i * 0.05, "device_synced",
+                                     device_time_us=stamp, range_device_time_us=stamp)
+            hub.step()
+            out.append(json.loads(hub.payload))
+        return out
+
+    # Both the device estimate and fallback believe the encoders. The body IMU and near echo stay still.
+    held = drive(0, 50, lambda _: 0.10)
+    assert held[12]["on_stand"] and held[12]["pose"]["x"] < 0.25
+    assert all(p["pose"] == held[20]["pose"] and p["pose_quality"] == "wheel-slip" for p in held[20:])
+    assert held[-1]["wheel"]["left_rad_s"] == pytest.approx(0.43 / r)
+    map_rev = hub.map.rev
+    drive(50, 60, lambda _: 0.10)
+    assert hub.map.rev == map_rev
+    floor = drive(60, 100, lambda i: 1.0 - (i - 60) * 0.0215)
+    resumed = next(i for i, p in enumerate(floor) if not p["on_stand"])
+    assert resumed > 0 and floor[resumed]["pose"] == pytest.approx(held[-1]["pose"])
+    assert not any(p["on_stand"] for p in floor[resumed:])
+    assert floor[-1]["pose"]["x"] - floor[resumed]["pose"]["x"] == pytest.approx((39 - resumed) * 0.0215)
+
+
+def test_stand_detector_does_not_infer_straight_slip_from_no_echo_or_one_repeated_echo():
+    for echo in (None, (0.0, 0.10, 0.0)):
+        detector = T.LiftDetector()
+        for i in range(60):
+            assert not detector.update(i * 0.05, 8, 8, 0.0, 0.0, R, TRACK, pitch=0.0, near_echo=echo)
 
 
 # ---- continuous joystick over MAVLink ---------------------------------------------------------------

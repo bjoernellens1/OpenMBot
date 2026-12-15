@@ -143,7 +143,8 @@ class PoseSelector:
     stayed (nearly) where it was, or when it is missing; the output then follows the host source. Each switch
     re-aligns the new source onto the last output so the pose never jumps. hold=True (robot on a stand)
     freezes the output; the sources keep being tracked and are re-aligned on release.
-    Quality: "ok" (device estimate), "device-stuck" / "device-missing" (host fallback), "no-data".
+    Quality: "ok" (device estimate), "device-stuck" / "device-missing" / "device-jump" (host fallback),
+    "wheel-slip" (pose held), "no-data".
     """
 
     WINDOW_S = 1.5
@@ -162,6 +163,8 @@ class PoseSelector:
         self._last_dev = self._last_wheel = None
         self._using_device = None
         self._was_held = False
+        self._device_sample = None
+        self._device_plausible = True
 
     def _stuck(self, t, device, wheel):
         wm = wr = dm = dr = 0.0
@@ -180,10 +183,33 @@ class PoseSelector:
             return True
         return wheel_rad >= self.MIN_WHEEL_RAD and dev_rad < self.STUCK_RAD
 
-    def update(self, t, device, wheel, fused=None, hold=False):
+    def _accept_device(self, device, stamp_us):
+        if self._device_sample is not None:
+            last_us, last = self._device_sample
+            dt = (stamp_us - last_us) / 1e6
+            if -1.0 <= dt < 0:
+                return False
+            if dt == 0:
+                return self._device_plausible and device == last
+            distance, yaw = _pose_delta(last, device)
+            # Allow noise and speeds above the commanded limits. Reject frame swaps from older firmware,
+            # which may alternate between raw and gyro-fused x/y/yaw when the gyro briefly goes stale.
+            self._device_plausible = dt > 0 and distance <= 0.03 + 1.2 * dt and yaw <= 0.12 + 6.0 * dt
+        self._device_sample = stamp_us, device
+        return self._device_plausible
+
+    def update(self, t, device, wheel, fused=None, hold=False, *, device_stamp_us=None):
         """t seconds; device / wheel / fused are (x, y, yaw) or None. Returns (pose or None, source, quality)."""
+        jumped = device is not None and device_stamp_us is not None and not self._accept_device(device, device_stamp_us)
+        if hold and self._out is not None:
+            self._was_held = True
+            if wheel is not None:
+                self._stuck(t, None if jumped else device, wheel)
+            return self._out, self.source, "wheel-slip"
+        if jumped:
+            device = None
         if wheel is None and device is None:
-            return self._out, self.source, "no-data"
+            return self._out, self.source, "device-jump" if jumped else "no-data"
         stuck = False if wheel is None else self._stuck(t, device, wheel)
         use_device = device is not None and not stuck
         if use_device:
@@ -193,10 +219,8 @@ class PoseSelector:
             if host is None:
                 return self._out, self.source, "no-data"
             source = "host-odometry+imu" if fused is not None else "wheel-odometry"
-            pose, quality = host, "device-missing" if device is None else "device-stuck"
-        if hold and self._out is not None:
-            self._was_held = True
-            return self._out, self.source, self.quality
+            pose = host
+            quality = "device-jump" if jumped else ("device-missing" if device is None else "device-stuck")
         if source != self.source or self._was_held or self._transform is None:
             self._transform = _align(pose, self._out) if self._out is not None else (0.0, 0.0, 0.0, 1.0, 0.0)
             self._was_held = False
@@ -225,6 +249,8 @@ LIFT_SLIP_REL = 0.25
 LIFT_MIN_A_MPS2 = 0.5
 LIFT_ACCEL_RATIO = 0.25
 LIFT_ON_S, LIFT_OFF_S = 0.5, 0.5
+LIFT_RANGE_WINDOW_S = 0.6
+LIFT_RANGE_ON_S = 0.25  # the independently stamped echo window already supplies persistence
 
 
 class LiftDetector:
@@ -236,14 +262,41 @@ class LiftDetector:
         self._on = self._off = 0.0
         self._t = None
         self._speeds = deque()
+        self._echoes = deque()
 
     def reset(self):
         self.__init__()
 
-    def update(self, t, left_rad_s, right_rad_s, gyro_z, accel_x_g, radius, track):
+    def _range_evidence(self, speed, wheel_w, accel_x, near_echo):
+        if near_echo is None:
+            self._echoes.clear()
+            return None
+        stamp, distance, yaw = near_echo
+        echoes = self._echoes
+        if echoes and stamp < echoes[-1][0]:
+            echoes.clear()
+        if not echoes or stamp > echoes[-1][0]:
+            echoes.append(near_echo)
+        while echoes and stamp - echoes[0][0] > LIFT_RANGE_WINDOW_S:
+            echoes.popleft()
+        # A near, fixed reflector constrains forward travel when the chassis heading is steady.
+        # Require separate echo samples and a quiet, gravity-compensated IMU.
+        if (speed is None or abs(speed) < 0.08 or abs(wheel_w) >= LIFT_MIN_W_RPS
+                or stamp - echoes[0][0] < 0.25
+                or any(abs(wrap_pi(yaw - echo[2])) > 0.06 for echo in echoes)):
+            return None
+        if (distance - echoes[0][1]) * speed < 0 and abs(distance - echoes[0][1]) > 0.03:
+            return False
+        ranges = [echo[1] for echo in echoes]
+        if max(ranges) <= 0.25 and max(ranges) - min(ranges) <= 0.015 and accel_x is not None and abs(accel_x) < 0.35:
+            return True
+        return None
+
+    def update(self, t, left_rad_s, right_rad_s, gyro_z, accel_x_g, radius, track,
+               *, pitch=None, near_echo=None):
         dt = 0.0 if self._t is None else min(max(t - self._t, 0.0), 0.2)
         self._t = t
-        wheel_w = wheel_a = None
+        wheel_w = wheel_a = v = None
         if left_rad_s is not None and right_rad_s is not None:
             wheel_w = (right_rad_s - left_rad_s) * radius / track
             v = (left_rad_s + right_rad_s) * radius / 2.0
@@ -252,13 +305,17 @@ class LiftDetector:
                 self._speeds.popleft()
             if t - self._speeds[0][0] >= 0.25:
                 wheel_a = (v - self._speeds[0][1]) / (t - self._speeds[0][0])
-        accel_x = None if accel_x_g is None else accel_x_g * G_MPS2
+        accel_x = None if accel_x_g is None else (accel_x_g + (math.sin(pitch) if pitch is not None else 0)) * G_MPS2
         evidence = lift_evidence(wheel_w, gyro_z, wheel_a, accel_x)
+        range_evidence = self._range_evidence(v, wheel_w, accel_x if pitch is not None else None, near_echo)
+        if range_evidence is not None:
+            evidence = range_evidence
         if evidence is True:
             self._on, self._off = self._on + dt, 0.0
         elif evidence is False:
             self._off, self._on = self._off + dt, 0.0
-        if not self.lifted and self._on >= LIFT_ON_S:
+        on_s = LIFT_RANGE_ON_S if range_evidence is True else LIFT_ON_S
+        if not self.lifted and self._on >= on_s:
             self.lifted = True
         elif self.lifted and self._off >= LIFT_OFF_S:
             self.lifted = False

@@ -48,7 +48,11 @@ function onTelemetry(p) {
     goodAt = now;
     if (buf.push(tMs, now, s)) {       // a stationary robot repeats itself: pulse, paint and stamp only on change
       const moved = !lastS || Math.abs(s.x - lastS.x) + Math.abs(s.y - lastS.y) + Math.abs(s.yaw - lastS.yaw) > 1e-4 || p.range_m !== cur.range;
-      lastS = s; cur.range = isNum(p.range_m) ? p.range_m : null; if (moved) { fresh = cur.colorsFresh = true; if (cur.range != null) sensors.addHit(tMs, s, cur.range); }
+      lastS = s; cur.range = isNum(p.range_m) ? p.range_m : null;
+      if (moved) {
+        fresh = true; cur.colorsFresh = !cur.onStand;
+        if (cur.range != null && !cur.onStand) sensors.addHit(tMs, s, cur.range);
+      }
     }
   }
   if (p.map) W.onMap(p.map);
