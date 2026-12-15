@@ -66,12 +66,14 @@ function onTelemetry(p) {
     if (isNum(pose.roll ?? p.roll)) lastGood.roll = pose.roll ?? p.roll;
     if (isNum(pose.pitch)) lastGood.pitch = pose.pitch; else if (isNum(p.pitch)) lastGood.pitch = p.pitch;
     if (isNum(w.left_rad)) lastGood.left = w.left_rad; if (isNum(w.right_rad)) lastGood.right = w.right_rad;
-    const tMs = tDev / 1000, s = { x: pose.x, y: pose.y, z: isNum(pose.z) ? pose.z : 0, lift: finite(pose.lift_m), liftX: finite(pose.lift_x), liftY: finite(pose.lift_y), yaw: pose.yaw,
+    const q = listOk(pose.q, 4) ? pose.q : null;
+    const tMs = tDev / 1000;
+    const s = { x: pose.x, y: pose.y, z: finite(pose.z), q, yaw: pose.yaw,
+      lift: finite(pose.lift_m), liftX: finite(pose.lift_x), liftY: finite(pose.lift_y),
       roll: lastGood.roll, pitch: lastGood.pitch, left: lastGood.left, right: lastGood.right };
-    const qv = listOk(pose.q, 4) && pose.q[0] ** 2 + pose.q[1] ** 2 + pose.q[2] ** 2 + pose.q[3] ** 2 > 1e-8 ? [pose.q[0], pose.q[1], pose.q[2], pose.q[3]] : null;   // native quaternion; absent -> legacy Euler; buffer validates again
     goodAt = now;
     if (buf.push(tMs, now, s)) {       // a stationary robot repeats itself: pulse, paint and stamp only on change
-      const moved = !lastS || ['x', 'y', 'z', 'lift', 'liftX', 'liftY', 'yaw', 'roll', 'pitch'].some(k => Math.abs(s[k] - lastS[k]) > 1e-4) || rangeChanged || !!qv !== !!lastS.q || (qv && qv.some((v, i) => v !== lastS.q[i]));
+      const moved = !lastS || ['x', 'y', 'z', 'lift', 'liftX', 'liftY', 'yaw', 'roll', 'pitch'].some(k => Math.abs(s[k] - lastS[k]) > 1e-4) || rangeChanged || !!q !== !!lastS.q || (q && changed(q, lastS.q));
       lastS = s;
       if (moved) {
         fresh = true; cur.colorsFresh = !cur.onStand;

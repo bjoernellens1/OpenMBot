@@ -77,3 +77,40 @@ def test_quest3_grip_stick_drives_release_stops_end_session_stops(tmp_path):
             browser.close()
     finally:
         teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_dashboard_applies_quaternion_and_visual_pickup_travel():
+    robot = teleop_web.FakeRobot()
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    # Deliberately keep the legacy angles level so they cannot make this test pass.
+    packet = {
+        "mode": "real",
+        "pose_t_us": 20_000_000,
+        "pose": {"x": 0.1, "y": -0.2, "z": 1.0, "yaw": 0, "pitch": 0, "roll": 0,
+                 "q": [0.0, 0.0, 1.0, 0.0], "lift_m": 0.15, "lift_x": 0.12, "lift_y": 0.05},
+    }
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=CHROME, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.route("**/telemetry", lambda route: route.fulfill(
+                content_type="text/event-stream", body="data: " + json.dumps(packet) + "\n\n"))
+            page.goto(url)
+            page.wait_for_function(
+                "window.__scene?.disp.hasQ === 1 && window.__scene.N.base_footprint.position.z > 0.1",
+                timeout=20000,
+            )
+            state = page.evaluate("""() => {
+              const {N, THREE} = window.__scene;
+              const pose = N.base_footprint.position;
+              const q = N.base_footprint.quaternion.clone().multiply(N.base_link.quaternion);
+              return [pose.x, pose.y, pose.z, new THREE.Vector3(0, 0, 1).applyQuaternion(q).z];
+            }""")
+            assert state[:2] == pytest.approx((0.22, -0.15))
+            assert 0.15 <= state[2] <= 0.25  # The flat preview excludes accumulated odometry height.
+            assert state[3] == pytest.approx(-1)
+            browser.close()
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
