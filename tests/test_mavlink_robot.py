@@ -79,7 +79,7 @@ class FakeRobot:
                     self.lib.t_feed(data, len(data), self.device_us())
                     for message in self.parser.parse_buffer(data) or []:
                         if message.get_type() == "SET_POSITION_TARGET_LOCAL_NED":
-                            self.setpoint_times.append(now)
+                            self.setpoint_times.append((self.clock or time.monotonic)())
                         elif message.get_type() == "HEARTBEAT":
                             self.heartbeat_rx += 1
                         if message.get_type() == "TIMESYNC" and message.tc1 == 0 and self.answer_timesync:

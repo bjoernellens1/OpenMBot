@@ -193,15 +193,18 @@ class MavlinkRobot:
     # ------------------------------------------------------------------ wire
 
     def _send(self, message):
+        # Pack and send under one lock: the signing timestamp must reach the robot in increasing order, and two
+        # threads (command caller, setpoint sender) that packed in one order but sent in the other were refused
+        # by the firmware as replays ("unsigned").
         with self._mav_lock:
             data = message.pack(self._mav)
-        try:
-            self._sock.send(data)
-        except ConnectionRefusedError:
-            pass  # ICMP port unreachable while the robot is rebooting: the liveness check reports it
-        except OSError:
-            if not self._closing.is_set():
-                raise
+            try:
+                self._sock.send(data)
+            except ConnectionRefusedError:
+                pass  # ICMP port unreachable while the robot is rebooting: the liveness check reports it
+            except OSError:
+                if not self._closing.is_set():
+                    raise
 
     def _send_heartbeat(self):
         self._send(self._mav.heartbeat_encode(mavlink.MAV_TYPE_GCS, mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0))

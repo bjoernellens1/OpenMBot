@@ -20,7 +20,8 @@ from openmbot import mavlink_telemetry as mt  # noqa: E402
 from openmbot import telemetry as T  # noqa: E402
 from openmbot.debug_log import DebugLog  # noqa: E402
 from openmbot.sensors import SensorSample  # noqa: E402
-from test_mavlink_robot import PSK, peer, wait_for, lib  # noqa: F401,E402
+from openmbot.mavlink_robot import MavlinkRobot  # noqa: E402
+from test_mavlink_robot import PSK, FakeRobot, ManualClock, peer, wait_for, lib  # noqa: F401,E402
 
 R, TRACK = 0.0325, 0.1
 
@@ -201,30 +202,68 @@ def _stack(peer):
     return robot, (tp, worker, server), f"http://127.0.0.1:{server.server_address[1]}"
 
 
-def test_jittered_joystick_gives_continuous_setpoints_without_refusals(peer):
-    robot, parts, base = _stack(peer)
-    tp = parts[0]
+def test_jittered_joystick_gives_continuous_setpoints_without_refusals(lib):
+    """10 Hz stick posts with +-35 ms jitter against the 20 Hz control loop, in logical time. Deterministic: the
+    client, the firmware peer and the loop share a manual clock that advances one TICK_S per step, after the peer
+    processed every setpoint sent so far, so a busy machine cannot open a gap or expire a lease."""
+    clock = ManualClock()
+    fake = FakeRobot(lib, clock=clock)
+    sent, cleared = [], [0]
+
+    def connect(host, protocol, key=None, timeout_s=3.0, port=None):
+        robot = MavlinkRobot.connect(host, key=key, port=port, timeout_s=timeout_s, clock=clock)
+        robot.debug = lambda kind, **fields: sent.append(1) if kind == "tx_setpoint" else None
+        return robot
+
+    real = teleop_web.make_real_robot("127.0.0.1", "mavlink", key=PSK, port=fake.port, connect=connect)
+    sim = teleop_web.SimBackend()
+    robot = teleop_web.ModeRobot(sim, real, "real")
+    diag = teleop_web.ModeDiagnostics(robot, teleop_web.SimDiagnostics(sim),
+                                      teleop_web.LinkDiagnostics(real, host="127.0.0.1"))
+    tp = teleop_web.AnalogTeleop(robot, diag)
     rng = random.Random(7)
+
+    def post(forward, turn):                                   # what the /cmd handler stores
+        deadline = clock() + teleop_web.DEADMAN_S
+        with tp.lock:
+            tp.speed, tp.turn = 0.2, 0.5
+            tp.analog = (forward, turn, deadline)
+            tp.held = {(0, 0): math.inf}
+            if forward:
+                tp.held[(forward, 0)] = deadline
+            if turn:
+                tp.held[(0, turn)] = deadline
+
+    def tick():
+        tp.step(clock())
+        assert wait_for(lambda: len(fake.setpoint_times) + cleared[0] >= len(sent), 5.0)  # the peer saw every setpoint
+        clock.advance(teleop.TICK_S)
+
     try:
-        end = time.monotonic() + 1.5
-        while time.monotonic() < end and not peer.motion()["driving"]:
-            _post(base, 1.0)
-            time.sleep(0.05)
-        assert peer.motion()["driving"]
-        peer.setpoint_times.clear()
-        peer.answer_timesync = False                          # lost TIMESYNC replies must not stall the loop
-        start = time.monotonic()
-        while time.monotonic() - start < 6.5:                # 10 Hz, +-35 ms jitter (a periodic resync used to block at ~5 s)
-            _post(base, 0.8, 0.2)
-            time.sleep(max(0.0, 0.1 + rng.uniform(-0.035, 0.035)))
-        times = list(peer.setpoint_times)
+        for _ in range(30):
+            post(1.0, 0.0)
+            tick()
+            if fake.motion()["driving"]:
+                break
+        assert fake.motion()["driving"]
+        fake.answer_timesync = False                          # lost TIMESYNC replies must not stall the loop
+        cleared[0] += len(fake.setpoint_times)
+        fake.setpoint_times.clear()
+        end = clock() + 6.5
+        next_post = clock()
+        while clock() < end:                                   # a periodic resync used to block at ~5 s
+            if clock() >= next_post:
+                post(0.8, 0.2)
+                next_post += 0.1 + rng.uniform(-0.035, 0.035)
+            tick()
+        times = list(fake.setpoint_times)
         gaps = [b - a for a, b in zip(times, times[1:])]
         assert tp.refusals == 0 and tp.status == "DRIVING", (tp.refusals, tp.status)
         assert max(gaps) < 0.1, f"gap {max(gaps) * 1000:.0f} ms"
         assert len(times) > 6.0 * 15
     finally:
-        teleop_web.shutdown(robot, *parts)
         robot.close()
+        fake.close()
 
 
 def test_a_gap_in_the_browser_stream_resumes_at_once_without_a_refusal(peer):
