@@ -12,6 +12,8 @@
 #include "core_state.h"
 
 static int64_t clock_us = 1000000;
+bool openmbot_control_params_load(void) { return false; }  // NVS (control_nvs.c) is device-only
+bool openmbot_control_params_save(void) { return true; }
 int64_t esp_timer_get_time(void) { return clock_us; }
 void esp_fill_random(void *buffer, size_t length) {
     static uint8_t next = 1;

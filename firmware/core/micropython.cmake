@@ -21,6 +21,13 @@ target_compile_definitions(usermod_openmbot_core INTERFACE
     MICROPY_ESP_IDF_ENTRY=openmbot_micropython_main
     OPENMBOT_CORE_UART2=1
 )
+# Motion control parameters (docs/CONTROL.md): named table, NVS blob; also read by the MAVLink PARAM handlers.
+target_sources(usermod_openmbot_core INTERFACE
+    ${CMAKE_CURRENT_LIST_DIR}/control_params.c
+    ${CMAKE_CURRENT_LIST_DIR}/control_nvs.c
+    ${CMAKE_CURRENT_LIST_DIR}/control_logic.c
+    ${CMAKE_CURRENT_LIST_DIR}/motion_profile.c
+)
 target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/drivers $ENV{IDF_PATH}/components/esp_pm/include)
 target_link_libraries(usermod INTERFACE usermod_openmbot_core)
 

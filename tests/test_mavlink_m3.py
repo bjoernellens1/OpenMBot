@@ -31,7 +31,9 @@ def lib(tmp_path_factory):
     out = tmp_path_factory.mktemp("m3") / "m3.so"
     subprocess.run([cc, "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Wno-address-of-packed-member", "-shared",
                     "-fPIC", "-DOPENMBOT_HOST_TEST", "-I", str(ROOT / "firmware/core"), "-o", str(out),
-                    str(ROOT / "tests/mavlink_cmd_host.c"), str(ROOT / "firmware/core/native_mavlink_cmd.c")],
+                    str(ROOT / "tests/mavlink_cmd_host.c"), str(ROOT / "firmware/core/native_mavlink_cmd.c"),
+                    str(ROOT / "firmware/core/control_params.c"), str(ROOT / "firmware/core/control_logic.c"),
+                    str(ROOT / "firmware/core/motion_profile.c"), "-lm"],
                    check=True)
     dll = ctypes.CDLL(str(out))
     dll.t_init.argtypes = [ctypes.c_char_p]
@@ -399,7 +401,7 @@ def test_static_guard_on_the_command_path():
                          r"vTaskDelay|usleep|sleep|select|recv|recvfrom|send|sendto|xQueue\w*|xSemaphore\w*)\s*\(", text)
     # Only the fixed 8-word digest copy, the bounded 50-char text copy and nothing data-dependent loops.
     loops = re.findall(r"\b(?:for|while)\s*\(", text)
-    assert len(loops) <= 3
+    assert len(loops) <= 4  # + the bounded PARAM_REQUEST_LIST walk (control_params.h, <= 35 parameters)
     for call in ("openmbot_motion_arm(MOTION_MAVLINK)", "openmbot_motion_drive(MOTION_MAVLINK",
                  "openmbot_motion_disarm(MOTION_REQUESTED_STOP)", "openmbot_motion_disarm_owner(MOTION_MAVLINK"):
         assert call in text

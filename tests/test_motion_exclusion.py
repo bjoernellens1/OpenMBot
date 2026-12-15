@@ -31,7 +31,8 @@ def lib(tmp_path_factory):
     subprocess.run([cc, "-O1", "-std=gnu11", "-w", "-shared", "-fPIC", "-DOPENMBOT_HOST_TEST", "-DOPENMBOT_MOTION=1", "-DOPENMBOT_HW=1",
                     "-DOPENMBOT_LINK_TCP=1", "-I", str(ROOT / "tests/host_stubs"), "-I", str(core),
                     "-I", str(core / "drivers"), "-o", str(out), str(ROOT / "tests/exclusion_host.c"),
-                    str(core / "native_link.c"), str(core / "native_mavlink_cmd.c"), "-lm"], check=True)
+                    str(core / "native_link.c"), str(core / "native_mavlink_cmd.c"), str(core / "control_params.c"),
+                    str(core / "control_logic.c"), str(core / "motion_profile.c"), "-lm"], check=True)
     dll = ctypes.CDLL(str(out))
     dll.t_init.argtypes = [ctypes.c_char_p]
     dll.t_feed.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int64]

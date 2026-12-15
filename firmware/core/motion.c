@@ -13,6 +13,14 @@
 #include "core_state.h"
 #include "motion.h"
 #include "debug_gates.h"
+#if OPENMBOT_MOTION
+#include "control_hooks.h"
+#include "control_logic.h"
+#include "control_params.h"
+#if OPENMBOT_ESTIMATION
+#include "estimation.h"
+#endif
+#endif
 #if OPENMBOT_HW
 #include "power_state.h"
 #endif
@@ -74,6 +82,21 @@ static volatile uint32_t c4_stop_reason;
 static float wheel_left_rpm;
 static float wheel_right_rpm;
 static bool stop_pending;
+// Requested body speed for the controller (control_logic.h), guarded by motion_lock. `ctl_epoch` counts
+// disarms and new arms so a tick that raced one never publishes a stale rpm.
+static float target_v_mps;
+static float target_w_rps;
+static uint32_t ctl_epoch;
+static ctl_t ctl;  // owned by the control task
+
+__attribute__((weak)) bool openmbot_control_attitude(float *roll_rad, float *pitch_rad) {
+    (void)roll_rad;
+    (void)pitch_rad;
+    return false;
+}
+__attribute__((weak)) bool openmbot_control_stuck(void) {
+    return false;
+}
 #endif
 
 // Power-state gate (power_state.h): chassis off or battery critical.
@@ -105,6 +128,8 @@ static void disarm_locked(motion_stop_t reason) {
     #if OPENMBOT_MOTION
     stop_pending = true;
     wheel_left_rpm = wheel_right_rpm = 0;
+    target_v_mps = target_w_rps = 0;
+    ++ctl_epoch;
     #endif
     c4_output_generation = 0;
     c4_output_setpoint = 0;
@@ -195,15 +220,6 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
         return false;
     }
 
-    #if OPENMBOT_MOTION
-    float left_rpm = (linear - angular * HALF_TRACK_MM / 1000) / WHEEL_RADIUS_MM * (60.0f / 6.2831853f);
-    float right_rpm = (linear + angular * HALF_TRACK_MM / 1000) / WHEEL_RADIUS_MM * (60.0f / 6.2831853f);
-    float peak = fmaxf(fabsf(left_rpm), fabsf(right_rpm));
-    if (peak > MAX_WHEEL_RPM) {
-        left_rpm *= MAX_WHEEL_RPM / peak;
-        right_rpm *= MAX_WHEEL_RPM / peak;
-    }
-    #endif
     core_sample_t wheels[2];
     openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
     portENTER_CRITICAL(&motion_lock);
@@ -238,8 +254,9 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
         }
         c4_output_generation = generation;
         #if OPENMBOT_MOTION
-        wheel_left_rpm = left_rpm;
-        wheel_right_rpm = right_rpm;
+        // The control tick (control_logic.h) turns the target into wheel rpm: profile, feedforward, loops.
+        target_v_mps = (float)linear * 0.001f;
+        target_w_rps = (float)angular * 0.001f;
         stop_pending = false;
         #endif
     }
@@ -276,6 +293,63 @@ static motion_stop_t wheel_stop(const core_sample_t wheels[2], int64_t now) {
     return MOTION_IDLE;
 }
 
+#if OPENMBOT_MOTION
+// One control tick: wheel speed fit, fused-pose inputs, ctl_step(), publish the wheel rpm. Runs on the
+// control task only; no allocation, no blocking, bounded work (CTL_FIT_MAX samples per wheel).
+static void control_tick(const core_sample_t wheels[2], float dt) {
+    for (unsigned i = 0; i < 2; ++i) {
+        if (wheels[i].receipt_us != 0) {
+            ctl_wheel_push(&ctl, i, wheels[i].stamp_us ? wheels[i].stamp_us : wheels[i].receipt_us,
+                            wheels[i].wire_value);
+        }
+    }
+    const ctl_params_t *params = openmbot_control_params();
+    ctl_update_speeds(&ctl, params);
+
+    ctl_input_t in = {0};
+    uint32_t epoch;
+    portENTER_CRITICAL(&motion_lock);
+    in.active = c4_output_generation != 0 && authority.owner != 0 && esp_timer_get_time() < authority.deadline_us;
+    in.v_target = target_v_mps;
+    in.w_target = target_w_rps;
+    epoch = ctl_epoch;
+    portEXIT_CRITICAL(&motion_lock);
+    static uint32_t seen_epoch;
+    if (epoch != seen_epoch) {
+        seen_epoch = epoch;
+        ctl_reset(&ctl);  // a stop or a new arm happened since the last tick: start from rest
+    }
+    #if OPENMBOT_ESTIMATION
+    {
+        openmbot_estimation_t state;
+        openmbot_fusion_t fusion;
+        openmbot_estimation_fusion_read(&state, &fusion);
+        in.w_valid = state.valid && fusion.gyro_valid && fusion.gyro_fresh && !fusion.hold;
+        in.w_meas = fusion.fw_rps;
+        in.yaw_meas = fusion.fyaw_rad;
+        in.inhibit = fusion.slip;
+    }
+    #endif
+    in.inhibit = in.inhibit || openmbot_control_stuck();
+    in.v_valid = ctl.speed_valid;
+    in.v_meas = ctl.v_wheel;
+    in.att_valid = openmbot_control_attitude(&in.roll_rad, &in.pitch_rad);
+
+    ctl_output_t out;
+    ctl_step(&ctl, params, &in, dt, &out);
+
+    portENTER_CRITICAL(&motion_lock);
+    if (epoch == ctl_epoch && in.active) {  // not disarmed meanwhile
+        wheel_left_rpm = out.left_rpm;
+        wheel_right_rpm = out.right_rpm;
+    }
+    portEXIT_CRITICAL(&motion_lock);
+    const ctl_live_t live = {ctl.v_left, ctl.v_right, ctl.v_wheel, ctl.w_wheel, out.v_prof, out.w_prof,
+                             ctl.tip_scale, in.active ? 1.0f : 0.0f};
+    openmbot_control_live_set(&live);
+}
+#endif
+
 static void control(void *arg) {
     esp_err_t subscribed = esp_task_wdt_add(NULL);
     portENTER_CRITICAL(&motion_lock);
@@ -295,6 +369,10 @@ static void control(void *arg) {
         int64_t now = esp_timer_get_time();
         uint32_t elapsed_us = now - last_us;
         last_us = now;
+        #if OPENMBOT_MOTION
+        // dt of the profile and loops: the real period, bounded so a missed tick cannot jump the profile.
+        control_tick(wheels, fminf((float)elapsed_us * 1e-6f, 0.05f));
+        #endif
         portENTER_CRITICAL(&motion_lock);
         ++authority.ticks;
         if (elapsed_us > authority.max_period_us) {
@@ -330,6 +408,10 @@ static void control(void *arg) {
 }
 
 void openmbot_motion_start(void) {
+    #if OPENMBOT_MOTION
+    openmbot_control_params_load();  // calibrated parameters from NVS; defaults when none is stored
+    ctl_reset(&ctl);
+    #endif
     xTaskCreateStaticPinnedToCore(control, "core_control", sizeof(control_stack), NULL, 6,
                                   control_stack, &control_task, CONTROL_CORE);
 }
