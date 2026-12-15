@@ -92,6 +92,7 @@ class MavlinkRobot:
         # Telemetry and session state, guarded by self._state.
         self._last_rx = None
         self._heartbeat = None      # (receipt_s, armed, owner)
+        self._belief = None         # (time_s, armed, owner): what an arm/stop ack or "M3 stop" text told us
         self._wheels = None         # (receipt_s, device_us, left_rad, right_rad)
         self._range = None          # (receipt_s, device_us, metres)
         self._acks = {}             # command -> (receipt_s, message)
@@ -253,6 +254,7 @@ class MavlinkRobot:
                 if text.startswith("M3 stop:"):
                     self._armed = False
                     self._target = None
+                    self._belief = (now, False, 0)
                     self._stop_reason = text[8:].strip()
                 elif text.startswith("M3 refuse:"):
                     self._refusals += 1
@@ -355,12 +357,17 @@ class MavlinkRobot:
         with self._state:
             self._armed = True
             self._armed_at = self._clock()
+            self._belief = (self._armed_at, True, 5)
             self._stop_reason = None
             self._refusals_reported = self._refusals
         self._wake.set()
 
     def command_velocity(self, linear_mps: float, angular_rps: float, duration_s: float) -> None:
         """Drive with a finite velocity (SI, counter-clockwise positive) for at most `duration_s`.
+
+        Bounds are those of NativeRobot.command_velocity and the firmware lease: |v| <= 0.85 m/s, |w| <= 4 rad/s,
+        0.001 s <= duration_s <= 0.5 s (a longer duration raises ValueError; renew with overlapping calls).
+        A newer call replaces the target, so the end-of-duration stop of an older call is never sent.
 
         The first setpoint goes out now; a sender thread repeats it at 20 Hz until the duration ends and then
         sends a zero setpoint, which stops the robot (the Link lease expiry disarms the same way). The robot's
@@ -391,21 +398,30 @@ class MavlinkRobot:
         with self._state:
             self._target = None
             self._armed = False
+            self._belief = (self._clock(), False, 0)
         self._send_setpoint(0.0, 0.0)  # an immediate stop even if the ack is lost
         ack = self._command(mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0.0, trust_unsigned=True)
         if ack.result != mavlink.MAV_RESULT_ACCEPTED:
             raise RuntimeError(f"robot refused stop: {self._reason(ack)}")
 
     def status_flags(self) -> dict:
-        """Armed/driving flags from the heartbeat; maintenance is a USB Link concept (always False here)."""
+        """Armed/driving flags from the freshest source: the robot's HEARTBEAT (sent at once when the motion
+        owner changes, and at 1 Hz) or the outcome of our own acknowledged arm/stop and the robot's "M3 stop"
+        text, whichever is newer. `state_age_s` is the age of that source and `state_source` names it.
+        Maintenance is a USB Link concept (always False here)."""
         self._require_open()
         with self._state:
-            heartbeat, target = self._heartbeat, self._target
-            armed = heartbeat is not None and heartbeat[1]
-            owner = heartbeat[2] if heartbeat is not None else 0
+            heartbeat, belief, target = self._heartbeat, self._belief, self._target
             stop = self._stop_reason
-        return {"maintenance": False, "armed": armed, "driving": armed and target is not None,
-                "maintenance_idle_s": 0, "owner": OWNER_NAMES.get(owner, str(owner)), "stop_reason": stop}
+            now = self._clock()
+        source = max((entry for entry in (("heartbeat", heartbeat), ("command", belief)) if entry[1] is not None),
+                     key=lambda entry: entry[1][0], default=(None, None))
+        name, entry = source
+        armed, owner, age = (entry[1], entry[2], now - entry[0]) if entry is not None else (False, 0, None)
+        driving = armed and target is not None and now < target[2]
+        return {"maintenance": False, "armed": armed, "driving": driving, "maintenance_idle_s": 0,
+                "owner": OWNER_NAMES.get(owner, str(owner)), "stop_reason": stop, "state_age_s": age,
+                "state_source": name}
 
     def reboot(self) -> None:
         """Ask the robot to restart (signed, accepted while disarmed). Closes the session."""

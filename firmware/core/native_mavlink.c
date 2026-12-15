@@ -509,6 +509,7 @@ static void serve(void *arg) {
     schedule_t imu_stream = {IMU_FULL_US, 5000};
     #endif
     int64_t state_sent_us = 0, present_sent_us = 0;
+    uint32_t heartbeat_owner = 0;
     uint8_t state_key[12] = {0};
     uint32_t present_key = 0;
     for (;;) {
@@ -545,7 +546,11 @@ static void serve(void *arg) {
             peer.sin_addr.s_addr = htonl(INADDR_BROADCAST);
             peer.sin_port = htons(udp_port);
         }
-        if (due(&heartbeat, now_us)) {
+        // Owner changes (arm, stop, expiry, another protocol) go out at once, not at the next 1 Hz beat, so a
+        // host's status_flags() is never a second out of date.
+        uint32_t owner_now = (uint32_t)openmbot_motion_status().owner;
+        if (due(&heartbeat, now_us) || owner_now != heartbeat_owner) {
+            heartbeat_owner = owner_now;
             send_heartbeat();
         }
         if (!debug_gate_open(DEBUG_GATE_MAVLINK)) {

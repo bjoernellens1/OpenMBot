@@ -138,6 +138,8 @@ MAVLink 2 message signing with the library's own implementation (`mavlink_signat
 | 6 | not armed | 14 | unsupported |
 | 7 | bad frame | | |
 
+Exclusion and bounds: motion.c admits one owner at a time across Link USB, Link TCP, Python, gamepad and MAVLink. A Link HELLO (connect or resync) only releases an arm that the same session made, never another protocol's; an arm while another owner holds motion is refused (`busy`); only an explicit STOP/disarm from anyone ends another controller's arm (stop is always allowed). `MavlinkRobot.command_velocity` has the NativeRobot bounds (|v| <= 0.85 m/s, |w| <= 4 rad/s, 0.001 s <= duration <= 0.5 s); renew with overlapping calls, a newer call replaces the target so the older end-of-duration stop is never sent. The robot sends a HEARTBEAT immediately when the motion owner changes (besides 1 Hz); `status_flags()` reports the newer of that heartbeat and the host's own acknowledged arm/stop, with `state_age_s` and `state_source`. Test: `tests/test_motion_exclusion.py` (real motion.c, Link dispatch and MAVLink command logic on the host).
+
 Robot to host, in addition to the M1 stream: `HEARTBEAT` safety-armed flag and `custom_mode` = owner (1 Link USB, 2 Python, 3 Link TCP, 4 gamepad, 5 MAVLink); `NAMED_VALUE_INT` at 1 Hz: `om_refused` (count), `om_lastref` (last refusal code), `om_stop` (latest `motion_stop_t`: 0 idle, 1 requested, 2 expired, 3 encoder stale, 4 wheel stalled, 5 session changed, 6 vm reset, 7 maintenance, 8 watchdog, 9 link lost), `om_badsig` (bad signatures), `om_owner`; and, once when MAVLink loses its arm, `STATUSTEXT` `M3 stop: <reason>` plus an immediate `om_stop`. All of this uses the standard `common` dialect, no OpenMBot dialect messages.
 
 ## Host client

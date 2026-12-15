@@ -31,6 +31,7 @@ class FakeRobot:
         self.parser = mav2.MAVLink(None, 1, 1)
         self.encoder = mav2.MAVLink(None, 1, 1)
         self.wheel_angle = 0.0
+        self.heartbeat_period = 0.1
         self.sonar_cm = 80
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
@@ -79,7 +80,7 @@ class FakeRobot:
                 if self.peer is not None:
                     self.drain()
                     if now >= next_heartbeat:
-                        next_heartbeat = now + 0.1
+                        next_heartbeat = now + self.heartbeat_period
                         values = (ctypes.c_int32 * 10)()
                         self.lib.t_motion_get(values)
                         armed = values[0] != 0
@@ -159,6 +160,54 @@ def test_renewed_commands_keep_the_robot_driving(peer, robot):
         time.sleep(0.08)
     assert peer.motion()["owner"] == 5 and peer.motion()["driving"]
     assert peer.motion()["linear"] == 150
+
+
+def test_overlapping_commands_never_leave_a_disarm_gap(peer, robot):
+    """0.3 s commands every 0.1 s (the hardware pattern): no end-of-duration stop may slip between them."""
+    robot.arm()
+    for _ in range(15):
+        robot.command_velocity(0.12, 0.0, 0.3)
+        time.sleep(0.1)
+        assert peer.motion()["owner"] == 5
+    motion = peer.motion()
+    assert motion["disarms"] == 0 and motion["driving"] and motion["arms"] == 1
+    assert robot.status_flags()["armed"] is True
+
+
+def test_connecting_a_second_client_does_not_disarm_the_owner(peer, robot):
+    robot.arm()
+    robot.command_velocity(0.12, 0.0, 0.5)
+    other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        mav = mav2.MAVLink(None, 255, 191)
+        other.sendto(mav.heartbeat_encode(mav2.MAV_TYPE_GCS, mav2.MAV_AUTOPILOT_INVALID, 0, 0, 0).pack(mav),
+                     ("127.0.0.1", peer.port))
+        time.sleep(0.3)
+    finally:
+        other.close()
+    assert peer.motion()["disarms"] == 0 and peer.motion()["owner"] == 5
+
+
+def test_status_flags_are_fresh_between_slow_heartbeats(peer, robot):
+    peer.heartbeat_period = 30.0  # the next robot heartbeat is far away
+    time.sleep(0.3)
+    robot.arm()
+    flags = robot.status_flags()
+    assert flags["armed"] is True and flags["owner"] == "mavlink"
+    assert flags["state_source"] == "command" and flags["state_age_s"] < 0.5
+    robot.command_velocity(0.12, 0.0, 0.5)
+    assert robot.status_flags()["driving"] is True
+    robot.stop()
+    flags = robot.status_flags()
+    assert flags["armed"] is False and flags["owner"] == "none" and flags["state_age_s"] < 0.5
+
+
+def test_a_heartbeat_newer_than_our_belief_wins(peer, robot):
+    robot.arm()
+    peer.set(owner=-1)
+    peer.lib.t_motion_end(1)  # robot lost the arm (e.g. stalled); the next heartbeat says so
+    assert wait_for(lambda: robot.status_flags()["armed"] is False)
+    assert robot.status_flags()["state_age_s"] < 1.0
 
 
 def test_stop_disarms_and_is_acknowledged(peer, robot):
