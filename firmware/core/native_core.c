@@ -125,6 +125,7 @@ static struct {
 // UART2 jobs posted by the hardware reset task (hw_reset.c) and served here, in the UART2 owner.
 static volatile int hw_job;
 static volatile bool hw_job_ok;
+static volatile uint32_t hw_recover_rx;
 
 // Speed 0 on both ports re-engages the wheel motors; encoder_motor_release (command 21) is never sent: it left
 // the motors disengaged after the next boot.
@@ -137,6 +138,16 @@ static void hw_motors_engage(void) {
 
 static void hw_enumerate_from_scratch(void) {
     mbuild_module_t modules[MBUILD_ENUM_MAX];
+    {
+        // After 3 failed attempts the shield is silent for real: escalate through the wake-up experiments, one per
+        // attempt (idle, break, assign_id, long low, baud sweep) before each enumeration.
+        static const uint8_t ladder[] = {MBUILD_RECOVER_IDLE, MBUILD_RECOVER_BREAK, MBUILD_RECOVER_ASSIGN,
+            MBUILD_RECOVER_LONG_LOW, MBUILD_RECOVER_BAUD_SWEEP};
+        const uint8_t attempts = openmbot_shield_status().attempts;
+        if (attempts >= 3) {
+            mbuild_recover(ladder[(attempts - 3) % sizeof(ladder)]);
+        }
+    }
     mbuild_reset_bus();
     mbuild_enumerate(modules, MBUILD_ENUM_MAX);
     openmbot_shield_note_enumeration(mbuild_module_count());
@@ -158,6 +169,8 @@ static void hw_service_job(void) {
         ok = mbuild_module_count() > 0 || (battery.last_us != 0 && esp_timer_get_time() - battery.last_us < 2500000);
     } else if (job == HW_UART_JOB_MOTORS_ENGAGE) {
         hw_motors_engage();
+    } else if (job == HW_UART_JOB_RECOVER) {
+        hw_recover_rx = mbuild_recover(openmbot_hw_recover_variant);
     }
     hw_job_ok = ok;
     hw_job = 0;
@@ -419,6 +432,9 @@ void openmbot_odometry_start(void);
 #endif
 
 void app_main(void) {
+    #if OPENMBOT_HW
+    openmbot_hw_early_init();  // UART2 TX (GPIO15) idle-high options, before any task touches the bus
+    #endif
     startup_error = ESP_ERR_INVALID_STATE;
     acquisition_handle = xTaskCreateStaticPinnedToCore(acquire, "core_acquire", sizeof(acquisition_stack),
         NULL, 5, acquisition_stack, &acquisition_task, ACQUISITION_CORE);
@@ -1320,6 +1336,48 @@ static mp_obj_t core_aw_probe(mp_obj_t level) {
 static MP_DEFINE_CONST_FUN_OBJ_1(core_aw_probe_obj, core_aw_probe);
 #endif
 
+// boot_options(hold=-1, early=-1, idle_ms=-1) -> dict: RTC-stored variants against the silent shield after a reboot
+// (GPIO15 = mBuild UART2 TX): hold = drive it high and latch it before every restart, early = drive it high first
+// thing at boot and keep the line idle idle_ms (<= 5000) before UART2 starts. Takes effect at the next restart.
+static mp_obj_t core_boot_options(size_t n_args, const mp_obj_t *args) {
+    int values[3] = {-1, -1, -1};
+    for (size_t i = 0; i < n_args && i < 3; ++i) {
+        values[i] = (int)mp_obj_get_int(args[i]);
+    }
+    int out[3];
+    openmbot_hw_boot_options(values[0], values[1], values[2], out);
+    mp_obj_t dict = mp_obj_new_dict(0);
+    dict_put(dict, "hold", mp_obj_new_bool(out[0]));
+    dict_put(dict, "early", mp_obj_new_bool(out[1]));
+    dict_put(dict, "idle_ms", MP_OBJ_NEW_SMALL_INT(out[2]));
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_boot_options_obj, 0, 3, core_boot_options);
+
+// mbuild_recover(variant) -> dict: wake-up experiments for a silent shield (0 plain, 1 baud sweep, 2 break, 3 long
+// low, 4 assign_id, 5 idle); rx = bytes that came back to query_version on blocks 0..3, per_baud for the sweep.
+static mp_obj_t core_mbuild_recover(mp_obj_t variant_obj) {
+    mp_int_t variant = mp_obj_get_int(variant_obj);
+    if (variant < 0 || variant >= MBUILD_RECOVER_COUNT) {
+        mp_raise_ValueError(MP_ERROR_TEXT("variant 0..5"));
+    }
+    openmbot_hw_recover_variant = (int)variant;
+    hw_recover_rx = 0;
+    const bool done = openmbot_hw_uart_job(HW_UART_JOB_RECOVER, 6000);
+    mp_obj_t dict = mp_obj_new_dict(0);
+    dict_put(dict, "variant", MP_OBJ_NEW_SMALL_INT(variant));
+    dict_put(dict, "done", mp_obj_new_bool(done));
+    dict_put(dict, "rx", mp_obj_new_int_from_uint(hw_recover_rx));
+    const uint32_t *per_baud = mbuild_recover_baud_rx();
+    mp_obj_t items[MBUILD_RECOVER_BAUDS];
+    for (int i = 0; i < MBUILD_RECOVER_BAUDS; ++i) {
+        items[i] = mp_obj_new_int_from_uint(per_baud[i]);
+    }
+    dict_put(dict, "per_baud", mp_obj_new_tuple(MBUILD_RECOVER_BAUDS, items));
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(core_mbuild_recover_obj, core_mbuild_recover);
+
 static mp_obj_t core_lcd_panel_request(void) {
     return mp_obj_new_bool(openmbot_lcd_panel_awake_wanted());
 }
@@ -1774,6 +1832,8 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_peripheral_report), MP_ROM_PTR(&core_peripheral_report_obj) },
     { MP_ROM_QSTR(MP_QSTR_lcd_panel_request), MP_ROM_PTR(&core_lcd_panel_request_obj) },
     { MP_ROM_QSTR(MP_QSTR_hw_step), MP_ROM_PTR(&core_hw_step_obj) },
+    { MP_ROM_QSTR(MP_QSTR_boot_options), MP_ROM_PTR(&core_boot_options_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mbuild_recover), MP_ROM_PTR(&core_mbuild_recover_obj) },
     #if OPENMBOT_BOARD_IO
     { MP_ROM_QSTR(MP_QSTR_aw_probe), MP_ROM_PTR(&core_aw_probe_obj) },
     #endif

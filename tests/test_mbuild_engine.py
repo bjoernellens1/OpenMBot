@@ -221,4 +221,5 @@ def test_only_bringup_paths_flush_the_receive_ring():
     users = [m.group(0) for m in re.finditer(r"(?:static |\w+ )[\w *]+\(([^)]*)\) \{", mbuild)
              if "uart_flush_input" in _function(mbuild, m.group(0))]
     assert all(("ask_frame" in u or "mbuild_probe" in u or "mbuild_enumerate" in u
-                or "mbuild_reset_bus" in u) for u in users), users
+                or "mbuild_reset_bus" in u
+                or "recover_query" in u or "mbuild_recover" in u) for u in users), users

@@ -220,3 +220,45 @@ def test_saved_records_diff(tmp_path):
     with contextlib.redirect_stdout(out):
         assert pp.main(["diff", str(tmp_path)]) == 0
     assert "gyro.std_counts_max" in out.getvalue()
+
+
+def test_boot_and_recover_snippets():
+    for variant in pp.BOOT_VARIANTS:
+        compile(pp.build_boot_snippet(variant), variant, "exec")
+    assert "boot_options(1, 0, 0)" in pp.build_boot_snippet("hold")
+    assert "boot_options(1, 1, 300)" in pp.build_boot_snippet("both", 300)
+    with pytest.raises(ValueError):
+        pp.build_boot_snippet("bogus")
+    with pytest.raises(ValueError):
+        pp.build_recover_snippet([9])
+    compile(pp.build_recover_snippet([0, 1, 2]), "recover", "exec")
+
+
+def test_snippets_run_against_the_stub():
+    mods = fake_device()
+    mods["native_core"].boot_options = lambda h, e, i: {"hold": bool(h), "early": bool(e), "idle_ms": i}
+    mods["native_core"].mbuild_enumerate = lambda: None
+    mods["native_core"].mbuild_recover = lambda v: {"variant": v, "rx": 0, "per_baud": (0,) * 7}
+    saved = {k: sys.modules.get(k) for k in mods}
+    sys.modules.update(mods)
+    try:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exec(compile(pp.build_boot_snippet("both", 250), "b", "exec"), {})
+            exec(compile(pp.build_recover_snippet([0, 1]), "r", "exec"), {})
+        records = pp.parse_records(out.getvalue())
+    finally:
+        for k, v in saved.items():
+            sys.modules.pop(k, None) if v is None else sys.modules.__setitem__(k, v)
+    assert [r["boot_options"] for r in records if "boot_options" in r] == [{"hold": True, "early": True, "idle_ms": 250}]
+    assert [r["recover"] for r in records if "recover" in r] == [0]  # the stub shield answers: stop at the first
+
+
+def test_firmware_options_are_wired():
+    core = ROOT / "firmware/core"
+    hw = (core / "hw_reset.c").read_text()
+    assert "esp_register_shutdown_handler(tx_hold_for_restart)" in hw and "gpio_hold_en(MBUILD_TX_GPIO)" in hw
+    assert "MBUILD_TX_GPIO GPIO_NUM_15" in hw and "uart_set_pin(MBUILD_UART, 15, 21" in (core / "drivers/mbuild.c").read_text()
+    native = (core / "native_core.c").read_text()
+    assert native.index("openmbot_hw_early_init();") < native.index("acquisition_handle = xTaskCreate")
+    assert "MP_QSTR_boot_options" in native and "MP_QSTR_mbuild_recover" in native

@@ -9,6 +9,7 @@
 #endif
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "sdkconfig.h"
 
 #include "mbuild.h"
@@ -451,6 +452,77 @@ void mbuild_reset_bus(void) {
     engine_resync();
     ultrasonic_set_block(&g_ultrasonic, 0);
     quad_color_set_block(&g_quad_color, 0);
+}
+
+// ---- shield recovery experiments (docs/POWER.md "Shield recovery"; scripts/peripheral_probe.py recover) ----
+// After a plain CyberPi reboot the shield can go silent for good (field, 2026-12). Each variant tries to wake it
+// and ends with query_version to blocks 0..3; the return value is the number of bytes that came back.
+static uint32_t recover_rx_per_baud[MBUILD_RECOVER_BAUDS];
+
+static uint32_t recover_query(void) {
+    uint32_t total = 0;
+    for (uint8_t block = 0; block <= 3; ++block) {
+        uint8_t frame[8];
+        uint8_t byte;
+        size_t length = frame_query_version(frame, block);
+        uart_flush_input(MBUILD_UART);
+        uart_write_bytes(MBUILD_UART, frame, length);
+        int64_t end = esp_timer_get_time() + 60000;
+        while (esp_timer_get_time() < end) {
+            total += uart_read_bytes(MBUILD_UART, &byte, 1, 1) > 0 ? 1u : 0u;
+        }
+    }
+    return total;
+}
+
+static void recover_line_low(uint32_t ms) {
+    uart_wait_tx_done(MBUILD_UART, pdMS_TO_TICKS(20));
+    uart_set_line_inverse(MBUILD_UART, UART_SIGNAL_TXD_INV);  // an inverted idle TX is a low level: a break
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    uart_set_line_inverse(MBUILD_UART, UART_SIGNAL_INV_DISABLE);
+    vTaskDelay(pdMS_TO_TICKS(20));
+}
+
+const uint32_t *mbuild_recover_baud_rx(void) {
+    return recover_rx_per_baud;
+}
+
+uint32_t mbuild_recover(int variant) {
+    static const uint32_t bauds[MBUILD_RECOVER_BAUDS] = {115200, 57600, 9600, 230400, 460800, 1000000, 921600};
+    uint32_t total = 0;
+    memset(recover_rx_per_baud, 0, sizeof(recover_rx_per_baud));
+    uart_flush_input(MBUILD_UART);
+    uart_set_baudrate(MBUILD_UART, 921600);
+    switch (variant) {
+    case MBUILD_RECOVER_BAUD_SWEEP:  // did the shield fall back to another baud rate?
+        for (unsigned i = 0; i < MBUILD_RECOVER_BAUDS; ++i) {
+            uart_set_baudrate(MBUILD_UART, bauds[i]);
+            recover_rx_per_baud[i] = recover_query();
+            total += recover_rx_per_baud[i];
+        }
+        uart_set_baudrate(MBUILD_UART, 921600);
+        return total;
+    case MBUILD_RECOVER_BREAK:       // 30 ms break, then idle
+        recover_line_low(30);
+        break;
+    case MBUILD_RECOVER_LONG_LOW:    // 300 ms low: a reset-length pulse
+        recover_line_low(300);
+        break;
+    case MBUILD_RECOVER_ASSIGN: {    // the frame a fresh power-on chain answers: assign_id
+        static const uint8_t assign_id_2[6] = {0xf0, 0x00, 0x10, 0x02, 0x12, 0xf7};
+        uart_write_bytes(MBUILD_UART, assign_id_2, sizeof(assign_id_2));
+        vTaskDelay(pdMS_TO_TICKS(150));
+        break;
+    }
+    case MBUILD_RECOVER_IDLE:        // 500 ms of quiet, line held high
+        vTaskDelay(pdMS_TO_TICKS(500));
+        break;
+    default:                         // MBUILD_RECOVER_PLAIN: flush and re-baud only
+        break;
+    }
+    total = recover_query();
+    recover_rx_per_baud[MBUILD_RECOVER_BAUDS - 1] = total;
+    return total;
 }
 
 uint8_t mbuild_module_count(void) {

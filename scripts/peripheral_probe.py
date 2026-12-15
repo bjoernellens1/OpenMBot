@@ -9,6 +9,8 @@
     python3 scripts/peripheral_probe.py find-power-switch            # dry run: only lists what it would toggle
     python3 scripts/peripheral_probe.py find-power-switch --execute  # toggles those pins, 300 ms high then low
     python3 scripts/peripheral_probe.py diff DIR
+    python3 scripts/peripheral_probe.py reboot-test --variant hold --out DIR     # silent shield after a plain reboot
+    python3 scripts/peripheral_probe.py recover --variant all --out DIR          # wake-up attempts on a silent shield
 
 Every command that touches the robot runs MicroPython over USB through scripts/robot_repl.py (Link MAINTENANCE,
 raw-paste REPL, the robot resets afterwards), so the robot must be disarmed and nobody may be driving it.
@@ -23,6 +25,17 @@ a second snapshot and prints the differences. Steps: reset:<motors_stop|mbuild|m
 expander_5b|lcd|audio|mic_adc|radio> (one step of the full reset on its own; 'radio' stops Wi-Fi and Bluetooth, so
 use USB), reset:full (system_reset(3), the robot restarts, the second snapshot is taken after it came back) and
 periph:<name>:<on|off|auto>.
+
+`reboot-test` and `recover` address the field finding that a plain CyberPi reboot (esp_restart, e.g. after an OTA
+install) can leave the shield silent until USB is unplugged and the chassis is cycled. The mBuild UART2 TX pin is
+GPIO15, a strapping pin that floats while the chip resets and boots. `reboot-test --variant V` takes a snapshot, stores
+the boot options of variant V in RTC memory (they survive restarts), lets the session's closing reset reboot the robot
+with them, waits for the boot and takes a second snapshot: V is none (clear options), hold (drive GPIO15 high and latch
+it with gpio_hold before every restart), early (drive it high first thing at boot and keep the line idle --idle-ms
+before UART2 starts) or both. `recover --variant N|all` runs one wake-up experiment on the running robot, always with an
+alive check after it: 0 plain flush and re-baud, 1 baud sweep (115200 ... 1 Mbaud, bytes per baud printed), 2 30 ms
+break, 3 300 ms low, 4 assign_id broadcast, 5 500 ms idle; `all` stops at the first variant after which the shield
+answers. Firmware also runs experiments 5, 2, 4, 3, 1 on its own from the fourth failed enumeration attempt on.
 
 `find-power-switch` looks for an undiscovered software switch for the shield or the mBuild supply. Candidates: every ESP32
 GPIO that can be driven and is not used by the firmware or a strapping or flash pin, and the unused AW9523B pin
@@ -61,12 +74,12 @@ GPIO_REASON = {
     12: "strapping pin (flash voltage), LCD CS",
     13: "I2S BCK (audio)",
     14: "I2S WS (audio)",
-    15: "strapping pin, mBuild UART2 rx",
+    15: "strapping pin, mBuild UART2 TX (mbuild.c uart_set_pin(2, 15, 21))",
     16: "PSRAM (SPIRAM variant)",
     17: "PSRAM (SPIRAM variant)",
     18: "I2C SCL (expanders, IMU)",
     19: "I2C SDA (expanders, IMU)",
-    21: "mBuild UART2 tx",
+    21: "mBuild UART2 RX",
     22: None,
     23: None,
     25: None,
@@ -303,6 +316,47 @@ def build_step_snippet(step):
     return _fill(STEP_CODE, STEP=step)
 
 
+BOOT_VARIANTS = {"none": (0, 0), "hold": (1, 0), "early": (0, 1), "both": (1, 1)}
+RECOVER_VARIANTS = ("plain", "baud_sweep", "break", "long_low", "assign", "idle")
+
+BOOT_CODE = r'''
+before = snapshot('before_reboot', False)
+emit(before)
+emit({'boot_options': nc.boot_options(__HOLD__, __EARLY__, __IDLE__)})
+'''
+
+RECOVER_CODE = r'''
+VARIANTS = __VARIANTS__
+emit({'baseline': alive_probe()})
+for v in VARIANTS:
+    r = safe(nc.mbuild_recover, v)
+    a = alive_probe(500)
+    safe(nc.mbuild_enumerate)
+    time.sleep_ms(300)
+    a2 = alive_probe(500)
+    emit({'recover': v, 'result': r, 'alive': a, 'alive_after_enumerate': a2,
+          'answers': bool(a['shield_alive'] or a2['shield_alive'] or (isinstance(r, dict) and r.get('rx'))),
+          'shield': safe(nc.shield_state)})
+    if __STOP__ and (a['shield_alive'] or a2['shield_alive']):
+        break
+emit({'done': True})
+'''
+
+
+def build_boot_snippet(variant, idle_ms=200):
+    if variant not in BOOT_VARIANTS:
+        raise ValueError("variant is one of %s" % ", ".join(BOOT_VARIANTS))
+    hold, early = BOOT_VARIANTS[variant]
+    return _fill(BOOT_CODE, HOLD=hold, EARLY=early, IDLE=int(idle_ms) if early else 0)
+
+
+def build_recover_snippet(variants, stop_on_success=True):
+    for v in variants:
+        if not 0 <= v < len(RECOVER_VARIANTS):
+            raise ValueError("recover variant is 0..%d" % (len(RECOVER_VARIANTS) - 1))
+    return _fill(RECOVER_CODE, VARIANTS=repr(list(variants)), STOP="True" if stop_on_success else "False")
+
+
 def build_find_snippet(hold_ms=300, gpios=None, aw=None):
     gpios = gpio_candidates() if gpios is None else list(gpios)
     for pin in gpios:
@@ -476,6 +530,50 @@ def cmd_find(args):
     return 0
 
 
+def cmd_reboot_test(args):
+    code = build_boot_snippet(args.variant, args.idle_ms)
+    out, err = run_snippet(args.device, code, args.timeout)  # the session's closing reset is the reboot under test
+    first = parse_records(out)
+    if not first:
+        sys.stderr.write("no result. stdout:\n%s\nstderr:\n%s\n" % (out, err))
+        return 1
+    print("options stored: %s; rebooting robot, waiting %d s" % (
+        [r for r in first if "boot_options" in r][-1:], args.wait))
+    time.sleep(args.wait)
+    out2, err2 = run_snippet(args.device, build_snapshot_snippet("after_reboot"), args.timeout)
+    second = parse_records(out2)
+    if not second:
+        print("RESULT: no session after the reboot (robot silent on USB?)\n" + err2)
+        return 1
+    snaps = [r for r in first if "label" in r] + [r for r in second if "label" in r]
+    if args.out:
+        print("saved %s" % _save(args.out, "reboot_test_%s" % args.variant, first + second))
+    print(format_changes(*compare(snaps[0], snaps[-1])))
+    alive = bool(summarise(snaps[-1]).get("shield.alive"))
+    print("RESULT variant %s: shield %s after the reboot" % (args.variant, "ANSWERS" if alive else "SILENT"))
+    return 0
+
+
+def cmd_recover(args):
+    variants = list(range(len(RECOVER_VARIANTS))) if args.variant == "all" else [int(args.variant)]
+    out, err = run_snippet(args.device, build_recover_snippet(variants, args.variant == "all"), args.timeout)
+    records = parse_records(out)
+    if args.out:
+        print("saved %s" % _save(args.out, "recover_%s" % args.variant, records))
+    for r in records:
+        if "recover" in r:
+            res = r.get("result") or {}
+            print("variant %d (%s): rx=%s per_baud=%s alive=%s after_enumerate=%s" % (
+                r["recover"], RECOVER_VARIANTS[r["recover"]], res.get("rx"), res.get("per_baud"),
+                r["alive"].get("shield_alive"), r["alive_after_enumerate"].get("shield_alive")))
+    ok = [r["recover"] for r in records if "recover" in r and (r["alive"].get("shield_alive")
+                                                              or r["alive_after_enumerate"].get("shield_alive"))]
+    print("shield answered after variant(s): %s" % (ok or "none"))
+    if err:
+        sys.stderr.write(err)
+    return 0
+
+
 def cmd_diff(args):
     files = sorted(Path(args.dir).glob("*.json"))
     if not files:
@@ -512,6 +610,20 @@ def main(argv=None):
             p.add_argument("--yes", action="store_true", help="do not ask for confirmation with --execute")
             p.add_argument("--hold-ms", type=int, default=300)
         p.set_defaults(fn=fn)
+    p = sub.add_parser("reboot-test", help="boot-option variant, reboot, check the shield")
+    p.add_argument("--variant", choices=sorted(BOOT_VARIANTS), required=True)
+    p.add_argument("--idle-ms", type=int, default=200, help="line-idle time for early/both")
+    p.add_argument("--wait", type=int, default=15, help="seconds to wait for the reboot")
+    p.add_argument("--device", default="/dev/ttyUSB0")
+    p.add_argument("--out")
+    p.add_argument("--timeout", type=float, default=180.0)
+    p.set_defaults(fn=cmd_reboot_test)
+    p = sub.add_parser("recover", help="wake-up experiments for a silent shield")
+    p.add_argument("--variant", default="all", help="0..5 (%s) or all" % ", ".join(RECOVER_VARIANTS))
+    p.add_argument("--device", default="/dev/ttyUSB0")
+    p.add_argument("--out")
+    p.add_argument("--timeout", type=float, default=240.0)
+    p.set_defaults(fn=cmd_recover)
     p = sub.add_parser("diff", help="compare the first and last snapshot in DIR")
     p.add_argument("dir")
     p.set_defaults(fn=cmd_diff)

@@ -87,3 +87,19 @@ uint8_t mbuild_block_for_type(uint16_t type);
 // Pure parser for one assign_id reply frame (F0 BLOCK 10 TYPE_HI TYPE_LO CS F7,
 // measured on the robot); mirrored by tests/test_mbuild_enum.py.
 bool mbuild_parse_assign_reply(const uint8_t *frame, size_t length, uint16_t *type, uint8_t *block);
+
+// Recovery experiments for a shield that went silent (acquisition task only): returns the bytes received after the
+// variant. Per-baud counts of the sweep are in mbuild_recover_baud_rx() (bauds 115200, 57600, 9600, 230400, 460800,
+// 1000000, 921600).
+enum {
+    MBUILD_RECOVER_PLAIN = 0,
+    MBUILD_RECOVER_BAUD_SWEEP = 1,
+    MBUILD_RECOVER_BREAK = 2,
+    MBUILD_RECOVER_LONG_LOW = 3,
+    MBUILD_RECOVER_ASSIGN = 4,
+    MBUILD_RECOVER_IDLE = 5,
+    MBUILD_RECOVER_COUNT = 6,
+    MBUILD_RECOVER_BAUDS = 7,
+};
+uint32_t mbuild_recover(int variant);
+const uint32_t *mbuild_recover_baud_rx(void);

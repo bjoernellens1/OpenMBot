@@ -5,6 +5,7 @@
 
 #include <string.h>
 
+#include "driver/gpio.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -38,6 +39,61 @@ RTC_DATA_ATTR static uint32_t rtc_reset_count;
 RTC_DATA_ATTR static uint32_t rtc_wake_flag;
 
 static TaskHandle_t reset_handle;
+volatile int openmbot_hw_recover_variant;
+
+// Boot options against the "silent shield after a CyberPi reboot" incident (docs/POWER.md "Shield recovery"). The
+// mBuild UART2 TX is GPIO15, a strapping pin that floats (weak pull-up) while the chip resets and boots.
+//   hold:  every restart (also esp_restart() from OTA) first drives GPIO15 high and latches it with gpio_hold_en;
+//          the next boot releases the hold only after it set the level high again, before UART2 takes the pin.
+//   early: the next boot drives GPIO15 high as its very first action and keeps the line idle for idle_ms before UART2
+//          starts, so the shield sees a clean idle line instead of a floating one.
+#define OPT_MAGIC 0x4F4D4F50u  // "OMOP"
+#define MBUILD_TX_GPIO GPIO_NUM_15
+RTC_DATA_ATTR static uint32_t rtc_opt_magic;
+RTC_DATA_ATTR static uint8_t rtc_opt_hold, rtc_opt_early;
+RTC_DATA_ATTR static uint16_t rtc_opt_idle_ms;
+
+static void tx_drive_high(void) {
+    gpio_set_direction(MBUILD_TX_GPIO, GPIO_MODE_OUTPUT);
+    gpio_set_level(MBUILD_TX_GPIO, 1);
+}
+
+static void tx_hold_for_restart(void) {
+    if (rtc_opt_magic == OPT_MAGIC && rtc_opt_hold) {
+        tx_drive_high();
+        gpio_hold_en(MBUILD_TX_GPIO);
+        gpio_deep_sleep_hold_en();
+    }
+}
+
+void openmbot_hw_early_init(void) {
+    if (rtc_opt_magic == OPT_MAGIC) {
+        if (rtc_opt_hold || rtc_opt_early) {
+            tx_drive_high();  // before the hold is released: the level stays high
+        }
+        gpio_hold_dis(MBUILD_TX_GPIO);
+        gpio_deep_sleep_hold_dis();
+        if (rtc_opt_early && rtc_opt_idle_ms > 0) {
+            vTaskDelay(pdMS_TO_TICKS(rtc_opt_idle_ms));
+        }
+    }
+    esp_register_shutdown_handler(tx_hold_for_restart);  // runs inside every esp_restart()
+}
+
+// Arguments below 0 keep the current value. Stored in RTC memory: survives restarts, not a power cycle.
+void openmbot_hw_boot_options(int hold, int early, int idle_ms, int *out) {
+    if (rtc_opt_magic != OPT_MAGIC) {
+        rtc_opt_magic = OPT_MAGIC;
+        rtc_opt_hold = rtc_opt_early = 0;
+        rtc_opt_idle_ms = 0;
+    }
+    if (hold >= 0) rtc_opt_hold = hold != 0;
+    if (early >= 0) rtc_opt_early = early != 0;
+    if (idle_ms >= 0) rtc_opt_idle_ms = idle_ms > 5000 ? 5000 : (uint16_t)idle_ms;
+    out[0] = rtc_opt_hold;
+    out[1] = rtc_opt_early;
+    out[2] = rtc_opt_idle_ms;
+}
 static volatile bool running;
 static volatile hw_reset_level_t pending_level;
 static volatile uint8_t pending_source;
@@ -70,6 +126,7 @@ static bool step_restart(void) {
         // MAC) loses power and every GPIO is released, which is the closest the ESP32 gets to a power cycle. A
         // software restart (esp_restart) keeps the RTC domain and the pad configuration of the RTC GPIOs.
         rtc_wake_flag = RTC_WAKE_MAGIC;
+        tx_hold_for_restart();
         if (esp_sleep_enable_timer_wakeup(RESET_SLEEP_US) == ESP_OK) {
             esp_deep_sleep_start();  // does not return
         }

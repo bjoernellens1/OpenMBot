@@ -30,3 +30,11 @@ enum { HW_UART_JOB_MOTORS_STOP = 1, HW_UART_JOB_MBUILD = 2, HW_UART_JOB_MOTORS_E
 bool openmbot_hw_uart_job(int job, uint32_t timeout_ms);
 // Runs one reset step by itself (never the restart step), only while disarmed. True when the step succeeded.
 bool openmbot_hw_run_step(hw_step_t step);
+
+// First call of app_main: applies the boot options (UART2 TX pin hold release / early idle) and registers the
+// pre-restart hold. hold / early / idle_ms < 0 keep the setting; out = {hold, early, idle_ms}.
+void openmbot_hw_early_init(void);
+void openmbot_hw_boot_options(int hold, int early, int idle_ms, int *out);
+// Recovery experiment variant for HW_UART_JOB_RECOVER (set before posting the job).
+extern volatile int openmbot_hw_recover_variant;
+enum { HW_UART_JOB_RECOVER = 4 };

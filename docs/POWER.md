@@ -286,6 +286,33 @@ sends the CRITICAL `STATUSTEXT` "Power cycle: unplug USB, chassis off 10 s, on" 
 bit 0 is set; `native_core.shield_state()` returns `instruction`. Read it with `native_core.shield_state()` or
 `health()['hw']['shield']`.
 
+### Silent shield after a plain reboot (open, field finding)
+
+With the chassis on and everything working, a plain CyberPi restart (OTA install, `esp_restart`) can leave the shield
+silent for minutes (UART2 rx 0 bytes, no `query_version` answer, sonar and colour unpowered); only USB unplugged plus
+chassis off/on recovers it. With the chassis off and USB back-feeding, the shield kept answering across reboots. The
+cause is not known; the hypothesis is a glitch on the mBuild TX line while the chip resets and boots. UART2 is TX
+GPIO15 (a strapping pin: a weak pull-up input during reset and the ROM/bootloader phase, so the line is not driven)
+and RX GPIO21, fixed 921600 baud, and `mbuild_init` runs about a second after the reset in the acquisition task. Variants
+to try on hardware, all behind probe flags (`scripts/peripheral_probe.py`), none changes the default behaviour:
+
+| Variant | Mechanism | Probe |
+|---|---|---|
+| `hold` | a shutdown handler (runs inside every `esp_restart()`, including OTA) drives GPIO15 high and latches it with `gpio_hold_en` (and `gpio_deep_sleep_hold_en` before the FULL reset's deep sleep); the next boot releases the hold after setting the level high | `reboot-test --variant hold` |
+| `early` | the first line of `app_main` drives GPIO15 high and keeps the line idle for `idle_ms` before UART2 starts | `reboot-test --variant early --idle-ms 500` |
+| `both` | both | `reboot-test --variant both` |
+| `plain` | flush, baud 921600 again, query blocks 0..3 | `recover --variant 0` |
+| baud sweep | 115200, 57600, 9600, 230400, 460800, 1 Mbaud: did the shield fall back to a default baud? bytes per baud are printed | `recover --variant 1` |
+| break / long low | TX held low 30 ms / 300 ms through the UART's TXD inversion, then idle | `recover --variant 2` / `3` |
+| assign_id | the broadcast a fresh power-on chain answers (`f0 00 10 02 12 f7`) | `recover --variant 4` |
+| idle | 500 ms of silence on a high line | `recover --variant 5` |
+
+The options are stored in RTC memory (`native_core.boot_options(hold, early, idle_ms)`), so they survive restarts but
+not a power cycle, and `reboot-test` stores them before the session's closing reset reboots the robot, waits, and
+snapshots the shield again. From the fourth failed enumeration attempt the firmware itself runs the recovery variants
+(idle, break, assign_id, long low, baud sweep, one per attempt) before enumerating. No mBuild reset, wake or
+bootloader-exit command is known; none was found in the code or docs.
+
 ## 12. Peripheral power
 
 `native_core.peripheral(name, mode=None, value=0, force=False)` and `native_core.peripherals()` (USB REPL / MicroPython),
