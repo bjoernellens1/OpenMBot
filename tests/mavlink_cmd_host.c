@@ -23,6 +23,8 @@ static uint8_t replies[32][MAVLINK_MAX_PACKET_LEN];
 static uint16_t reply_len[32];
 static unsigned reply_count;
 static int64_t clock_us;
+static int lease_sim;       // emulate motion.c's lease expiry (end-to-end tests)
+static int64_t deadline_us;
 
 void openmbot_host_restart(void) { ++restarts; }
 
@@ -35,6 +37,7 @@ bool openmbot_motion_arm(motion_owner_t owner) {
         return false;
     }
     fake.owner = owner;
+    deadline_us = clock_us + 500000;  // motion.c: arm lease 500 ms
     ++fake.arms;
     return true;
 }
@@ -46,6 +49,7 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
     fake.angular = angular;
     fake.lifetime = lifetime;
     fake.driving = true;
+    deadline_us = clock_us + (int64_t)lifetime * 1000;
     fake.stop = MOTION_IDLE;
     ++fake.drives;
     return true;
@@ -76,6 +80,7 @@ void t_init(const uint8_t *psk) {
     fake.armable = fake.drive_ok = true;
     restarts = 0;
     reply_count = 0;
+    lease_sim = 0;
     mavlink_status_t *status = mavlink_get_channel_status(MAVLINK_COMM_0);
     memset(status, 0, sizeof(*status));
     openmbot_mavlink_cmd_init(capture, psk);
@@ -96,7 +101,16 @@ int t_feed(const uint8_t *data, int length, int64_t now_us) {
     }
     return handled;
 }
-void t_poll(int64_t now_us) { openmbot_mavlink_cmd_poll(now_us); }
+void t_poll(int64_t now_us) {
+    clock_us = now_us;
+    if (lease_sim && fake.owner != 0 && now_us >= deadline_us) {
+        fake.owner = 0;
+        fake.driving = false;
+        fake.stop = MOTION_EXPIRED;
+    }
+    openmbot_mavlink_cmd_poll(now_us);
+}
+void t_lease(int enable) { lease_sim = enable; }
 void t_telemetry(int64_t now_us) { openmbot_mavlink_cmd_telemetry(now_us); }
 
 unsigned t_reply_count(void) { return reply_count; }

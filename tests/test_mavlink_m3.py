@@ -2,7 +2,6 @@
 authority, driven with pymavlink-signed packets (docs/MAVLINK.md)."""
 import ctypes
 import hashlib
-import os
 import pathlib
 import re
 import shutil
@@ -10,12 +9,9 @@ import subprocess
 import time
 
 import pytest
-
-os.environ.setdefault("MAVLINK20", "1")
-from pymavlink import mavutil  # noqa: E402
+from pymavlink.dialects.v20 import common as mav2
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-mav2 = mavutil.mavlink
 PSK = bytes(range(32))
 KEY = hashlib.sha256(b"openmbot-mavlink-sign" + PSK).digest()
 EPOCH_2015 = 1420070400
@@ -45,6 +41,7 @@ def lib(tmp_path_factory):
     dll.t_reply.argtypes = [ctypes.c_uint, ctypes.c_char_p]
     dll.t_set.argtypes = [ctypes.c_int] * 4
     dll.t_motion_end.argtypes = [ctypes.c_int]
+    dll.t_lease.argtypes = [ctypes.c_int]
     dll.t_derive.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
     return dll
 
