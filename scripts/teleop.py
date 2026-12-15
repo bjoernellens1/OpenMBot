@@ -25,8 +25,6 @@ import math
 import os
 import re
 import select
-import termios
-import tty
 import sys
 import threading
 import time
@@ -393,6 +391,11 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    if curses is None:
+        raise SystemExit("Terminal teleop requires a Unix terminal. Use scripts/teleop_web.py for browser controls.")
+    import termios
+    import tty
+
     robot, title = open_robot(args)
     with robot:
         global LOG

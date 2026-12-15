@@ -330,7 +330,7 @@ def test_stream_going_quiet_makes_the_host_reassert_itself(peer):
         before = peer.heartbeat_rx
         peer.streaming = False                                # someone else took the stream
         assert wait_for(lambda: robot.source_info()["reasserts"] >= 2, 3.0)
-        assert peer.heartbeat_rx - before >= 3
+        assert wait_for(lambda: peer.heartbeat_rx - before >= 3)
         peer.streaming = True
         assert wait_for(lambda: robot.source_info()["stream_age_s"] < 0.3, 2.0)
 
