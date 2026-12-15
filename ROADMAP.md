@@ -117,13 +117,21 @@ Keep one deterministic world model and SDK. Fast simulation for daily tests, QEM
 | --- | --- |
 | C1–C3 | Native execution, scheduled acquisition, normalized snapshots, Link and maintenance |
 | C4 | Managed motion and local safety |
-| C5 | Calibrated wheel/gyro estimator; promote additional sensors only when useful |
+| C5 | Calibrated wheel/gyro baseline and staged [adaptive ground-constrained 3D estimation](docs/ARCHITECTURE.md#adaptive-ground-constrained-3d-estimation) |
 | C6 | Bounded RAM recorder, telemetry and export |
 | C7 | Wi-Fi Link (standard hardware build); optional ESP-NOW |
 | C8 | Onboard display, inputs, audio and power features |
 | P/F/O | Profiling and estimator/numerical investigations support these increments, not separate release gates |
 
 Use the latest qualified primary stack, one production affinity mapping once measured, existing host/emulator tests and one physical end-to-end pass per affected increment. Keep critical state native and motion authority independent. Defer optional features behind capability flags. No new speculative test branches before the existing stack is integrated.
+
+### C5 adaptive sensor fusion
+
+1. Stabilize timestamped position and quaternion delivery and expose tracking quality in MAVLink, ROS and teleop. Record synchronized native sensor data with motion capture.
+2. Replay the current Mahony and wheel baseline, benchmark VQF on the same IMU input, and prototype static nine-state ground-constrained ESKF propagation and gyro bias updates.
+3. Validate slip and pickup behavior before enabling bounded adaptive covariance. Add gated associations for the existing ultrasonic sonar.
+4. Evaluate microphone and ground-colour context for traction and contact confidence through held-out ablations. Profile acquisition and end-to-end pose latency with live teleop running.
+5. Promote a backend when it improves on the baseline within the measured budget. Consider additional sensors and learned reliability once the analytical baseline and dataset are qualified.
 
 ## Release gate
 
