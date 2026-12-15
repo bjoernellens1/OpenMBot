@@ -75,6 +75,8 @@ shield_action_t openmbot_shield_step(int64_t now_us) {
     published.battery_constant_ms = in.battery_constant_ms;
     published.chassis_mv = sense.valid ? sense.mv : -1;
     published.chassis_used = use_sense;
+    published.modules_ever_seen = modules_ever_seen;
+    published.modules_now = modules_now;
     portEXIT_CRITICAL(&lock);
     return action;
 }

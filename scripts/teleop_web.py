@@ -50,6 +50,15 @@ MESHES = ROOT / "ros" / "openmbot_ros" / "meshes"
 PAGE = (STATIC / "index.html").read_text(encoding="utf-8")
 
 
+def _power_view(power):
+    """The few power-state fields the web pill needs (docs/POWER.md "Power state"); None without the model."""
+    if not power:
+        return None
+    keys = ("operating_state", "supply", "chassis", "usb", "battery_level", "battery_v", "battery_percent",
+            "charging", "chassis_off", "chassis_conflict", "motion_block")
+    return {k: power.get(k) for k in keys}
+
+
 class AnalogTeleop(T.Teleop):
     """Teleop with an analog override from the browser: analog = (forward, turn, deadline).
 
@@ -474,7 +483,7 @@ class TelemetryHub:
                 {"r": c[0], "g": c[1], "b": c[2], "grey": round(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2])}
                 for c in colors],
             "yaw_gyro": tel.get("yaw_gyro"), "stop_reason": tel.get("stop_reason"),
-            "sound": tel.get("sound"), "battery_v": tel.get("battery_v"), "battery_percent": d.get("battery_percent"), "rtt_ms": d.get("rtt_ms"),
+            "sound": tel.get("sound"), "battery_v": tel.get("battery_v"), "battery_percent": d.get("battery_percent"), "power": _power_view(tel.get("power")), "rtt_ms": d.get("rtt_ms"),
             "arena": tel.get("arena"), "mode": mode, "link": d.get("state"),
             "led": list(self.mirror.led) if self.mirror is not None else None, "eyes": tel.get("eyes"), "screen": screen, "map": diff, "map_stats": {**self.map.stats(), "hz": round(len(self._rates) / 2.0, 1)},
         }

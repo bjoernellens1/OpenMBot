@@ -16,7 +16,7 @@ from builtins import object, range
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Type, Union
 
 WIRE_PROTOCOL_VERSION = "2.0"
-DIALECT = "mavlink_openmbot"
+DIALECT = "openmbot"
 
 PROTOCOL_MARKER_V1 = 0xFE
 PROTOCOL_MARKER_V2 = 0xFD
@@ -365,6 +365,7 @@ MAVLINK_MSG_ID_OPENMBOT_STATE = 42000
 MAVLINK_MSG_ID_OPENMBOT_PRESENTATION = 42001
 MAVLINK_MSG_ID_OPENMBOT_HW = 42150
 MAVLINK_MSG_ID_OPENMBOT_POST = 42200
+MAVLINK_MSG_ID_OPENMBOT_POWER = 42220
 
 
 class MAVLink_openmbot_state_message(MAVLink_message):
@@ -567,11 +568,71 @@ class MAVLink_openmbot_post_message(MAVLink_message):
 setattr(MAVLink_openmbot_post_message, "name", mavlink_msg_deprecated_name_property())
 
 
+class MAVLink_openmbot_power_message(MAVLink_message):
+    """
+    Authoritative power-state model (docs/POWER.md "Power state"):
+    operating state, supply, chassis switch, USB, battery with its
+    trend, the evidence bitmask and the raw shield getters (the
+    meaning of getters 119/120/121/123 is tentative, so they are
+    logged raw). Sent on change (at most 5 Hz) and at 1 Hz otherwise.
+    """
+
+    id = MAVLINK_MSG_ID_OPENMBOT_POWER
+    msgname = "OPENMBOT_POWER"
+    fieldnames = ["time_boot_ms", "evidence", "conflicts", "since_ms", "battery_mv", "trend_mv_min", "chassis_mv", "usb_link_age_s", "operating_state", "supply", "chassis", "usb", "battery_level", "battery_percent", "confidence", "flags", "getter_mask", "getter_raw"]
+    ordered_fieldnames = ["time_boot_ms", "evidence", "conflicts", "since_ms", "battery_mv", "trend_mv_min", "chassis_mv", "usb_link_age_s", "operating_state", "supply", "chassis", "usb", "battery_level", "battery_percent", "confidence", "flags", "getter_mask", "getter_raw"]
+    fieldtypes = ["uint32_t", "uint32_t", "uint32_t", "uint32_t", "uint16_t", "int16_t", "int16_t", "uint16_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t"]
+    fielddisplays_by_name: Dict[str, str] = {}
+    fieldenums_by_name: Dict[str, str] = {}
+    fieldunits_by_name: Dict[str, str] = {"time_boot_ms": "ms", "since_ms": "ms", "battery_mv": "mV", "trend_mv_min": "mV", "chassis_mv": "mV", "usb_link_age_s": "s", "battery_percent": "%", "confidence": "%"}
+    native_format = bytearray(b"<IIIIHhhHBBBBBBBBBB")
+    orders = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+    lengths = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 8]
+    array_lengths = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8]
+    crc_extra = 144
+    unpacker = struct.Struct("<IIIIHhhHBBBBBBBBB8B")
+    instance_field = None
+    instance_offset = -1
+
+    def __init__(self, time_boot_ms: int, evidence: int, conflicts: int, since_ms: int, battery_mv: int, trend_mv_min: int, chassis_mv: int, usb_link_age_s: int, operating_state: int, supply: int, chassis: int, usb: int, battery_level: int, battery_percent: int, confidence: int, flags: int, getter_mask: int, getter_raw: Sequence[int]):
+        MAVLink_message.__init__(self, MAVLink_openmbot_power_message.id, MAVLink_openmbot_power_message.msgname)
+        self._fieldnames = MAVLink_openmbot_power_message.fieldnames
+        self._instance_field = MAVLink_openmbot_power_message.instance_field
+        self._instance_offset = MAVLink_openmbot_power_message.instance_offset
+        self.time_boot_ms = time_boot_ms
+        self.evidence = evidence
+        self.conflicts = conflicts
+        self.since_ms = since_ms
+        self.battery_mv = battery_mv
+        self.trend_mv_min = trend_mv_min
+        self.chassis_mv = chassis_mv
+        self.usb_link_age_s = usb_link_age_s
+        self.operating_state = operating_state
+        self.supply = supply
+        self.chassis = chassis
+        self.usb = usb
+        self.battery_level = battery_level
+        self.battery_percent = battery_percent
+        self.confidence = confidence
+        self.flags = flags
+        self.getter_mask = getter_mask
+        self.getter_raw = getter_raw
+
+    def pack(self, mav: "MAVLink", force_mavlink1: bool = False) -> bytes:
+        return self._pack(mav, self.crc_extra, self.unpacker.pack(self.time_boot_ms, self.evidence, self.conflicts, self.since_ms, self.battery_mv, self.trend_mv_min, self.chassis_mv, self.usb_link_age_s, self.operating_state, self.supply, self.chassis, self.usb, self.battery_level, self.battery_percent, self.confidence, self.flags, self.getter_mask, self.getter_raw[0], self.getter_raw[1], self.getter_raw[2], self.getter_raw[3], self.getter_raw[4], self.getter_raw[5], self.getter_raw[6], self.getter_raw[7]), force_mavlink1=force_mavlink1)
+
+
+# Define name on the class for backwards compatibility (it is now msgname).
+# Done with setattr to hide the class variable from mypy.
+setattr(MAVLink_openmbot_power_message, "name", mavlink_msg_deprecated_name_property())
+
+
 mavlink_map: Dict[int, Type[MAVLink_message]] = {
     MAVLINK_MSG_ID_OPENMBOT_STATE: MAVLink_openmbot_state_message,
     MAVLINK_MSG_ID_OPENMBOT_PRESENTATION: MAVLink_openmbot_presentation_message,
     MAVLINK_MSG_ID_OPENMBOT_HW: MAVLink_openmbot_hw_message,
     MAVLINK_MSG_ID_OPENMBOT_POST: MAVLink_openmbot_post_message,
+    MAVLINK_MSG_ID_OPENMBOT_POWER: MAVLink_openmbot_power_message,
 }
 
 
@@ -1135,3 +1196,65 @@ class MAVLink(object):
 
         """
         self.send(self.openmbot_post_encode(time_boot_ms, outcome, trigger, flags, seq, count_ok, count_warn, count_fail, count_skipped, results, reasons), force_mavlink1=force_mavlink1)
+
+    def openmbot_power_encode(self, time_boot_ms: int, evidence: int, conflicts: int, since_ms: int, battery_mv: int, trend_mv_min: int, chassis_mv: int, usb_link_age_s: int, operating_state: int, supply: int, chassis: int, usb: int, battery_level: int, battery_percent: int, confidence: int, flags: int, getter_mask: int, getter_raw: Sequence[int]) -> MAVLink_openmbot_power_message:
+        """
+        Authoritative power-state model (docs/POWER.md "Power state"):
+        operating state, supply, chassis switch, USB, battery with its
+        trend, the evidence bitmask and the raw shield getters (the
+        meaning of getters 119/120/121/123 is tentative, so they are
+        logged raw). Sent on change (at most 5 Hz) and at 1 Hz
+        otherwise.
+
+        time_boot_ms              : Robot clock (esp_timer). [ms] (type:uint32_t)
+        evidence                  : Signals supporting the state: bit0 GPIO33 chassis sense, 1 getter 117, 2 getter 118, 3 mBuild modules, 4 getter 119, 5 getter 120, 6 battery fresh, 7 voltage rising, 8 voltage falling, 9 voltage above 4.2 V, 10 running with chassis off (USB must supply), 11 USB Link traffic, 12 shield fault. (type:uint32_t)
+        conflicts                 : Signals that disagree with the verdict (same bits as evidence); bit16 charge getters disagree with each other or with the voltage trend. (type:uint32_t)
+        since_ms                  : Robot clock at which operating_state last changed. [ms] (type:uint32_t)
+        battery_mv                : Battery voltage (fresh and plausible only), 65535 = unknown. [mV] (type:uint16_t)
+        trend_mv_min              : Battery voltage trend per minute over the window; 32767 = not yet known. [mV] (type:int16_t)
+        chassis_mv                : Chassis-rail sense (GPIO33), -1 = unknown. [mV] (type:int16_t)
+        usb_link_age_s            : Seconds since the last Link frame on UART0, 65535 = never. [s] (type:uint16_t)
+        operating_state           : 0 unknown, 1 usb_only_chassis_off, 2 on_battery, 3 on_usb_charging, 4 on_usb_full, 5 battery_low, 6 battery_critical, 7 shield_fault. (type:uint8_t)
+        supply                    : 0 unknown, 1 battery, 2 usb_charging, 3 usb_full. (type:uint8_t)
+        chassis                   : 0 unknown, 1 on, 2 off. (type:uint8_t)
+        usb                       : 0 none, 1 power_only (a charger or an idle computer), 2 host_active (Link traffic on UART0), 3 unknown. (type:uint8_t)
+        battery_level             : 0 unknown, 1 full, 2 ok, 3 low (below 3.6 V), 4 critical (below 3.4 V). (type:uint8_t)
+        battery_percent           : 0..100 over 3.3..4.2 V, 255 = unknown. [%] (type:uint8_t)
+        confidence                : How well the evidence supports the verdict, 0..100. [%] (type:uint8_t)
+        flags                     : bit0 chassis signals disagree, bit1 trend valid, bit2 motion refused: chassis off, bit3 motion refused: battery critical. (type:uint8_t)
+        getter_mask               : Bit n set when getter_raw[n] holds a reply received within the last 5 s. (type:uint8_t)
+        getter_raw                : Raw shield (block 1, 0x6707) getter payload bytes: 117, 118, 119, 120, 121, then the three bytes of 123. (type:uint8_t)
+
+        """
+        return MAVLink_openmbot_power_message(time_boot_ms, evidence, conflicts, since_ms, battery_mv, trend_mv_min, chassis_mv, usb_link_age_s, operating_state, supply, chassis, usb, battery_level, battery_percent, confidence, flags, getter_mask, getter_raw)
+
+    def openmbot_power_send(self, time_boot_ms: int, evidence: int, conflicts: int, since_ms: int, battery_mv: int, trend_mv_min: int, chassis_mv: int, usb_link_age_s: int, operating_state: int, supply: int, chassis: int, usb: int, battery_level: int, battery_percent: int, confidence: int, flags: int, getter_mask: int, getter_raw: Sequence[int], force_mavlink1: bool = False) -> None:
+        """
+        Authoritative power-state model (docs/POWER.md "Power state"):
+        operating state, supply, chassis switch, USB, battery with its
+        trend, the evidence bitmask and the raw shield getters (the
+        meaning of getters 119/120/121/123 is tentative, so they are
+        logged raw). Sent on change (at most 5 Hz) and at 1 Hz
+        otherwise.
+
+        time_boot_ms              : Robot clock (esp_timer). [ms] (type:uint32_t)
+        evidence                  : Signals supporting the state: bit0 GPIO33 chassis sense, 1 getter 117, 2 getter 118, 3 mBuild modules, 4 getter 119, 5 getter 120, 6 battery fresh, 7 voltage rising, 8 voltage falling, 9 voltage above 4.2 V, 10 running with chassis off (USB must supply), 11 USB Link traffic, 12 shield fault. (type:uint32_t)
+        conflicts                 : Signals that disagree with the verdict (same bits as evidence); bit16 charge getters disagree with each other or with the voltage trend. (type:uint32_t)
+        since_ms                  : Robot clock at which operating_state last changed. [ms] (type:uint32_t)
+        battery_mv                : Battery voltage (fresh and plausible only), 65535 = unknown. [mV] (type:uint16_t)
+        trend_mv_min              : Battery voltage trend per minute over the window; 32767 = not yet known. [mV] (type:int16_t)
+        chassis_mv                : Chassis-rail sense (GPIO33), -1 = unknown. [mV] (type:int16_t)
+        usb_link_age_s            : Seconds since the last Link frame on UART0, 65535 = never. [s] (type:uint16_t)
+        operating_state           : 0 unknown, 1 usb_only_chassis_off, 2 on_battery, 3 on_usb_charging, 4 on_usb_full, 5 battery_low, 6 battery_critical, 7 shield_fault. (type:uint8_t)
+        supply                    : 0 unknown, 1 battery, 2 usb_charging, 3 usb_full. (type:uint8_t)
+        chassis                   : 0 unknown, 1 on, 2 off. (type:uint8_t)
+        usb                       : 0 none, 1 power_only (a charger or an idle computer), 2 host_active (Link traffic on UART0), 3 unknown. (type:uint8_t)
+        battery_level             : 0 unknown, 1 full, 2 ok, 3 low (below 3.6 V), 4 critical (below 3.4 V). (type:uint8_t)
+        battery_percent           : 0..100 over 3.3..4.2 V, 255 = unknown. [%] (type:uint8_t)
+        confidence                : How well the evidence supports the verdict, 0..100. [%] (type:uint8_t)
+        flags                     : bit0 chassis signals disagree, bit1 trend valid, bit2 motion refused: chassis off, bit3 motion refused: battery critical. (type:uint8_t)
+        getter_mask               : Bit n set when getter_raw[n] holds a reply received within the last 5 s. (type:uint8_t)
+        getter_raw                : Raw shield (block 1, 0x6707) getter payload bytes: 117, 118, 119, 120, 121, then the three bytes of 123. (type:uint8_t)
+
+        """
+        self.send(self.openmbot_power_encode(time_boot_ms, evidence, conflicts, since_ms, battery_mv, trend_mv_min, chassis_mv, usb_link_age_s, operating_state, supply, chassis, usb, battery_level, battery_percent, confidence, flags, getter_mask, getter_raw), force_mavlink1=force_mavlink1)

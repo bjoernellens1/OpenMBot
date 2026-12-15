@@ -18,6 +18,8 @@ typedef struct {
     uint32_t battery_constant_ms;
     int32_t chassis_mv;       // sense reading, -1 unknown (published even while the classifier does not use it)
     bool chassis_used;
+    bool modules_ever_seen;   // an mBuild module answered enumeration since boot
+    uint8_t modules_now;      // modules of the latest enumeration
 } shield_status_t;
 
 // Acquisition task, every loop pass (rate-limited inside): classify and drive the recovery. The caller

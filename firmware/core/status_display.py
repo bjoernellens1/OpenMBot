@@ -91,6 +91,18 @@ _ARMED_RGB, _TAIL_RED = (90, 55, 0), (60, 0, 0)
 _FAULT_LED = {2: 1, 3: 3, 4: 2, 9: 4}
 
 
+_CHARGE_PERIOD_MS = 4000
+_CHARGE_PEAK = (0, 120, 30)
+
+
+def _charge_pulse(t_ms):
+    """Slow green pulse (4 s triangle, 10..100 %) for 'charging with the chassis off'; pure."""
+    phase = (t_ms % _CHARGE_PERIOD_MS) / _CHARGE_PERIOD_MS
+    tri = 2 * phase if phase < 0.5 else 2 * (1 - phase)
+    frac = 0.1 + 0.9 * tri
+    return tuple(int(c * frac) for c in _CHARGE_PEAK)
+
+
 def led_frame(st, car, t_ms, booting=False):
     """One LED-bar frame: 15 ints (R, G, B for LEDs 1..5, 0..255) at time `t_ms`; pure.
 
@@ -107,6 +119,11 @@ def led_frame(st, car, t_ms, booting=False):
     elif st.get("maintenance"):
         pos = (t_ms // 120) % 8  # chases 1..5..1..2, one step every 120 ms
         leds[pos if pos < 5 else 8 - pos] = _PURPLE
+    elif st.get("level") == "critical" and not st.get("charging"):
+        if (t_ms // 500) % 2 == 0:  # 1 Hz red blink on the whole bar: critical battery, not charging
+            leds = [_RED] * 5
+    elif st.get("chassis") == "off" and st.get("charging") and not st.get("owner", OWNER_NONE):
+        leds[2] = _charge_pulse(t_ms)  # chassis off on USB, charging: slow green pulse on LED 3
     elif st.get("stop", STOP_IDLE) in _FAULT_STOPS:
         if (t_ms // 125) % 2 == 0:  # 4 Hz blink; the reason LED is white while lit
             leds = [_RED] * 5
@@ -138,7 +155,10 @@ def led_frame(st, car, t_ms, booting=False):
         leds[2] = (level, level, level)
     if low_battery_row:
         battery = st.get("battery")
-        if battery is not None and battery < 20 and (t_ms // 500) % 2 == 0:
+        if st.get("level") == "low" and not st.get("charging"):
+            if (t_ms // 500) % 2 == 0:
+                leds[4] = _AMBER  # low battery (power-state model, below 3.6 V): amber
+        elif battery is not None and battery < 20 and (t_ms // 500) % 2 == 0:
             leds[4] = _ORANGE  # 1 Hz low-battery warning
     return tuple(channel for colour in leds for channel in colour)
 
@@ -256,7 +276,7 @@ STOP_IDLE = 0
 _FAULT_STOPS = (3, 4, 8)  # ENCODER_STALE, WHEEL_STALLED, WATCHDOG_FAILURE
 _STOP_TEXT = (
     "", "REQUEST", "EXPIRED", "ENC OLD", "STALLED", "SESSION",
-    "VM RESET", "MAINT", "WATCHDOG", "LINKLOST",
+    "VM RESET", "MAINT", "WATCHDOG", "LINKLOST", "SW OFF", "BAT CRIT",
 )  # index = motion_stop_t
 
 
@@ -327,6 +347,13 @@ def guidance(st):
     if st.get("shield") == "needs_power_cycle":
         # Shield stuck half-powered (USB 5 V back-feeds it): only a real power cycle recovers it.
         return ["UNPLUG", "USB, OFF", "10 S, ON"]
+    if st.get("chassis") == "off":
+        # Chassis switch off: motors, sonar and colour are unpowered; USB (or nothing) keeps the CyberPi alive.
+        battery = st.get("battery")
+        return ["CHASSIS", "OFF", "CHARGING" if st.get("charging") else "USB PWR",
+                ("BAT %d%%" % battery) if battery is not None else ""]
+    if st.get("level") == "critical" and not st.get("charging"):
+        return ["BAT", "CRITICAL", "CHARGE", "NOW"]
     if st.get("gamepad_pairing"):
         left = st.get("pair_s")
         return ["PAIR PAD", "HOLD", "SHARE+PS", ("%ds" % left) if left else ""]
@@ -348,6 +375,15 @@ def guidance(st):
     if battery is not None and battery < 15:
         return ["LOW BAT", "CHARGE"]
     return None
+
+
+def _bolt(canvas, x, y, color):
+    """Charging bolt, 12 x 16 px, drawn from four rectangles (no font glyph needed)."""
+    canvas.rect(x + 6, y, 4, 4, color)
+    canvas.rect(x + 4, y + 4, 4, 4, color)
+    canvas.rect(x + 2, y + 8, 8, 2, color)
+    canvas.rect(x + 4, y + 10, 4, 3, color)
+    canvas.rect(x + 2, y + 13, 4, 3, color)
 
 
 def render(canvas, st):
@@ -380,7 +416,11 @@ def render(canvas, st):
 
     tcp_color = (AMBER if st.get("tcp_armed") else GREEN) if st.get("tcp_open") else GREY
     canvas.text("TCP", 0, 70, 2, tcp_color)
-    canvas.text("USB", 64, 70, 2, GREEN if st.get("usb") else GREY)
+    # USB: grey = nothing, white = USB power only (a charger or an idle computer), green = a computer talking
+    # over the Link (no VBUS sense exists, docs/POWER.md "USB").
+    usbp = st.get("usbp")
+    canvas.text("USB", 64, 70, 2, GREEN if usbp == "host_active" or (usbp is None and st.get("usb"))
+                else WHITE if usbp == "power_only" else GREY)
 
     battery = st.get("battery")
     if battery is None:
@@ -388,6 +428,8 @@ def render(canvas, st):
     else:
         color = RED if battery < 20 else AMBER if battery < 40 else GREEN
         canvas.text("BAT %d%%" % battery, 0, 88, 2, color)
+        if st.get("charging"):
+            _bolt(canvas, 114, 88, AMBER)
 
     speed = st.get("speed")
     enc = st.get("enc")
@@ -450,6 +492,20 @@ def collect(speed=None, wlan=None):
             st["battery"] = max(0, min(100, (battery[0] - 3300) // 9))
         if speed is not None:
             st["speed"], st["enc"] = speed.update(native_core.encoders())
+    except Exception:
+        pass
+    try:  # power-state model (docs/POWER.md "Power state"); absent on older images
+        import native_core
+        power = native_core.power_state()
+        if power.get("valid"):
+            st["chassis"] = power.get("chassis")
+            st["charging"] = power.get("supply") == "usb_charging"
+            st["level"] = power.get("battery_level")
+            st["usbp"] = power.get("usb")
+            if power.get("battery_percent") is not None:
+                st["battery"] = power["battery_percent"]
+            elif "battery" in st:
+                del st["battery"]  # a value the model does not trust is not shown
     except Exception:
         pass
     try:  # guidance inputs (see guidance()): every hook is optional on older images

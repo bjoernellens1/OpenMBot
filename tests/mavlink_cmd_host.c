@@ -36,7 +36,13 @@ openmbot_motion_status_t openmbot_motion_status(void) {
     return (openmbot_motion_status_t){.owner = fake.owner, .driving = fake.driving,
         .maintenance = fake.maintenance, .stop = fake.stop};
 }
+static motion_stop_t arm_block;  // power-state gate: MOTION_CHASSIS_OFF / MOTION_BATTERY_CRITICAL / 0
+motion_stop_t openmbot_motion_arm_block(void) { return arm_block; }
+void t_set_block(int block) { arm_block = (motion_stop_t)block; }
 bool openmbot_motion_arm(motion_owner_t owner) {
+    if (arm_block != MOTION_IDLE) {
+        return false;
+    }
     if (!fake.armable || fake.maintenance || fake.owner != 0) {
         return false;
     }

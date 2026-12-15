@@ -39,6 +39,10 @@ void openmbot_mavlink_cmd_stay_awake(uint32_t seconds) { (void)seconds; }
 bool openmbot_link_uart_write(const uint8_t *bytes, size_t length) { (void)bytes; (void)length; return true; }
 void openmbot_host_restart(void) {}
 _Atomic uint32_t openmbot_debug_open = ~0u;
+// Power-state gate (power_state.h), set by the test: 0 ok, 1 chassis off, 2 battery critical.
+static ps_motion_block_t t_power_block;
+ps_motion_block_t openmbot_power_motion_block(void) { return t_power_block; }
+void t_set_power_block(int block) { t_power_block = (ps_motion_block_t)block; }
 
 mp_obj_t mp_obj_new_bool(bool v) { (void)v; return 0; }
 mp_obj_t mp_obj_new_int_from_uint(uint32_t v) { (void)v; return 0; }
@@ -70,6 +74,8 @@ void t_time(int64_t us) { clock_us = us; }
 // Mirrors the lease and poll steps of control() and the MAVLink task (control() itself loops forever).
 void t_tick(int64_t us) {
     clock_us = us;
+    // Same order as control(): the chassis gate first, then the lease.
+    if (authority.owner && openmbot_motion_arm_block() == MOTION_CHASSIS_OFF) { disarm_locked(MOTION_CHASSIS_OFF); }
     if (authority.owner && us >= authority.deadline_us) { disarm_locked(MOTION_EXPIRED); }
     openmbot_mavlink_cmd_poll(us);
 }

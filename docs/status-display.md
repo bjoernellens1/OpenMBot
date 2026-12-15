@@ -17,6 +17,9 @@ The 5 CyberPi LEDs mirror the mode. The bar is two AW9523B chips (facts from the
 | FAULT | all 5 red |
 | MAINT | all 5 blue |
 | STOP / IDLE | LED3 only, white |
+| chassis off + USB charging | LED3 slow green pulse (4 s), docs/POWER.md "Power state" |
+| battery low (< 3.6 V) | LED5 amber blink 1 Hz on the ready/network rows |
+| battery critical (< 3.4 V, not charging) | whole bar red blink 1 Hz |
 
 Writes happen only when the mode changes; `stop()` turns every die off. Known open point (needs a robot test): which rail channels feed which LED is undocumented, so a LED whose rail channel is one of the LCD-reserved ones (12, 13, 15) may stay dark, for example LED5. Lighting several dies at once can show a weak glow on a neighbour (crosstalk); there is no Wi-Fi or battery per-LED indication for that reason.
 

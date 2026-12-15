@@ -100,6 +100,8 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
             ${CMAKE_CURRENT_LIST_DIR}/selftest.c
             ${CMAKE_CURRENT_LIST_DIR}/peripherals.c
             ${CMAKE_CURRENT_LIST_DIR}/shield_supervisor.c
+            ${CMAKE_CURRENT_LIST_DIR}/power_state.c
+            ${CMAKE_CURRENT_LIST_DIR}/power_state_logic.c
             ${CMAKE_CURRENT_LIST_DIR}/chassis_sense.c)
     endif()
 endif()

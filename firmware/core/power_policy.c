@@ -11,6 +11,8 @@ void power_config_default(power_config_t *config) {
     config->checkin_interval_s = 60;
     config->low_battery_checkin_s = 600;
     config->low_battery_percent = 15;
+    config->critical_deep_after_ms = 30000;
+    config->charge_deep_after_ms = 300000;
 }
 
 void power_state_init(power_state_t *state, uint32_t now_ms) {
@@ -51,11 +53,16 @@ power_decision_t power_policy_step(power_state_t *state, const power_config_t *c
     } else {
         // 4. Otherwise pick the level by idle time (wrap-safe).
         const uint32_t idle_ms = now - state->last_activity_ms;
+        // Charging with the chassis off: nothing can move, so deep sleep sooner (the charger works without the MCU).
+        uint32_t deep_after = config->deep_after_ms;
+        if (inputs->chassis_off_usb && config->charge_deep_after_ms != 0 && config->charge_deep_after_ms < deep_after) {
+            deep_after = config->charge_deep_after_ms;
+        }
         if (idle_ms < config->idle_after_ms) {
             level = POWER_ACTIVE;
         } else if (idle_ms < config->standby_after_ms) {
             level = POWER_IDLE;
-        } else if (config->deep_after_ms == 0 || idle_ms < config->deep_after_ms) {
+        } else if (config->deep_after_ms == 0 || idle_ms < deep_after) {
             level = POWER_STANDBY;
         } else {
             level = POWER_DEEP;
@@ -69,6 +76,12 @@ power_decision_t power_policy_step(power_state_t *state, const power_config_t *c
         if (activity && level == POWER_ACTIVE) {
             level = POWER_IDLE;
         }
+    }
+
+    // A critical battery overrides every hold except an OTA write: warn first (STATUSTEXT, screen, LEDs), then sleep.
+    if (inputs->battery_critical_ms != 0 && config->critical_deep_after_ms != 0 &&
+        inputs->battery_critical_ms >= config->critical_deep_after_ms && !inputs->ota_in_progress) {
+        level = POWER_DEEP;
     }
 
     // 5. Deep-sleep check-in period (faster when the battery is low).

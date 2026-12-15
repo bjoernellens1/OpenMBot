@@ -111,6 +111,44 @@ static const struct {
     [MBUILD_SONAR] = {25000, 300000, 500000},
 };
 static mbuild_engine_t engine;
+
+// Shield power getters: engine slot MBUILD_SENSOR_COUNT cycles through these commands (one request at a time,
+// no allocation; replies land in power_raw under the drivers lock). Only the physical profile has the shield.
+#define POWER_SLOT MBUILD_SENSOR_COUNT
+#define POWER_PERIOD_US 167000  // six getters -> the whole set about once a second
+#define POWER_TIMEOUT_US 50000
+static const struct {
+    uint8_t cmd, length;
+} power_getters[MBUILD_POWER_GETTERS] = {{117, 1}, {118, 1}, {119, 1}, {120, 1}, {121, 1}, {123, 3}};
+static mbuild_power_raw_t power_raw;
+static uint8_t power_index;
+
+static void power_select(unsigned index) {
+    power_index = (uint8_t)(index % MBUILD_POWER_GETTERS);
+    engine.slot[POWER_SLOT].header[3] = power_getters[power_index].cmd;
+    engine.slot[POWER_SLOT].body_length = (uint8_t)(4 + power_getters[power_index].length + 1);
+}
+
+static void power_advance(bool replied, const uint8_t *payload) {
+    drivers_lock();
+    mbuild_power_getter_t *getter = &power_raw.getter[power_index];
+    if (replied) {
+        memcpy(getter->value, payload, getter->length);
+        getter->receipt_us = esp_timer_get_time();
+        ++getter->replies;
+    } else {
+        ++getter->misses;
+    }
+    drivers_unlock();
+    power_select(power_index + 1u);
+}
+
+void mbuild_power_raw(mbuild_power_raw_t *out) {
+    drivers_lock();
+    *out = power_raw;
+    drivers_unlock();
+}
+
 static mbuild_stream_t rx_stream;  // every received byte goes through this one parser
 static bool engine_ready;
 static mbuild_bus_t bus_published;
@@ -144,7 +182,15 @@ static void engine_resync(void) {
     }
 }
 
-static void request_frame(mbuild_sensor_t sensor, uint8_t *out, size_t *length) {
+static void request_frame(unsigned slot, uint8_t *out, size_t *length) {
+    if (slot == POWER_SLOT) {
+        const uint8_t cmd = power_getters[power_index].cmd;
+        const uint8_t frame[7] = {0xf0, 0x01, 0x67, 0x07, cmd, (uint8_t)((1 + 0x67 + 7 + cmd) & 0x7f), 0xf7};
+        memcpy(out, frame, sizeof(frame));
+        *length = sizeof(frame);
+        return;
+    }
+    const mbuild_sensor_t sensor = (mbuild_sensor_t)slot;
     const query_t *query = &queries[sensor];
     memcpy(out, query->bytes, query->request_length);
     if (sensor == MBUILD_SONAR && sonar_block > 1) {
@@ -165,6 +211,13 @@ static void engine_start(int64_t now_us) {
             sched[sensor].max_backoff_us,
             now_us + (sensor == MBUILD_RIGHT_ENCODER ? 10000 : sensor * 3000));  // right wheel half a period after the left
     }
+    #if OPENMBOT_HW
+    // Disabled until the first power_select; the header is {block 1, 0x67, 0x07, cmd}.
+    static const uint8_t power_header[4] = {0x01, 0x67, 0x07, 117};
+    mbuild_engine_set_slot(&engine, POWER_SLOT, power_header, -1, 0, POWER_PERIOD_US, POWER_TIMEOUT_US, 0,
+        now_us + 400000);
+    power_select(power_index);
+    #endif
     engine_ready = true;
 }
 
@@ -211,6 +264,11 @@ static void pump(int64_t wait_ticks, mbuild_completion_t *out, size_t capacity, 
                 ingest_body(rx_stream.body, rx_stream.length, now_us, first_byte_us);
                 continue;
             }
+            if (slot == POWER_SLOT) {
+                mbuild_engine_complete(&engine, (unsigned)slot, now_us, true);
+                power_advance(true, rx_stream.body + 4);
+                continue;
+            }
             int32_t wire_value = 0;
             float angle_rad = 0;
             mbuild_result_t result = decode_payload((mbuild_sensor_t)slot, rx_stream.body + 4, &wire_value, &angle_rad);
@@ -250,6 +308,16 @@ void mbuild_set_polled(mbuild_sensor_t sensor, bool polled) {
     }
 }
 
+void mbuild_set_power_polled(bool polled) {
+#if OPENMBOT_HW
+    if (engine_ready) {
+        mbuild_engine_enable(&engine, POWER_SLOT, polled);
+    }
+#else
+    (void)polled;
+#endif
+}
+
 // Push-mode modules (ultrasonic / quad colour, period below 100 ms) stream frames at any
 // time: keep the no-light-sleep lock held so UART2 stays on the APB clock between polls.
 // TODO: call this where push mode is enabled/disabled (that state lives in ultrasonic.c /
@@ -277,18 +345,25 @@ size_t mbuild_poll(int64_t now_us, unsigned extra_outstanding, int wait_ticks,
             add_completion(out, capacity, &count, (mbuild_sensor_t)sensor, MBUILD_MISSED, now_us, 0, 0, 0, 0);
         }
     }
+    if (expired & (1u << POWER_SLOT)) {
+        power_advance(false, NULL);
+    }
     unsigned sent = 0;
     int slot;
     while (sent < 2 && (slot = mbuild_engine_next(&engine, now_us, extra_outstanding)) >= 0) {
         uint8_t frame[8];
         size_t length;
-        request_frame((mbuild_sensor_t)slot, frame, &length);
+        request_frame((unsigned)slot, frame, &length);
         mbuild_engine_sent(&engine, (unsigned)slot, now_us);
         if (uart_write_bytes(MBUILD_UART, frame, length) == (int)length) {
             mbuild_engine_note_tx(&engine, length, now_us);
         } else {
             mbuild_engine_complete(&engine, (unsigned)slot, now_us, false);
-            add_completion(out, capacity, &count, (mbuild_sensor_t)slot, MBUILD_MISSED, now_us, 0, 0, 0, 0);
+            if (slot == POWER_SLOT) {
+                power_advance(false, NULL);
+            } else {
+                add_completion(out, capacity, &count, (mbuild_sensor_t)slot, MBUILD_MISSED, now_us, 0, 0, 0, 0);
+            }
         }
         ++sent;
     }

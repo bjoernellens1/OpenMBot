@@ -15,6 +15,7 @@ from time import monotonic
 
 from pymavlink.dialects.v20 import common as mavlink
 
+from . import power_state
 from .clock_sync import ClockSync
 from .sensors import SensorSample
 
@@ -31,9 +32,10 @@ MAX_LINEAR_MPS, MAX_ANGULAR_RPS, MAX_DURATION_S = 0.85, 4.0, 0.5
 # Refusal codes of firmware/core/native_mavlink_cmd.h (COMMAND_ACK.result_param2, "om_lastref").
 REASONS = ("ok", "unsigned", "bad parameters", "busy (another controller holds motion)", "maintenance",
            "not ready", "not armed", "bad frame", "bad type mask", "out of range", "not the arming source",
-           "robot has no signing key", "refused by motion authority", "armed", "unsupported")
+           "robot has no signing key", "refused by motion authority", "armed", "unsupported",
+           "chassis is switched off", "battery critical")
 STOP_REASONS = ("idle", "requested", "expired", "encoder stale", "wheel stalled", "session changed", "vm reset",
-                "maintenance", "watchdog", "link lost")
+                "maintenance", "watchdog", "link lost", "chassis off", "battery critical")
 OWNER_NAMES = {0: "none", 1: "link usb", 2: "python", 3: "link tcp", 4: "gamepad", 5: "mavlink"}
 
 
@@ -95,6 +97,8 @@ class MavlinkRobot:
         self._belief = None         # (time_s, armed, owner): what an arm/stop ack or "M3 stop" text told us
         self._wheels = None         # (receipt_s, device_us, left_rad, right_rad)
         self._range = None          # (receipt_s, device_us, metres)
+        self._power = None          # (receipt_s, decoded OPENMBOT_POWER dict)
+        self._power_mav = None      # private-dialect parser, created on first use
         self._acks = {}             # command -> (receipt_s, message)
         self._armed = False
         self._armed_at = None
@@ -223,12 +227,30 @@ class MavlinkRobot:
             with self._mav_lock:
                 messages = self._mav.parse_buffer(data) or []
             now = self._clock()
+            self._read_private(data, now)
             tap = self.on_datagram
             if tap is not None:
                 tap(data, now)
             for message in messages:
                 if message.get_srcSystem() == ROBOT_SYSTEM:
                     self._on_message(message, now)
+
+    def _read_private(self, data, now):
+        """OPENMBOT_POWER (id 42220) is outside the common dialect: decode it with the private one."""
+        if len(data) < 10 or data[0] != 0xFD or (data[7] | data[8] << 8 | data[9] << 16) != 42220:
+            return
+        try:
+            if self._power_mav is None:
+                from . import mavlink_openmbot
+                self._power_mav = mavlink_openmbot.MAVLink(None)
+                self._power_mav.robust_parsing = True
+            for message in self._power_mav.parse_buffer(data) or []:
+                if message.get_type() == "OPENMBOT_POWER" and message.get_srcSystem() == ROBOT_SYSTEM:
+                    decoded = power_state.decode(message)
+                    with self._state:
+                        self._power = (now, decoded)
+        except Exception:  # a corrupt packet never breaks the read loop
+            pass
 
     def _on_message(self, message, now):
         kind = message.get_type()
@@ -419,9 +441,15 @@ class MavlinkRobot:
         name, entry = source
         armed, owner, age = (entry[1], entry[2], now - entry[0]) if entry is not None else (False, 0, None)
         driving = armed and target is not None and now < target[2]
-        return {"maintenance": False, "armed": armed, "driving": driving, "maintenance_idle_s": 0,
-                "owner": OWNER_NAMES.get(owner, str(owner)), "stop_reason": stop, "state_age_s": age,
-                "state_source": name}
+        with self._state:
+            power = self._power
+        flags = {"maintenance": False, "armed": armed, "driving": driving, "maintenance_idle_s": 0,
+                 "owner": OWNER_NAMES.get(owner, str(owner)), "stop_reason": stop, "state_age_s": age,
+                 "state_source": name}
+        # Power-state model (docs/POWER.md): None until OPENMBOT_POWER arrived, and again when it is older than 3 s.
+        flags["power"] = power[1] if power is not None and now - power[0] <= 3.0 else None
+        flags["power_age_s"] = None if power is None else now - power[0]
+        return flags
 
     def reboot(self) -> None:
         """Ask the robot to restart (signed, accepted while disarmed). Closes the session."""

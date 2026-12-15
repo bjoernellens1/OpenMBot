@@ -29,6 +29,9 @@ typedef struct {
     bool motion_detected;    // IMU wake-on-motion event within the last 2 s
     uint8_t battery_percent; // 0..100, 255 = unknown
     uint32_t now_ms;         // monotonic ms since boot
+    // Power-state model (power_state.h).
+    uint32_t battery_critical_ms;  // battery critical (and no external supply) for this long; 0 = not critical
+    bool chassis_off_usb;          // chassis switch off, USB powers the CyberPi (charging): nothing can be driven
 } power_inputs_t;
 
 typedef struct {
@@ -39,6 +42,8 @@ typedef struct {
     uint32_t checkin_interval_s;     // deep-sleep wake period for a host check-in (default 60 s)
     uint32_t low_battery_checkin_s;  // check-in period when battery < low_battery_percent (default 600 s)
     uint8_t low_battery_percent;     // default 15
+    uint32_t critical_deep_after_ms; // battery critical this long -> DEEP even with holds (default 30 s, 0 disables)
+    uint32_t charge_deep_after_ms;   // chassis off on USB: STANDBY -> DEEP after this idle time (default 5 min, 0 = deep_after_ms)
 } power_config_t;
 
 typedef struct {

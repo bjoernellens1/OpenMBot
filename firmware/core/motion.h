@@ -25,6 +25,8 @@ typedef enum {
     MOTION_MAINTENANCE,
     MOTION_WATCHDOG_FAILURE,
     MOTION_LINK_LOST,
+    MOTION_CHASSIS_OFF,       // the chassis power switch is off (power-state model): refuses arming, stops a drive
+    MOTION_BATTERY_CRITICAL,  // battery critical and no external supply: refuses arming
 } motion_stop_t;
 
 typedef struct {
@@ -38,6 +40,9 @@ void openmbot_motion_start(void);
 // Read-only snapshot taken under the motion lock.
 openmbot_motion_status_t openmbot_motion_status(void);
 bool openmbot_motion_arm(motion_owner_t owner);
+// Why an arm would be refused by the power-state model: MOTION_CHASSIS_OFF, MOTION_BATTERY_CRITICAL or MOTION_IDLE (none).
+// A refused arm also leaves that code in openmbot_motion_status().stop.
+motion_stop_t openmbot_motion_arm_block(void);
 bool openmbot_motion_drive(motion_owner_t owner, int32_t linear_mm_s,
                            int32_t angular_mrad_s, uint32_t lifetime_ms);
 void openmbot_motion_disarm(motion_stop_t reason);
