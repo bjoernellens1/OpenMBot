@@ -428,25 +428,31 @@ def test_slam_browser_replays_walls_for_late_join_and_clears_on_reset():
 
     class Peer(_FakeSampleBackend):
         walls = complete
+        sweep_active = False
+        start = time.monotonic()
 
         def slam_peer(self):
             return self
 
         def slam_snapshot(self):
             generation = self.walls.map_generation
-            return _slam_state(map_generation=generation, time_us=time.monotonic_ns() // 1000,
-                               pose_time_us=5_000_000, walls=len(self.walls.rows)), self.walls
+            stamp = 5_000_000 + int((time.monotonic() - self.start) * 1e6)
+            return _slam_state(map_generation=generation, time_us=stamp, pose_time_us=5_000_000,
+                               walls=len(self.walls.rows), sweep_active=self.sweep_active,
+                               sweep_auto_ended=not self.sweep_active), self.walls
 
         def telemetry(self):
             return {"pose_source": "device-estimate", "pose_t_us": 5_000_000,
                     "pose": {"x": 1, "y": 0, "yaw": 0, "z": 0, "pitch": 0, "roll": 0, "q": (1, 0, 0, 0)}}
 
         def slam_control(self, action, generation):
-            assert action == 3 and generation == self.walls.map_generation
-            self.walls = SimpleNamespace(map_generation=generation + 1, cycle=1, time_us=5_100_000, rows=())
+            assert action in (3, 4) and generation == self.walls.map_generation
+            if action == 3:
+                self.walls = SimpleNamespace(map_generation=generation + 1, cycle=1, time_us=5_100_000, rows=())
             return {"accepted": True, "duplicate": False, "result": 0, "reason": 0}
 
-    fake = teleop_web.ModeRobot(teleop_web.SimBackend(), Peer(), "real")
+    peer = Peer()
+    fake = teleop_web.ModeRobot(teleop_web.SimBackend(), peer, "real")
     robot, teleop, worker, server, base = _serve(fake)
     try:
         deadline = time.monotonic() + 2
@@ -465,8 +471,12 @@ def test_slam_browser_replays_walls_for_late_join_and_clears_on_reset():
             }""")
             if page.locator("#drawerbtn").is_visible():
                 page.locator("#drawerbtn").click()
+            page.locator("#slam-sweep").click(timeout=5000)
+            playwright.expect(page.locator("#slam-request")).to_have_text("Accepted by robot. Waiting for state…")
+            peer.sweep_active = True
+            playwright.expect(page.locator("#slam-sweep")).to_have_text("End sweep")
             page.locator("#slam-reset").click(timeout=5000)
-            page.locator("#slam-request").get_by_text("Applied by robot").wait_for(timeout=5000)
+            playwright.expect(page.locator("#slam-request")).to_have_text("Applied by robot")
             page.wait_for_function("""() =>
                 !window.__scene.scene.getObjectByName('onboard-slam-walls').visible
             """)

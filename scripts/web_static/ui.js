@@ -276,7 +276,7 @@ slamEnable.addEventListener('click',()=>{
 });
 slamSweep.addEventListener('click',()=>{
   const active=!!TELE.tel?.device_slam?.sweep_active;
-  requestSlam(active?5:4,state=>state.sweep_active!==active||(!active&&state.sweep_auto_ended));
+  requestSlam(active?5:4,state=>state.sweep_active!==active);
 });
 slamReset.addEventListener('click',()=>{
   const generation=TELE.tel?.device_slam?.map_generation;
