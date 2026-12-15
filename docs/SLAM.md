@@ -470,7 +470,7 @@ matrix asymmetry below 10⁻⁷. The symmetric part was positive definite at
 the end of all three runs. These are endpoint observations at float32
 rounding scale.
 
-### Integration on the robot (for the integration session)
+### Offline integration checklist
 1. Run the C pipeline (`slam_pipeline.c`, ported and qualified above) in the estimator task fed by the existing fused odometry (100 Hz) and the sonar (32 Hz); call `slam_step()` from a low-priority task. Time-stamp each sonar sample with the odometry pose and 6D attitude of the same instant (needs the sonar pose history, as `PoseTrack` does).
 2. Schedule sweeps with `SweepPlanner` semantics: a 7 s 55 deg/s turn in place per metre or when `spread()` exceeds 6 cm / 3 deg; the turn must be the only motion (the sweep buffer assumes in-place rotation within a few mm).
 3. Read the floor test and tilt gates against the real transducer (height, vertical beam, floor echoes when level) and the real attitude filter noise; the sim only models what is in `tilted`.
@@ -484,3 +484,23 @@ rounding scale.
 - Floor echo and tilt handling are modelled in the simulator only.
 
 The wall-line method is a simulator and portable-kernel experiment. The live dashboard preview uses the grid particle filter described above.
+
+
+## Firmware test release
+
+Build the opt-in profile with `OPENMBOT_SLAM=1 scripts/build_firmware.sh --work ~/.cache/openmbot-slam-test`. A standard build excludes the SLAM task and telemetry. The test image starts with SLAM disabled and requires a signed `OPENMBOT_SLAM_CONTROL` command to enable it. The dashboard sends these commands from its **Onboard SLAM preview** card. Start and end a manual sweep around one full turn. The device ends the sweep near 320 paired sonar samples if it reaches its buffer limit. It can suggest a sweep and never issues a drive command.
+
+The estimator feeds raw timestamped sonar and the fused quaternion from its pose stream to a bounded, non-blocking ring. An independent lower-priority task processes that stream and publishes the latest correction at the processed odometry timestamp. `OPENMBOT_SLAM_STATE` (42260) reports pose, uncertainty and telemetry counters. `OPENMBOT_SLAM_WALL` (42261) sends a frozen wall set over multiple datagrams. The host replaces a wall set only after every packet of the same generation, cycle and snapshot timestamp arrives. MAVLink `TIMESYNC` detects clock restarts. Standard ODOMETRY remains the local motion estimate.
+
+### Gazebo sensor replay
+
+Gazebo Harmonic seed 42120 recorded a flat route with three sweeps, a forward displacement and a return. Adaptive 6D odometry consumed Gazebo wheel encoder and IMU samples. The native C SLAM pipeline also consumed the noisy 20 Hz sonar proxy. Gazebo truth was used for scoring. The replay matched four room boundaries and produced no input overflow. A second replay of the same capture added a 5% wheel distance error and 0.004 rad/s yaw gyro bias.
+
+| Replay | Fused odometry final XY / yaw error | With C SLAM final XY / yaw error |
+| --- | ---: | ---: |
+| Recorded sensors | 2.0 cm / 1.28° | 1.0 cm / 0.45° |
+| Injected wheel scale and gyro bias | 7.8 cm / 9.83° | 1.5 cm / 0.60° |
+
+The C and Python pipelines found four matching walls in both replays. Their terminal positions agreed within 1 µm. This single route exercises simulated direct echoes, including missed returns. It leaves Gazebo multipath, real sonar, slip during sweeps and the installed firmware unqualified.
+
+The next localization step is to apply a quality-gated, timestamp-matched map-to-odometry transform to the global map. The controller and local obstacle map should retain continuous fused odometry. Feeding SLAM corrections back into the onboard estimate needs separate validation of innovations, dropouts, false wall matches and relocalization against independent pose truth.

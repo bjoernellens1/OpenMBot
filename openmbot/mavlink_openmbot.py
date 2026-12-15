@@ -366,6 +366,8 @@ MAVLINK_MSG_ID_OPENMBOT_PRESENTATION = 42001
 MAVLINK_MSG_ID_OPENMBOT_HW = 42150
 MAVLINK_MSG_ID_OPENMBOT_POST = 42200
 MAVLINK_MSG_ID_OPENMBOT_POWER = 42220
+MAVLINK_MSG_ID_OPENMBOT_SLAM_STATE = 42260
+MAVLINK_MSG_ID_OPENMBOT_SLAM_WALL = 42261
 
 
 class MAVLink_openmbot_state_message(MAVLink_message):
@@ -627,12 +629,131 @@ class MAVLink_openmbot_power_message(MAVLink_message):
 setattr(MAVLink_openmbot_power_message, "name", mavlink_msg_deprecated_name_property())
 
 
+class MAVLink_openmbot_slam_state_message(MAVLink_message):
+    """
+    State of the opt-in passive wall-line SLAM (docs/SLAM.md "Firmware
+    test release"). Published from the worker task's snapshot at 2 Hz
+    and on enable, sweep or generation changes (at most 10 Hz);
+    skipped while the link is congested. Informational: the fused
+    ODOMETRY stream stays the authoritative pose.
+    """
+
+    id = MAVLINK_MSG_ID_OPENMBOT_SLAM_STATE
+    msgname = "OPENMBOT_SLAM_STATE"
+    fieldnames = ["time_us", "pose_time_us", "x", "y", "yaw", "cov_x", "cov_y", "cov_yaw", "wheel_scale", "gyro_bias", "cpu_us_per_s", "sweeps", "closures", "rejected", "ring_drops", "bracket_rejects", "map_generation", "walls", "wall_cycle", "stack_free_bytes", "frame_id", "flags"]
+    ordered_fieldnames = ["time_us", "pose_time_us", "x", "y", "yaw", "cov_x", "cov_y", "cov_yaw", "wheel_scale", "gyro_bias", "cpu_us_per_s", "sweeps", "closures", "rejected", "ring_drops", "bracket_rejects", "map_generation", "walls", "wall_cycle", "stack_free_bytes", "frame_id", "flags"]
+    fieldtypes = ["uint64_t", "uint64_t", "float", "float", "float", "float", "float", "float", "float", "float", "uint32_t", "uint32_t", "uint32_t", "uint32_t", "uint32_t", "uint32_t", "uint16_t", "uint16_t", "uint16_t", "uint16_t", "uint8_t", "uint8_t"]
+    fielddisplays_by_name: Dict[str, str] = {}
+    fieldenums_by_name: Dict[str, str] = {}
+    fieldunits_by_name: Dict[str, str] = {"time_us": "us", "pose_time_us": "us", "x": "m", "y": "m", "yaw": "rad", "cov_x": "m*m", "cov_y": "m*m", "cov_yaw": "rad*rad", "gyro_bias": "rad/s", "cpu_us_per_s": "us", "stack_free_bytes": "bytes"}
+    native_format = bytearray(b"<QQffffffffIIIIIIHHHHBB")
+    orders = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+    lengths = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    array_lengths = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    crc_extra = 151
+    unpacker = struct.Struct("<QQffffffffIIIIIIHHHHBB")
+    instance_field = None
+    instance_offset = -1
+
+    def __init__(self, time_us: int, pose_time_us: int, x: float, y: float, yaw: float, cov_x: float, cov_y: float, cov_yaw: float, wheel_scale: float, gyro_bias: float, cpu_us_per_s: int, sweeps: int, closures: int, rejected: int, ring_drops: int, bracket_rejects: int, map_generation: int, walls: int, wall_cycle: int, stack_free_bytes: int, frame_id: int, flags: int):
+        MAVLink_message.__init__(self, MAVLink_openmbot_slam_state_message.id, MAVLink_openmbot_slam_state_message.msgname)
+        self._fieldnames = MAVLink_openmbot_slam_state_message.fieldnames
+        self._instance_field = MAVLink_openmbot_slam_state_message.instance_field
+        self._instance_offset = MAVLink_openmbot_slam_state_message.instance_offset
+        self.time_us = time_us
+        self.pose_time_us = pose_time_us
+        self.x = x
+        self.y = y
+        self.yaw = yaw
+        self.cov_x = cov_x
+        self.cov_y = cov_y
+        self.cov_yaw = cov_yaw
+        self.wheel_scale = wheel_scale
+        self.gyro_bias = gyro_bias
+        self.cpu_us_per_s = cpu_us_per_s
+        self.sweeps = sweeps
+        self.closures = closures
+        self.rejected = rejected
+        self.ring_drops = ring_drops
+        self.bracket_rejects = bracket_rejects
+        self.map_generation = map_generation
+        self.walls = walls
+        self.wall_cycle = wall_cycle
+        self.stack_free_bytes = stack_free_bytes
+        self.frame_id = frame_id
+        self.flags = flags
+
+    def pack(self, mav: "MAVLink", force_mavlink1: bool = False) -> bytes:
+        return self._pack(mav, self.crc_extra, self.unpacker.pack(self.time_us, self.pose_time_us, self.x, self.y, self.yaw, self.cov_x, self.cov_y, self.cov_yaw, self.wheel_scale, self.gyro_bias, self.cpu_us_per_s, self.sweeps, self.closures, self.rejected, self.ring_drops, self.bracket_rejects, self.map_generation, self.walls, self.wall_cycle, self.stack_free_bytes, self.frame_id, self.flags), force_mavlink1=force_mavlink1)
+
+
+# Define name on the class for backwards compatibility (it is now msgname).
+# Done with setattr to hide the class variable from mypy.
+setattr(MAVLink_openmbot_slam_state_message, "name", mavlink_msg_deprecated_name_property())
+
+
+class MAVLink_openmbot_slam_wall_message(MAVLink_message):
+    """
+    One wall of the current SLAM map, sent round-robin at most 5 Hz.
+    The list is snapshotted at the start of each cycle; a client
+    replaces its wall set when it holds all wall_count entries of one
+    (map_generation, cycle), so a wall missing from a complete cycle
+    is removed. Indices are not stable across cycles.
+    """
+
+    id = MAVLINK_MSG_ID_OPENMBOT_SLAM_WALL
+    msgname = "OPENMBOT_SLAM_WALL"
+    fieldnames = ["time_us", "last_obs_us", "x0", "y0", "x1", "y1", "obs", "map_generation", "cycle", "wall_index", "wall_count", "k", "frame_id"]
+    ordered_fieldnames = ["time_us", "last_obs_us", "x0", "y0", "x1", "y1", "obs", "map_generation", "cycle", "wall_index", "wall_count", "k", "frame_id"]
+    fieldtypes = ["uint64_t", "uint64_t", "float", "float", "float", "float", "uint16_t", "uint16_t", "uint16_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t"]
+    fielddisplays_by_name: Dict[str, str] = {}
+    fieldenums_by_name: Dict[str, str] = {}
+    fieldunits_by_name: Dict[str, str] = {"time_us": "us", "last_obs_us": "us", "x0": "m", "y0": "m", "x1": "m", "y1": "m"}
+    native_format = bytearray(b"<QQffffHHHBBBB")
+    orders = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    lengths = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    array_lengths = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    crc_extra = 151
+    unpacker = struct.Struct("<QQffffHHHBBBB")
+    instance_field = None
+    instance_offset = -1
+
+    def __init__(self, time_us: int, last_obs_us: int, x0: float, y0: float, x1: float, y1: float, obs: int, map_generation: int, cycle: int, wall_index: int, wall_count: int, k: int, frame_id: int):
+        MAVLink_message.__init__(self, MAVLink_openmbot_slam_wall_message.id, MAVLink_openmbot_slam_wall_message.msgname)
+        self._fieldnames = MAVLink_openmbot_slam_wall_message.fieldnames
+        self._instance_field = MAVLink_openmbot_slam_wall_message.instance_field
+        self._instance_offset = MAVLink_openmbot_slam_wall_message.instance_offset
+        self.time_us = time_us
+        self.last_obs_us = last_obs_us
+        self.x0 = x0
+        self.y0 = y0
+        self.x1 = x1
+        self.y1 = y1
+        self.obs = obs
+        self.map_generation = map_generation
+        self.cycle = cycle
+        self.wall_index = wall_index
+        self.wall_count = wall_count
+        self.k = k
+        self.frame_id = frame_id
+
+    def pack(self, mav: "MAVLink", force_mavlink1: bool = False) -> bytes:
+        return self._pack(mav, self.crc_extra, self.unpacker.pack(self.time_us, self.last_obs_us, self.x0, self.y0, self.x1, self.y1, self.obs, self.map_generation, self.cycle, self.wall_index, self.wall_count, self.k, self.frame_id), force_mavlink1=force_mavlink1)
+
+
+# Define name on the class for backwards compatibility (it is now msgname).
+# Done with setattr to hide the class variable from mypy.
+setattr(MAVLink_openmbot_slam_wall_message, "name", mavlink_msg_deprecated_name_property())
+
+
 mavlink_map: Dict[int, Type[MAVLink_message]] = {
     MAVLINK_MSG_ID_OPENMBOT_STATE: MAVLink_openmbot_state_message,
     MAVLINK_MSG_ID_OPENMBOT_PRESENTATION: MAVLink_openmbot_presentation_message,
     MAVLINK_MSG_ID_OPENMBOT_HW: MAVLink_openmbot_hw_message,
     MAVLINK_MSG_ID_OPENMBOT_POST: MAVLink_openmbot_post_message,
     MAVLINK_MSG_ID_OPENMBOT_POWER: MAVLink_openmbot_power_message,
+    MAVLINK_MSG_ID_OPENMBOT_SLAM_STATE: MAVLink_openmbot_slam_state_message,
+    MAVLINK_MSG_ID_OPENMBOT_SLAM_WALL: MAVLink_openmbot_slam_wall_message,
 }
 
 
@@ -1258,3 +1379,121 @@ class MAVLink(object):
 
         """
         self.send(self.openmbot_power_encode(time_boot_ms, evidence, conflicts, since_ms, battery_mv, trend_mv_min, chassis_mv, usb_link_age_s, operating_state, supply, chassis, usb, battery_level, battery_percent, confidence, flags, getter_mask, getter_raw), force_mavlink1=force_mavlink1)
+
+    def openmbot_slam_state_encode(self, time_us: int, pose_time_us: int, x: float, y: float, yaw: float, cov_x: float, cov_y: float, cov_yaw: float, wheel_scale: float, gyro_bias: float, cpu_us_per_s: int, sweeps: int, closures: int, rejected: int, ring_drops: int, bracket_rejects: int, map_generation: int, walls: int, wall_cycle: int, stack_free_bytes: int, frame_id: int, flags: int) -> MAVLink_openmbot_slam_state_message:
+        """
+        State of the opt-in passive wall-line SLAM (docs/SLAM.md "Firmware
+        test release"). Published from the worker task's snapshot at 2
+        Hz and on enable, sweep or generation changes (at most 10 Hz);
+        skipped while the link is congested. Informational: the fused
+        ODOMETRY stream stays the authoritative pose.
+
+        time_us                   : Device clock (esp_timer) when the worker published this snapshot. [us] (type:uint64_t)
+        pose_time_us              : Device clock of the odometry instant the SLAM pose belongs to (host: map from odom at this time). [us] (type:uint64_t)
+        x                         : Corrected position in the map frame (frame_id). [m] (type:float)
+        y                         : Corrected position in the map frame. [m] (type:float)
+        yaw                       : Corrected yaw in the map frame, counter-clockwise positive, wrapped to +-pi. [rad] (type:float)
+        cov_x                     : Covariance diagonal of x. [m*m] (type:float)
+        cov_y                     : Covariance diagonal of y. [m*m] (type:float)
+        cov_yaw                   : Covariance diagonal of yaw. [rad*rad] (type:float)
+        wheel_scale               : Estimated wheel scale, 1.0 nominal. (type:float)
+        gyro_bias                 : Estimated gyro yaw bias. [rad/s] (type:float)
+        cpu_us_per_s              : Wall time the SLAM task spent working in the last second (includes preemption). [us] (type:uint32_t)
+        sweeps                    : Sweeps processed in this generation. (type:uint32_t)
+        closures                  : Loop closures in this generation. (type:uint32_t)
+        rejected                  : Rejected wall updates in this generation. (type:uint32_t)
+        ring_drops                : Records the producer dropped because the feed ring was full (drop-new), since boot. (type:uint32_t)
+        bracket_rejects           : Sonar samples rejected for lack of a bracketing pose within 150 ms, since boot. (type:uint32_t)
+        map_generation            : Map generation, incremented by RESET, a fresh ENABLE and an automatic session reset; wraps, never 0 while enabled. (type:uint16_t)
+        walls                     : Walls in the current generation (the length of the list being broadcast). (type:uint16_t)
+        wall_cycle                : Sequence number of the wall list snapshot being broadcast as OPENMBOT_SLAM_WALL. (type:uint16_t)
+        stack_free_bytes          : Stack high-water mark of the SLAM task (bytes never used). [bytes] (type:uint16_t)
+        frame_id                  : 1 = SLAM map frame of map_generation: origin at the robot position when the generation started, x forward at the start, y left, metres, yaw counter-clockwise. (type:uint8_t)
+        flags                     : bit0 enabled, bit1 sweep active (worker applied the begin), bit2 sweep wanted (advisory request of the planner, nothing moves), bit3 pose valid, bit4 feed ring was full in the last second, bit6 sweep auto-ended at the sample cap (latched until the next begin). (type:uint8_t)
+
+        """
+        return MAVLink_openmbot_slam_state_message(time_us, pose_time_us, x, y, yaw, cov_x, cov_y, cov_yaw, wheel_scale, gyro_bias, cpu_us_per_s, sweeps, closures, rejected, ring_drops, bracket_rejects, map_generation, walls, wall_cycle, stack_free_bytes, frame_id, flags)
+
+    def openmbot_slam_state_send(self, time_us: int, pose_time_us: int, x: float, y: float, yaw: float, cov_x: float, cov_y: float, cov_yaw: float, wheel_scale: float, gyro_bias: float, cpu_us_per_s: int, sweeps: int, closures: int, rejected: int, ring_drops: int, bracket_rejects: int, map_generation: int, walls: int, wall_cycle: int, stack_free_bytes: int, frame_id: int, flags: int, force_mavlink1: bool = False) -> None:
+        """
+        State of the opt-in passive wall-line SLAM (docs/SLAM.md "Firmware
+        test release"). Published from the worker task's snapshot at 2
+        Hz and on enable, sweep or generation changes (at most 10 Hz);
+        skipped while the link is congested. Informational: the fused
+        ODOMETRY stream stays the authoritative pose.
+
+        time_us                   : Device clock (esp_timer) when the worker published this snapshot. [us] (type:uint64_t)
+        pose_time_us              : Device clock of the odometry instant the SLAM pose belongs to (host: map from odom at this time). [us] (type:uint64_t)
+        x                         : Corrected position in the map frame (frame_id). [m] (type:float)
+        y                         : Corrected position in the map frame. [m] (type:float)
+        yaw                       : Corrected yaw in the map frame, counter-clockwise positive, wrapped to +-pi. [rad] (type:float)
+        cov_x                     : Covariance diagonal of x. [m*m] (type:float)
+        cov_y                     : Covariance diagonal of y. [m*m] (type:float)
+        cov_yaw                   : Covariance diagonal of yaw. [rad*rad] (type:float)
+        wheel_scale               : Estimated wheel scale, 1.0 nominal. (type:float)
+        gyro_bias                 : Estimated gyro yaw bias. [rad/s] (type:float)
+        cpu_us_per_s              : Wall time the SLAM task spent working in the last second (includes preemption). [us] (type:uint32_t)
+        sweeps                    : Sweeps processed in this generation. (type:uint32_t)
+        closures                  : Loop closures in this generation. (type:uint32_t)
+        rejected                  : Rejected wall updates in this generation. (type:uint32_t)
+        ring_drops                : Records the producer dropped because the feed ring was full (drop-new), since boot. (type:uint32_t)
+        bracket_rejects           : Sonar samples rejected for lack of a bracketing pose within 150 ms, since boot. (type:uint32_t)
+        map_generation            : Map generation, incremented by RESET, a fresh ENABLE and an automatic session reset; wraps, never 0 while enabled. (type:uint16_t)
+        walls                     : Walls in the current generation (the length of the list being broadcast). (type:uint16_t)
+        wall_cycle                : Sequence number of the wall list snapshot being broadcast as OPENMBOT_SLAM_WALL. (type:uint16_t)
+        stack_free_bytes          : Stack high-water mark of the SLAM task (bytes never used). [bytes] (type:uint16_t)
+        frame_id                  : 1 = SLAM map frame of map_generation: origin at the robot position when the generation started, x forward at the start, y left, metres, yaw counter-clockwise. (type:uint8_t)
+        flags                     : bit0 enabled, bit1 sweep active (worker applied the begin), bit2 sweep wanted (advisory request of the planner, nothing moves), bit3 pose valid, bit4 feed ring was full in the last second, bit6 sweep auto-ended at the sample cap (latched until the next begin). (type:uint8_t)
+
+        """
+        self.send(self.openmbot_slam_state_encode(time_us, pose_time_us, x, y, yaw, cov_x, cov_y, cov_yaw, wheel_scale, gyro_bias, cpu_us_per_s, sweeps, closures, rejected, ring_drops, bracket_rejects, map_generation, walls, wall_cycle, stack_free_bytes, frame_id, flags), force_mavlink1=force_mavlink1)
+
+    def openmbot_slam_wall_encode(self, time_us: int, last_obs_us: int, x0: float, y0: float, x1: float, y1: float, obs: int, map_generation: int, cycle: int, wall_index: int, wall_count: int, k: int, frame_id: int) -> MAVLink_openmbot_slam_wall_message:
+        """
+        One wall of the current SLAM map, sent round-robin at most 5 Hz. The
+        list is snapshotted at the start of each cycle; a client
+        replaces its wall set when it holds all wall_count entries of
+        one (map_generation, cycle), so a wall missing from a complete
+        cycle is removed. Indices are not stable across cycles.
+
+        time_us                   : Device clock when this cycle's wall snapshot was taken. [us] (type:uint64_t)
+        last_obs_us               : Device clock when the worker last saw this wall's observation count grow (creation time if new). [us] (type:uint64_t)
+        x0                        : Segment start x in the map frame. [m] (type:float)
+        y0                        : Segment start y. [m] (type:float)
+        x1                        : Segment end x. [m] (type:float)
+        y1                        : Segment end y. [m] (type:float)
+        obs                       : Observation count (confidence). (type:uint16_t)
+        map_generation            : Map generation of this wall list. (type:uint16_t)
+        cycle                     : wall_cycle of the state message this list belongs to. (type:uint16_t)
+        wall_index                : Index within the cycle, 0..wall_count-1. (type:uint8_t)
+        wall_count                : Walls in this cycle. (type:uint8_t)
+        k                         : Wall normal = k * 90 degrees (0..3). (type:uint8_t)
+        frame_id                  : Map frame id, as in OPENMBOT_SLAM_STATE. (type:uint8_t)
+
+        """
+        return MAVLink_openmbot_slam_wall_message(time_us, last_obs_us, x0, y0, x1, y1, obs, map_generation, cycle, wall_index, wall_count, k, frame_id)
+
+    def openmbot_slam_wall_send(self, time_us: int, last_obs_us: int, x0: float, y0: float, x1: float, y1: float, obs: int, map_generation: int, cycle: int, wall_index: int, wall_count: int, k: int, frame_id: int, force_mavlink1: bool = False) -> None:
+        """
+        One wall of the current SLAM map, sent round-robin at most 5 Hz. The
+        list is snapshotted at the start of each cycle; a client
+        replaces its wall set when it holds all wall_count entries of
+        one (map_generation, cycle), so a wall missing from a complete
+        cycle is removed. Indices are not stable across cycles.
+
+        time_us                   : Device clock when this cycle's wall snapshot was taken. [us] (type:uint64_t)
+        last_obs_us               : Device clock when the worker last saw this wall's observation count grow (creation time if new). [us] (type:uint64_t)
+        x0                        : Segment start x in the map frame. [m] (type:float)
+        y0                        : Segment start y. [m] (type:float)
+        x1                        : Segment end x. [m] (type:float)
+        y1                        : Segment end y. [m] (type:float)
+        obs                       : Observation count (confidence). (type:uint16_t)
+        map_generation            : Map generation of this wall list. (type:uint16_t)
+        cycle                     : wall_cycle of the state message this list belongs to. (type:uint16_t)
+        wall_index                : Index within the cycle, 0..wall_count-1. (type:uint8_t)
+        wall_count                : Walls in this cycle. (type:uint8_t)
+        k                         : Wall normal = k * 90 degrees (0..3). (type:uint8_t)
+        frame_id                  : Map frame id, as in OPENMBOT_SLAM_STATE. (type:uint8_t)
+
+        """
+        self.send(self.openmbot_slam_wall_encode(time_us, last_obs_us, x0, y0, x1, y1, obs, map_generation, cycle, wall_index, wall_count, k, frame_id), force_mavlink1=force_mavlink1)

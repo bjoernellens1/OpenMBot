@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- OpenMBot private MAVLink dialect (docs/MAVLINK.md), standalone: it needs no include because it only uses primitive fields. Ids 42000..42099 are this dialect (42100..42149 belong to the M3 command messages, 42150..42199 to the hardware layer: reset, shield state, peripheral power; 42200..42219 to the power-on self-test; 42220..42239 to the power-state model). -->
+<!-- OpenMBot private MAVLink dialect (docs/MAVLINK.md), standalone: it needs no include because it only uses primitive fields. Ids 42000..42099 are this dialect (42100..42149 belong to the M3 command messages, 42150..42199 to the hardware layer: reset, shield state, peripheral power; 42200..42219 to the power-on self-test; 42220..42239 to the power-state model; 42240..42259 are kept free for the performance layer; 42260..42279 belong to the opt-in SLAM test release, docs/SLAM.md "Firmware test release"). -->
 <mavlink>
   <version>0</version>
   <dialect>0</dialect>
@@ -79,6 +79,47 @@
       <field type="uint8_t" name="flags">bit0 chassis signals disagree, bit1 trend valid, bit2 motion refused: chassis off, bit3 motion refused: battery critical.</field>
       <field type="uint8_t" name="getter_mask">Bit n set when getter_raw[n] holds a reply received within the last 5 s.</field>
       <field type="uint8_t[8]" name="getter_raw">Raw shield (block 1, 0x6707) getter payload bytes: 117, 118, 119, 120, 121, then the three bytes of 123.</field>
+    </message>
+    <message id="42260" name="OPENMBOT_SLAM_STATE">
+      <description>State of the opt-in passive wall-line SLAM (docs/SLAM.md "Firmware test release"). Published from the worker task's snapshot at 2 Hz and on enable, sweep or generation changes (at most 10 Hz); skipped while the link is congested. Informational: the fused ODOMETRY stream stays the authoritative pose.</description>
+      <field type="uint64_t" name="time_us" units="us">Device clock (esp_timer) when the worker published this snapshot.</field>
+      <field type="uint64_t" name="pose_time_us" units="us">Device clock of the odometry instant the SLAM pose belongs to (host: map from odom at this time).</field>
+      <field type="float" name="x" units="m">Corrected position in the map frame (frame_id).</field>
+      <field type="float" name="y" units="m">Corrected position in the map frame.</field>
+      <field type="float" name="yaw" units="rad">Corrected yaw in the map frame, counter-clockwise positive, wrapped to +-pi.</field>
+      <field type="float" name="cov_x" units="m*m">Covariance diagonal of x.</field>
+      <field type="float" name="cov_y" units="m*m">Covariance diagonal of y.</field>
+      <field type="float" name="cov_yaw" units="rad*rad">Covariance diagonal of yaw.</field>
+      <field type="float" name="wheel_scale">Estimated wheel scale, 1.0 nominal.</field>
+      <field type="float" name="gyro_bias" units="rad/s">Estimated gyro yaw bias.</field>
+      <field type="uint32_t" name="cpu_us_per_s" units="us">Wall time the SLAM task spent working in the last second (includes preemption).</field>
+      <field type="uint32_t" name="sweeps">Sweeps processed in this generation.</field>
+      <field type="uint32_t" name="closures">Loop closures in this generation.</field>
+      <field type="uint32_t" name="rejected">Rejected wall updates in this generation.</field>
+      <field type="uint32_t" name="ring_drops">Records the producer dropped because the feed ring was full (drop-new), since boot.</field>
+      <field type="uint32_t" name="bracket_rejects">Sonar samples rejected for lack of a bracketing pose within 150 ms, since boot.</field>
+      <field type="uint16_t" name="map_generation">Map generation, incremented by RESET, a fresh ENABLE and an automatic session reset; wraps, never 0 while enabled.</field>
+      <field type="uint16_t" name="walls">Walls in the current generation (the length of the list being broadcast).</field>
+      <field type="uint16_t" name="wall_cycle">Sequence number of the wall list snapshot being broadcast as OPENMBOT_SLAM_WALL.</field>
+      <field type="uint16_t" name="stack_free_bytes" units="bytes">Stack high-water mark of the SLAM task (bytes never used).</field>
+      <field type="uint8_t" name="frame_id">1 = SLAM map frame of map_generation: origin at the robot position when the generation started, x forward at the start, y left, metres, yaw counter-clockwise.</field>
+      <field type="uint8_t" name="flags">bit0 enabled, bit1 sweep active (worker applied the begin), bit2 sweep wanted (advisory request of the planner, nothing moves), bit3 pose valid, bit4 feed ring was full in the last second, bit6 sweep auto-ended at the sample cap (latched until the next begin).</field>
+    </message>
+    <message id="42261" name="OPENMBOT_SLAM_WALL">
+      <description>One wall of the current SLAM map, sent round-robin at most 5 Hz. The list is snapshotted at the start of each cycle; a client replaces its wall set when it holds all wall_count entries of one (map_generation, cycle), so a wall missing from a complete cycle is removed. Indices are not stable across cycles.</description>
+      <field type="uint64_t" name="time_us" units="us">Device clock when this cycle's wall snapshot was taken.</field>
+      <field type="uint64_t" name="last_obs_us" units="us">Device clock when the worker last saw this wall's observation count grow (creation time if new).</field>
+      <field type="float" name="x0" units="m">Segment start x in the map frame.</field>
+      <field type="float" name="y0" units="m">Segment start y.</field>
+      <field type="float" name="x1" units="m">Segment end x.</field>
+      <field type="float" name="y1" units="m">Segment end y.</field>
+      <field type="uint16_t" name="obs">Observation count (confidence).</field>
+      <field type="uint16_t" name="map_generation">Map generation of this wall list.</field>
+      <field type="uint16_t" name="cycle">wall_cycle of the state message this list belongs to.</field>
+      <field type="uint8_t" name="wall_index">Index within the cycle, 0..wall_count-1.</field>
+      <field type="uint8_t" name="wall_count">Walls in this cycle.</field>
+      <field type="uint8_t" name="k">Wall normal = k * 90 degrees (0..3).</field>
+      <field type="uint8_t" name="frame_id">Map frame id, as in OPENMBOT_SLAM_STATE.</field>
     </message>
   </messages>
 </mavlink>

@@ -31,7 +31,7 @@ typedef struct { float a0, d0, tol; } start_t;                           // tol 
 typedef struct { float al, d, va, vd; int n; uint32_t bits[NBITS]; } cand_t;
 typedef struct { float al, d, va, vd, t0, t1; int n; uint8_t edge; } wall_t;
 
-static struct {
+static SLAM_BSS struct {
     float x[S], P[S * S];
     slam_noise_t q;
     int n, frame_set, odo_ok, z0_set, sweeping, joint;
@@ -65,16 +65,16 @@ static struct {
     slam_stats_t st;
 } G;
 
-static float sw_t[SLAM_MAX_SAMPLES], sw_ox[SLAM_MAX_SAMPLES], sw_oy[SLAM_MAX_SAMPLES], sw_yaw[SLAM_MAX_SAMPLES],
+static SLAM_BSS float sw_t[SLAM_MAX_SAMPLES], sw_ox[SLAM_MAX_SAMPLES], sw_oy[SLAM_MAX_SAMPLES], sw_yaw[SLAM_MAX_SAMPLES],
     sw_r[SLAM_MAX_SAMPLES], sw_cp[SLAM_MAX_SAMPLES];                       // raw samples; assembled in place: sw_t = beta, sw_ox/sw_oy = px/py
-static float cb[SLAM_MAX_SAMPLES], cr[SLAM_MAX_SAMPLES], cx[SLAM_MAX_SAMPLES], cy[SLAM_MAX_SAMPLES];   // compacted run for the refit
-static uint16_t cmap[SLAM_MAX_SAMPLES], cg_id[SLAM_MAX_SAMPLES];
-static float cg_off[SLAM_MAX_SAMPLES], tmpf[SLAM_MAX_SAMPLES];
-static uint8_t inl[SLAM_MAX_SAMPLES], inl2[SLAM_MAX_SAMPLES], run[SLAM_MAX_SAMPLES], used[SLAM_MAX_SAMPLES];
-static start_t starts[MAX_STARTS];
-static cand_t cand[MAX_CAND];
-static wall_t walls[MAX_WALLS];
-static slam_fit_t fit;
+static SLAM_BSS float cb[SLAM_MAX_SAMPLES], cr[SLAM_MAX_SAMPLES], cx[SLAM_MAX_SAMPLES], cy[SLAM_MAX_SAMPLES];   // compacted run for the refit
+static SLAM_BSS uint16_t cmap[SLAM_MAX_SAMPLES], cg_id[SLAM_MAX_SAMPLES];
+static SLAM_BSS float cg_off[SLAM_MAX_SAMPLES], tmpf[SLAM_MAX_SAMPLES];
+static SLAM_BSS uint8_t inl[SLAM_MAX_SAMPLES], inl2[SLAM_MAX_SAMPLES], run[SLAM_MAX_SAMPLES], used[SLAM_MAX_SAMPLES];
+static SLAM_BSS start_t starts[MAX_STARTS];
+static SLAM_BSS cand_t cand[MAX_CAND];
+static SLAM_BSS wall_t walls[MAX_WALLS];
+static SLAM_BSS slam_fit_t fit;
 
 #ifdef SLAM_ATTR
 static int attr_fit_run(slam_fit_t *f, int budget) { ATTR_IN(A_FITRUN); int r = slam_fit_run(f, budget); ATTR_OUT(); return r; }
@@ -170,6 +170,14 @@ void slam_spread(float *pos, float *yaw) {
     *pos = sqrtf(maxf(w, 0.0f));
     *yaw = sqrtf(maxf(G.P[2 * S + 2], 0.0f));
 }
+
+int slam_pose_stamp(uint32_t *t_us) {
+    if (!G.odo_ok) return 0;
+    *t_us = G.t_us;
+    return 1;
+}
+
+void slam_get_cov(float *vx, float *vy, float *vyaw) { *vx = G.P[0]; *vy = G.P[S + 1]; *vyaw = G.P[2 * S + 2]; }
 
 void slam_calibration(float *wheel_scale, float *gyro_bias_rps) { *wheel_scale = 1.0f + G.x[3]; *gyro_bias_rps = G.x[4]; }
 
@@ -374,7 +382,7 @@ static void ph_starts(void) {
         G.cur = end;
         if (G.cur < 72) return;
     } else {
-        static float D[SLAM_MAX_SAMPLES];
+        static SLAM_BSS float D[SLAM_MAX_SAMPLES];
         static int16_t cnt[MAX_BINS], sm[MAX_BINS];
         static uint8_t pk[MAX_BINS];
         float a0 = (float)G.cur * HP - G.x[2], ca = cosf(a0), sa = sinf(a0);

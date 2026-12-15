@@ -23,6 +23,9 @@
 #if OPENMBOT_MAVLINK
 #include "native_mavlink.h"
 #endif
+#if OPENMBOT_SLAM
+#include "slam_feed.h"
+#endif
 
 enum {
     WAIT_MS = 15,  // notification timeout; the old 10 ms poll cadence is only the fallback
@@ -340,6 +343,27 @@ static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_
 }
 #endif
 
+#if OPENMBOT_SLAM
+// SLAM test release (docs/SLAM.md): hand the newest sonar sample to the wait-free feed with its own device-clock stamp. The pairing with the
+// bracketing fused poses happens inside slam_feed_sonar(). Disabled: one atomic load, nothing else.
+static void slam_sonar_tick(uint32_t *last_sequence, int64_t now) {
+    if (!slam_ctl_enabled()) {
+        return;
+    }
+    core_sample_t sonar;
+    openmbot_core_snapshot(MBUILD_SONAR, 1, &sonar);
+    if (sonar.sequence == *last_sequence) {
+        return;
+    }
+    *last_sequence = sonar.sequence;
+    if (sonar.result != MBUILD_SAMPLE || !openmbot_core_sample_current(MBUILD_SONAR, &sonar, now)) {
+        return;
+    }
+    const float range_m = sonar.wire_value > 0 && sonar.wire_value <= 4000 ? (float)sonar.wire_value * 0.001f : 0.0f;  // wire value: mm; 0 = no echo
+    slam_feed_sonar(sonar.stamp_us, range_m);
+}
+#endif
+
 static void estimate(void *arg) {
     openmbot_estimation_t next = {0};
     openmbot_fusion_t fusion = {.bias_rps = GYRO_BIAS_PRIOR_RPS};
@@ -353,6 +377,9 @@ static void estimate(void *arg) {
     uint32_t sequences[2] = {0};
     int32_t last_deg[2] = {0};
     uint64_t pair_age_sum_us = 0;
+    #if OPENMBOT_SLAM
+    uint32_t slam_sonar_sequence = 0;
+    #endif
     for (;;) {
         // Woken by the acquisition task after each encoder completion; the timeout is the fallback.
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WAIT_MS));
@@ -369,6 +396,9 @@ static void estimate(void *arg) {
             encoders_current = encoders_current && current;
             usable = usable && wheels[i].sequence != sequences[i] && current;
         }
+        #if OPENMBOT_SLAM
+        slam_sonar_tick(&slam_sonar_sequence, now);
+        #endif
         #if OPENMBOT_IMU
         if (gate && !encoders_current) {
             idle_rest(&fusion, &idle_base, &idle_since_us, now);
@@ -471,6 +501,14 @@ static void estimate(void *arg) {
                 portEXIT_CRITICAL(&lock);
                 #if OPENMBOT_MAVLINK
                 openmbot_mavlink_pose_ready();
+                #endif
+                #if OPENMBOT_SLAM
+                if (slam_ctl_enabled()) {
+                    // Same position and orientation as the ODOMETRY stream (6D fused x y z, attitude quaternion FLU); yaw-only while the tilt filter is off.
+                    const float half = 0.5f * fusion.fyaw_rad;
+                    const float yaw_q[4] = {cosf(half), 0.0f, 0.0f, sinf(half)};
+                    slam_feed_pose(newest, pos6[0], pos6[1], pos6[2], att.valid ? att.q : yaw_q);
+                }
                 #endif
             }
         }

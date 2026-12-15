@@ -29,6 +29,12 @@
 #include "mavlink/mavlink_msg_openmbot_power.h"
 #include "mavlink/mavlink_msg_openmbot_presentation.h"  // private dialect, mavlink/openmbot.xml
 #include "mavlink/mavlink_msg_openmbot_state.h"
+#if OPENMBOT_SLAM
+#include "mavlink/mavlink_msg_openmbot_slam_state.h"
+#include "mavlink/mavlink_msg_openmbot_slam_wall.h"
+#include "slam.h"
+#include "slam_svc.h"
+#endif
 
 #include "core_state.h"
 #include "debug_gates.h"
@@ -850,6 +856,60 @@ static void send_events(int64_t now_us, uint32_t *next, bool *was_peer, int64_t 
     }
 }
 
+#if OPENMBOT_SLAM
+// SLAM test release (docs/SLAM.md): OPENMBOT_SLAM_STATE and OPENMBOT_SLAM_WALL, low priority. Both read only the worker's published snapshot
+// (slam_svc_read); nothing here calls into the SLAM state. Skipped for a tick when this tick's batch is already half full.
+enum { SLAM_STATE_US = 500000, SLAM_STATE_IDLE_US = 2000000, SLAM_STATE_MIN_US = 100000, SLAM_WALL_US = 200000 };
+static SLAM_BSS slam_snap_t slam_view, slam_cycle;
+static unsigned slam_wall_next;
+static bool slam_cycle_valid;
+
+static void send_slam(int64_t now_us, int64_t *state_sent_us, int64_t *wall_sent_us, uint32_t *state_key) {
+    if (batch_len > BATCH_MAX_LEN / 2) {
+        return;
+    }
+    const bool due_state = now_us - *state_sent_us >= SLAM_STATE_MIN_US;
+    if (due_state) {
+        if (slam_svc_read(&slam_view)) {
+            const bool on = (slam_view.flags & SLAM_FLAG_ENABLED) != 0;
+            if (slam_cycle_valid && slam_cycle.map_generation != slam_view.map_generation) {
+                slam_cycle_valid = false;
+            }
+            const uint32_t key = ((uint32_t)slam_view.flags | (uint32_t)slam_view.map_generation << 8) ^ (slam_view.sweeps * 2654435761u);
+            const int64_t period = on ? SLAM_STATE_US : SLAM_STATE_IDLE_US;
+            if (now_us - *state_sent_us >= period || key != *state_key) {
+                *state_key = key;
+                *state_sent_us = now_us;
+                const slam_snap_t *v = &slam_view;
+                mavlink_msg_openmbot_slam_state_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, v->time_us, v->pose_time_us, v->x, v->y,
+                    v->yaw, v->cov_x, v->cov_y, v->cov_yaw, v->wheel_scale, v->gyro_bias, v->cpu_us_per_s, v->sweeps, v->closures,
+                    v->rejected, v->ring_drops, v->bracket_rejects, v->map_generation, v->walls, v->wall_cycle, v->stack_free_bytes,
+                    v->frame_id, v->flags);
+                batch_message();
+            }
+        }
+    }
+    if (now_us - *wall_sent_us < SLAM_WALL_US) {
+        return;
+    }
+    if (!slam_cycle_valid || slam_wall_next >= slam_cycle.walls) {   // a cycle is complete (or none yet): snapshot the list again
+        slam_cycle_valid = slam_svc_read(&slam_cycle) != 0 && slam_cycle.walls > 0;
+        slam_wall_next = 0;
+    }
+    if (!slam_cycle_valid) {
+        *wall_sent_us = now_us;
+        return;
+    }
+    *wall_sent_us = now_us;
+    const slam_snap_wall_t *w = &slam_cycle.wall[slam_wall_next];
+    mavlink_msg_openmbot_slam_wall_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, slam_cycle.time_us, w->last_obs_us, w->x0, w->y0,
+        w->x1, w->y1, w->obs, slam_cycle.map_generation, slam_cycle.wall_cycle, (uint8_t)slam_wall_next,
+        (uint8_t)(slam_cycle.walls > 255 ? 255 : slam_cycle.walls), w->k, slam_cycle.frame_id);
+    batch_message();
+    ++slam_wall_next;
+}
+#endif
+
 static void serve(void *arg) {
     schedule_t heartbeat = {1000000, 0};
     schedule_t status = {1000000, 100000};
@@ -868,6 +928,10 @@ static void serve(void *arg) {
     unsigned post_tries = 0;
     int64_t power_sent_us = 0;
     uint32_t power_key = 0;
+    #endif
+    #if OPENMBOT_SLAM
+    int64_t slam_state_sent_us = 0, slam_wall_sent_us = 0;
+    uint32_t slam_key = 0;
     #endif
     uint32_t event_next = 0;
     bool event_was_peer = false;
@@ -957,6 +1021,9 @@ static void serve(void *arg) {
         send_hw(now_us, &hw_sent_us, &hw_key, &hw_text_us);
         send_post(now_us, &post_sent_us, &post_key, &post_text_us, &post_tries);
         send_power(now_us, &power_sent_us, &power_key);
+        #endif
+        #if OPENMBOT_SLAM
+        send_slam(now_us, &slam_state_sent_us, &slam_wall_sent_us, &slam_key);  // last: lowest priority of the tick's packets
         #endif
         flush_batch();  // this tick's scheduled sensor packets leave as one datagram
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TICK_MS));

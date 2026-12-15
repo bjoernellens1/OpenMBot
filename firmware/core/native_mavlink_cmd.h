@@ -38,6 +38,9 @@ typedef enum {
     MAVCMD_BATTERY_CRITICAL = 16, // arm refused: battery critical
     MAVCMD_REASON_COUNT
 } mavcmd_reason_t;
+// OPENMBOT_SLAM builds (docs/SLAM.md "Firmware test release") also use result_param2 17 (SLAM not enabled), 19 (map generation mismatch) and
+// 20 (duplicate, with result ACCEPTED) for the signed SLAM control command; they never reach reason_names[].
+#define OPENMBOT_CMD_SLAM_CONTROL 42120  // COMMAND_LONG: param1 action 1..5, param2 expected map generation
 
 enum {
     MAVCMD_LEASE_MS = 300,          // fixed lease, renewed by every accepted setpoint (<= motion MAX_LEASE_MS)
