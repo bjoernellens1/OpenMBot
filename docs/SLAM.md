@@ -1,6 +1,9 @@
 # Sparse-sensing SLAM
 
-The simulator has ground-truth tests, and an opt-in dashboard preview processes live CyberPi sonar and odometry. See the [roadmap](../ROADMAP.md) for the full localization and mapping goals.
+The simulator has ground-truth tests, and an opt-in dashboard preview processes
+live CyberPi sonar and odometry. The wall-line C pipeline is available for
+host-side qualification. See the [roadmap](../ROADMAP.md) for the full
+localization and mapping goals.
 
 ## Live robot preview
 
@@ -260,10 +263,86 @@ The split: on the device run odometry, sweep scheduling, 6D gating, RCD/line ext
 
 ### C core
 
-`firmware/core/slam/slam_core.c` implements `slam_predict`, `slam_update` (m = 1 or 2 measurements over k <= 4 state entries) and `slam_fit_wall` in float32 on fixed arrays (no malloc, only `math.h`). `tests/test_slam_core_c.py` compiles it with gcc (`-Wall -Werror`) and checks it against the Python reference on identical input (state within 1e-4, covariance 1e-4, fitted wall 2e-4 rad / 2 mm). The wall extraction driver (start values, contiguity, merging, association) is not yet ported; it is plain control code over these kernels.
+`firmware/core/slam/slam_core.c` implements `slam_predict`, `slam_update` (m = 1 or 2 measurements over k <= 4 state entries) and `slam_fit_wall` in float32 on fixed arrays (no malloc, only `math.h`). `tests/test_slam_core_c.py` compiles it with gcc (`-Wall -Werror`) and checks it against the Python reference on identical input (state within 1e-4, covariance 1e-4, fitted wall 2e-4 rad / 2 mm). `firmware/core/slam/slam_pipeline.c` (API in `slam.h`) ports the rest of `LineSlam` (sweep assembly, `extract_walls`, association, merge, 6D gates, forward update, sweep scheduler) as a time-sliced state machine driven by `slam_step()`. The current integration runs the pipeline through the host harness.
+
+### C pipeline qualification
+
+Scope: the C port of the whole `LineSlam` pipeline against `openmbot/slam_lines.py` on identical inputs (same float32 poses / quaternions / ranges, same microsecond stamps). Replay results were produced on x86-64 with GCC 16.2. The ESP32 toolchain was used for the object-size check below.
+
+Commands (from the repository root):
+- `python3 -m pytest -q tests/test_slam_core_c.py tests/test_slam_pipeline_c.py tests/test_slam_lines.py` (about 15 s).
+- `python3 scripts/slam_c_qualify.py --seeds 5 --replay laps:0 laps:3 lroom tilt sparse:0` prints the held-out comparison table (about 20 s).
+- Build: `slam_core.c` + `slam_pipeline.c` are compiled with `-std=c11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wdouble-promotion -Wfloat-equal -Wvla` plus `-Wstack-usage=2048` with GCC. The objects link to `tests/slam_pipeline_harness.c`, which replays a text stream (`B`/`E` sweep markers, `O` odometry, `S` sonar) through the public API and drains `slam_step()` after every line. The sanitizer build adds `-g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all`; where the ASan/UBSan runtime is not in the default linker path (this host: `libasan.so.8.0.0` missing from `/usr/lib64`) point `SLAM_SAN_LIBDIR` at a directory with `libasan.so` / `libubsan.so` symlinks, otherwise those tests skip.
+
+What the qualification changed in C (the WIP otherwise compiled and agreed with Python from the first run):
+- two `-Wfloat-equal` errors (plateau test `e == 0`, tie in the frame-offset sort) rewritten without `==`;
+- every float-to-int cast is clamped in float first (Hough bin count and bin index: both sides, NaN-safe; `kof`, the quarter-turn index); an odometry pose with NaN / inf / |value| >= 1e5 (corrupt frame) is dropped and counted in `gated` (found by the sanitizer fuzz: NaN reached `(int)rintf(NaN)`);
+- a `BEGIN` marker dropped from a full ring no longer leaves `begin_pending` set (that blocked the planner for good).
+
+Single wall, analytic ranges (15 deg beam, 1/cos shoulders, no echo beyond 38 deg past the cone edge, noise 3 mm + 0.5 %, wall at 1.0 m, 229 samples over 366 deg = the real 32 Hz at 55 deg/s, 20 seeds each; "heading" = the building-frame heading that the fitted wall bearing sets, truth `366 deg - wall offset mod 90`):
+
+| wall bearing / start heading (deg) | walls C / Py | offset error vs truth, max mm | heading error vs truth, max deg | C - Python offset, max mm | C - Python heading, max deg |
+|---|---|---|---|---|---|
+| 25 / 0 | 1 / 1 | 1.93 | 0.27 | 0.0012 | 0.0004 |
+| -40 / 0 | 1 / 1 | 2.06 | 0.30 | 0.0004 | 0.0005 |
+| 0 / 0 (plateau cut at the sweep start and end) | 1 / 1 | 1.93 | 0.31 | 0.0009 | 0.0005 |
+| 180 / 180 (the same, quaternion yaw wraps inside the plateau) | 1 / 1 | 1.93 | 0.31 | 0.0005 | 0.0004 |
+| 90 / 90 | 1 / 1 | 1.93 | 0.31 | 0.0015 | 0.0006 |
+| 3 / -3 | 1 / 1 | 1.92 | 0.29 | 0.0009 | 0.0005 |
+| 186 / 0 (plateau straddles the +-180 deg wrap of the fitted bearing) | 1 / 1 | 2.11 | 0.30 | 0.0001 | 0.0007 |
+| -174 / 0 | 1 / 1 | 2.11 | 0.30 | 0.0001 | 0.0007 |
+
+The 2 mm / 0.5 deg bounds hold in the committed tests (seeds 0-2); over 20 seeds the offset reaches 2.1 mm in two rows, which is the sensor noise (8 mm per sample at 1 m, about 65 echo samples) and identical in Python, not a port error. A wall is only extracted when at least 60 samples carry an echo (`_process_sweep`); one wall alone gives about 66 at the nominal rate, so the single-wall case sits just above that minimum in both implementations.
+
+Held-out rooms (not used when v3 was tuned): a rectangular room 5.5 x 6 m with one box, and an L-shaped room (5.5 x 5 m, a 2 x 1.6 m block in one corner and a box), driven through 5 stops with a sweep at each (3 % wheel-scale error, 0.002 rad/s gyro bias, sonar noise seed 0-4). Truth = true wall faces in the start frame; "matched" = C line paired with the Python line of the same side within 25 cm. Numbers are the worst of the 5 seeds per room, C against Python (`max d` in mm):
+
+| case | walls C / Py | matched | max d offset | max d extent | EKF pose d | yaw d | truth offset error C / Py (max mm) | lines with no truth face |
+|---|---|---|---|---|---|---|---|---|
+| rect + box, 5 seeds | 6 / 6 in all 5 | 6 of 6 | 0.0026 | 0.041 | 0.0013 | 0.0001 deg | 53.2 / 53.2 | 0 / 0 |
+| L-shape, 5 seeds | 8 / 8 in all 5 | 8 of 8 | 0.0069 | 0.045 | 0.0057 | 0.0001 deg | 10.3 / 10.3 | 0 / 0 |
+
+(The 43-53 mm truth error of the rectangular room is on a wall of the 0.6 x 0.4 m box, the box-edge / perpendicular-foot case of the method, not investigated further; Python gives the same value, so it is a limit of the method, not of the port.) All counters (sweeps, closures 1-2, rejected 0-1, skipped 0-2, forward updates 34-65, merged 0) are equal in all 10 runs; the final calibration differs by <= 8e-7 (wheel scale) and <= 6e-7 rad/s (gyro bias); the final EKF position is 0-4 mm from the truth for both.
+
+Recorded sim drives (`scripts/slam_sim.py` scenarios recorded sample by sample from `LineSlam` and replayed into C and into a fresh `LineSlam`; the C scheduler is bypassed so the sweeps start and end where Python's did). These scenarios were used in tuning, so they show parity, not generalisation:
+
+| scenario | samples / sweeps | walls C / Py | matched | max d offset mm | max d extent mm | pose d mm (end) / max over sweep ends | yaw d deg | closures / rejected / merged / fwd updates (C = Py) | truth pos error C / Py mm |
+|---|---|---|---|---|---|---|---|---|---|
+| laps seed 0 | 11920 / 34 | 12 / 12 | 12 | 0.0056 | 0.15 | 0.007 / 0.018 | 0.0007 | 3 / 0 / 0 / 1482 | 52.2 / 52.2 |
+| laps seed 3 (a duplicate merge) | - / - | 11 / 11 | 11 | 0.0062 | 0.11 | 0.043 / - | 0.0022 | equal, merged 1 = 1 | 22.0 / 22.1 (map) |
+| lroom (own-pose steering) | 5917 / 17 | 17 / 17 | 17 | 0.0045 | 0.055 | 0.004 / 0.009 | 0.0002 | 1 / 3 / 0 / 662 | 84.1 / 84.1 |
+| sparse seed 0 (sweeps every 2 m) | - / - | 12 / 12 | 12 | 0.0050 | 0.068 | 0.025 / - | 0.0012 | 1 / 0 / 0, equal | 27.6 / 27.6 (map) |
+| tilt (6D: wobble, bumps, floor echoes) | 4597 / 14 | 12 / 12 | 12 | 0.12 | 222 (one wall, see below) | 0.13 / 0.12 | 0.0014 | 0 / 0 / 0 / 183; gated 34 = 34, floor rejects 1466 = 1466 | 31.2 / 31.2 |
+
+Parity gaps (everything else agrees to float32 rounding; no association, merge, rejection or calibration decision differed in any run):
+1. `tilt`: one of 12 walls has a different extent (0.947 m against 0.725 m at the upper end) while its offset agrees to 0.12 mm. It is a borderline float32 / float64 decision in the contiguous-run test (5 deg gap) on one sweep; the pose and map offsets are unaffected (0.13 mm).
+2. Bounded buffers that Python does not have: at most 320 echo samples per sweep (the rest are dropped and counted in `overflow`), 16 walls and 72 candidates / start values per sweep, 256 Hough bins (a 7.7 m depth spread), 64 landmarks. None was reached by any case above (a 600-sample sweep in the fuzz test does overflow, safely).
+3. Hough peak ties (`np.argsort` is unspecified, the C picks the lowest bin) and the histogram edge convention (numpy `[lo, hi)` bins against `floor`) can differ for samples exactly on a bin edge; not seen.
+4. C additionally ignores a corrupt odometry pose (see above); Python would propagate the NaN.
+5. Merge parity rests on one duplicate (laps seed 3); the 1-3 other merges per hundred runs mentioned under Results were not replayed.
+6. The sweep scheduler (`slam_sweep_request`) is checked only against `SweepPlanner` in one straight-drive case (first request within 2 planner ticks); the C version ticks per sonar sample (32 Hz) instead of every 0.1 s.
+
+Host sizes and stack (GCC 16.2, x86-64, `-O2`):
+- `sizeof`: `slam_stats_t` 56 B, `slam_wall_t` 24 B, `slam_turn_t` 12 B, `slam_fit_t` 128 B.
+- Static RAM 53.7 kB (`size`: bss 52,548 B in `slam_pipeline.o` + 1,128 B in `slam_core.o`; no data section, no heap). The state `G` is 26,244 B (P 19,044 B, x 276 B, landmark meta, a 128-entry sonar ring), the rest is sweep scratch: 6 raw sample arrays 7.7 kB (assembled in place), 4 compacted-run arrays 5.1 kB, candidate list 4.3 kB, start list 0.9 kB, 7 more 320-entry work arrays and masks about 5 kB. Text 20.7 kB + 6.3 kB (x86 -O2).
+- Stack per public call (`-fstack-usage -fcallgraph-info=su`, deepest path through callees): `slam_step` 528 B own frame, 704 B worst chain (`slam_step` -> `slam_fit_run` / `slam_update` / `slam_predict` 112 / 56 / 176 B); `slam_get_walls` 64 B; every other call <= 16 B; `slam_fit_wall` (core test entry) 160 B. `-Wstack-usage=2048` passes everywhere, so no call comes near 2 KB. There is no recursion and no VLA.
+- Work per `slam_step`: at most `STEP_BUDGET` = 256 sample visits (about 3 trig calls each) or one EKF update, at most 4 queued sonar records when idle. A whole sweep needed up to 177 `slam_step` calls after the end marker in the replays (147 / 81 / 177 for laps seed 3 / tilt / lroom); the 128-record ring holds about 4 s of 32 Hz sonar, so the step rate must stay above about 45 calls/s while a sweep is processed (else `dropped` counts), or the ring must grow.
+
+The ESP-IDF 5.5.6 toolchain also builds both files as standalone Xtensa
+objects with `-Os -Werror -fstack-usage -ffunction-sections -fdata-sections`.
+Their combined static RAM is 53,624 B and their combined text is 13,738 B.
+`slam_step` has a 384 B own stack frame on Xtensa. These measurements cover
+the objects before firmware linking. The 53,624 B static allocation exceeds
+the 32 KiB budget. Compacting overlapping sweep scratch arrays and reducing
+or packing the landmark covariance are possible ways to close the gap.
+
+Firmware integration still needs measured step timing, a short critical
+section for concurrent producers, and a real-robot replay. The full planner
+is checked by a straight-drive spot test, while the recorded-drive comparison
+uses identical sweep boundaries in C and Python. The three sanitizer tests
+passed in the Jazzy container with its bundled GCC 13 runtime.
 
 ### Integration on the robot (for the integration session)
-1. Run `LineSlam`'s control logic in the estimator task fed by the existing fused odometry (100 Hz) and the sonar (32 Hz); port `extract_walls`, `_integrate_wall`, `_merge_duplicates` to C on top of `slam_core` (about 400 lines). Time-stamp each sonar sample with the odometry pose and 6D attitude of the same instant (needs the sonar pose history, as `PoseTrack` does).
+1. Run the C pipeline (`slam_pipeline.c`, ported and qualified above) in the estimator task fed by the existing fused odometry (100 Hz) and the sonar (32 Hz); call `slam_step()` from a low-priority task. Time-stamp each sonar sample with the odometry pose and 6D attitude of the same instant (needs the sonar pose history, as `PoseTrack` does).
 2. Schedule sweeps with `SweepPlanner` semantics: a 7 s 55 deg/s turn in place per metre or when `spread()` exceeds 6 cm / 3 deg; the turn must be the only motion (the sweep buffer assumes in-place rotation within a few mm).
 3. Read the floor test and tilt gates against the real transducer (height, vertical beam, floor echoes when level) and the real attitude filter noise; the sim only models what is in `tilted`.
 4. Feed `calibration()` (wheel scale, gyro bias) back into the robot's wheel calibration once it has converged (a few sweeps); publish `segments()` (building-frame wall lines) over the link for the 3D view as walls, and `to_sparse_map()` for the existing map transport.
