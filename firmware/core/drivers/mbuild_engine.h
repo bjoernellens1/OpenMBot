@@ -11,7 +11,7 @@
  * (block, type, command[, port]) header) and at most max_outstanding on the whole bus.
  * Replies are matched by header whenever they arrive; an expired request counts a miss and the
  * slot is retried on its next schedule slot (with an optional back-off for slow modules). */
-enum { MBUILD_ENGINE_SLOTS = 4 };
+enum { MBUILD_ENGINE_SLOTS = 5 };  // 4 sensors + the rotating shield power getter slot (mbuild.c)
 
 typedef struct {
     uint8_t header[4];       // block, type hi, type lo/command group, command

@@ -13,6 +13,8 @@ import socket
 import threading
 import time
 
+from . import power_state
+
 try:
     from pymavlink.dialects.v20 import common as _common
     from . import mavlink_openmbot as _private
@@ -22,9 +24,9 @@ except ImportError:  # pymavlink is optional on the host
 PORT = 14550
 STALE_S = 1.5
 GCS_SYSTEM, GCS_COMPONENT = 255, 190
-PRIVATE_IDS = {42000: "OPENMBOT_STATE", 42001: "OPENMBOT_PRESENTATION"}
+PRIVATE_IDS = {42000: "OPENMBOT_STATE", 42001: "OPENMBOT_PRESENTATION", 42150: "OPENMBOT_HW", 42220: "OPENMBOT_POWER"}
 STOP_REASONS = ("idle", "requested", "expired", "encoder_stale", "wheel_stalled", "session_changed",
-                "vm_reset", "maintenance", "watchdog_failure", "link_lost")
+                "vm_reset", "maintenance", "watchdog_failure", "link_lost", "chassis_off", "battery_critical")
 _NO_VOLTAGE = 0xFFFF
 
 
@@ -156,7 +158,7 @@ class MavlinkTelemetry:
         tel = {"tilt": None, "imu_yaw": None, "yaw_gyro": None, "pose": None, "pose_source": None,
                "battery_v": None, "colors": None, "colors_raw": None, "stop_reason": None, "stop_code": None,
                "led": None, "eyes": None, "screen_counter": None, "sound": None,
-               "range_m": None, "range_device_ms": None, "mavlink": bool(self._latest)}
+               "range_m": None, "range_device_ms": None, "power": None, "mavlink": bool(self._latest)}
         attitude = self._get("ATTITUDE", now)
         if attitude is not None and all(math.isfinite(v) for v in (attitude.roll, attitude.pitch, attitude.yaw)):
             tel["tilt"] = (attitude.roll, attitude.pitch)
@@ -171,6 +173,11 @@ class MavlinkTelemetry:
         battery = self._get("BATTERY_STATUS", now)
         if battery is not None and battery.voltages[0] != _NO_VOLTAGE:
             tel["battery_v"] = battery.voltages[0] / 1000.0
+        power = self._get("OPENMBOT_POWER", now)
+        if power is not None:
+            tel["power"] = power_state.decode(power)
+            if tel["power"]["battery_v"] is not None:
+                tel["battery_v"] = tel["power"]["battery_v"]
         distance = self._get("DISTANCE_SENSOR", now)
         if distance is not None:
             tel["range_m"] = distance.current_distance / 100.0

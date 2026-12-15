@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "driver/uart.h"
@@ -55,6 +56,7 @@
 #include "hw_reset.h"
 #include "peripherals.h"
 #include "shield_supervisor.h"
+#include "power_state.h"
 #endif
 
 #define ACQUISITION_CORE 0
@@ -239,6 +241,7 @@ static void acquire(void *arg) {
         {
             // Shield liveness: retry enumeration with backoff while it is silent or half-powered, and re-engage
             // the motors when it returns (docs/POWER.md "Shield recovery").
+            openmbot_power_state_step(esp_timer_get_time());  // power model: getters, battery, chassis, USB
             const shield_action_t action = openmbot_shield_step(esp_timer_get_time());
             if (action == SHIELD_ACT_ENUMERATE) {
                 hw_enumerate_from_scratch();
@@ -357,6 +360,7 @@ static void acquire(void *arg) {
             mbuild_set_polled(MBUILD_LEFT_ENCODER, (gates & DEBUG_GATE_ENCODERS) != 0);
             mbuild_set_polled(MBUILD_RIGHT_ENCODER, (gates & DEBUG_GATE_ENCODERS) != 0);
             mbuild_set_polled(MBUILD_BATTERY, (gates & DEBUG_GATE_BATTERY) != 0);
+            mbuild_set_power_polled((gates & DEBUG_GATE_BATTERY) != 0);
         }
         if (sonar_pushing && (gates & DEBUG_GATE_ULTRASONIC)) {
             mbuild_result_t pushed;
@@ -480,8 +484,31 @@ void openmbot_core_snapshot(mbuild_sensor_t first, size_t count, core_sample_t *
     portEXIT_CRITICAL(&snapshot_lock);
 }
 
+// Chassis-aware validity (docs/POWER.md "Stale data"): a reply is current when it is recent AND its source is
+// powered. With the chassis off the shield MCU still answers (back-fed from USB) but encoders, sonar and colour are
+// frozen data, so they are never current; the battery needs a plausible voltage.
 bool openmbot_core_sample_current(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t now_us) {
-    return sample->receipt_us && now_us - sample->receipt_us < 2 * schedule[sensor].period_us;
+    if (!sample->receipt_us || now_us - sample->receipt_us >= 2 * schedule[sensor].period_us) {
+        return false;
+    }
+    #if OPENMBOT_HW
+    if (sensor == MBUILD_BATTERY) {
+        return sample->wire_value >= PS_PLAUSIBLE_MIN_MV && sample->wire_value <= PS_PLAUSIBLE_MAX_MV;
+    }
+    if (openmbot_power_chassis_off()) {
+        return false;
+    }
+    #endif
+    return true;
+}
+
+static bool source_unpowered(mbuild_sensor_t sensor) {
+    #if OPENMBOT_HW
+    return sensor != MBUILD_BATTERY && openmbot_power_chassis_off();
+    #else
+    (void)sensor;
+    return false;
+    #endif
 }
 
 static mp_obj_t sample_object(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t now_us) {
@@ -499,7 +526,7 @@ static mp_obj_t sample_object(mbuild_sensor_t sensor, const core_sample_t *sampl
         } else {
             value = MP_OBJ_NEW_SMALL_INT(sample->wire_value);
         }
-    } else if (sample->receipt_us && (!current || sample->result == MBUILD_MISSED)) {
+    } else if (sample->receipt_us && !source_unpowered(sensor) && (!current || sample->result == MBUILD_MISSED)) {
         validity = MP_QSTR_stale;
     }
     mp_obj_t fields[] = {
@@ -819,7 +846,11 @@ static mp_obj_t core_color_sensor(void) {
     int64_t receipt_us;
     uint32_t sequence;
     bool any = quad_color_read(&g_quad_color, values, &receipt_us, &sequence);
-    bool fresh = any && esp_timer_get_time() - receipt_us < 1000000;
+    bool unpowered = source_unpowered(MBUILD_SONAR);  // same mBuild chain as the sonar
+    bool fresh = any && !unpowered && esp_timer_get_time() - receipt_us < 1000000;
+    if (unpowered) {
+        any = false;  // reported as unavailable, not as the last frozen frame
+    }
     mp_obj_t items[4];
     for (unsigned i = 0; i < 4; ++i) {
         items[i] = MP_OBJ_NEW_SMALL_INT(values[i]);
@@ -1214,6 +1245,63 @@ static mp_obj_t hw_shield_dict(void) {
     }
     return dict;
 }
+
+static mp_obj_t getter_obj(int16_t value) {
+    return value < 0 ? mp_const_none : MP_OBJ_NEW_SMALL_INT(value);
+}
+static mp_obj_t age_obj(uint32_t age_ms) {
+    return age_ms == UINT32_MAX ? mp_const_none : mp_obj_new_int_from_uint(age_ms);
+}
+// The power-state model (power_state.h) as a dict; health()['power_state'] and power_state() return it.
+static mp_obj_t power_state_dict(void) {
+    const openmbot_power_state_t p = openmbot_power_state();
+    const ps_result_t *r = &p.result;
+    mp_obj_t dict = mp_obj_new_dict(0);
+    dict_put(dict, "valid", mp_obj_new_bool(p.valid));
+    dict_put(dict, "operating_state", str_obj(ps_op_name(r->op)));
+    dict_put(dict, "operating_state_code", MP_OBJ_NEW_SMALL_INT(r->op));
+    dict_put(dict, "supply", str_obj(ps_supply_name(r->supply)));
+    dict_put(dict, "chassis", str_obj(ps_chassis_name(r->chassis)));
+    dict_put(dict, "chassis_conflict", mp_obj_new_bool(r->chassis_conflict));
+    dict_put(dict, "usb", str_obj(ps_usb_name(r->usb)));
+    dict_put(dict, "battery_mv", r->battery_mv < 0 ? mp_const_none : mp_obj_new_int(r->battery_mv));
+    dict_put(dict, "battery_percent", r->battery_percent < 0 ? mp_const_none : MP_OBJ_NEW_SMALL_INT(r->battery_percent));
+    dict_put(dict, "battery_level", str_obj(ps_level_name(r->level)));
+    dict_put(dict, "trend_mv_min", r->trend_valid ? mp_obj_new_int(r->trend_mv_min) : mp_const_none);
+    dict_put(dict, "evidence", mp_obj_new_int_from_uint(r->evidence));
+    dict_put(dict, "conflicts", mp_obj_new_int_from_uint(r->conflicts));
+    dict_put(dict, "confidence", MP_OBJ_NEW_SMALL_INT(r->confidence));
+    dict_put(dict, "since_ms", mp_obj_new_int_from_uint(p.since_ms));
+    dict_put(dict, "changes", mp_obj_new_int_from_uint(p.changes));
+    dict_put(dict, "critical_ms", mp_obj_new_int_from_uint(p.critical_ms));
+    dict_put(dict, "motion_block", str_obj(ps_motion_block(r) == PS_MOTION_CHASSIS_OFF ? "chassis_off"
+        : ps_motion_block(r) == PS_MOTION_BATTERY_CRITICAL ? "battery_critical" : "none"));
+    // Raw signals as the model saw them (meaning of 119/120/121/123 is unconfirmed): value and age in ms.
+    static const char *const raw_names[MBUILD_POWER_GETTERS] = {"g117", "g118", "g119", "g120", "g121", "g123"};
+    mp_obj_t raw = mp_obj_new_dict(0);
+    dict_put(raw, "g113_mv", p.battery_raw_mv < 0 ? mp_const_none : mp_obj_new_int(p.battery_raw_mv));
+    dict_put(raw, "g113_age_ms", age_obj(p.battery_age_ms));
+    for (unsigned i = 0; i < MBUILD_POWER_GETTERS; ++i) {
+        dict_put(raw, raw_names[i], getter_obj(p.getter[i]));
+        char key[12];
+        snprintf(key, sizeof(key), "%s_age_ms", raw_names[i]);
+        dict_put(raw, key, age_obj(p.getter_age_ms[i]));
+    }
+    mp_obj_t g123[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        g123[i] = MP_OBJ_NEW_SMALL_INT(p.getter123[i]);
+    }
+    dict_put(raw, "g123_bytes", mp_obj_new_tuple(3, g123));
+    dict_put(raw, "chassis_mv", p.chassis_mv < 0 ? mp_const_none : mp_obj_new_int(p.chassis_mv));
+    dict_put(raw, "usb_link_age_ms", age_obj(p.usb_link_age_ms));
+    dict_put(dict, "raw", raw);
+    return dict;
+}
+static mp_obj_t core_power_state(void) {
+    return power_state_dict();
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_power_state_obj, core_power_state);
+
 static mp_obj_t core_shield_state(void) {
     return hw_shield_dict();
 }
@@ -1555,6 +1643,7 @@ static mp_obj_t core_health(void) {
         dict_put(hw, "reset_count", mp_obj_new_int_from_uint(openmbot_hw_reset_count()));
         dict_put(hw, "peripherals", hw_peripherals_dict());
         STORE(MP_QSTR_hw, hw);
+        STORE(MP_QSTR_power_state, power_state_dict());
     }
     #endif
     #undef UINT
@@ -1826,6 +1915,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_system_reset), MP_ROM_PTR(&core_system_reset_obj) },
     { MP_ROM_QSTR(MP_QSTR_last_reset), MP_ROM_PTR(&core_last_reset_obj) },
     { MP_ROM_QSTR(MP_QSTR_shield_state), MP_ROM_PTR(&core_shield_state_obj) },
+    { MP_ROM_QSTR(MP_QSTR_power_state), MP_ROM_PTR(&core_power_state_obj) },
     { MP_ROM_QSTR(MP_QSTR_chassis_sense), MP_ROM_PTR(&core_chassis_sense_obj) },
     { MP_ROM_QSTR(MP_QSTR_peripheral), MP_ROM_PTR(&core_peripheral_obj) },
     { MP_ROM_QSTR(MP_QSTR_peripherals), MP_ROM_PTR(&core_peripherals_obj) },

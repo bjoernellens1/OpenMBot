@@ -489,7 +489,7 @@ def test_openmbot_hw_message_c_and_python_agree(lib):
 def test_openmbot_hw_message_in_dialect_id_range():
     xml = (CORE / "mavlink/openmbot.xml").read_text()
     ids = [int(i) for i in re.findall(r'<message id="(\d+)"', xml)]
-    assert 42150 in ids and all(42000 <= i <= 42199 for i in ids)
+    assert 42150 in ids and all(42000 <= i <= 42239 for i in ids)
     assert (CORE / "mavlink/mavlink_msg_openmbot_hw.h").exists()
 
 

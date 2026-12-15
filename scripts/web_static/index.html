@@ -44,6 +44,7 @@ body[data-mode=sim] #badge{display:inline-block}
 .meta b{color:var(--fg);font-weight:600}
 #cdot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--idle);margin-right:6px;vertical-align:-1px}
 .bat{display:inline-flex;align-items:center;gap:6px}
+.pw{display:inline-flex;align-items:center;gap:5px;font-size:12px}.pw[hidden],.pw [hidden]{display:none}.pwusb{font-style:normal;font-weight:700;padding:1px 5px;border-radius:8px;background:#2a3340;color:#5b6877}.pwusb[data-u=power_only]{color:#e6edf3}.pwusb[data-u=host_active]{color:#2fbf71}#pwbolt{color:#f59e0b}.pwwarn{padding:1px 6px;border-radius:8px;background:var(--warn);color:#2a1800}.pwwarn[data-l=bad]{background:#ef4444;color:#fff}
 .batic{width:28px;height:14px;border:2px solid var(--mut);border-radius:3px;position:relative;padding:1px}
 .batic::after{content:"";position:absolute;right:-5px;top:2px;width:3px;height:5px;background:var(--mut);border-radius:0 2px 2px 0}
 #batfill{height:100%;width:0;background:var(--ok);border-radius:1px}
@@ -136,6 +137,7 @@ input[type=range]{width:100%;height:30px;accent-color:var(--cmd);touch-action:pa
 <div class="meta">
  <span title="Link state" id="conn"><span id="cdot"></span><b id="ctext">connecting</b> <span id="rtt"></span></span>
  <span class="bat" id="bat" title="Battery"><span class="batic" aria-hidden="true"><div id="batfill"></div></span><b id="batpct">--</b></span>
+ <span id="pw" class="pw" hidden><b id="pwbolt" hidden title="Charging">&#9889;</b><i id="pwusb" class="pwusb"></i><b id="pwwarn" class="pwwarn" hidden></b></span>
  <span id="age" title="Sensor sample age"></span>
 </div>
 <div class="seg" id="segtop" role="group" aria-label="Backend"><button data-mode="real" aria-pressed="false">Robot</button><button data-mode="sim" aria-pressed="true">Sim</button></div>

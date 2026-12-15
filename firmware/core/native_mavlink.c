@@ -24,6 +24,7 @@
 #pragma GCC diagnostic pop
 
 #include "mavlink/mavlink_msg_openmbot_hw.h"
+#include "mavlink/mavlink_msg_openmbot_power.h"
 #include "mavlink/mavlink_msg_openmbot_presentation.h"  // private dialect, mavlink/openmbot.xml
 #include "mavlink/mavlink_msg_openmbot_state.h"
 
@@ -48,6 +49,7 @@
 #include "hw_command.h"
 #include "hw_reset.h"
 #include "peripherals.h"
+#include "power_state.h"
 #include "shield_supervisor.h"
 #endif
 #include "native_mavlink.h"
@@ -150,11 +152,27 @@ static bool gyro_healthy(void) {
 static void send_battery(int64_t now_us, bool sys_status, bool battery_status) {
     core_sample_t battery;
     openmbot_core_snapshot(MBUILD_BATTERY, 1, &battery);
+    // openmbot_core_sample_current is the chassis-aware, plausibility-checked freshness rule.
     bool fresh = openmbot_core_sample_current(MBUILD_BATTERY, &battery, now_us)
         && battery.result == MBUILD_SAMPLE;
     int32_t mv = fresh ? battery.wire_value : 0;
     uint32_t sensors = fresh ? MAV_SYS_STATUS_SENSOR_BATTERY : 0;
-    uint32_t present = sensors, health = sensors;
+    uint32_t present = MAV_SYS_STATUS_SENSOR_BATTERY, health = sensors;
+    uint8_t charge_state = fresh ? MAV_BATTERY_CHARGE_STATE_OK : MAV_BATTERY_CHARGE_STATE_UNDEFINED;
+    #if OPENMBOT_HW
+    {
+        // Power-state model: charge state, and the sensors that exist only while the chassis is powered.
+        const openmbot_power_state_t power = openmbot_power_state();
+        const bool chassis_on = power.valid && power.result.chassis != PS_CHASSIS_OFF;
+        present |= MAV_SYS_STATUS_SENSOR_PROPULSION | MAV_SYS_STATUS_SENSOR_PROXIMITY;
+        health |= chassis_on ? (MAV_SYS_STATUS_SENSOR_PROPULSION | MAV_SYS_STATUS_SENSOR_PROXIMITY) : 0;
+        if (fresh && power.valid) {
+            charge_state = power.result.supply == PS_SUPPLY_USB_CHARGING ? MAV_BATTERY_CHARGE_STATE_CHARGING
+                : power.result.level == PS_LEVEL_CRITICAL ? MAV_BATTERY_CHARGE_STATE_CRITICAL
+                : power.result.level == PS_LEVEL_LOW ? MAV_BATTERY_CHARGE_STATE_LOW : MAV_BATTERY_CHARGE_STATE_OK;
+        }
+    }
+    #endif
     #if OPENMBOT_ESTIMATION && OPENMBOT_IMU
     present |= MAV_SYS_STATUS_SENSOR_3D_GYRO;
     health |= gyro_healthy() ? MAV_SYS_STATUS_SENSOR_3D_GYRO : 0;
@@ -175,7 +193,7 @@ static void send_battery(int64_t now_us, bool sys_status, bool battery_status) {
         }
         mavlink_msg_battery_status_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message,
             0, MAV_BATTERY_FUNCTION_ALL, MAV_BATTERY_TYPE_LION, INT16_MAX, voltages, -1, -1, -1,
-            fresh ? battery_percent(mv) : -1, 0, MAV_BATTERY_CHARGE_STATE_UNDEFINED, NULL,
+            fresh ? battery_percent(mv) : -1, 0, charge_state, NULL,
             MAV_BATTERY_MODE_UNKNOWN, 0);
         send_message();
     }
@@ -404,7 +422,10 @@ static void send_state(int64_t now_us, int64_t *last_sent_us, uint8_t *last_key)
     int64_t colour_us = 0;
     uint32_t colour_sequence = 0;
     bool colour_any = quad_color_read(&g_quad_color, colour, &colour_us, &colour_sequence);
-    const bool colour_valid = colour_any && now_us - colour_us < COLOUR_FRESH_US;
+    bool colour_valid = colour_any && now_us - colour_us < COLOUR_FRESH_US;
+    #if OPENMBOT_HW
+    colour_valid = colour_valid && !openmbot_power_chassis_off();  // unpowered mBuild chain: unavailable
+    #endif
     if (!colour_valid) {
         memset(colour, 0, sizeof(colour));
     }
@@ -538,6 +559,57 @@ static void send_hw(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key, i
         have_record ? record.level : 0, have_record ? record.seq : 0, power_level, actual, mode);
     send_message();
 }
+
+// OPENMBOT_POWER (mavlink/openmbot.xml, docs/POWER.md "Power state"): copies the power-state snapshot. On change at
+// most every 200 ms, otherwise once per second. Transition STATUSTEXTs queued by the model go out here too.
+static void send_power(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key) {
+    char text[51];
+    int severity;
+    while ((severity = openmbot_power_take_message(text, sizeof(text))) >= 0) {
+        mavlink_msg_statustext_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint8_t)severity, text, 0, 0);
+        send_message();
+    }
+    const openmbot_power_state_t p = openmbot_power_state();
+    if (!p.valid) {
+        return;
+    }
+    const ps_result_t *r = &p.result;
+    uint8_t raw[8];
+    uint8_t mask = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+        const bool have = p.getter[i] >= 0 && p.getter_age_ms[i] <= 5000;
+        raw[i] = have ? (uint8_t)p.getter[i] : 255;
+        mask |= have ? 1u << i : 0u;
+    }
+    const bool have123 = p.getter[5] >= 0 && p.getter_age_ms[5] <= 5000;
+    for (unsigned i = 0; i < 3; ++i) {
+        raw[5 + i] = have123 ? p.getter123[i] : 255;
+    }
+    mask |= have123 ? 0xE0u : 0u;
+    uint32_t key = (uint32_t)r->op | (uint32_t)r->supply << 4 | (uint32_t)r->chassis << 6 | (uint32_t)r->usb << 8
+        | (uint32_t)r->level << 10 | (uint32_t)(r->battery_percent + 1) << 13 | mask << 21;
+    for (unsigned i = 0; i < 8; ++i) {
+        key = key * 31u + raw[i];
+    }
+    key = key * 31u + (uint32_t)r->battery_mv + r->evidence + r->conflicts;
+    const int64_t since = now_us - *last_sent_us;
+    if ((key == *last_key || since < 200000) && since < KEEPALIVE_US) {
+        return;
+    }
+    *last_key = key;
+    *last_sent_us = now_us;
+    const ps_motion_block_t block = ps_motion_block(r);
+    const uint8_t flags = (r->chassis_conflict ? 1 : 0) | (r->trend_valid ? 2 : 0)
+        | (block == PS_MOTION_CHASSIS_OFF ? 4 : 0) | (block == PS_MOTION_BATTERY_CRITICAL ? 8 : 0);
+    const uint32_t link_age_s = p.usb_link_age_ms == UINT32_MAX ? 65535u : p.usb_link_age_ms / 1000u;
+    mavlink_msg_openmbot_power_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint32_t)(now_us / 1000),
+        r->evidence, r->conflicts, p.since_ms, r->battery_mv < 0 ? UINT16_MAX : (uint16_t)r->battery_mv,
+        r->trend_valid ? r->trend_mv_min : INT16_MAX, (int16_t)p.chassis_mv,
+        link_age_s > 65535u ? 65535u : (uint16_t)link_age_s, (uint8_t)r->op, (uint8_t)r->supply,
+        (uint8_t)r->chassis, (uint8_t)r->usb, (uint8_t)r->level,
+        r->battery_percent < 0 ? 255 : (uint8_t)r->battery_percent, r->confidence, flags, mask, raw);
+    send_message();
+}
 #endif
 
 static void send_presentation(int64_t now_us, int64_t *last_sent_us, uint32_t *last_key) {
@@ -630,6 +702,8 @@ static void serve(void *arg) {
     #if OPENMBOT_HW
     int64_t hw_sent_us = 0, hw_text_us = 0;
     uint32_t hw_key = 0;
+    int64_t power_sent_us = 0;
+    uint32_t power_key = 0;
     #endif
     uint32_t heartbeat_owner = 0;
     uint8_t state_key[12] = {0};
@@ -711,6 +785,7 @@ static void serve(void *arg) {
         send_presentation(now_us, &present_sent_us, &present_key);
         #if OPENMBOT_HW
         send_hw(now_us, &hw_sent_us, &hw_key, &hw_text_us);
+        send_power(now_us, &power_sent_us, &power_key);
         #endif
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
     }

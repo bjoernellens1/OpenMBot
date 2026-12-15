@@ -45,11 +45,12 @@ static int64_t last_text_us;
 
 static const char *const reason_names[MAVCMD_REASON_COUNT] = {
     "ok", "unsigned", "bad params", "busy", "maintenance", "not ready", "not armed", "bad frame",
-    "bad mask", "out of range", "not owner", "no key", "motion refused", "armed", "unsupported",
+    "bad mask", "out of range", "not owner", "no key", "motion refused", "armed", "unsupported", "chassis off",
+    "battery critical",
 };
 static const char *const stop_names[] = {
     "idle", "requested", "expired", "encoder stale", "wheel stalled", "session changed", "vm reset",
-    "maintenance", "watchdog", "link lost",
+    "maintenance", "watchdog", "link lost", "chassis off", "battery critical",
 };
 
 // Both accept every unsigned message: the verdict is read from `signing.last_status` after the parse,
@@ -162,7 +163,11 @@ static mavcmd_reason_t arm_refusal(void) {
     if (status.owner != 0) {
         return MAVCMD_BUSY;
     }
-    return MAVCMD_NOT_READY;
+    switch (openmbot_motion_arm_block()) {
+    case MOTION_CHASSIS_OFF: return MAVCMD_CHASSIS_OFF;
+    case MOTION_BATTERY_CRITICAL: return MAVCMD_BATTERY_CRITICAL;
+    default: return MAVCMD_NOT_READY;
+    }
 }
 
 #ifndef OPENMBOT_HOST_TEST
@@ -221,8 +226,9 @@ static void command_long(const mavlink_message_t *message, bool authentic, int64
         } else {
             reason = arm_refusal();
         }
-        refuse(reason, now_us, false);
+        refuse(reason, now_us, reason == MAVCMD_CHASSIS_OFF || reason == MAVCMD_BATTERY_CRITICAL);
         ack(command.command, reason == MAVCMD_BUSY || reason == MAVCMD_MAINTENANCE || reason == MAVCMD_NOT_READY
+            || reason == MAVCMD_CHASSIS_OFF || reason == MAVCMD_BATTERY_CRITICAL
             ? MAV_RESULT_TEMPORARILY_REJECTED : MAV_RESULT_DENIED, reason, source, source_comp, authentic);
         return;
     }

@@ -28,7 +28,7 @@ def lib(tmp_path_factory):
         pytest.skip("no host C compiler")
     out = tmp_path_factory.mktemp("excl") / "excl.so"
     core = ROOT / "firmware/core"
-    subprocess.run([cc, "-O1", "-std=gnu11", "-w", "-shared", "-fPIC", "-DOPENMBOT_HOST_TEST", "-DOPENMBOT_MOTION=1",
+    subprocess.run([cc, "-O1", "-std=gnu11", "-w", "-shared", "-fPIC", "-DOPENMBOT_HOST_TEST", "-DOPENMBOT_MOTION=1", "-DOPENMBOT_HW=1",
                     "-DOPENMBOT_LINK_TCP=1", "-I", str(ROOT / "tests/host_stubs"), "-I", str(core),
                     "-I", str(core / "drivers"), "-o", str(out), str(ROOT / "tests/exclusion_host.c"),
                     str(core / "native_link.c"), str(core / "native_mavlink_cmd.c"), "-lm"], check=True)
@@ -37,6 +37,7 @@ def lib(tmp_path_factory):
     dll.t_feed.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int64]
     dll.t_tick.argtypes = [ctypes.c_int64]
     dll.t_time.argtypes = [ctypes.c_int64]
+    dll.t_set_power_block.argtypes = [ctypes.c_int]
     dll.t_link_open.argtypes = [ctypes.c_int]
     dll.t_link_request.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
     return dll
@@ -176,3 +177,45 @@ def test_no_gap_between_overlapping_mavlink_commands(bench):
     assert bench.state()["owner"] == 0 and bench.state()["stop"] == STOP_EXPIRED
     bench.hello(TCP)
     assert bench.link(TCP, ARM) == 1
+
+
+CHASSIS_OFF, BATTERY_CRITICAL = 10, 11  # motion_stop_t
+MAVCMD_CHASSIS_OFF, MAVCMD_BATTERY_CRITICAL = 15, 16
+
+
+def test_chassis_off_refuses_every_arm_with_an_explicit_reason(bench):
+    bench.lib.t_set_power_block(1)
+    assert not bench.py_arm() and not bench.pad_arm()
+    assert bench.state()["owner"] == 0 and bench.state()["stop"] == CHASSIS_OFF  # not "wheel stalled"
+    bench.hello(TCP)
+    assert bench.link(TCP, ARM) == 0
+    assert bench.state()["stop"] == CHASSIS_OFF
+    assert not bench.mavlink_arm()
+
+
+def test_battery_critical_refuses_arming_with_its_own_code(bench):
+    bench.lib.t_set_power_block(2)
+    assert not bench.py_arm()
+    assert bench.state()["stop"] == BATTERY_CRITICAL
+    bench.lib.t_set_power_block(0)
+    assert bench.py_arm()  # the gate lifts as soon as the supply is back
+
+
+def test_running_drive_stops_when_the_chassis_goes_off(bench):
+    assert bench.mavlink_arm()
+    bench.mavlink_drive()
+    assert bench.state()["driving"]
+    bench.lib.t_set_power_block(1)
+    bench.advance(10_000)
+    state = bench.state()
+    assert state["owner"] == 0 and not state["driving"] and state["stop"] == CHASSIS_OFF
+    bench.lib.t_set_power_block(0)
+    bench.advance(10_000)
+    assert bench.mavlink_arm()
+
+
+def test_control_task_checks_the_chassis_gate_before_the_lease():
+    source = (ROOT / "firmware/core/motion.c").read_text()
+    control = source[source.index("static void control(void *arg)"):]
+    assert "openmbot_motion_arm_block() == MOTION_CHASSIS_OFF" in control
+    assert control.index("MOTION_CHASSIS_OFF") < control.index("MOTION_EXPIRED")

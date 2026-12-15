@@ -5,6 +5,7 @@ import { TelemetryBuffer, lerpAngle } from '../../scripts/web_static/lib/interp.
 import { buildFrameTree, worldMatrix, position, sonarHit, transformPoint } from './frames.js';
 import { decodeBlock, BlockCache } from '../../scripts/web_static/lib/mapblock.js';
 import { mapXrInput } from '../../scripts/web_static/lib/xrinput.js';
+import { powerPill } from '../../scripts/web_static/lib/power.js';
 
 const fx = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
@@ -62,3 +63,19 @@ for (const c of fx.cases) {
   mapXrInput(null, null, o); assert.ok(!o.active && o.f === 0, 'tracking lost -> zero');
 }
 console.log('js ok');
+
+// --- power pill: what the top bar shows for the robot's power-state model
+{
+  assert.equal(powerPill(null).show, false);
+  const off = powerPill({ usb: 'power_only', charging: true, chassis_off: true, battery_percent: 70, battery_level: 'ok', battery_v: 4.07, operating_state: 'usb_only_chassis_off', supply: 'usb_charging' });
+  assert.equal(off.show, true); assert.equal(off.bolt, true); assert.equal(off.warn, 'CHASSIS OFF'); assert.equal(off.level, 'warn');
+  assert.equal(off.usbText, 'USB'); assert.equal(off.usb, 'power_only'); assert.match(off.usbTitle, /charger or idle computer/);
+  assert.match(off.title, /4\.07 V/);
+  const pc = powerPill({ usb: 'host_active', charging: false, battery_level: 'ok', battery_percent: 55 });
+  assert.equal(pc.usbText, 'USB+PC'); assert.equal(pc.bolt, false); assert.equal(pc.warn, ''); assert.equal(pc.percent, 55);
+  assert.equal(powerPill({ usb: 'none', battery_level: 'low' }).warn, 'LOW BATTERY');
+  assert.equal(powerPill({ usb: 'none', battery_level: 'critical' }).level, 'bad');
+  assert.equal(powerPill({ usb: 'unknown', chassis_conflict: true }).warn, 'POWER?');
+  assert.equal(powerPill({ usb: 'unknown' }).usbText, 'USB?');
+  assert.equal(powerPill({ usb: 'none', battery_percent: null }).percent, null);
+}

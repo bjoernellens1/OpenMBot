@@ -13,6 +13,9 @@
 #include "core_state.h"
 #include "motion.h"
 #include "debug_gates.h"
+#if OPENMBOT_HW
+#include "power_state.h"
+#endif
 
 #define CONTROL_CORE 0
 #define CONTROL_PERIOD_MS 10
@@ -72,6 +75,18 @@ static float wheel_left_rpm;
 static float wheel_right_rpm;
 static bool stop_pending;
 #endif
+
+// Power-state gate (power_state.h): chassis off or battery critical.
+motion_stop_t openmbot_motion_arm_block(void) {
+    #if OPENMBOT_HW
+    switch (openmbot_power_motion_block()) {
+    case PS_MOTION_CHASSIS_OFF: return MOTION_CHASSIS_OFF;
+    case PS_MOTION_BATTERY_CRITICAL: return MOTION_BATTERY_CRITICAL;
+    default: break;
+    }
+    #endif
+    return MOTION_IDLE;
+}
 
 static uint32_t stop_counts[16];  // disarms per reason since boot (diagnostics)
 
@@ -135,9 +150,13 @@ openmbot_motion_status_t openmbot_motion_status(void) {
 }
 
 bool openmbot_motion_arm(motion_owner_t owner) {
+    const motion_stop_t block = openmbot_motion_arm_block();
     portENTER_CRITICAL(&motion_lock);
     bool accepted = authority.watchdog_ok && !authority.maintenance && authority.owner == 0
-        && debug_arm_allowed();
+        && debug_arm_allowed() && block == MOTION_IDLE;
+    if (!accepted && block != MOTION_IDLE && authority.owner == 0) {
+        c4_stop_reason = block;  // an explicit reason instead of "wheel stalled" or a bare refusal
+    }
     if (accepted) {
         authority.owner = owner;
         authority.deadline_us = esp_timer_get_time() + MAX_LEASE_MS * 1000;
@@ -272,6 +291,7 @@ static void control(void *arg) {
     for (;;) {
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
+        const bool chassis_off = openmbot_motion_arm_block() == MOTION_CHASSIS_OFF;
         int64_t now = esp_timer_get_time();
         uint32_t elapsed_us = now - last_us;
         last_us = now;
@@ -284,7 +304,9 @@ static void control(void *arg) {
             ++authority.missed_periods;
         }
         motion_stop_t reason = MOTION_IDLE;
-        if (authority.owner && now >= authority.deadline_us) {
+        if (authority.owner && chassis_off) {
+            reason = MOTION_CHASSIS_OFF;  // the motor stage lost power: stop instead of waiting for a stall
+        } else if (authority.owner && now >= authority.deadline_us) {
             reason = MOTION_EXPIRED;
         } else if (c4_output_generation) {
             reason = wheel_stop(wheels, now);
