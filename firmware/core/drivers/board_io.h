@@ -30,6 +30,10 @@ void board_io_set_brightness(uint8_t percent);
 uint8_t board_io_brightness(void);
 // Applies to the 0x58 P1 output register (D/C bit4, RESET bit5, backlight bit7).
 bool board_io_lcd_pins(uint8_t set_mask, uint8_t clear_mask);
+// Speaker amplifier enable, 0x58 P1_3 active high (CyberPi onboard speaker, GPIO25 DAC path).
+// Routed through the board I2C task like board_io_lcd_pins; the pin is a GPIO output that starts
+// low and is driven low again on teardown. false when not ready or on a bus error.
+bool board_io_amp(bool on);
 // Input port registers 0x00/0x01 of 0x58 then 0x5B (bring-up probe); false when not ready or on a bus error.
 bool board_io_expander_inputs(uint8_t out[4]);
 board_io_health_t board_io_health(void);

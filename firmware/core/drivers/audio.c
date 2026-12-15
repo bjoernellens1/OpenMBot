@@ -1,15 +1,21 @@
 /* SPDX-License-Identifier: MIT */
-// Speaker TX and microphone RX on the ESP-IDF 5.5 I2S driver, see docs/AUDIO.md.
+// Speaker TX and microphone RX, see docs/AUDIO.md.
 //
-// One task (CPU1, priority 3) owns every I2S handle: it creates the channels when sound or the
-// microphone is wanted and deletes them after AUDIO_IDLE_MS of silence, so a quiet robot has no
+// Default speaker: the CyberPi onboard amplifier. The ESP32 continuous DAC channel 0 (GPIO25, 16 kHz
+// from the APLL) plays the mono mix converted to centred u8, and the amp enable (0x58 P1_3, active
+// high) goes through the board I2C task (board_io_amp). Explicitly saved / runtime-configured data-out
+// pins (5, 26, 27) still run the ESP-IDF 5.5 I2S TX channel; dout = -1 disables the speaker.
+//
+// One task (CPU1, priority 3) owns every audio handle. It creates the channels when sound or the
+// microphone is wanted and deletes them after AUDIO_IDLE_US of silence, so a quiet robot has no
 // wakeups and an idle amplifier. MicroPython and the speech stream only touch the lock-free PCM
-// ring, the note queue and a few flags. Pins are runtime settings because the data-out pin and the
-// microphone mode are still unconfirmed on the hardware.
+// ring, the note queue and a few flags.
 
 #include <string.h>
 
+#include "driver/dac_continuous.h"
 #include "driver/gpio.h"
+#include "driver/i2c_master.h"
 #include "driver/i2s_pdm.h"
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
@@ -24,6 +30,7 @@
 #include "py/runtime.h"
 
 #include "audio.h"
+#include "board_io.h"
 #include "presentation.h"
 #include "motion.h"
 #include "audio_synth.h"
@@ -40,6 +47,9 @@ enum {
     PIN_NONE = -1,
     MIC_PDM_PORT = 0,
     STD_PORT = 1,
+    DAC_PIN = 25,
+    MIC_MCLK_PIN = 0,
+    MIC_CODEC_ADDR = 0x10,
 };
 
 #define AUDIO_IDLE_US 5000000LL
@@ -65,7 +75,7 @@ static StaticSemaphore_t producer_lock_buffer;
 static volatile int init_state;  // 0 idle, 1 initialising, 2 ready, 3 failed
 
 static portMUX_TYPE pins_mux = portMUX_INITIALIZER_UNLOCKED;
-static pins_t pins = {.bck = 13, .ws = 14, .dout = PIN_NONE, .din = 35, .mic_clk = PIN_NONE};
+static pins_t pins = {.bck = 13, .ws = 14, .dout = DAC_PIN, .din = 35, .mic_clk = PIN_NONE, .mic_right = true};
 static volatile uint32_t pins_gen = 1;
 static volatile uint32_t applied_gen;
 static volatile int64_t mic_use_us;      // last microphone API use, 0 = off
@@ -78,13 +88,13 @@ static volatile uint32_t mic_overruns;
 
 // Task-owned state.
 static i2s_chan_handle_t tx_chan, rx_chan;
+static dac_continuous_handle_t tx_dac;  // built-in speaker path (GPIO25), NULL when unused
 static pins_t active_pins;
 static int64_t retry_at_us;
 static bool rx_stereo;
 
-__attribute__((weak)) void openmbot_audio_amp(bool on) {
-    (void)on;  // amplifier enable (AW9523B expander pin) not identified yet
-}
+static i2c_master_dev_handle_t mic_codec;
+static bool mic_codec_active;
 
 static pins_t pins_get(void) {
     portENTER_CRITICAL(&pins_mux);
@@ -95,12 +105,68 @@ static pins_t pins_get(void) {
 
 /* ---- hardware (playback task only) ---- */
 
+static bool cyberpi_mic(const pins_t *p) {
+    return !p->mic_pdm && p->din == 35 && p->bck == 13 && p->ws == 14;
+}
+
+static esp_err_t mic_codec_write(uint8_t reg, uint8_t value) {
+    uint8_t payload[] = {reg, value};
+    return i2c_master_transmit(mic_codec, payload, sizeof(payload), 10);
+}
+
+static esp_err_t mic_codec_start(void) {
+    if (mic_codec == NULL) {
+        i2c_master_bus_handle_t bus = board_io_bus();
+        if (bus == NULL) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        const i2c_device_config_t config = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = MIC_CODEC_ADDR,
+            .scl_speed_hz = 100000,
+        };
+        esp_err_t err = i2c_master_bus_add_device(bus, &config, &mic_codec);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
+    // ES8218E: reset, slave clocks for 256 fs with 16-bit Philips I2S,
+    // power-up timing and the CyberPi analog microphone input.
+    static const uint8_t setup[][2] = {
+        {0x00, 0x3f}, {0x00, 0x00},
+        {0x01, 0x10}, {0x01, 0x00}, {0x01, 0x0f},
+        {0x02, 0x01}, {0x03, 0x20}, {0x07, 0x0c},
+        {0x0d, 0x30}, {0x0e, 0x20},
+        {0x0f, 0x32}, {0x10, 0x18}, {0x11, 0x00},
+        {0x14, 0xa0}, {0x18, 0x04}, {0x19, 0x04},
+        {0x08, 0x00}, {0x00, 0x80},
+    };
+    mic_codec_active = true;
+    for (size_t i = 0; i < sizeof(setup) / sizeof(setup[0]); ++i) {
+        esp_err_t err = mic_codec_write(setup[i][0], setup[i][1]);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    return ESP_OK;
+}
+
 static void hw_down(void) {
+    if (tx_dac != NULL) {
+        board_io_amp(false);
+        dac_continuous_disable(tx_dac);
+        dac_continuous_del_channels(tx_dac);
+        tx_dac = NULL;
+    }
+    if (mic_codec_active) {
+        mic_codec_write(0x00, 0x00);
+        mic_codec_active = false;
+    }
     if (tx_chan != NULL) {
         i2s_channel_disable(tx_chan);
         i2s_del_channel(tx_chan);
         tx_chan = NULL;
-        openmbot_audio_amp(false);
         if (active_pins.dout >= 0) {
             gpio_reset_pin((gpio_num_t)active_pins.dout);
         }
@@ -118,7 +184,7 @@ static i2s_std_config_t std_config(const pins_t *p, bool transmit) {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_RATE),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
         .gpio_cfg = {
-            .mclk = I2S_GPIO_UNUSED,
+            .mclk = !transmit && cyberpi_mic(p) ? MIC_MCLK_PIN : I2S_GPIO_UNUSED,
             .bclk = (gpio_num_t)p->bck,
             .ws = (gpio_num_t)p->ws,
             .dout = transmit ? (gpio_num_t)p->dout : I2S_GPIO_UNUSED,
@@ -128,7 +194,42 @@ static i2s_std_config_t std_config(const pins_t *p, bool transmit) {
     return cfg;
 }
 
+// ESP-IDF expands the 8-bit values to 16-bit DMA slots on ESP32.
+static esp_err_t dac_up(void) {
+    const dac_continuous_config_t cfg = {
+        .chan_mask = DAC_CHANNEL_MASK_CH0,
+        .desc_num = DMA_DESCRIPTORS,
+        .buf_size = AUDIO_BLOCK * 2,
+        .freq_hz = AUDIO_RATE,
+        .clk_src = DAC_DIGI_CLK_SRC_APLL,
+    };
+    esp_err_t err = dac_continuous_new_channels(&cfg, &tx_dac);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = dac_continuous_enable(tx_dac);
+    if (err != ESP_OK) {
+        dac_continuous_del_channels(tx_dac);
+        tx_dac = NULL;
+        return err;
+    }
+    uint8_t silence[AUDIO_BLOCK];
+    memset(silence, 128, sizeof(silence));
+    err = dac_continuous_write(tx_dac, silence, sizeof(silence), NULL, IO_TIMEOUT_MS);
+    if (err == ESP_OK && !board_io_amp(true)) {
+        return ESP_FAIL;
+    }
+    return err;
+}
+
 static esp_err_t hw_up(bool want_tx, bool want_rx, const pins_t *p) {
+    if (want_tx && p->dout == DAC_PIN) {
+        esp_err_t err = dac_up();
+        if (err != ESP_OK) {
+            return err;
+        }
+        want_tx = false;  // TX is served by the DAC; no I2S TX channel needed
+    }
     esp_err_t err = ESP_OK;
     want_tx = want_tx && p->dout >= 0;
     bool rx_std = want_rx && !p->mic_pdm;
@@ -151,7 +252,6 @@ static esp_err_t hw_up(bool want_tx, bool want_rx, const pins_t *p) {
             if (err != ESP_OK) {
                 return err;
             }
-            openmbot_audio_amp(true);
         }
         if (rx_chan != NULL) {
             i2s_std_config_t std = std_config(p, false);
@@ -160,6 +260,9 @@ static esp_err_t hw_up(bool want_tx, bool want_rx, const pins_t *p) {
                 err = i2s_channel_enable(rx_chan);
             }
             if (err != ESP_OK) {
+                return err;
+            }
+            if (cyberpi_mic(p) && (err = mic_codec_start()) != ESP_OK) {
                 return err;
             }
             rx_stereo = true;
@@ -190,7 +293,7 @@ static esp_err_t hw_up(bool want_tx, bool want_rx, const pins_t *p) {
         }
         rx_stereo = false;
     }
-    tx_up = tx_chan != NULL;
+    tx_up = tx_chan != NULL || tx_dac != NULL;
     rx_up = rx_chan != NULL;
     return ESP_OK;
 }
@@ -202,7 +305,8 @@ static void hw_apply(bool want_tx, bool want_rx, int64_t now) {
     want_tx = want_tx && !power_blocked_tx;
     want_rx = want_rx && !power_blocked_rx;
     want_tx = want_tx && p.dout >= 0;
-    if (!changed && want_tx == (tx_chan != NULL) && want_rx == (rx_chan != NULL)) {
+    want_rx = want_rx && !(want_tx && p.dout == DAC_PIN && p.mic_pdm);
+    if (!changed && want_tx == (tx_chan != NULL || tx_dac != NULL) && want_rx == (rx_chan != NULL)) {
         return;
     }
     hw_down();
@@ -228,6 +332,8 @@ static void audio_task(void *arg) {
     int16_t mono[AUDIO_BLOCK];
     int16_t stereo[AUDIO_BLOCK * 2];
     int16_t capture[AUDIO_BLOCK * 2];
+    uint8_t dac_out[AUDIO_BLOCK];
+    bool dac_tail = false;
     for (;;) {
         int64_t now = esp_timer_get_time();
         if (atomic_load(&engine.clear_req)) {
@@ -247,11 +353,18 @@ static void audio_task(void *arg) {
             mic_ready = false;
         }
         hw_apply(want_tx, want_rx, now);
+        if (!busy && dac_tail) {
+            dac_tail = false;
+            if (tx_dac != NULL) {
+                memset(dac_out, 128, sizeof(dac_out));
+                dac_continuous_write(tx_dac, dac_out, sizeof(dac_out), NULL, IO_TIMEOUT_MS);
+            }
+        }
         if (!busy && !want_rx) {
             // Silent: the channel (if still up) outputs zeros by itself. Sleep until a request or the
             // end of the grace period; fully idle means no wakeups at all.
             TickType_t wait = portMAX_DELAY;
-            if (tx_chan != NULL) {
+            if (tx_chan != NULL || tx_dac != NULL) {
                 int64_t left_us = spk_hold_us - now;
                 wait = left_us <= 0 ? 0 : pdMS_TO_TICKS(left_us / 1000 + 1);
             }
@@ -260,7 +373,16 @@ static void audio_task(void *arg) {
         }
         if (busy) {
             audio_mix(&engine, mono, AUDIO_BLOCK);
-            if (tx_chan != NULL) {
+            if (tx_dac != NULL) {
+                for (int i = 0; i < AUDIO_BLOCK; ++i) {
+                    dac_out[i] = (uint8_t)(((int32_t)mono[i] + 32768) / 256);
+                }
+                dac_tail = true;
+                esp_err_t err = dac_continuous_write(tx_dac, dac_out, sizeof(dac_out), NULL, IO_TIMEOUT_MS);
+                if (err != ESP_OK) {
+                    last_err = err;
+                }
+            } else if (tx_chan != NULL) {
                 for (int i = 0; i < AUDIO_BLOCK; ++i) {
                     stereo[2 * i] = stereo[2 * i + 1] = mono[i];
                 }
@@ -297,7 +419,7 @@ static void audio_task(void *arg) {
                         }
                     }
                 }
-            } else {
+            } else if (!busy) {
                 vTaskDelay(pdMS_TO_TICKS(100));  // hardware down (failed start): do not spin
             }
         }
@@ -341,7 +463,8 @@ static void saved_pin_write(int pin) {
     nvs_close(handle);
 }
 
-// Applies the saved data-out pin once (first audio use or first query), unless something set a pin already.
+// Applies the saved data-out pin once (first audio use or first query). An explicitly saved pin
+// overrides the built-in DAC default (GPIO25); nothing saved keeps the default.
 static void load_saved_pin(void) {
     static volatile bool loaded;
     if (loaded) {
@@ -351,10 +474,8 @@ static void load_saved_pin(void) {
     int pin = saved_pin_read();
     if (dout_allowed(pin)) {
         portENTER_CRITICAL(&pins_mux);
-        if (pins.dout == PIN_NONE) {
-            pins.dout = pin;
-            ++pins_gen;
-        }
+        pins.dout = pin;
+        ++pins_gen;
         portEXIT_CRITICAL(&pins_mux);
     }
 }
@@ -756,7 +877,7 @@ static void wait_idle(uint32_t timeout_ms) {
 
 // Pins that firmware already uses; probing them needs force=True (26 is the LCD SPI MISO).
 static bool pin_in_use(int pin) {
-    static const uint8_t used[] = {2, 4, 12, 15, 18, 19, 21, 26};
+    static const uint8_t used[] = {0, 2, 4, 12, 15, 18, 19, 21, 26};
     for (size_t i = 0; i < sizeof(used); ++i) {
         if (used[i] == pin) {
             return true;

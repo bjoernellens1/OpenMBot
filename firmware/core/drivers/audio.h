@@ -18,8 +18,6 @@ void openmbot_audio_feed_end(void);
 void openmbot_audio_clear_async(void);
 // True once queued PCM and tones have all been played out.
 bool openmbot_audio_idle(void);
-// Optional board hook (weak): switch the amplifier enable (an expander pin once identified).
-void openmbot_audio_amp(bool on);
 
 // Remote speaker-pin test and saved pin (MAV_CMD_USER_4, hw_command.h). Starts a short task and returns at once:
 // 0 started, 1 busy (armed, driving or a test is running), 2 audio unavailable, 3 bad arguments. pin must be 5, 25, 26
