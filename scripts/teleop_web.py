@@ -14,6 +14,7 @@ if it stops (tab hidden, page closed, network gap) the robot stops within 0.3 s.
 """
 import argparse
 import hashlib
+import collections
 import json
 import math
 import os
@@ -39,6 +40,8 @@ from openmbot.sensors import SensorSample  # noqa: E402
 from openmbot.sim_arena import TRACK, ArenaRobot  # noqa: E402
 
 _CAL = Calibration()
+from openmbot.model import mbot2_spec  # noqa: E402
+SONAR_LINK_XY = tuple(mbot2_spec.FRAME["sonar_link"].xyz[:2])   # base_link -> sonar_link, single source
 
 DEADMAN_S = 0.3
 MODE_HOLD_S = 0.6  # a held joystick must not drive the new backend right after a switch
@@ -115,22 +118,35 @@ class SimBackend:
     def __init__(self, arena=None):
         self.arena = arena if arena is not None else ArenaRobot()
         self._lock = threading.RLock()
+        self.events = collections.deque(maxlen=8192)   # per-sensor samples, each with its own device time
+
+    def _pump(self):
+        """Advance the sim to wall time, queueing the sensor samples that fell due on the way."""
+        self.events.extend(self.arena.sync_events())
+
+    def drain_events(self):
+        """All sensor samples since the last call (not just the latest), in device-time order."""
+        with self._lock:
+            self._pump()
+            out = list(self.events)
+            self.events.clear()
+            return out
 
     def arm(self): pass
 
     def stop(self):
         with self._lock:
-            self.arena.sync()
+            self._pump()
             self.arena.stop()
 
     def command_velocity(self, linear, angular, duration):
         with self._lock:
-            self.arena.sync()
+            self._pump()
             self.arena.command_velocity(linear, angular, duration)
 
     def read_sensors(self):
         with self._lock:
-            self.arena.sync()
+            self._pump()
             s = self.arena.read_sensors()
         stamp = int(s.timestamp_s * 1e6)
         return SensorSample(s.left_encoder_rad, s.right_encoder_rad, s.range_m, time.monotonic(),
@@ -149,7 +165,7 @@ class SimBackend:
             room = a._room
             return {
                 "colors": a.colors(), "imu_yaw": round(a.imu_yaw, 4), "tilt": a.tilt(),
-                "pose": {"x": round(x, 4), "y": round(y, 4), "yaw": round(yaw, 4)},
+                "pose": {"x": round(x, 4), "y": round(y, 4), "yaw": round(yaw, 4)}, "pose_t_us": int(round(a._time * 1e6)),
                 "arena": {"room": [room.min_x_m, room.max_x_m, room.min_y_m, room.max_y_m],
                           "boxes": [[b.x_m, b.y_m, b.half_x_m, b.half_y_m] for b in a.boxes],
                           "track": list(TRACK)},
@@ -203,6 +219,11 @@ class ModeRobot:
     def read_sensors(self):
         with self._lock:
             return self._active().read_sensors()
+
+    def drain_events(self):
+        """Sim: every sensor sample since the last call; real: none (its samples arrive via read_sensors)."""
+        with self._lock:
+            return self.sim.drain_events() if self.mode == "sim" else []
 
     def set_mode(self, mode):
         if mode not in self.MODES:
@@ -395,15 +416,17 @@ class TelemetryHub:
 
     MAP_PERIOD_S = 0.2
 
-    def __init__(self, teleop, sonar_offset=(0.08, 0.0), rate_hz=30.0):
-        from openmbot.sparse_map import SparseMap
+    def __init__(self, teleop, sonar_offset=None, rate_hz=30.0):
+        from openmbot.sparse_map import PoseTrack, SparseMap
         from openmbot.telemetry import TiltFilter, WheelOdometry
         self.teleop, self.rate_s = teleop, 1.0 / rate_hz
-        self.sonar_offset = sonar_offset
+        self.sonar_offset = SONAR_LINK_XY if sonar_offset is None else sonar_offset   # base_link -> sonar_link
+        self.track = PoseTrack()
         self.odom = WheelOdometry(_CAL.wheel_radius_m, _CAL.wheel_track_m)
         self.tilt = TiltFilter()
         self.map = SparseMap()
         self.mirror = None
+        self._sim_stream, self._decay_t = False, 0.0
         try:
             from openmbot.robot_mirror import Mirror
             self.mirror = Mirror()
@@ -417,6 +440,7 @@ class TelemetryHub:
     def reset(self):
         self.odom.reset()
         self.map.clear()
+        self.track = type(self.track)()
         self.tilt = type(self.tilt)()
         self._last_sample = None
 
@@ -436,6 +460,7 @@ class TelemetryHub:
             from openmbot.robot_mirror import state_from
             led, screen = self.mirror.step(
                 state_from(self.teleop, self.teleop.diagnostics.snapshot(), tel), time.monotonic(), tel)
+        self._map_events(robot)
         s = self.teleop.sample
         if s is None or s is self._last_sample:
             if led is None and screen == self._screen_sent:
@@ -459,10 +484,13 @@ class TelemetryHub:
         if tel.get("tilt"):
             roll, pitch = self.tilt.update(*tel["tilt"])
         rng = range_to_m(s.range_m if s.range_m is not None else tel.get("range_m"))
-        if x is not None:
-            sx = x + self.sonar_offset[0] * math.cos(yaw) - self.sonar_offset[1] * math.sin(yaw)
-            sy = y + self.sonar_offset[0] * math.sin(yaw) + self.sonar_offset[1] * math.cos(yaw)
-            self.map.integrate(sx, sy, yaw, rng)
+        if x is not None and not self._sim_stream:
+            # real link: pose and sample both carry device time; map at the pose interpolated to the echo's stamp
+            t_pose = (tel["pose_t_us"] if tel.get("pose_t_us") is not None else (s.device_time_us or 0)) / 1e6
+            self.track.add(t_pose, x, y, yaw)
+            t_echo = (s.range_device_time_us if s.range_device_time_us is not None else s.device_time_us)
+            px, py, pyaw = self.track.at(t_echo / 1e6) if t_echo is not None else (x, y, yaw)
+            self._map_sample(t_echo / 1e6 if t_echo is not None else t_s, px, py, pyaw, rng)
         now = time.monotonic()
         diff = None
         if self.map.dirty and now - self._map_t >= self.MAP_PERIOD_S:
@@ -489,6 +517,26 @@ class TelemetryHub:
         }
         self._publish(payload)
         return True
+
+    def _map_sample(self, t, x, y, yaw, rng):
+        """One echo at its own device time from the (interpolated) body pose x, y, yaw."""
+        sx = x + self.sonar_offset[0] * math.cos(yaw) - self.sonar_offset[1] * math.sin(yaw)
+        sy = y + self.sonar_offset[0] * math.sin(yaw) + self.sonar_offset[1] * math.cos(yaw)
+        self.map.add_sample(t, sx, sy, yaw, rng, pivot=(x, y))
+
+    def _map_events(self, robot):
+        """Sim: integrate every ultrasonic sample since the last tick at its own timestamp and pose."""
+        from openmbot.telemetry import range_to_m
+        events = robot.drain_events() if hasattr(robot, "drain_events") else []
+        self._sim_stream = bool(events) or (getattr(robot, "mode", "sim") == "sim" and hasattr(robot, "drain_events"))
+        for ev in events:
+            if ev["kind"] == "sonar":
+                x, y, yaw = ev["pose"]
+                self._map_sample(ev["t_us"] / 1e6, x, y, yaw, range_to_m(ev["range_m"]))
+        now = time.monotonic()
+        if now - self._decay_t >= 1.0:
+            self.map.decay(now - self._decay_t if self._decay_t else 0.0)
+            self._decay_t = now
 
     def _publish(self, payload):
         data = json.dumps(payload, separators=(",", ":")).encode()
@@ -689,7 +737,7 @@ def serve(robot, listen, token=None, diagnostics=None, ssl_context=None):
     except Exception:  # the page falls back to built-in nominal offsets
         frames = None
     sonar = next((j["xyz"] for j in (frames or {}).get("joints", []) if j["child"] == "sonar_link"), None)
-    hub = TelemetryHub(teleop, sonar_offset=(sonar[0], sonar[1]) if sonar else (0.08, 0.0))
+    hub = TelemetryHub(teleop, sonar_offset=(sonar[0], sonar[1]) if sonar else None)
     threading.Thread(target=hub.run, daemon=True).start()
     server = ThreadingHTTPServer((host, int(port)), make_handler(teleop, token, hub, frames))
     server.daemon_threads = True

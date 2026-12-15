@@ -54,7 +54,7 @@ export function setArena(a, sim) {
 // ---------------------------------------------------------------- live map
 export const cache = new BlockCache();
 export let mapStyle = localStorage.getItem('mapStyle') || 'voxels';
-const B = 16, WALL_H = 0.15;
+const B = 16, WALL_H = 0.15, OCC_SHOW = 6;   // display log-odds (x occScale) from which a cell reads occupied / free
 let vox = null, cap = 0, top = 0, epoch = -1, busy = false;
 let hc, ht, fl, alive, ck, sx, sy;
 const slotOf = new Map(), freeSlots = [], tiles = new Map(), tileGroup = new THREE.Group(); odom.add(tileGroup);
@@ -86,8 +86,8 @@ function updateBlock(b) {
   const m = vox.instanceMatrix.array, col = vox.instanceColor.array, s = cache.res * 0.94;
   for (let i = 0; i < 256; i++) {
     const cx = b.bx * B + (i % B), cy = b.by * B + ((i / B) | 0), k = cellKey(cx, cy); let slot = slotOf.get(k);
-    if (b.occ[i] >= 6) {
-      const conf = Math.min(1, b.w[i] / 40);
+    if (b.occ[i] >= OCC_SHOW) {
+      const conf = Math.min(1, Math.max(0, (1 / (1 + Math.exp(-b.occ[i] / cache.occScale)) - 0.7) / 0.3));   // probability 0.7 -> 1 maps to 0 -> 1
       if (slot === undefined) {
         slot = freeSlots.length ? freeSlots.pop() : top++;
         if (slot >= cap) { makeVox(cap * 2); for (const bb of cache.blocks.values()) updateBlock(bb); return; }
@@ -133,7 +133,8 @@ function updateTile(b) {
   const d = t.data, heat = mapStyle === 'tsdf'; t.tex.magFilter = t.tex.minFilter = heat ? THREE.NearestFilter : THREE.LinearFilter;
   for (let i = 0; i < 256; i++) {          // texture row 0 is the lowest y: same order as the cells
     const w = b.w[i], s = b.sdf[i] / 127, o = i * 4;
-    if (!w || (!heat && (b.occ[i] >= 6 || s < 0))) { d[o] = 60; d[o + 1] = 215; d[o + 2] = 235; d[o + 3] = 0; continue; }
+    // free tint only where p(free) >= ~0.7; the TSDF heat map only where its weight passes 1.0
+    if (!w || (heat ? w < 4 : b.occ[i] > -OCC_SHOW)) { d[o] = 60; d[o + 1] = 215; d[o + 2] = 235; d[o + 3] = 0; continue; }
     if (!heat) { d[o] = 120; d[o + 1] = 205; d[o + 2] = 225; d[o + 3] = 11; continue; }      // free space tint
     const near = Math.exp(-Math.pow(s / 0.18, 2));
     if (s >= 0) { d[o] = 40 + 200 * near; d[o + 1] = 150 + 90 * near; d[o + 2] = 190 + 60 * near; } else { d[o] = 255; d[o + 1] = 140 - 90 * near; d[o + 2] = 60; }
