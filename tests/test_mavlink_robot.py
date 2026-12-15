@@ -17,8 +17,9 @@ DEVICE_OFFSET_US = 5_000_000_000  # robot clock is far from the host clock: TIME
 class FakeRobot:
     """UDP peer on localhost: firmware logic from the C library plus synthetic telemetry."""
 
-    def __init__(self, lib, psk=PSK):
+    def __init__(self, lib, psk=PSK, clock=None):
         self.lib = lib
+        self.clock = clock  # None: the real monotonic clock; a ManualClock makes the device time test-controlled
         self.lock = threading.Lock()
         lib.t_init(psk)
         lib.t_lease(1)
@@ -41,7 +42,7 @@ class FakeRobot:
         self.thread.start()
 
     def device_us(self):
-        return int(time.monotonic() * 1e6) + DEVICE_OFFSET_US
+        return int((self.clock or time.monotonic)() * 1e6) + DEVICE_OFFSET_US
 
     def motion(self):
         values = (ctypes.c_int32 * 10)()
@@ -112,6 +113,23 @@ class FakeRobot:
         self.sock.close()
 
 
+class ManualClock:
+    """Logical time that only moves when the test advances it, shared by the client and the firmware peer."""
+
+    def __init__(self, start=1000.0, real_limit_s=60.0):
+        self.now = start
+        self._real_start = time.monotonic()
+        self._real_limit_s = real_limit_s
+
+    def __call__(self):
+        if time.monotonic() - self._real_start > self._real_limit_s:
+            raise TimeoutError("test did not finish in real time: a frozen clock would otherwise wait forever")
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
 @pytest.fixture
 def peer(lib):
     fake = FakeRobot(lib)
@@ -170,16 +188,31 @@ def test_renewed_commands_keep_the_robot_driving(peer, robot):
     assert peer.motion()["linear"] == 150
 
 
-def test_overlapping_commands_never_leave_a_disarm_gap(peer, robot):
-    """0.3 s commands every 0.1 s (the hardware pattern): no end-of-duration stop may slip between them."""
-    robot.arm()
-    for _ in range(15):
-        robot.command_velocity(0.12, 0.0, 0.3)
-        time.sleep(0.1)
-        assert peer.motion()["owner"] == 5
-    motion = peer.motion()
-    assert motion["disarms"] == 0 and motion["driving"] and motion["arms"] == 1
-    assert robot.status_flags()["armed"] is True
+def test_overlapping_commands_never_leave_a_disarm_gap(lib):
+    """0.3 s commands renewed every 0.1 s of logical time (the hardware pattern): no end-of-duration stop may
+    slip between them. Deterministic: the client and the firmware peer share a manual clock that the test
+    advances only after the peer processed every setpoint sent so far, so no scheduler delay can open a gap."""
+    clock = ManualClock()
+    fake = FakeRobot(lib, clock=clock)
+    sent = []
+    try:
+        with MavlinkRobot.connect("127.0.0.1", key=PSK, port=fake.port, timeout_s=2.0, clock=clock) as robot:
+            robot.debug = lambda kind, **fields: sent.append(1) if kind == "tx_setpoint" else None
+            robot.arm()
+            for _ in range(15):
+                robot.command_velocity(0.12, 0.0, 0.3)
+                assert wait_for(lambda: fake.motion()["drives"] >= len(sent), 5.0)  # every sent setpoint was processed
+                clock.advance(0.1)
+                assert fake.motion()["owner"] == 5
+            motion = fake.motion()
+            assert motion["disarms"] == 0 and motion["driving"] and motion["arms"] == 1
+            # The peer's next heartbeat (real-time cadence, stamped with the logical time) carries the armed state.
+            assert wait_for(lambda: robot.status_flags()["armed"] is True, 5.0)
+            # Control: without a renewal the 0.3 s duration does end and the robot disarms (the check can fail).
+            clock.advance(0.35)
+            assert wait_for(lambda: fake.motion()["owner"] == 0, 5.0)
+    finally:
+        fake.close()
 
 
 def test_connecting_a_second_client_does_not_disarm_the_owner(peer, robot):
