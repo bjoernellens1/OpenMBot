@@ -22,6 +22,13 @@ MANOEUVRES = {
                                           (0.40, 4.0, 0.44), (0, 0, 0.8))),
 }
 
+# Selectable only with --manoeuvre, so the default suite stays unchanged. Both
+# start with the left tyre on the slick lane edge, as split_traction does.
+EXTRA_MANOEUVRES = {
+    "reverse_split_traction": ((-0.10, 0.49, 0), ((-0.78, 0, 1.0), (0, 0, 0.85))),
+    "reversal_split": ((-0.95, 0.49, 0), ((0.80, 0, 0.55), (-0.75, 0, 0.75), (0, 0, 0.85))),
+}
+
 
 def score_segment(samples):
     truth = samples["truth"]
@@ -117,7 +124,7 @@ def spin_complete(bench):
 def run_limits(bench, surface, manoeuvre=None):
     results = {}
     bench.record(bench.clock, "scenario_set", {"name": "gazebo-limits-v2", "surface": surface})
-    selected = MANOEUVRES if manoeuvre is None else {manoeuvre: MANOEUVRES[manoeuvre]}
+    selected = MANOEUVRES if manoeuvre is None else {manoeuvre: {**MANOEUVRES, **EXTRA_MANOEUVRES}[manoeuvre]}
     for name, ((x, y, yaw), commands) in selected.items():
         bench.drive(0.35)  # Stop before moving to the next start position.
         place(x, y, yaw)

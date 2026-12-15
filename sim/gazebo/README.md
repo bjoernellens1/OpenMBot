@@ -272,3 +272,52 @@ the adaptive ceiling. The sand split-traction run travelled 6.3% farther
 but p95 slip rose from 0.552 to 0.585 m/s. These are individual simulation
 trials with estimated ground parameters. The adaptive profile stays opt-in
 while its timing and slip response are checked against physical recordings.
+
+## Traction control follow-up: noise, start-up state and a rejected candidate
+
+Independent re-analysis of the seed 953 traces and a repeated comparison (seeds 1301 and
+2027, 5 repeats per cell, sequential private servers) found the following. Simulation only.
+
+- **The start-up cap was a race, not a controller property.** In the 953 traces the
+  adaptive ceiling at launch was 2.60 m/s² in some runs and about 1.7 m/s² in others, and
+  it did not follow the fixed/adaptive pairing (for example sand split traction: fixed 2.60,
+  adaptive 1.72; office full throttle: both 1.72). The first controller update can see stale
+  IMU or encoder samples, which sets the ceiling to 0.85 m/s² and recovers at 0.9 m/s³.
+  Part of the sand split-traction heading gain (30.5° to 19.1°) therefore comes from a lower
+  launch ceiling, not from slip detection. `bench --warmup 2.5` runs the controller at zero
+  command first, so every run starts from the same state.
+- **Gravel mismatch is impact chatter, not sustained traction loss.** Accelerometer
+  excursions above 2 m/s² (8 to 13 bursts per launch, 6 to 9 % of the time, vertical range up
+  to 190 m/s²) sit between long stretches where encoder and chassis speed agree within
+  0.03 m/s. On office and sand the two accelerations agree and the gyro matches the wheel
+  differential exactly. During bursts the gravity-corrected body acceleration swings to
+  -2 m/s² while the wheels keep accelerating, so the residual reads as slip. The adaptive
+  controller then drops the ceiling from 2.6 to 1.3 m/s² and scales the speed command down by
+  up to 0.32 (speed dips to 0.59 m/s from 0.85), which explains the lost gravel travel.
+- **Split traction is decided in the first 0.4 s.** The wheel differential and the gyro
+  disagree in sign while the slick-side wheel spins (wheel yaw rate -0.96 rad/s, gyro
+  +1.34 rad/s), the heading reaches 20 to 25° and is not recovered: the correction
+  command is within its limit but the wheels are torque-limited, so it has no authority.
+- **Single trials are noise.** Repeating the same seed and controller changes office p95
+  slip by up to 0.07 m/s and gravel heading by tens of degrees, so differences such as
+  office 0.066 to 0.086 m/s are inside the run-to-run spread.
+
+A candidate (`robust-grip`: accelerometer-shock hold on slip evidence, gyro-yaw evidence,
+faster attack, nose-up-only tip limit, instant ceiling drop, traction-limited reversal) was
+built and evaluated against fixed and adaptive. It did not beat them beyond the spread and
+regressed hard reversal on split traction (travel -22 % to -36 %, heading error 50° or more),
+gravel launch nose-up (1.7° to 5.3°) and gravel split-traction steady speed (-6 %). It is not
+included. Its only clear gains were smaller than the noise elsewhere: office split heading
+21.1° to 19.2° and sand 27.0° to 20.0° (fixed to candidate).
+
+```bash
+sim/gazebo/grip_matrix.sh "$HOME/.cache/openmbot-gazebo/grip" "1301 2027" "office gravel sand" \
+  "fixed1 adaptive1 fixed2 adaptive2" "full_throttle split_traction reversal_split tip_recovery"
+python3 -m sim.gazebo.grip_compare "$HOME/.cache/openmbot-gazebo/grip" --candidate adaptive
+```
+
+`bench --manoeuvre reverse_split_traction` and `reversal_split` are selectable only by name
+and leave the default suite unchanged. Remaining gaps: a better remedy needs a way to cut
+the high-grip wheel's torque in the first 100 ms (an impulse estimate rather than feedback),
+and a deterministic replay of a recorded launch through the controller, which this bench
+cannot yet do because the plant is closed-loop.

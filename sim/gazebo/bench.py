@@ -363,6 +363,9 @@ def main():
     parser.add_argument("--manoeuvre", help="run one named --limits manoeuvre")
     parser.add_argument("--control-profile", default="direct",
                         help="direct, profile, compensated, adaptive-grip, or a JSON tuning file")
+    parser.add_argument("--warmup", type=float, default=0.0,
+                        help="seconds of zero command with the controller running before the first scenario, "
+                             "so its state does not depend on the start-up race with the sensor streams")
     parser.add_argument("--surface-label", default="office", choices=("office", "gravel", "sand", "carpet"),
                         help="record the world generator's surface choice for the limit suite")
     parser.add_argument("--transient-speed-scale", type=float, default=1.0,
@@ -371,9 +374,10 @@ def main():
     parser.add_argument("--drive-fit", type=Path, help="effective teleop delay, gain and time constant from fit_drive")
     args = parser.parse_args()
     if args.manoeuvre:
-        from sim.gazebo.limits import MANOEUVRES
-        if not args.limits or args.manoeuvre not in MANOEUVRES:
-            parser.error("--manoeuvre needs --limits and one of: " + ", ".join(MANOEUVRES))
+        from sim.gazebo.limits import EXTRA_MANOEUVRES, MANOEUVRES
+        choices = {**MANOEUVRES, **EXTRA_MANOEUVRES}
+        if not args.limits or args.manoeuvre not in choices:
+            parser.error("--manoeuvre needs --limits and one of: " + ", ".join(choices))
     if not 0.65 <= args.transient_speed_scale <= 1.0:
         parser.error("--transient-speed-scale must be between 0.65 and 1")
     response = {}
@@ -392,6 +396,8 @@ def main():
             time.sleep(0.02)
         bench.record(bench.clock, "drive_tuning", asdict(tuning) if tuning is not None else None)
         try:
+            if args.warmup > 0.0:
+                bench.drive(args.warmup)
             if args.limits:
                 from sim.gazebo.limits import run_limits
                 results = run_limits(bench, args.surface_label, args.manoeuvre)
