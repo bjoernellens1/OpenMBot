@@ -249,6 +249,9 @@ def test_emoji_maps_arguments_to_native_order(audio):
     module.emoji("happy")
     hz, ms, wave, hz_end, amp, *_ = core.tones[0]
     assert (hz, hz_end, ms) == (600, 1000, 110)
+    assert core.tones[0][5:] == (0, 0, 0, 0)
+    module.emoji("sad")
+    assert core.tones[-1] == (700, 450, 0, 280, 80, 20, 0, 0, 120)
 
 
 def test_beep_tone_play_record_level(audio):
