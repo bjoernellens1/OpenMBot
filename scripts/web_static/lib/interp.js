@@ -1,6 +1,4 @@
-// Telemetry timeline: samples carry device timestamps; rendering runs ~50 ms behind the newest
-// sample and interpolates (or extrapolates briefly), snapping after a gap > 0.5 s. No allocations
-// after construction: sample() writes into a caller-supplied output object.
+// Interpolate device-clock poses for display and bound extrapolation across packet gaps.
 
 const FIELDS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right'];
 const HANDLING = ['lift', 'liftX', 'liftY'];

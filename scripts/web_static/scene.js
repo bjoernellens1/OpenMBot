@@ -15,8 +15,7 @@ import * as fx from './fx.js';
 import { xr, xrFrame, initXR } from './xr.js';
 
 const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0, qw: 1, qx: 0, qy: 0, qz: 0, hasQ: 0, lift: 0, liftX: 0, liftY: 0 };   // qw..qz/hasQ: native pose quaternion [w,x,y,z] FLU body->world when pose.q arrives; legacy Euler axes stay for HUD/camera/fallback
-const parkButton = $('park-sound');
-const park = parkButton ? parkingAlert(parkButton, enabled => postJson('/park', { enabled })) : null;
+const park = $('park-sound') && parkingAlert($('park-sound'), enabled => postJson('/park', { enabled }));
 const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', robotGeneration: 0, led: null, ledDirty: false, eyes: null, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
 const DISP_KEYS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right', 'qw', 'qx', 'qy', 'qz', 'hasQ', 'lift', 'liftX', 'liftY'], goodDisp = { ...disp };
