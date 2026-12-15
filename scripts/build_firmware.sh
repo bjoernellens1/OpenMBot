@@ -32,6 +32,10 @@ CLEAN=0
 INSTALL_HOST=""
 DRY_RUN=0
 GAMEPAD=0   # internal: set by build_gamepad_image.sh
+# Opt-in passive SLAM test image (docs/SLAM.md "Firmware test release"): OPENMBOT_SLAM=1 in the environment, off by default. Use a separate
+# --work directory: the tree gets the PSRAM sdkconfig fragment (firmware/core/sdkconfig.slam) and its stamp changes.
+SLAM=0
+[[ "${OPENMBOT_SLAM:-0}" == 1 ]] && SLAM=1
 
 die() { echo "error: $*" >&2; exit 1; }
 note() { echo "==> $*"; }
@@ -84,6 +88,9 @@ current_stamp() {
     sha256sum "$CORE/$p" | awk '{print $1}'
   done
   sha256sum "$CORE/sdkconfig.cyberpi" "$CORE/partitions-openmbot.csv" | awk '{print $1}'
+  if (( SLAM )); then
+    sha256sum "$CORE/sdkconfig.slam" | awk '{print $1}'
+  fi
 }
 
 tree_is_current() {
@@ -113,6 +120,9 @@ create_tree() {
   git -C "$WORK/source" submodule update --init --depth 1 lib/berkeley-db-1.xx lib/micropython-lib lib/tinyusb
   cp "$CORE/partitions-openmbot.csv" "$WORK/source/ports/esp32/partitions-openmbot.csv"
   cat "$CORE/sdkconfig.cyberpi" >> "$WORK/source/ports/esp32/boards/sdkconfig.spiram_esp32"
+  if (( SLAM )); then
+    cat "$CORE/sdkconfig.slam" >> "$WORK/source/ports/esp32/boards/sdkconfig.spiram_esp32"
+  fi
   current_stamp > "$STAMP"
 }
 
@@ -124,6 +134,9 @@ run_container() {
   local extra_env=""
   if [[ "${OPENMBOT_TURN_CONTROL:-0}" == 1 ]]; then
     extra_env=$'export OPENMBOT_TURN_CONTROL=1\n'
+  fi
+  if (( SLAM )); then
+    extra_env+=$'export OPENMBOT_SLAM=1\n'
   fi
   if (( GAMEPAD )); then
     [[ -n "${OPENMBOT_BLUEPAD32_DIR:-}" ]] || die "OPENMBOT_BLUEPAD32_DIR is not set (build_gamepad_image.sh sets it)"

@@ -8,6 +8,15 @@
 #include <stdint.h>
 #include "slam_core.h"
 
+// Where the static state lives. Default: ordinary .bss. The on-device bench image (internal DRAM has no room for the ~60 kB of state) defines
+// SLAM_STATE_IN_PSRAM (the OPENMBOT_SLAM image) and enables CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY, so the state is in PSRAM (slower: the bench measures that case).
+#ifdef SLAM_STATE_IN_PSRAM
+#include "esp_attr.h"
+#define SLAM_BSS EXT_RAM_BSS_ATTR
+#else
+#define SLAM_BSS
+#endif
+
 #ifndef SLAM_LOCK
 #define SLAM_LOCK() ((void)0)
 #define SLAM_UNLOCK() ((void)0)
@@ -41,6 +50,8 @@ int slam_step(void);
 void slam_get_pose(float *x, float *y, float *yaw);                                   // building frame, origin at the start position
 void slam_spread(float *pos_std_m, float *yaw_std_rad);
 int slam_get_walls(slam_wall_t *out, int max, int min_obs);                           // returns the count
+int slam_pose_stamp(uint32_t *t_us);   // low bits of the odometry instant actually processed
+void slam_get_cov(float *var_x, float *var_y, float *var_yaw);                       // diagonal of the pose covariance [m^2, m^2, rad^2]
 void slam_calibration(float *wheel_scale, float *gyro_bias_rps);
 int slam_sweep_request(slam_turn_t *out);                                             // 1 while a sweep is due (until slam_sweep_begin)
 void slam_stats(slam_stats_t *out);

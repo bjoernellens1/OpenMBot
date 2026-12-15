@@ -435,6 +435,9 @@ void openmbot_recording_start(void);
 #if OPENMBOT_SIM_ODOMETRY
 void openmbot_odometry_start(void);
 #endif
+#if OPENMBOT_SLAM
+#include "slam_task.h"
+#endif
 
 void app_main(void) {
     #if OPENMBOT_HW
@@ -459,6 +462,9 @@ void app_main(void) {
     openmbot_imu_start();
     #endif
     #if OPENMBOT_ESTIMATION
+    #if OPENMBOT_SLAM
+    openmbot_slam_start();  // opt-in test release: feed and worker exist before the estimator tick, SLAM stays disabled until a signed command
+    #endif
     openmbot_estimation_start();
     #endif
     #if OPENMBOT_SIM_RECORDING || OPENMBOT_ESTIMATION

@@ -15,7 +15,7 @@ from time import monotonic
 
 from pymavlink.dialects.v20 import common as mavlink
 
-from . import power_state
+from . import power_state, slam_wire
 from .clock_sync import ClockSync
 from .sensors import SensorSample
 
@@ -33,7 +33,8 @@ MAX_LINEAR_MPS, MAX_ANGULAR_RPS, MAX_DURATION_S = 0.85, 4.0, 0.5
 REASONS = ("ok", "unsigned", "bad parameters", "busy (another controller holds motion)", "maintenance",
            "not ready", "not armed", "bad frame", "bad type mask", "out of range", "not the arming source",
            "robot has no signing key", "refused by motion authority", "armed", "unsupported",
-           "chassis is switched off", "battery critical")
+           "chassis is switched off", "battery critical", "slam not enabled", "unused", "slam map generation mismatch",
+           "slam duplicate (already queued or applied)")
 STOP_REASONS = ("idle", "requested", "expired", "encoder stale", "wheel stalled", "session changed", "vm reset",
                 "maintenance", "watchdog", "link lost", "chassis off", "battery critical")
 OWNER_NAMES = {0: "none", 1: "link usb", 2: "python", 3: "link tcp", 4: "gamepad", 5: "mavlink"}
@@ -109,6 +110,9 @@ class MavlinkRobot:
         self._range = None          # (receipt_s, device_us, metres)
         self._power = None          # (receipt_s, decoded OPENMBOT_POWER dict)
         self._power_mav = None      # private-dialect parser, created on first use
+        self._slam_state = None     # latest OPENMBOT_SLAM_STATE dict (docs/SLAM.md "Firmware test release")
+        self._slam_walls = None     # last complete SlamWalls cycle
+        self._slam_assembler = slam_wire.WallAssembler()
         self._acks = {}             # command -> (receipt_s, message)
         self._armed = False
         self._armed_at = None
@@ -252,8 +256,11 @@ class MavlinkRobot:
             now = self._clock()
             for message in messages:
                 if message.get_srcSystem() == ROBOT_SYSTEM:
-                    if message.get_type() == "UNKNOWN_42220":
+                    kind = message.get_type()
+                    if kind == "UNKNOWN_42220":
                         self._read_power(message.get_msgbuf(), now)
+                    elif kind in ("UNKNOWN_42260", "UNKNOWN_42261"):
+                        self._read_slam(message.get_msgbuf(), now)
                     else:
                         self._on_message(message, now)
             # Dispatch command acknowledgements before optional observer work on the same socket.
@@ -274,6 +281,57 @@ class MavlinkRobot:
                 self._power = (now, decoded)
         except Exception:  # a corrupt packet never breaks the read loop
             pass
+
+    def _read_slam(self, frame, now):
+        """OPENMBOT_SLAM_STATE / OPENMBOT_SLAM_WALL (ids 42260, 42261): private dialect, decoded into the SLAM snapshot."""
+        try:
+            if self._power_mav is None:
+                from . import mavlink_openmbot
+                self._power_mav = mavlink_openmbot.MAVLink(None)
+                self._power_mav.robust_parsing = True
+            message = self._power_mav.decode(bytearray(frame))
+            kind = message.get_type()
+            with self._state:
+                if message.frame_id != 1 or not self.clock_sync.device_stamp_possible(message.time_us, now):
+                    return
+                if kind == "OPENMBOT_SLAM_STATE":
+                    self._apply_slam_state(slam_wire.decode_state(message))
+                elif kind == "OPENMBOT_SLAM_WALL":
+                    complete = self._slam_assembler.feed(message)
+                    if complete is not None:
+                        self._apply_slam_walls(complete)
+                self._state.notify_all()
+        except Exception:  # a corrupt packet never breaks the read loop
+            pass
+
+    def _slam_epoch_reset(self):  # caller holds self._state
+        """The robot rebooted (device clock restarted): drop the state and walls of the previous boot."""
+        self._slam_state = None
+        self._slam_walls = None
+        self._slam_assembler = slam_wire.WallAssembler()
+
+    def _apply_slam_state(self, state):  # caller holds self._state
+        previous = self._slam_state
+        if previous is not None and (state["time_us"] < previous["time_us"] or
+                                     slam_wire._older(state["map_generation"], previous["map_generation"])):
+            return  # arrival order alone is never evidence of a reboot
+        self._slam_state = state
+        empty = self._slam_assembler.note_state(state)
+        held = self._slam_walls
+        if held is not None and slam_wire._older(held.map_generation, state["map_generation"]):
+            self._slam_walls = held = None  # the map was reset: the old walls are void
+        if empty is not None and (held is None or held.map_generation != empty.map_generation
+                                  or not slam_wire._older(empty.cycle, held.cycle)):
+            self._slam_walls = empty
+
+    def _apply_slam_walls(self, walls):  # caller holds self._state
+        state, held = self._slam_state, self._slam_walls
+        if state is not None and slam_wire._older(walls.map_generation, state["map_generation"]):
+            return
+        if held is not None and held.map_generation == walls.map_generation and (
+                slam_wire._older(walls.cycle, held.cycle) or walls.time_us < held.time_us):
+            return
+        self._slam_walls = walls
 
     def _on_message(self, message, now):
         kind = message.get_type()
@@ -321,7 +379,10 @@ class MavlinkRobot:
                 if sent is not None:
                     device_us = message.tc1 / 1000.0
                     # The robot stamps one instant (no separate receive time): it counts as both.
+                    restarts = self.clock_sync.restarts
                     if self.clock_sync.add(sent, now, device_us, device_us):
+                        if self.clock_sync.restarts != restarts:
+                            self._slam_epoch_reset()
                         self._last_sync_s = now
                         self._sync_count += 1
             self._state.notify_all()
@@ -437,6 +498,59 @@ class MavlinkRobot:
     def _reason(ack):
         code = ack.result_param2
         return REASONS[code] if 0 <= code < len(REASONS) else f"code {code}"
+
+    # ------------------------------------------------------------------ SLAM test release (docs/SLAM.md)
+
+    def slam_snapshot(self):
+        """One coherent read: (state, walls) under the receiver lock.
+
+        `state` is a copy of the latest OPENMBOT_SLAM_STATE dict (None before the first one, or on firmware without OPENMBOT_SLAM).
+        `walls` is an immutable SlamWalls of the last complete wall cycle (never a mix of cycles or generations), or None; walls of an
+        older map generation than `state["map_generation"]` are never returned. Clients must still check `map_generation` against
+        what they hold: a new one means every earlier wall and sweep is void.
+        """
+        with self._state:
+            state = dict(self._slam_state) if self._slam_state is not None else None
+            walls = self._slam_walls
+            if walls is not None and state is not None and walls.map_generation != state["map_generation"]:
+                walls = None
+            return state, walls
+
+    @property
+    def slam_state(self):
+        """Copy of the latest OPENMBOT_SLAM_STATE (same as slam_snapshot()[0]); use slam_snapshot() for a coherent read."""
+        return self.slam_snapshot()[0]
+
+    @property
+    def slam_walls(self):
+        """The last complete SlamWalls (same as slam_snapshot()[1]); use slam_snapshot() for a coherent read."""
+        return self.slam_snapshot()[1]
+
+    def slam_control(self, action: int, generation: int = 0) -> dict:
+        """Signed SLAM_CONTROL (COMMAND_LONG 42120): action 1 enable, 2 disable, 3 reset, 4 sweep begin, 5 sweep end.
+
+        `generation` (0 = any) is the map generation the sweep command is meant for. The acknowledgement says only that the request was
+        queued ("duplicate": already queued or applied); what is applied shows in the STATE flags and map_generation, see
+        wait_slam_applied(). Returns {"accepted", "duplicate", "reason", "result"}.
+        """
+        ack = self._command(slam_wire.MAV_CMD_SLAM_CONTROL, float(action), float(generation))
+        reason = int(ack.result_param2)
+        accepted = ack.result == mavlink.MAV_RESULT_ACCEPTED
+        return {"accepted": accepted, "duplicate": accepted and reason == slam_wire.SLAM_DUPLICATE, "reason": reason,
+                "result": int(ack.result)}
+
+    def wait_slam_applied(self, predicate: Callable[[dict], bool], timeout: float = 2.0) -> dict:
+        """Block until predicate(state copy) holds on a worker-published state (e.g. lambda s: s["sweep_active"]); TimeoutError otherwise."""
+        deadline = self._clock() + timeout
+        with self._state:
+            while True:
+                state = self._slam_state
+                if state is not None and predicate(dict(state)):
+                    return dict(state)
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    raise TimeoutError("SLAM state did not reach the expected condition")
+                self._state.wait(remaining)
 
     # ------------------------------------------------------------------ NativeRobot interface
 

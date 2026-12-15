@@ -23,6 +23,9 @@ void openmbot_host_restart(void);  // tests/mavlink_cmd_host.c
 
 #include "motion.h"
 #include "checkin.h"  // OPENMBOT_CMD_STAY_AWAKE
+#if OPENMBOT_SLAM
+#include "slam_feed.h"  // slam_ctl_request (SLAM test release, docs/SLAM.md)
+#endif
 
 #define SYSTEM_ID 1
 #define MAX_LINEAR_MPS 0.85f      // motion.c MAX_LINEAR_MM_S
@@ -177,6 +180,34 @@ static void restart_cb(void *arg) {
 }
 #endif
 
+#if OPENMBOT_SLAM
+// Signed COMMAND_LONG 42120: param1 = action (1 enable, 2 disable, 3 reset, 4 sweep begin, 5 sweep end), param2 = expected map
+// generation (0 = any; sweep begin/end), param3..7 = 0. The ack means "queued" (or "duplicate": already queued or applied) only; what is
+// applied is visible in OPENMBOT_SLAM_STATE (enabled, sweep active, map_generation). Reason codes: 17 not enabled, 19 generation mismatch,
+// 20 duplicate (result ACCEPTED).
+static void slam_control(const mavlink_command_long_t *command, bool authentic, int64_t now_us, uint32_t source, uint8_t source_comp) {
+    int reason = MAVCMD_OK;
+    const float action = command->param1, guard = command->param2;
+    const bool params_ok = action >= 1.0f && action <= 5.0f && action == floorf(action) && guard >= 0.0f && guard <= 65535.0f
+        && guard == floorf(guard) && command->param3 == 0.0f && command->param4 == 0.0f && command->param5 == 0.0f
+        && command->param6 == 0.0f && command->param7 == 0.0f;
+    if (!params_ok) {
+        reason = MAVCMD_BAD_PARAMS;
+    } else if (!health.signing) {
+        reason = MAVCMD_NO_KEY;
+    } else if (!authentic) {
+        reason = MAVCMD_UNSIGNED;
+    } else {
+        reason = slam_ctl_request((int)action, (unsigned)guard);
+    }
+    const bool accepted = reason == MAVCMD_OK || reason == SLAM_CTL_DUPLICATE;
+    if (!accepted && reason < MAVCMD_REASON_COUNT) {
+        refuse((mavcmd_reason_t)reason, now_us, false);
+    }
+    ack(command->command, accepted ? MAV_RESULT_ACCEPTED : MAV_RESULT_DENIED, (mavcmd_reason_t)reason, source, source_comp, authentic);
+}
+#endif
+
 static void command_long(const mavlink_message_t *message, bool authentic, int64_t now_us) {
     mavlink_command_long_t command;
     mavlink_msg_command_long_decode(message, &command);
@@ -195,6 +226,13 @@ static void command_long(const mavlink_message_t *message, bool authentic, int64
         ack(command.command, MAV_RESULT_ACCEPTED, (mavcmd_reason_t)seconds, source, source_comp, false);
         return;
     }
+    #if OPENMBOT_SLAM
+    if (command.command == OPENMBOT_CMD_SLAM_CONTROL) {
+        // Passive: this only queues a request for the estimator tick and the SLAM worker; no motion path is touched.
+        slam_control(&command, authentic, now_us, source, source_comp);
+        return;
+    }
+    #endif
     if (command.command == MAV_CMD_COMPONENT_ARM_DISARM) {
         if (command.param1 == 0.0f) {
             // Stopping is always safe, signed or not, and mirrors Link STOP (disarms whoever holds motion).

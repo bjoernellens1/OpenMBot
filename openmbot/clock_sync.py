@@ -23,6 +23,7 @@ class ClockSync:
         self._fit = None  # (host_ref_s, offset_at_ref_s, drift, residual_rms_s)
         self.best_rtt_s = None
         self._last_send_s = self._last_device_s = self._epoch_start_s = None
+        self.restarts = 0  # device clock restarts seen (reboots): lets other readers of device time drop their state
 
     def add(self, host_send_s, host_recv_s, device_rx_us, device_tx_us):
         """Add one exchange (host times in seconds, device times in microseconds)."""
@@ -38,11 +39,20 @@ class ClockSync:
                 self._samples.clear()
                 self.best_rtt_s = None
                 self._epoch_start_s = t0
+                self.restarts += 1
             self._last_send_s, self._last_device_s = t0, t1
         offset = ((t1 - t0) + (t2 - t3)) / 2  # device_time - host_time at the exchange midpoint
         self._samples.append(((t0 + t3) / 2, offset, rtt))
         self._refit()
         return True
+
+    def device_stamp_possible(self, device_us, host_s):
+        """Reject timestamps from a prior boot that are in the current device's future."""
+        if self._last_send_s is None:
+            return True
+        elapsed = max(0.0, host_s - self._last_send_s)
+        # The device sample was taken after host_send_s. Add margin for clock drift and timestamp noise.
+        return device_us * 1e-6 <= self._last_device_s + elapsed * 1.001 + 1.0
 
     def _refit(self):
         count = len(self._samples)

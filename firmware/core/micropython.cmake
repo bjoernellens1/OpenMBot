@@ -173,3 +173,22 @@ if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
     # esp_coexist.h (Wi-Fi/Bluetooth airtime preference); the component is linked, only the include path is missing.
     target_include_directories(usermod_openmbot_core INTERFACE $ENV{IDF_PATH}/components/esp_coex/include)
 endif()
+
+# Opt-in passive SLAM test release (docs/SLAM.md, "Firmware test release"): OPENMBOT_SLAM=1 in the environment. Off by default; the default
+# source list, definitions and objects are unchanged (tests/test_slam_firmware.py). Runtime-disabled at boot, enabled by a signed command.
+# The state sits in PSRAM (slam/slam.h SLAM_BSS, needs the sdkconfig.slam fragment, see scripts/build_firmware.sh).
+if("$ENV{OPENMBOT_SLAM}" STREQUAL "1")
+    if(NOT "$ENV{OPENMBOT_MOTION}" STREQUAL "1" OR NOT "$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1" OR "$ENV{OPENMBOT_MAVLINK}" STREQUAL "0"
+        OR "$ENV{OPENMBOT_ESTIMATION}" STREQUAL "0")
+        message(FATAL_ERROR "OPENMBOT_SLAM needs the connected profile: physical motion, the estimator and MAVLink over Link TCP")
+    endif()
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_SLAM=1 SLAM_STATE_IN_PSRAM=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_SLAM=1)
+    target_sources(usermod_openmbot_core INTERFACE
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_core.c
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_pipeline.c
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_feed.c
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_svc.c
+        ${CMAKE_CURRENT_LIST_DIR}/slam/slam_task.c)
+    target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/slam)
+endif()
