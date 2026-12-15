@@ -19,7 +19,8 @@ static int64_t last_poll_us;
 static portMUX_TYPE sense_lock = portMUX_INITIALIZER_UNLOCKED;
 static chassis_sense_t state = {
     // GPIO33 measured on hardware 2026-12-15 (USB attached): chassis on ~3070 mV (raw ~4060), off ~1650 mV (raw 2181).
-    .raw = -1, .mv = -1, .pin = 33, .threshold_mv = 2400, .high_is_on = true, .use = true,
+    // use=false: GPIO33 is NOT a reliable chassis sense (on, USB unplugged reads ~1700 mV, below the threshold).
+    .raw = -1, .mv = -1, .pin = 33, .threshold_mv = 2400, .high_is_on = true, .use = false,
 };
 static volatile bool kick_done;
 
