@@ -43,6 +43,11 @@ typedef struct {
     uint32_t tx_bytes, rx_bytes;
     uint32_t sent[MBUILD_SENSOR_COUNT];
     uint32_t max_latency_us[MBUILD_SENSOR_COUNT];
+    // Encoder polling over the last full second (health()['encoders']): replies per second x 1000 per wheel
+    // (target 50 Hz each, 100 Hz together), request -> reply latency, send delay behind the schedule.
+    uint32_t enc_rate_mhz[2];
+    uint32_t enc_mean_latency_us, enc_window_max_latency_us, enc_window_max_lag_us;
+    uint32_t enc_window_sent, enc_window_misses, enc_max_lag_us;
 } mbuild_bus_t;
 
 // One module found by mbuild_enumerate: its 16-bit type (e.g. 0x630F) and block.

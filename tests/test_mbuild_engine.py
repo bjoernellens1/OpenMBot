@@ -125,7 +125,7 @@ def test_slow_ultrasonic_does_not_stall_encoders(harness):
     assert tail["enc_gap_max"] <= 21000                              # never a gap beyond one period + a step
     assert 14 <= slots[3]["hz"] <= 17                                # ultrasonic as fast as it answers
     assert slots[0]["hz"] == pytest.approx(1.0, abs=0.2)             # battery 1 Hz
-    assert slots[3]["misses"] == 0 and tail["max_out"] <= 3
+    assert slots[3]["misses"] == 0 and tail["max_out"] <= 3  # plain rule: cap 3
 
 
 def test_ultrasonic_at_measured_worst_latency_still_keeps_encoders(harness):
@@ -175,12 +175,14 @@ def test_pushing_module_is_not_polled(harness):
 
 
 def test_harness_constants_match_firmware():
-    text = (DRIVERS / "mbuild.c").read_text()
-    table = text[text.index("sched[MBUILD_SENSOR_COUNT]"):]
-    rows = re.findall(r"\[MBUILD_\w+\] = \{(\d+), (\d+), (\d+)\}", table[:table.index("};")])
-    assert rows == [("1000000", "50000", "0"), ("20000", "20000", "0"), ("20000", "20000", "0"),
-                    ("25000", "300000", "500000")]
-    assert "MAX_OUTSTANDING = 3" in text
+    # The generic engine harness above uses the plain rule with the old 20 ms encoder budget; the periods and the
+    # slow modules' budgets must still equal the firmware table (mbuild_schedule.h, run as is by test_mbuild_schedule.py).
+    text = (DRIVERS / "mbuild_schedule.h").read_text()
+    rows = re.findall(r"\[MBUILD_SCHED_\w+\] = \{(\d+), (\d+), (\d+), (\d+), (?:true|false)\}", text)
+    assert [(r[0], r[2]) for r in rows] == [("1000000", "0"), ("20000", "0"), ("20000", "0"), ("25000", "500000"),
+                                           ("167000", "0")]
+    assert (rows[0][1], rows[3][1]) == ("50000", "300000")
+    assert "enum { MAX_OUTSTANDING = MBUILD_SCHED_MAX_OUTSTANDING };" in (DRIVERS / "mbuild.c").read_text()
 
 
 def _strip(text):

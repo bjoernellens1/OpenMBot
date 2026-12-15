@@ -4,6 +4,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "hw_logic.h"
@@ -38,3 +39,18 @@ void openmbot_peripheral_report(periph_id_t id, periph_state_t state);
 bool openmbot_lcd_panel_awake_wanted(void);
 // The sonar poll is stopped while sonar is off (read by the acquisition task).
 bool openmbot_sonar_polling_enabled(void);
+
+// Quad colour sensor LEDs (drivers/color_light.h): brightness 0..100 %, colour triple, auto caps. The periph task
+// applies them (changes wake it); all calls are short critical sections.
+typedef struct {
+    uint8_t user_pct, effective_pct, applied_pct;
+    bool autom;
+    uint8_t r, g, b;
+} openmbot_color_light_state_t;
+void openmbot_color_light_set_brightness(int pct, bool autom);  // pct < 0 keeps it, autom switches the caps
+void openmbot_color_light_set_rgb(uint8_t r, uint8_t g, uint8_t b);
+void openmbot_color_light_set_off_value(uint8_t value);
+void openmbot_color_light_note_consumer(void);  // color_sensor() was read: lights follow
+openmbot_color_light_state_t openmbot_color_light_state(void);
+// Last frame bytes sent by the brightness path (probe output); returns the length.
+size_t openmbot_color_light_last_frame(uint8_t *out, size_t capacity);

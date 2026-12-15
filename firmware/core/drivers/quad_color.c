@@ -9,7 +9,7 @@ quad_color_t g_quad_color;
 
 void quad_color_init(quad_color_t *q) {
     memset(q, 0, sizeof(*q));
-    q->mode = MBUILD_REPORT_PERIODIC;
+    q->mode = MBUILD_REPORT_ON_CHANGE;
     q->period_ms = QUAD_COLOR_DEFAULT_PERIOD_MS;
 }
 
@@ -18,6 +18,8 @@ void quad_color_set_block(quad_color_t *q, uint8_t block) {
     q->block = block;
     q->configured = false;
     q->last_push_us = 0;
+    q->last_frame_us = 0;
+    q->missed_changes = 0;
     q->poll_pending = false;
     q->pushing = false;
     drivers_unlock();
@@ -29,12 +31,22 @@ void quad_color_configure(quad_color_t *q, uint8_t mode, uint32_t period_ms) {
     q->period_ms = period_ms < 10 ? 10 : period_ms > 5000 ? 5000 : period_ms;
     q->configured = false;
     q->last_push_us = 0;
+    q->last_frame_us = 0;
+    q->missed_changes = 0;
     q->pushing = false;
     drivers_unlock();
 }
 
 static bool push_fresh(const quad_color_t *q, int64_t now_us) {
+    if (q->mode == MBUILD_REPORT_ON_CHANGE) {
+        // Quiet is normal: the module is alive while pushes or keep-alive replies keep arriving.
+        return q->last_frame_us != 0 && now_us - q->last_frame_us < 2 * QUAD_COLOR_KEEPALIVE_US;
+    }
     return q->last_push_us != 0 && now_us - q->last_push_us < 2 * (int64_t)q->period_ms * 1000;
+}
+
+int64_t quad_color_fresh_us(const quad_color_t *q) {
+    return q->mode == MBUILD_REPORT_ON_CHANGE ? 2 * QUAD_COLOR_KEEPALIVE_US : QUAD_COLOR_FRESH_PERIODIC_US;
 }
 
 size_t quad_color_next_frame(quad_color_t *q, int64_t now_us, uint8_t *out) {
@@ -64,6 +76,13 @@ size_t quad_color_next_frame(quad_color_t *q, int64_t now_us, uint8_t *out) {
         return mbuild_frame_report_mode(out, q->block, MBUILD_TYPE_QUAD_COLOR,
             MBUILD_CMD_QUAD_COLOR_REPORT, MBUILD_REPORT_OFF, 0);
     }
+    if (q->mode == MBUILD_REPORT_ON_CHANGE && fresh && !q->poll_pending
+            && now_us - (q->last_frame_us > q->last_poll_us ? q->last_frame_us : q->last_poll_us) >= QUAD_COLOR_KEEPALIVE_US) {
+        q->last_poll_us = now_us;  // keep-alive: one query, its reply proves the module is alive
+        q->poll_pending = true;
+        ++q->keepalives;
+        return mbuild_frame_query(out, q->block, MBUILD_TYPE_QUAD_COLOR, MBUILD_CMD_QUAD_GET_COLOR);
+    }
     if (!fresh && now_us - q->last_poll_us >= QUAD_COLOR_POLL_US) {
         q->last_poll_us = now_us;
         q->poll_pending = true;
@@ -80,13 +99,27 @@ bool quad_color_on_frame(quad_color_t *q, const uint8_t *body, size_t length, in
         return false;
     }
     drivers_lock();
+    const bool changed = q->receipt_us != 0 && memcmp(q->values, body + 4, 4) != 0;
     memcpy(q->values, body + 4, 4);
     q->receipt_us = now_us;
     q->stamp_us = first_byte_us;
+    q->last_frame_us = now_us;
     ++q->sequence;
     if (q->poll_pending) {
         q->poll_pending = false;
         ++q->poll_rx;
+        if (q->mode == MBUILD_REPORT_ON_CHANGE && q->last_push_us != 0 && changed) {
+            // The module pushed before, yet a value changed without a push: on-change reporting is not reliable.
+            if (++q->missed_changes >= QUAD_COLOR_MISSED_CHANGES) {
+                q->mode = MBUILD_REPORT_PERIODIC;
+                q->configured = false;
+                q->last_push_us = 0;
+                q->missed_changes = 0;
+                ++q->demotions;
+            }
+        } else if (q->mode == MBUILD_REPORT_ON_CHANGE && !changed) {
+            q->missed_changes = 0;
+        }
     } else {
         q->last_push_us = now_us;
         ++q->push_rx;

@@ -15,6 +15,7 @@
 #include "mbuild.h"
 #include "mbuild_engine.h"
 #include "mbuild_frames.h"
+#include "mbuild_schedule.h"
 #include "drivers.h"
 #include "quad_color.h"
 #include "../stamp.h"
@@ -98,25 +99,17 @@ static void ingest_body(const uint8_t *body, size_t length, int64_t now_us, int6
     }
 }
 
-// Pipelined engine (mbuild_engine.c): one request per sensor slot, replies matched by header.
-enum { MAX_OUTSTANDING = 3 };
-static const struct {
-    uint32_t period_us, timeout_us, max_backoff_us;
-} sched[MBUILD_SENSOR_COUNT] = {
-    [MBUILD_BATTERY] = {1000000, 50000, 0},
-    [MBUILD_LEFT_ENCODER] = {20000, 20000, 0},
-    [MBUILD_RIGHT_ENCODER] = {20000, 20000, 0},
-    // Slow module: no reply within 80 ms, reply within 250 ms (measured). Send again as soon
-    // as it answers (at most every 25 ms); after a miss back off up to 500 ms.
-    [MBUILD_SONAR] = {25000, 300000, 500000},
-};
+// Pipelined engine (mbuild_engine.c): one request per sensor slot, replies matched by header. The
+// schedule table and policy live in mbuild_schedule.h (shared with the host schedule test).
+enum { MAX_OUTSTANDING = MBUILD_SCHED_MAX_OUTSTANDING };
+_Static_assert((int)MBUILD_BATTERY == (int)MBUILD_SCHED_BATTERY && (int)MBUILD_LEFT_ENCODER == (int)MBUILD_SCHED_LEFT
+    && (int)MBUILD_RIGHT_ENCODER == (int)MBUILD_SCHED_RIGHT && (int)MBUILD_SONAR == (int)MBUILD_SCHED_SONAR
+    && (int)MBUILD_SENSOR_COUNT == (int)MBUILD_SCHED_POWER, "slot order of mbuild_schedule.h");
 static mbuild_engine_t engine;
 
 // Shield power getters: engine slot MBUILD_SENSOR_COUNT cycles through these commands (one request at a time,
 // no allocation; replies land in power_raw under the drivers lock). Only the physical profile has the shield.
 #define POWER_SLOT MBUILD_SENSOR_COUNT
-#define POWER_PERIOD_US 167000  // six getters -> the whole set about once a second
-#define POWER_TIMEOUT_US 50000
 static const struct {
     uint8_t cmd, length;
 } power_getters[MBUILD_POWER_GETTERS] = {{117, 1}, {118, 1}, {119, 1}, {120, 1}, {121, 1}, {123, 3}};
@@ -162,8 +155,15 @@ static esp_pm_lock_handle_t pm_lock;
 static bool pm_held;
 static volatile bool push_active;  // a module in push mode with a period below 100 ms is streaming
 
+#define PM_HOLD_AFTER_US 30000  // keep the lock this long after the last request: light-sleep wake latency would jitter the 20 ms schedule
+static int64_t pm_busy_us;
+
 static void pm_update(void) {
-    bool want = pm_lock != NULL && engine_ready && (engine.outstanding > 0 || push_active);
+    const int64_t now_us = esp_timer_get_time();
+    if (engine_ready && (engine.outstanding > 0 || push_active)) {
+        pm_busy_us = now_us;
+    }
+    bool want = pm_lock != NULL && engine_ready && (now_us - pm_busy_us < PM_HOLD_AFTER_US);
     if (want && !pm_held) {
         esp_pm_lock_acquire(pm_lock);
         pm_held = true;
@@ -207,17 +207,18 @@ static void engine_start(int64_t now_us) {
         const query_t *query = &queries[sensor];
         bool encoder = sensor == MBUILD_LEFT_ENCODER || sensor == MBUILD_RIGHT_ENCODER;
         mbuild_engine_set_slot(&engine, sensor, query->bytes + 1, encoder ? (int8_t)(sensor - MBUILD_LEFT_ENCODER) : -1,
-            (uint8_t)(4 + query->payload_length + 1), sched[sensor].period_us, sched[sensor].timeout_us,
-            sched[sensor].max_backoff_us,
-            now_us + (sensor == MBUILD_RIGHT_ENCODER ? 10000 : sensor * 3000));  // right wheel half a period after the left
+            (uint8_t)(4 + query->payload_length + 1), mbuild_sched[sensor].period_us, mbuild_sched[sensor].timeout_us,
+            mbuild_sched[sensor].max_backoff_us,
+            now_us + (sensor == MBUILD_RIGHT_ENCODER ? MBUILD_SCHED_RIGHT_PHASE_US : sensor * 3000));
     }
     #if OPENMBOT_HW
     // Disabled until the first power_select; the header is {block 1, 0x67, 0x07, cmd}.
     static const uint8_t power_header[4] = {0x01, 0x67, 0x07, 117};
-    mbuild_engine_set_slot(&engine, POWER_SLOT, power_header, -1, 0, POWER_PERIOD_US, POWER_TIMEOUT_US, 0,
-        now_us + 400000);
+    mbuild_engine_set_slot(&engine, POWER_SLOT, power_header, -1, 0, mbuild_sched[POWER_SLOT].period_us,
+        mbuild_sched[POWER_SLOT].timeout_us, 0, now_us + 400000);
     power_select(power_index);
     #endif
+    mbuild_schedule_policy(&engine);
     engine_ready = true;
 }
 
@@ -289,6 +290,19 @@ static void publish_bus(void) {
         bus.late += engine.slot[i].late;
         bus.max_latency_us[i] = engine.slot[i].max_latency_us;
         bus.sent[i] = engine.slot[i].sent;
+    }
+    mbuild_engine_roll_rates(&engine, esp_timer_get_time());
+    for (unsigned wheel = 0; wheel < 2; ++wheel) {
+        const mbuild_slot_t *slot = &engine.slot[MBUILD_LEFT_ENCODER + wheel];
+        bus.enc_rate_mhz[wheel] = slot->rate_mhz;
+        bus.enc_mean_latency_us += slot->mean_latency_us / 2;
+        bus.enc_window_max_latency_us = slot->window_max_latency_us > bus.enc_window_max_latency_us
+            ? slot->window_max_latency_us : bus.enc_window_max_latency_us;
+        bus.enc_window_max_lag_us = slot->window_max_lag_us > bus.enc_window_max_lag_us
+            ? slot->window_max_lag_us : bus.enc_window_max_lag_us;
+        bus.enc_window_sent += slot->window_sent;
+        bus.enc_window_misses += slot->window_misses;
+        bus.enc_max_lag_us = slot->max_lag_us > bus.enc_max_lag_us ? slot->max_lag_us : bus.enc_max_lag_us;
     }
     drivers_lock();
     bus_published = bus;
