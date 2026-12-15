@@ -26,12 +26,6 @@ expander_5b|lcd|audio|mic_adc|radio> (one step of the full reset on its own; 'ra
 use USB), reset:full (system_reset(3), the robot restarts, the second snapshot is taken after it came back) and
 periph:<name>:<on|off|auto>.
 
-Colour sensor LEDs (which values dim or switch them off is not known yet; the user watches the sensor):
-`step color_light:<r>,<g>,<b>` (0..255 each) sends set_rgb_color with that triple, `step color_brightness:<pct>` sets one
-brightness and `step color_brightness:sweep` walks 100, 50, 20, 5 and 0 % with 2 s pauses. Each step prints what the firmware
-computed and sent (7-bit channel values and the frame bytes) and the colour values read back; the sweep ends by restoring
-100 % with the auto policy. Take a before/after `snapshot` as usual if the shield should be checked as well.
-
 `reboot-test` and `recover` address the field finding that a plain CyberPi reboot (esp_restart, e.g. after an OTA
 install) can leave the shield silent until USB is unplugged and the chassis is cycled. The mBuild UART2 TX pin is
 GPIO15, a strapping pin that floats while the chip resets and boots. `reboot-test --variant V` takes a snapshot, stores
@@ -245,35 +239,6 @@ if STEP != 'reset:full':
     emit(snapshot('after'))
 '''
 
-COLOR_CODE = r'''
-STEP = '__STEP__'
-kind, _, arg = STEP.partition(':')
-def shown(result):
-    # (pct, auto, (r, g, b) 7-bit channel values, frame bytes) -> json friendly
-    try:
-        return {'pct': result[0], 'auto': result[1], 'channels': list(result[2]), 'frame': ''.join('%02x' % b for b in result[3])}
-    except Exception:
-        return result
-def sensor():
-    try:
-        return list(nc.color_sensor()[0] or [])
-    except Exception as e:
-        return repr(e)
-if kind == 'color_light':
-    r, g, b = [int(x) for x in arg.split(',')]
-    emit({'color_light': [r, g, b], 'sent': shown(safe(nc.color_light_rgb, r, g, b)), 'sensor_values': sensor()})
-else:
-    steps = [100, 50, 20, 5, 0] if arg == 'sweep' else [int(arg)]
-    safe(nc.color_light_brightness, steps[0], False)   # fixed brightness: the auto caps are off while probing
-    for pct in steps:
-        emit({'color_brightness': pct, 'sent': shown(safe(nc.color_light_brightness, pct, False))})
-        time.sleep_ms(2000)                            # look at the sensor LEDs now
-        emit({'color_brightness': pct, 'sensor_values': sensor()})
-    if arg == 'sweep':
-        safe(nc.color_light_brightness, 100, True)     # back to full brightness with the auto policy
-        emit({'color_brightness_restored': True})
-'''
-
 FIND_CODE = r'''
 import machine
 CAND = __GPIO__
@@ -342,19 +307,12 @@ def valid_step(step):
         return parts[1] in STEPS or parts[1] == "full"
     if parts[0] == "periph" and len(parts) == 3:
         return parts[1] in PERIPHERALS and parts[2] in PERIPH_MODES
-    if parts[0] == "color_light" and len(parts) == 2:
-        values = parts[1].split(",")
-        return len(values) == 3 and all(v.isdigit() and int(v) <= 255 for v in values)
-    if parts[0] == "color_brightness" and len(parts) == 2:
-        return parts[1] == "sweep" or (parts[1].isdigit() and int(parts[1]) <= 100)
     return False
 
 
 def build_step_snippet(step):
     if not valid_step(step):
         raise ValueError("unknown step %r" % step)
-    if step.startswith("color_"):
-        return _fill(COLOR_CODE, STEP=step)
     return _fill(STEP_CODE, STEP=step)
 
 
@@ -526,8 +484,7 @@ def cmd_snapshot(args):
 
 def cmd_step(args):
     if not valid_step(args.step):
-        sys.stderr.write("unknown step %r (reset:<%s|full>, periph:<name>:<on|off|auto>, color_light:<r>,<g>,<b> "
-                         "or color_brightness:<pct|sweep>)\n"
+        sys.stderr.write("unknown step %r (reset:<%s|full>, periph:<name>:<on|off|auto>)\n"
                          % (args.step, "|".join(STEPS)))
         return 2
     out, err = run_snippet(args.device, build_step_snippet(args.step), args.timeout)

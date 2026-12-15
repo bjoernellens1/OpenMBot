@@ -369,7 +369,7 @@ last want. `health()['hw']['peripherals']` carries the same.
 | `leds` | on / on / off | LED frames darkened and further writes shown dark | gate flag |
 | `imu` | on / on / on | gyro standby (`PWR_MGMT_2` 0x07, WOM kept) **only** while the estimator is explicitly paused: `peripheral('imu', 'off', force=True)` (command param4 = 1); `on` or `auto` resumes | low-power flag |
 | `sonar` | on / on / reduced | report mode periodic 30 ms, 200 ms in standby, off: report off, eyes off, polling stopped | driver mode and period |
-| `color` | on / on / off | report mode and light | driver mode |
+| `color` | on / on / off | report mode (the LEDs are not controlled: the module has no off or dim command, docs/DRIVERS.md) | driver mode |
 | `audio`, `mic` | on demand / released / released | I2S channels deleted; explicit `off` also refuses to bring them up again | channel state |
 | `bluetooth` | follows gamepad mode | gamepad mode off or on (controller off means the radio is Wi-Fi only) | gamepad radio state |
 | `wifi` | on / modem sleep / modem sleep | `esp_wifi_set_ps` NONE, MIN (idle) or MAX (standby); explicit `off` stops the radio (USB only, never over the air) | power-save mode |
