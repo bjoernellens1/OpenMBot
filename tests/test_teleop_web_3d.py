@@ -178,7 +178,7 @@ def test_first_load_stays_under_budget():
 
 def test_page_js_line_budget():
     lines = sum(len(f.read_text().splitlines()) for f in PAGE_JS)
-    assert lines <= 1500, lines
+    assert lines <= 1550, lines
 
 
 def test_make_certificate_in_tmp_dir(tmp_path):
@@ -243,6 +243,49 @@ def test_real_mode_never_falls_back_to_sim():
     with pytest.raises(ConnectionError):
         robot.read_sensors()
     assert sim.calls == []
+
+
+def test_robot_address_switch_releases_old_session_and_rejects_stale_input(monkeypatch):
+    monkeypatch.setattr(teleop_web, "MODE_HOLD_S", 0)
+    old = _Stub()
+    old.address = "192.0.2.10"
+    new = _Stub()
+    destinations = []
+
+    def factory(address):
+        destinations.append(address)
+        new.address = address
+        return new
+
+    robot = teleop_web.ModeRobot(_Stub(), old, "real", real_factory=factory)
+    robot, teleop, worker, server, base = _serve(robot, token="test-token")
+    try:
+        def control(path, **body):
+            return _post(base, path, dict(body, token="test-token"))
+
+        assert control("/cmd", forward=0)["robot_address"] == "192.0.2.10"
+        with pytest.raises(urllib.error.HTTPError) as error:
+            _post(base, "/robot/address", {"address": "192.0.2.11"})
+        assert error.value.code == 403
+        for invalid in ("http://192.0.2.11", "127.0.0.1", "224.0.0.1", "0.0.0.0"):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                control("/robot/address", address=invalid)
+            assert error.value.code == 400
+        assert not destinations and not old.closed
+        response = control("/robot/address", address=" 192.0.2.11 ")
+        assert response["mode"] == "real" and response["robot_address"] == "192.0.2.11"
+        assert old.closed and "stop" in old.calls and destinations == ["192.0.2.11"]
+        generation = response["robot_generation"]
+        for stale in (0, True, str(generation)):
+            control("/cmd", forward=1, robot_generation=stale)
+            assert teleop.target(time.monotonic()) == (0, 0)
+        control("/cmd", forward=1, robot_generation=generation)
+        assert teleop.target(time.monotonic()) == (0, 0)  # current address still requires a neutral input
+        control("/cmd", forward=0, robot_generation=generation)
+        control("/cmd", forward=1, robot_generation=generation)
+        assert teleop.target(time.monotonic())[0] > 0
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
 
 
 def test_http_mode_switch_resets_deadman_and_holds_commands():

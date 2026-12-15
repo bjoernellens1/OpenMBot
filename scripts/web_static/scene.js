@@ -17,7 +17,7 @@ import { xr, xrFrame, initXR } from './xr.js';
 const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
 const parkButton = $('park-sound');
 const park = parkButton ? parkingAlert(parkButton, enabled => postJson('/park', { enabled })) : null;
-const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', led: null, ledDirty: false, eyes: null, screenV: 0 };
+const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', robotGeneration: 0, led: null, ledDirty: false, eyes: null, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
 const DISP_KEYS = ['x', 'y', 'yaw', 'roll', 'pitch', 'left', 'right'], goodDisp = { x: 0, y: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0 };
 let goodAt = null;            // performance.now() of the last sample with a usable pose and device time (null: none yet)
@@ -36,7 +36,9 @@ function onTelemetry(p) {
   if (p.screen && p.screen !== cur.screenV) { cur.screenV = p.screen; setScreen(p.screen); }
   if (listOk(p.eyes, 8) && changed(p.eyes, cur.eyes)) { cur.eyes = p.eyes; applyEyes(p.eyes); activeAt = now; }
   if (p.mode === undefined) return;                       // lights/screen-only update
-  if (p.mode !== cur.mode) {
+  const generation = p.robot_generation ?? 0;
+  if (p.mode !== cur.mode || generation !== cur.robotGeneration) {
+    cur.robotGeneration = generation;
     cur.mode = p.mode; TELE.mode = p.mode; document.body.dataset.mode = p.mode; fx.setBackdrop(p.mode);
     // Radio pose packets arrive in bursts. Buffer the view only; the control and live range stay immediate.
     buf.delay = p.mode === 'real' ? 150 : 50;

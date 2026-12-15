@@ -6,14 +6,19 @@ import { powerPill } from './lib/power.js';
 
 const keys=new Set(), K={ArrowUp:[1,0],w:[1,0],ArrowDown:[-1,0],s:[-1,0],ArrowLeft:[0,1],a:[0,1],ArrowRight:[0,-1],d:[0,-1]};
 let joy=null,gp=null,stopHeld=false;
+// robot_generation echoed on every /cmd (old servers default a missing value to 0);
+// genHold ignores held/new drive input until local axes are neutral once after an address change
+let gen=0,genHold=false;
 const clamp=v=>Math.max(-1,Math.min(1,v));
 function chips(){document.querySelectorAll('kbd[data-k]').forEach(k=>k.classList.toggle('on',keys.has(k.dataset.k.toLowerCase())||keys.has(k.dataset.k)))}
 function keyOf(e){return e.key.length==1?e.key.toLowerCase():e.key}
-addEventListener('keydown',e=>{if(e.key===' '||e.key==='Escape'){keys.clear();joy=null;resetKnob();chips();flashStop();e.preventDefault();return}
-  if(e.target&&e.target.tagName==='INPUT'&&e.key.startsWith('Arrow'))return;
-  const k=keyOf(e);if(K[k]){keys.add(k);chips();e.preventDefault()}});
+const editing=t=>t?.matches?.('input, textarea, select') || t?.isContentEditable;
+addEventListener('keydown',e=>{
+  if(e.key==='Escape'||(e.key===' '&&!editing(e.target))){clear();flashStop();e.preventDefault();return}
+  if(editing(e.target)||genHold)return;
+  const k=keyOf(e);if(K[k]&&(!e.repeat||keys.has(k))){keys.add(k);chips();e.preventDefault()}});
 addEventListener('keyup',e=>{keys.delete(keyOf(e));chips()});
-const clear=()=>{keys.clear();joy=null;stopHeld=false;resetKnob();chips()};
+const clear=()=>{keys.clear();joy=null;joyId=null;stopHeld=false;resetKnob();chips()};
 addEventListener('blur',clear);document.addEventListener('visibilitychange',()=>{if(document.hidden)clear()});
 // STOP: always zero while pressed; also drops every other input source
 const stopBtn=$('stop');
@@ -53,14 +58,18 @@ const num=(v,u='')=>v==null?'--':v+u;
 const DOT={connected:'#2fbf71',reconnecting:'#f59e0b',connecting:'#f59e0b',disconnected:'#ef4444',sim:'#2fbf71'};
 const WR=+document.body.dataset.wr,TRK=+document.body.dataset.wt;   // wheel radius and track (m): Calibration defaults
 function cmd(){let f=0,t=0,speed=+sp.value;
-  if(stopHeld)return{forward:0,turn:0,speed:speed,turnrate:+tr.value};
   const xr=TELE.xr;
-  if(xr&&xr.stop)return{forward:0,turn:0,speed:speed,turnrate:+tr.value};
+  const neutral={forward:0,turn:0,speed,turnrate:+tr.value,robot_generation:gen};
+  // after an address change: stay at zero while joystick/gamepad/XR axes are held, allow new input once neutral
+  if(genHold){
+    if(joy||gp?.active||xr?.active)return neutral;
+    genHold=false}
+  if(stopHeld||xr?.stop||addrPending||(addrIn&&document.activeElement===addrIn))return neutral;
   if(joy){f=joy.f;t=joy.t}
   else if(xr&&xr.active){f=xr.f;t=xr.t;speed=+sp.value*(xr.boost?1:0.6)}
   else if(gp&&gp.active){f=gp.f;t=gp.t;if(gp.stop){f=0;t=0}speed=+sp.value*(gp.boost?1:0.6)}
   else{for(const k of keys){f+=K[k][0];t+=K[k][1]}}
-  return{forward:clamp(f),turn:clamp(t),speed:speed,turnrate:+tr.value}}
+  return{forward:clamp(f),turn:clamp(t),speed:speed,turnrate:+tr.value,robot_generation:gen}}
 // presets
 document.querySelectorAll('.pre button').forEach(b=>b.addEventListener('click',()=>{
   const [a,c]=b.dataset.p.split(',').map(Number);
@@ -115,8 +124,20 @@ function chart(now,c,m){hist.push({t:now,c:c,m:m});while(hist.length&&now-hist[0
   line('c','#4cc9f0',2);line('m','#ffb703',2)}
 function setState(key,text){const st=$('state');st.dataset.s=key;st.textContent=text;document.body.dataset.s=key;TELE.key=key;TELE.text=text}
 let lastErr=null;
+function applyGeneration(s){
+  const generation=s.robot_generation;
+  if(Number.isInteger(generation)&&generation!==gen){gen=generation;clear();genHold=true}
+}
 function render(s,d){
   setModeUi(s.mode);
+  applyGeneration(s);
+  if(addrIn&&typeof s.robot_address==='string'&&!addrDirty&&!addrPending&&addrIn.value!==s.robot_address)addrIn.value=s.robot_address;
+  if(addrWaiting&&addrWaiting===s.robot_address&&s.mode==='real'){
+    const status=d?.state==='connected'?'Connected to '+addrWaiting
+      :d?.state==='reconnecting'?'Waiting for '+addrWaiting+' to respond'
+      :'Connecting to '+addrWaiting+'…';
+    if(addrStat.textContent!==status)addrStat.textContent=status;
+  }
   const err=s.error||(d&&d.last_error)||'';
   const maint=/maintenance/i.test(err+' '+s.status);
   const nolink=(d&&(d.state==='disconnected'||d.state==='reconnecting'))||/LINK ERROR/.test(s.status);
@@ -196,7 +217,27 @@ document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',(
 $('cyes').addEventListener('click',()=>{dlg.hidden=true;switchMode('real')});
 $('cno').addEventListener('click',()=>{dlg.hidden=true});
 document.querySelectorAll('[data-simreset]').forEach(b=>b.addEventListener('click',()=>postJson('/sim/reset',{}).catch(()=>{})));
-TELE.sendStop=()=>{keys.clear();joy=null;resetKnob();postJson('/cmd',{forward:0,turn:0,speed:+sp.value,turnrate:+tr.value}).catch(()=>{})};
+// ---- robot address form
+const addrIn=$('addr'),addrBtn=$('addrbtn'),addrStat=$('addrstat');
+let addrDirty=false,addrPending=false,addrWaiting=null;
+addrIn?.addEventListener('input',()=>{addrDirty=true;addrWaiting=null;addrStat.textContent=''});
+addrIn?.addEventListener('focus',clear);
+$('addrform')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(addrPending)return;
+  const address=addrIn.value.trim();
+  if(!address){addrStat.textContent='Enter the robot’s IPv4 address.';return}
+  clear();
+  addrPending=true;addrBtn.disabled=true;
+  addrWaiting=null;addrStat.textContent='Connecting to '+address+'…';
+  try{
+    const r=await postJson('/robot/address',{address});
+    const j=await r.json().catch(()=>null)||{};
+    if(!r.ok||!j.robot_address)addrStat.textContent=j.error||'Unable to set the robot address.';
+    else{addrDirty=false;addrWaiting=addrIn.value=j.robot_address;applyGeneration(j);setModeUi(j.mode);addrIn.blur()}
+  }catch{addrStat.textContent='Dashboard connection lost.'}
+  addrPending=false;addrBtn.disabled=false});
+TELE.sendStop=()=>{keys.clear();joy=null;resetKnob();postJson('/cmd',{forward:0,turn:0,speed:+sp.value,turnrate:+tr.value,robot_generation:gen}).catch(()=>{})};
 
 
 // manifest keeps the token so the installed app opens authorised
