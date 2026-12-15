@@ -8,12 +8,14 @@ colour sensor and a real-time clock adapter (`sync`) so a web server can step it
 
 from dataclasses import dataclass
 import math
+import random
 import time
 
 from .telemetry import tilt_from_accel
 from .model import mbot2_spec
 from .sim import Robot, Room, _BODY_RADIUS_M, _SONAR_OFFSETS_RAD, _SONAR_RANGE_M
 
+SONAR_HYSTERESIS_M = 0.05
 SENSOR_FORWARD_M = mbot2_spec.FRAME["sonar_link"].xyz[0]  # sonar_link: midpoint between the transducers
 STEP_S = 0.02
 
@@ -61,16 +63,19 @@ DEFAULT_BOXES = (
 class ArenaRobot(Robot):
     """Sim Robot in a room with box obstacles, wall-clock stepping, battery and IMU."""
 
-    def __init__(self, *, room: Room | None = None, boxes=DEFAULT_BOXES, clock=time.monotonic):
+    def __init__(self, *, room: Room | None = None, boxes=DEFAULT_BOXES, clock=time.monotonic, sonar_noise=True):
         super().__init__(room=room)
+        self.sonar_noise = sonar_noise
         self.boxes = tuple(boxes)
         self._clock = clock
         self._wall = clock()
         self.battery_percent = 100.0
+        self._rng = random.Random(7)
+        self._locked = False            # echo lock for the edge hysteresis
 
     def reset(self):
         """Back to the start pose with a full battery and the lease dropped."""
-        self.__init__(room=self._room, boxes=self.boxes, clock=self._clock)
+        self.__init__(room=self._room, boxes=self.boxes, clock=self._clock, sonar_noise=self.sonar_noise)
 
     @property
     def pose(self):
@@ -118,7 +123,18 @@ class ArenaRobot(Robot):
             dx, dy = math.cos(angle), math.sin(angle)
             best = min(best, self._room._ray_distance(sx, sy, angle),
                        *(box.ray_distance(sx, sy, dx, dy) for box in self.boxes))
-        return best if best <= _SONAR_RANGE_M else None
+        return self._sonar_noise(best)
+
+    def _sonar_noise(self, best):
+        """Realistic range noise: Gaussian 3 mm + 0.5 % of range, and hysteresis at the 3 m limit (an echo is
+        lost beyond max + 5 cm and regained within max - 5 cm) so an edge hit does not flicker. best may be inf."""
+        if not self.sonar_noise:
+            return best if best <= _SONAR_RANGE_M else None
+        limit = _SONAR_RANGE_M + (SONAR_HYSTERESIS_M if self._locked else -SONAR_HYSTERESIS_M)
+        self._locked = best <= limit
+        if not self._locked:
+            return None
+        return min(max(self._rng.gauss(best, 0.003 + 0.005 * best), 0.0), _SONAR_RANGE_M)
 
     def read(self):
         snapshot = super().read()

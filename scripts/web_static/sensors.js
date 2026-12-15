@@ -3,6 +3,7 @@
 import { THREE, odom, HALO, TMPC, TMPV, glow, attr, reflect } from './core.js';
 import { N } from './robot.js';
 import { TELE } from './lib/tele.js';
+import { RangeFilter } from './lib/rangefilter.js';
 
 export const hooks = { hit: null };        // (x, y) in odom of the newest sonar hit: wall cell flash
 const BW = new THREE.Vector3();
@@ -15,33 +16,28 @@ function ramp(r) {                          // cyan -> amber -> red under 0.3 / 
 const sprite = (size, o = 1) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: HALO, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: o })); s.scale.setScalar(size); return s; };
 
 // ---------------------------------------------------------------- sonar
-const HALF = THREE.MathUtils.degToRad(9), TH = Math.tan(HALF);   // stylised half angle (the real beam is wider)
+// HC-SR04-class transducer: about +-15 deg effective beam (30 deg cone), 0.03-3 m. Drawn as a faint, slim cone to the filtered
+// range with a small soft footprint patch of the true size (range * tan 15 deg) where it meets the obstacle.
+const HALF = THREE.MathUtils.degToRad(15), TH = Math.tan(HALF), NOECHO_LEN = 1.0, TAU_S = 0.12;
 const beamMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-  uniforms: { uColor: { value: new THREE.Color('#4cc9f0') }, uScan: { value: 2 } },
+  uniforms: { uColor: { value: new THREE.Color('#4cc9f0') }, uK: { value: 1 }, uFade: { value: 0 } },
   vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vX; void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);vN=normalize(normalMatrix*normal);vV=-mv.xyz;vX=position.x;gl_Position=projectionMatrix*mv;}',
-  fragmentShader: `uniform vec3 uColor; uniform float uScan; varying vec3 vN; varying vec3 vV; varying float vX;
+  fragmentShader: `uniform vec3 uColor; uniform float uK; uniform float uFade; varying vec3 vN; varying vec3 vV; varying float vX;
     void main(){float rim=pow(1.0-abs(dot(normalize(vN),normalize(vV))),2.0);
-      float along=smoothstep(0.0,0.1,vX)*(1.0-0.5*smoothstep(0.3,1.0,vX))*(1.0-smoothstep(0.84,1.0,vX));   // falloff, soft fade at the hit
-      float scan=exp(-pow((vX-uScan)/0.05,2.0));                                                           // one band per sample
-      gl_FragColor=vec4(uColor*(1.0+scan),(0.025+0.32*rim+scan*(0.25+0.4*rim))*along);}`,
+      float along=smoothstep(0.0,0.12,vX)*mix(1.0-0.55*vX,1.0-vX,uFade)*(1.0-0.8*smoothstep(0.9,1.0,vX)*(1.0-uFade));
+      gl_FragColor=vec4(uColor,uK*(0.012+0.07*rim)*along);}`,
 });
-const sonar = { root: new THREE.Group(), r: 0.5, scan: 2, pulse: 0, lastT: 0, txt: '' };
-const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshBasicMaterial({ map: HALO, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+const sonar = { root: new THREE.Group(), r: NOECHO_LEN, pulse: 0, lastT: 0, txt: '', was: false, filt: new RangeFilter(TAU_S) };
 function buildSonar() {
   const cg = new THREE.ConeGeometry(TH, 1, 32, 1, true); cg.rotateZ(-Math.PI / 2); cg.translate(0.5, 0, 0);
   sonar.cone = new THREE.Mesh(cg, beamMat);
-  const rg = new THREE.RingGeometry(TH * 0.96, TH, 64); rg.rotateY(Math.PI / 2); attr(rg, 'aA', 1); attr(rg, 'aU', 1);
-  const dg = new THREE.CircleGeometry(TH, 40); dg.rotateY(Math.PI / 2); attr(dg, 'aA', 0.9); attr(dg, 'aU', 0);
-  sonar.rim = new THREE.Mesh(rg, glow('#4cc9f0', 1)); sonar.disc = new THREE.Mesh(dg, glow('#4cc9f0', 0.22));
-  sonar.core = sprite(0.02); sonar.halo = sprite(0.075, 0.5);
-  const pts = []; for (const [cy, cz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) pts.push(0, 0, 0, 1, cy * TH, cz * TH);   // no echo: dashed generatrices
-  const lgm = new THREE.BufferGeometry(); lgm.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  sonar.dash = new THREE.LineSegments(lgm, new THREE.LineDashedMaterial({ color: 0x6fb8d6, dashSize: 0.03, gapSize: 0.025, transparent: true, opacity: 0.45 })); sonar.dash.computeLineDistances();
+  const dg = new THREE.PlaneGeometry(2, 2); dg.rotateY(Math.PI / 2);           // unit-radius patch facing the sensor (+x normal)
+  sonar.disc = new THREE.Mesh(dg, new THREE.MeshBasicMaterial({ map: HALO, color: 0x4cc9f0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 }));
   const c = document.createElement('canvas'); c.width = 160; c.height = 64; sonar.ctx = c.getContext('2d'); sonar.tex = new THREE.CanvasTexture(c); sonar.tex.colorSpace = THREE.SRGBColorSpace;
   sonar.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: sonar.tex, transparent: true, depthWrite: false, depthTest: false })); sonar.label.scale.set(0.08, 0.032, 1); sonar.label.renderOrder = 10;
-  sonar.root.add(sonar.cone, sonar.disc, sonar.rim, sonar.dash, sonar.label, sonar.core, sonar.halo);
-  N.sonar_link.add(sonar.root); odom.add(decal); decal.renderOrder = 1;
+  sonar.root.add(sonar.cone, sonar.disc, sonar.label);
+  N.sonar_link.add(sonar.root);
 }
 function drawLabel(txt) {
   const x = sonar.ctx; x.clearRect(0, 0, 160, 64);
@@ -49,25 +45,17 @@ function drawLabel(txt) {
   x.fillStyle = '#fff'; x.font = '600 30px system-ui,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(txt, 80, 33); sonar.tex.needsUpdate = true;
 }
 function updateSonar(range, now, fresh, dt) {
-  const echo = range != null, s = sonar;
-  s.r += ((echo ? Math.max(0.03, Math.min(range, 3)) : 0.6) - s.r) * 0.35;
-  if (echo && fresh) { s.pulse = 1; s.scan = 0; }
-  s.scan = Math.min(2, s.scan + dt * 2.4); s.pulse *= 0.9; beamMat.uniforms.uScan.value = s.scan;
-  const col = echo ? ramp(range) : sonarCol.set('#6fb8d6'), r = s.r, p = 1 + 0.06 * s.pulse;
-  s.cone.scale.set(r, r, r); beamMat.uniforms.uColor.value.copy(col);
-  for (const o of [s.cone, s.disc, s.rim, s.core, s.halo, s.label]) o.visible = echo;
-  s.dash.visible = !echo; s.dash.scale.setScalar(0.6);
-  s.disc.position.x = s.rim.position.x = r; s.disc.scale.setScalar(r * p); s.rim.scale.setScalar(r * p);
-  s.disc.material.uniforms.uColor.value.copy(col); s.rim.material.uniforms.uColor.value.copy(col); s.rim.material.uniforms.uOpacity.value = 0.55 + 0.5 * s.pulse;
-  s.core.position.x = s.halo.position.x = r; s.core.scale.setScalar(0.014 + 0.012 * s.pulse); s.halo.scale.setScalar(0.06 + 0.05 * s.pulse);
-  s.core.material.color.set(0xffffff).lerp(col, 0.25); s.halo.material.color.copy(col);
-  s.label.position.set(r, 0, TH * r + 0.035);
-  decal.visible = echo;
-  if (echo) {       // floor decal under the hit, in odom
-    s.core.getWorldPosition(BW); odom.worldToLocal(BW); decal.position.set(BW.x, BW.y, 0.002);
-    decal.scale.setScalar(0.6 + 0.4 * s.pulse); decal.material.color.copy(col); decal.material.opacity = 0.55;
-    if (now - s.lastT > 100) { s.lastT = now; const t = range.toFixed(2) + ' m'; if (t !== s.txt) { s.txt = t; drawLabel(t); } }
-  }
+  const echo = range != null, s = sonar, f = s.filt;
+  if (echo && fresh) { f.push(Math.max(0.03, Math.min(range, 3))); s.pulse = 1; if (!s.was) f.value = s.r; }   // grow from where the no-echo cone ended
+  if (echo) s.r = f.step(dt); else { f.has = false; s.r += (NOECHO_LEN - s.r) * (1 - Math.exp(-dt / TAU_S)); }
+  s.was = echo; s.pulse = Math.max(0, s.pulse - dt / 0.15);
+  const r = s.r, col = echo ? ramp(r) : sonarCol.set('#6fb8d6');
+  s.cone.scale.set(r, r, r); beamMat.uniforms.uColor.value.copy(col); beamMat.uniforms.uFade.value = echo ? 0 : 1; beamMat.uniforms.uK.value = echo ? 1 : 0.6;
+  s.disc.visible = s.label.visible = echo;
+  const fp = r * TH * (1 + 0.08 * s.pulse);               // true cone footprint radius at this range (+ a small pulse)
+  s.disc.position.x = r - 0.003; s.disc.scale.setScalar(fp); s.disc.material.color.copy(col);
+  s.label.position.set(r, 0, TH * r + 0.03);
+  if (echo && now - s.lastT > 200) { s.lastT = now; const t = r.toFixed(2) + ' m'; if (t !== s.txt) { s.txt = t; drawLabel(t); } }
 }
 
 // world-fixed sonar hits ("paint the walls"), transformed into odom with the pose at the sample's time

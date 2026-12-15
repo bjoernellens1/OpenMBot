@@ -239,9 +239,9 @@ def test_http_mode_switch_resets_deadman_and_holds_commands():
 
 
 def test_sim_needs_no_network_and_sonar_raycast_hits_wall():
-    arena = ArenaRobot(boxes=())
+    arena = ArenaRobot(boxes=(), sonar_noise=False)
     assert arena.sonar_range() == pytest.approx(2.0 - SONAR_X, abs=1e-9)  # +x wall at 2.0, sonar_link ahead
-    boxed = ArenaRobot(boxes=(Box(1.0, 0.0, 0.1, 0.5),))
+    boxed = ArenaRobot(boxes=(Box(1.0, 0.0, 0.1, 0.5),), sonar_noise=False)
     assert boxed.sonar_range() == pytest.approx(0.9 - SONAR_X, abs=1e-9)
     boxed.command_velocity(0.5, 0.0, 5.0)
     boxed.advance(5.0)

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { TelemetryBuffer, lerpAngle } from '../../scripts/web_static/lib/interp.js';
 import { buildFrameTree, worldMatrix, position, sonarHit, transformPoint } from './frames.js';
 import { decodeBlock, BlockCache } from '../../scripts/web_static/lib/mapblock.js';
+import { RangeFilter } from '../../scripts/web_static/lib/rangefilter.js';
 import { mapXrInput } from '../../scripts/web_static/lib/xrinput.js';
 
 const fx = JSON.parse(readFileSync(process.argv[2], 'utf8'));
@@ -60,5 +61,17 @@ for (const c of fx.cases) {
   mapXrInput(pad([0, 0, 0.0, -1.0], true, false), pad([], false, true), o); assert.ok(o.stop, 'X = stop');
   mapXrInput(pad([0, 0, 0.1, -0.1], true, false), null, o); assert.ok(o.active && o.f === 0 && o.t === 0, 'deadzone');
   mapXrInput(null, null, o); assert.ok(!o.active && o.f === 0, 'tracking lost -> zero');
+}
+// --- ultrasonic display filter: outlier rejection, glide, snap on a persistent jump
+{
+  const f = new RangeFilter(); f.push(1.0); assert.equal(f.step(0.016), 1.0, 'first sample shows at once');
+  f.push(1.0); f.push(1.01); f.push(2.2); f.push(1.0);                       // a single outlier in a steady stream
+  let mx = 0; for (let i = 0; i < 20; i++) mx = Math.max(mx, f.step(0.016)); near(mx, 1.0, 0.02, 'outlier rejected');
+  const g = new RangeFilter(); for (let i = 0; i < 5; i++) g.push(1.0);
+  g.push(1.1); g.push(1.1); g.push(1.1); const a = g.step(0.016); assert.ok(a > 1.0 && a < 1.05, 'small step glides'); for (let i = 0; i < 60; i++) g.step(0.016); near(g.value, 1.1, 0.005, 'settles');
+  const h = new RangeFilter(); for (let i = 0; i < 5; i++) h.push(1.0);
+  h.push(2.5); near(h.value, 1.0, 1e-9, 'one far sample does not snap'); h.push(2.52); near(h.value, 2.52, 1e-9, 'two far samples snap');
+  const k = new RangeFilter(); k.push(1); k.push(1); k.push(1); k.push(1.2); k.push(1.2); const v0 = k.value; let last = v0;
+  for (let i = 0; i < 40; i++) { const v = k.step(0.016); assert.ok(v >= last - 1e-12 && v <= 1.2 + 1e-9, 'monotone, no overshoot'); last = v; }
 }
 console.log('js ok');
