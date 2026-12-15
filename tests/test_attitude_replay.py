@@ -129,7 +129,3 @@ def test_without_truth_no_errors_are_reported(lib):
         assert est.errors is None
         assert any("never compared" in line for line in ar.report_lines(rep))
 
-
-if __name__ == "__main__":
-    rep = ar.replay(ar.load_samples(fixture_lines()), with_vqf=True)
-    print("\n".join(ar.report_lines(rep)))
