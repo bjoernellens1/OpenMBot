@@ -1713,6 +1713,12 @@ static mp_obj_t core_health(void) {
         dict_put(row, "read_us_max", mp_obj_new_int_from_uint(imu.read_us_max));
         dict_put(row, "guard_trips", mp_obj_new_int_from_uint(imu.burst_guard_trips));
         dict_put(row, "rate_hz", mp_obj_new_float(imu.rate_hz));
+        dict_put(row, "fifo", mp_obj_new_bool(imu.mode == 1));  // FIFO mode active (else 100 Hz register polling)
+        dict_put(row, "fifo_count", mp_obj_new_int_from_uint(imu.fifo_count_max));  // high-water, bytes of 1024
+        dict_put(row, "fifo_stage", mp_obj_new_int_from_uint(imu.fifo_stage));  // 0 ok; else where bring-up ended
+        dict_put(row, "fifo_stage_count", mp_obj_new_int_from_uint(imu.fifo_stage_count));
+        dict_put(row, "fifo_attempts", mp_obj_new_int_from_uint(imu.fifo_attempts));
+        dict_put(row, "fifo_retries", mp_obj_new_int_from_uint(imu.fifo_retries));
         STORE(MP_QSTR_imu, row);
     }
     UINT(MP_QSTR_imu_mode, imu.mode);

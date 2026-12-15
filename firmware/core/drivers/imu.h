@@ -10,7 +10,8 @@
 // CyberPi onboard IMU (I2C 0x69, MPU-6050-compatible register map) on the board_io bus.
 // The chip does the preprocessing: DLPF, 200 Hz sample-rate divider, +/-500 dps gyro range and
 // an on-chip FIFO of accel+gyro samples that the task drains every 20 ms. If the FIFO does not
-// deliver, the task falls back to direct 0x43 gyro reads at 100 Hz (mode IMU_MODE_DIRECT).
+// deliver, configure() retries after a DEVICE_RESET and the task then falls back to direct 0x43 gyro reads at
+// 100 Hz (mode IMU_MODE_DIRECT) while retrying the FIFO in the background (imu_fifo_policy.h).
 enum { IMU_MODE_NONE = 0, IMU_MODE_FIFO = 1, IMU_MODE_DIRECT = 2 };
 
 typedef struct {
@@ -44,6 +45,10 @@ typedef struct {
     int64_t wom_last_us;    // esp_timer time of the last counted event (0 = none)
     uint8_t wom_axes;       // axes of the last counted event: bit0 X, bit1 Y, bit2 Z
     uint16_t wom_mg;        // active threshold, mg (4 mg register LSB)
+    uint32_t fifo_count_max;  // FIFO_COUNT high-water, bytes (1024 = full)
+    uint32_t fifo_attempts, fifo_retries;  // FIFO bring-up attempts since boot, background retries from polling mode
+    uint16_t fifo_stage_count;  // FIFO_COUNT seen by the last bring-up (diagnostic)
+    uint8_t fifo_stage;     // imu_fifo_stage_t of the last bring-up: 0 FIFO active, else where it failed
     uint32_t fifo_overflows, fifo_misaligned, i2c_errors, reinits;
 } openmbot_imu_t;
 
