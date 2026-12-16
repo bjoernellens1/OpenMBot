@@ -153,7 +153,7 @@ def run_trial(trial, outdir, host_timeout_s=420.0):
     goals = [Goal(x, y, sweep) for x, y, sweep in SCENES[case][2]]
     config = StackConfig(bounds=(x0 - 0.3, x1 + 0.3, y0 - 0.3, y1 + 0.3))
     stack = NavStack(goals, config)
-    fused = FusedOdometry(opts.get("wheel_scale", 1.0), opts.get("gyro_bias", 0.0), gravity=opts.get("gravity", False))
+    fused = FusedOdometry(opts.get("wheel_scale", 1.0), opts.get("gyro_bias", 0.0), gravity=opts.get("gravity", True))
     rng = np.random.default_rng(42)
     wall0 = time.monotonic()
     trace = (outdir / "trace.jsonl").open("w")

@@ -54,7 +54,7 @@ class NavStack:
         self.controller = WaypointController(cfg.limits)
         self.watchdog = Watchdog(cfg.pose_bound_s, cfg.sonar_bound_s)
         self.gate = CorrectionGate(cfg.gate)
-        self.slam = LineSlam()
+        self.slam = LineSlam(project_first_sweep=True)
         self.odom = None                                  # (t, x, y, yaw) continuous fused odometry
         self.att = None                                   # (roll, pitch, z, jolt) from the fused 6D pose
         self.sonar = None                                 # (t, range or None)
@@ -185,12 +185,7 @@ class NavStack:
         last_sonar = None if self.sonar is None else self.sonar[0]
         stale = self.watchdog.check(now, last_pose, last_sonar, self.moving_forward)
         if stale is not None:
-            reason, expiry = stale
-            if self.stopped_for != reason:
-                self.stopped_for = reason
-                self._count_stop(now, reason, expiry)
-            self.fresh_since = None
-            return self._zero()
+            return self._stop_for_stale(now, *stale)
         if self.stopped_for is not None:
             if not self.watchdog.fresh(now, last_pose, last_sonar):
                 self.fresh_since = None
@@ -212,9 +207,21 @@ class NavStack:
         if self.stop_reason is not None:
             return self._zero()
         v, w = self._behave(now)
-        self.moving_forward = v > 0.01
+        if v > 0.0:
+            # A stop or turn can transition to forward motion on this very tick.
+            stale = self.watchdog.check(now, last_pose, last_sonar, moving_forward=True)
+            if stale is not None:
+                return self._stop_for_stale(now, *stale)
+        self.moving_forward = v > 0.0
         self.cmd = (v, w)
         return v, w
+
+    def _stop_for_stale(self, now, reason, expiry):
+        if self.stopped_for != reason:
+            self.stopped_for = reason
+            self._count_stop(now, reason, expiry)
+        self.fresh_since = None
+        return self._zero()
 
     def _zero(self):
         self.controller.v = self.controller.w = 0.0

@@ -369,6 +369,8 @@ Simulation only: nothing here touches firmware, the physical robot or a Link/OTA
 `sim/gazebo/nav.py` the scenes, runner and scorer. The stack sees only fused odometry (an online `GroundESKF` on the
 simulated IMU and wheels) and the sonar; Gazebo truth is read by the scorer alone.
 
+The runner enables gravity updates by default. The corrected host filter restricts gravity to tilt and horizontal gyro bias. In a replay of the previously colliding detour, p90 yaw error fell from 52.20° to 0.13° and planar position RMS fell from 0.463 m to 0.017 m. The inputs were the same recorded IMU and encoders. The preview also seeds the first sweep with wall distance measured from the axle and checks sonar freshness before issuing any forward command, including the first one from rest.
+
 * **Occupancy** (`grid.py`): the existing `SparseMap` sonar model (log-odds and independent-hit count) read into a dense
   window, plus short-range first-contact echo arcs, inflated by 0.17 m (circumscribed radius 0.127 m plus margin). Unknown
   space is free; SLAM wall segments can be added (`use_slam_walls`, off by default).
@@ -408,7 +410,7 @@ arena (a 0.30 x 1.00 m block on the straight line to the goal) and an `open` are
 and gyro bias 0.008 rad/s on the filter inputs, and for `faulted` dropped and lengthened echoes (`n % 97 in 1..16` removed,
 `n % 71 in 20..24` plus 0.35-0.65 m). Every scene starts with one or two in-place 360 degree sweeps for SLAM.
 
-Navigation success (A, `fused` odometry without the gravity update, see findings):
+Historical navigation result (A, `fused` odometry with gravity correction disabled):
 
 | Trial | Result | Goal err (m) | Path (m) | Min clearance (m) | Contacts | Replans | Stops | Sim/wall (s) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
@@ -431,12 +433,12 @@ SLAM disagreement, in every case below:
 
 Findings and remaining gaps:
 
-* **The stock host `GroundESKF` gravity update corrupts yaw in this plant.** With it, heading was 0.2 rad off within a second of
+* **The original host `GroundESKF` gravity update corrupted yaw in this plant.** With it, heading was 0.2 rad off within a second of
   leaving rest (up to 0.65 rad later) and the same detour run touched the blocker (`B-detour-stock-fused`). The same filter with
-  `observe_gravity` skipped tracked Gazebo to 4-5 cm over 30 s. `A-detour` and all other trials therefore run `FusedOdometry(gravity=False)`;
-  this is a sim-side configuration, not a production filter change, and the cause (accelerating specific force treated as gravity)
-  belongs to a separate estimator fix. It is the same defect that made the evidence's fused replays diverge.
-* **SLAM contributes little.** The first no-prior sweep rarely extracts walls (start guesses ignore the 0.1065 m sensor offset), so a second
+  `observe_gravity` skipped tracked Gazebo to 4-5 cm over 30 s. In the historical results above, the other trials used
+  `FusedOdometry(gravity=False)`. The host estimator now uses the tilt-only gravity correction described above. Linear acceleration
+  can still disturb tilt.
+* **SLAM contributed little in the initial trials.** The first sweep rarely extracted walls with the original start guesses, so a second
   sweep is spent, and `B-doorway-faulted` and `B-clutter-recorded` produced no walls at all. The gate therefore mostly accepts small, consistent drift
   or holds on covariance; it has never seen a real wrong-closure here, only the synthetic cases in `tests/test_sim_nav.py`.
 * **Biased odometry is only bounded by the budget.** The stops fired after 0.2-0.8 m of pose error while moving (clutter-biased 0.81 m,
