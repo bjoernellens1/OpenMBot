@@ -106,7 +106,15 @@ def test_dae_is_wellformed_with_one_material_per_spec_material():
         assert len(root.findall("c:library_geometries/c:geometry", ns)) == expected
         assert len(root.findall("c:library_effects/c:effect", ns)) == expected
         for tri in root.iter("{%s}triangles" % ns["c"]):
-            assert len(tri.find("c:p", ns).text.split()) == 3 * int(tri.get("count"))
+            assert [(node.get("semantic"), node.get("offset")) for node in tri.findall("c:input", ns)] == [
+                ("VERTEX", "0"), ("NORMAL", "1")]
+            indices = tri.find("c:p", ns).text.split()
+            assert len(indices) == 6 * int(tri.get("count"))
+            assert indices[::2] == indices[1::2]
+    root = ET.parse(MESH_DIR / "mbot2_body.dae")
+    cover = root.find(".//c:effect[@id='shell_smoke-fx']//c:transparent", ns)
+    assert cover.get("opaque") == "A_ONE"
+    assert float(cover.find("c:color", ns).text.split()[-1]) == spec.MATERIALS["shell_smoke"]["alpha"]
 
 
 def test_dae_and_glb_describe_the_same_geometry():

@@ -520,16 +520,22 @@ def export_dae(scene):
         specular = 0.04 + 0.5 * m["metallic"]
         shininess = 2 + (1 - m["rough"]) * 60
         alpha = m.get("alpha", 1.0)
+        transparency = (
+            f'<transparent opaque="A_ONE"><color>1 1 1 {alpha:g}</color></transparent>'
+            if alpha < 1.0 else ""
+        )
         fx.append(
             f'<effect id="{key}-fx"><profile_COMMON><technique sid="common"><phong>'
             f"<emission><color>{er:g} {eg:g} {eb:g} 1</color></emission>"
             f"<ambient><color>{r:g} {gr:g} {b:g} 1</color></ambient>"
             f"<diffuse><color>{r:g} {gr:g} {b:g} 1</color></diffuse>"
             f"<specular><color>{specular:g} {specular:g} {specular:g} 1</color></specular>"
-            f"<shininess><float>{shininess:g}</float></shininess><transparency><float>{alpha:g}</float></transparency>"
+            f"<shininess><float>{shininess:g}</float></shininess>{transparency}"
             f"</phong></technique></profile_COMMON></effect>")
         mats.append(f'<material id="{key}-mat" name="{key}"><instance_effect url="#{key}-fx"/></material>')
         v, n, f = g.vertices, np.asarray(g.vertex_normals), g.faces
+        # Gazebo reads a separate index for each triangle input.
+        indices = " ".join(str(index) for index in np.repeat(f.ravel(), 2))
         acc = lambda src, cnt: (f'<technique_common><accessor source="#{src}-array" count="{cnt}" stride="3">'
                                 '<param name="X" type="float"/><param name="Y" type="float"/>'
                                 '<param name="Z" type="float"/></accessor></technique_common>')
@@ -542,8 +548,8 @@ def export_dae(scene):
             f'<vertices id="{key}-vtx"><input semantic="POSITION" source="#{key}-pos"/></vertices>'
             f'<triangles material="{key}-sym" count="{len(f)}">'
             f'<input semantic="VERTEX" source="#{key}-vtx" offset="0"/>'
-            f'<input semantic="NORMAL" source="#{key}-nrm" offset="0"/>'
-            f'<p>{" ".join(map(str, f.ravel().tolist()))}</p></triangles></mesh></geometry>')
+            f'<input semantic="NORMAL" source="#{key}-nrm" offset="1"/>'
+            f'<p>{indices}</p></triangles></mesh></geometry>')
         nodes.append(
             f'<node id="{key}" name="{key}"><instance_geometry url="#{key}-mesh"><bind_material>'
             f'<technique_common><instance_material symbol="{key}-sym" target="#{key}-mat"/>'
