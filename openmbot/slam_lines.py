@@ -256,6 +256,11 @@ class LineSlam:
         self.ext = np.zeros((max_lines, 2), dtype)               # observed extent along the wall (map frame)
         self.last_path = np.zeros(max_lines)                     # path length when last observed
         self.obs = np.zeros(max_lines, np.int32)
+        # Additive bookkeeping, never read by the filter: stable landmark identities (slots move on merge/removal) and a summary of
+        # the accepted associations of the last processed sweep (see `sweep_summary`).
+        self.wall_id = np.zeros(max_lines, np.int64)
+        self._next_id = 1
+        self.sweep_summary = {"sweep": 0, "associations": [], "rejected": 0, "skipped": 0, "merges": [], "first_new_id": 1}
         self.q = {"pos": 0.01, "jit": 0.002, "rot": 0.02, "yaw_rw": 0.003, "kappa_rw": 0.003, "bias_rw": 3e-4}
         if noise:
             self.q.update(noise)
@@ -410,6 +415,8 @@ class LineSlam:
         gap = min(math.radians(11.0), 2.2 * self._sweep_step) if sparse else math.radians(5.0)
         walls = extract_walls(psi, r, px, py, prior, gap=gap, project_first_sweep=self.project_first_sweep)
         self.sweeps += 1
+        self.sweep_summary = {"sweep": self.sweeps, "associations": [], "rejected": 0, "skipped": 0, "merges": [],
+                              "first_new_id": self._next_id}
         if not self.frame_set:
             self._set_frame(walls)
         pose_before = self.x[:3].copy()
@@ -478,6 +485,7 @@ class LineSlam:
         tol = math.radians(8.0) if not self._joint else math.radians(2.0) + 3.0 * math.sqrt(max(float(self.P[2, 2]), 0.0) + math.radians(1.0) ** 2)
         if abs(ry) > min(tol, math.radians(8.0)):                    # not a Manhattan wall (a box corner, a skewed object)
             self.skipped += 1
+            self.sweep_summary["skipped"] += 1
             return "skip"
         ca, sa = math.cos(a), math.sin(a)
         px, py = float(self.x[0]), float(self.x[1])
@@ -509,10 +517,13 @@ class LineSlam:
             old = self.path - self.last_path[i] > 2.5
             if m2 <= 9.0 and ekf_update(self.x, self.P, idx, H, y, R, gate=9.0) is not None:
                 self._touch(i, ext)
+                self.sweep_summary["associations"].append({"id": int(self.wall_id[i]), "k": k, "axis": k % 2, "new": False,
+                                                           "revisit": bool(old), "d_innovation": float(y[-1])})
                 return "revisit" if old else "ok"
             # gate failed: a different surface (pose well known) or an ambiguous revisit (pose uncertain)
             if self.spread()[0] > 0.12 or ad < 0.12:
                 self.rejected += 1
+                self.sweep_summary["rejected"] += 1
                 return "reject"
         return self._add(w, k, ext)
 
@@ -555,6 +566,10 @@ class LineSlam:
         self.P[:, j] = gP
         self.P[j, j] = float(gP @ G) + sig_d ** 2
         self.k[i], self.ext[i], self.last_path[i], self.obs[i] = k, ext, self.path, 1
+        self.wall_id[i] = self._next_id
+        self.sweep_summary["associations"].append({"id": self._next_id, "k": int(k), "axis": int(k) % 2, "new": True,
+                                                   "revisit": False, "d_innovation": None})
+        self._next_id += 1
         self.n += 1
         return "new"
 
@@ -579,6 +594,7 @@ class LineSlam:
                 self.ext[i] = (min(self.ext[i, 0], self.ext[j, 0]), max(self.ext[i, 1], self.ext[j, 1]))
                 self.obs[i] += self.obs[j]
                 self.last_path[i] = max(self.last_path[i], self.last_path[j])
+                self.sweep_summary["merges"].append({"removed": int(self.wall_id[j]), "survivor": int(self.wall_id[i])})
                 self._remove(j)
                 self.merged += 1
                 n = self.n
@@ -596,6 +612,7 @@ class LineSlam:
             self.P[:, sj] = self.P[:, sl]
             self.P[sj, sj] = self.P[sl, sl]
             self.k[j], self.ext[j], self.last_path[j], self.obs[j] = self.k[last], self.ext[last].copy(), self.last_path[last], self.obs[last]
+            self.wall_id[j] = self.wall_id[last]
         self.x[sl] = 0.0
         self.P[sl, :] = 0.0
         self.P[:, sl] = 0.0

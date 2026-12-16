@@ -466,12 +466,25 @@ def test_footprint_clearance_and_table_rendering(tmp_path):
 
 
 class FakeSlam:
-    """Just enough of LineSlam for the correction path: a pose that the forward updates keep nudging."""
+    """Just enough of LineSlam for the correction path: a pose that the forward updates keep nudging, and a sweep summary."""
 
     def __init__(self):
         self.frame_set, self.n, self.events, self.rejected, self.merged = True, 1, [], 0, 0
         self.obs, self.k, self.x, self.ext = np.array([1]), np.array([0]), np.zeros(8), np.zeros((1, 2))
         self.shift = 0.0
+        self.sweep_summary = {"sweep": 0, "associations": [], "rejected": 0, "skipped": 0, "merges": [], "first_new_id": 1}
+
+    def finish_sweep(self, associations=(), merges=(), rejected=0, shift=None):
+        """associations: (id, axis, new) of the sweep just completed."""
+        n = self.sweep_summary["sweep"] + 1
+        first_new = 1 + 10 * (n - 1)
+        self.sweep_summary = {
+            "sweep": n, "first_new_id": first_new, "rejected": rejected, "skipped": 0,
+            "associations": [{"id": i, "k": axis, "axis": axis, "new": new, "revisit": not new, "d_innovation": 0.0}
+                             for i, axis, new in associations],
+            "merges": [{"removed": r, "survivor": v} for r, v in merges]}
+        if shift is not None:
+            self.shift = shift
 
     def pose(self):
         return (self.shift, 0.0, 0.0)
@@ -486,16 +499,20 @@ class FakeSlam:
         pass
 
 
-def test_forward_updates_never_move_the_exported_correction_and_a_sweep_needs_a_revisit():
+def sweep_stack():
     stack = NavStack([Goal(3.0, 0.0)], StackConfig(initial_sweep=False))
     stack.slam = FakeSlam()
     stack.slam_odom = (0.0, 0.0, 0.0)
     stack.state = "sweep"
     stack._begin_sweep(0.0)
-    stack._offer_correction(1.0, force=True)                              # a completed first sweep defines the reference
+    stack.slam.finish_sweep([(1, 0, True), (2, 1, True)])                 # first sweep: new walls only
+    stack._offer_correction(1.0, force=True)
+    return stack
+
+
+def test_forward_updates_never_move_the_exported_correction():
+    stack = sweep_stack()
     assert stack.gate.reference is not None and stack.events[-1]["source"] == "sweep"
-    stack.tracker.P[:] = 0.0
-    stack.tracker.propagate(0.0, 0.0, 0.0)
     stack.tracker.P[0, 0] = 1e-4                                          # some dead-reckoning uncertainty has accumulated
     for k in range(14):                                                   # each shift is small, each would pass the chi2 gate alone
         stack.slam.shift = 0.015 * (k + 1)
@@ -503,12 +520,42 @@ def test_forward_updates_never_move_the_exported_correction_and_a_sweep_needs_a_
     assert stack.gate.correction == (0.0, 0.0, 0.0)                       # 0.21 m of accumulated SLAM shift was never exported
     assert {e["verdict"] for e in stack.events[-14:]} == {"suppressed"}
     assert stack.tracker.P[0, 0] == pytest.approx(1e-4)                   # and none of them reset the uncertainty budget
-    stack._begin_sweep(0.0)                                               # a sweep that only mapped new walls is no revisit either
+
+
+def test_sweep_without_reobserved_walls_exports_nothing():
+    stack = sweep_stack()
+    stack._begin_sweep(0.0)
+    stack.slam.finish_sweep([(11, 0, True), (12, 1, True)], shift=0.05)    # only new walls
     stack._offer_correction(20.0, force=True)
     assert stack.events[-1]["source"] == "sweep-no-revisit" and stack.gate.correction == (0.0, 0.0, 0.0)
+
+
+def test_parallel_single_axis_revisit_does_not_shift_the_tangential_axis():
+    stack = sweep_stack()
     stack._begin_sweep(0.0)
-    stack.slam.obs = np.array([2])                                        # re-observed a wall mapped before the sweep
-    stack.slam.shift = 0.03
+    stack.slam.finish_sweep([(1, 0, False), (11, 0, True)], shift=0.05)    # one x-normal wall seen again: y is unconstrained
+    stack._offer_correction(20.0, force=True)
+    assert stack.events[-1]["source"] == "revisit-one-axis" and stack.events[-1]["verdict"] == "suppressed"
+    assert stack.gate.correction == (0.0, 0.0, 0.0)
+
+
+def test_merged_or_ambiguous_revisit_holds():
+    stack = sweep_stack()
+    stack._begin_sweep(0.0)
+    stack.slam.finish_sweep([(1, 0, False), (2, 1, False)], merges=[(11, 2)], shift=0.05)    # slot merge touches a re-observed wall
+    stack._offer_correction(20.0, force=True)
+    assert stack.events[-1]["source"] == "revisit-merged" and stack.gate.correction == (0.0, 0.0, 0.0)
+    stack._begin_sweep(0.0)
+    stack.slam.finish_sweep([(1, 0, False), (2, 1, False)], rejected=1, shift=0.05)         # a refused association
+    stack._offer_correction(30.0, force=True)
+    assert stack.events[-1]["source"] == "revisit-ambiguous" and stack.gate.correction == (0.0, 0.0, 0.0)
+
+
+def test_two_axis_revisit_shifts_the_frame_and_resets_the_budget():
+    stack = sweep_stack()
+    stack.tracker.P[0, 0] = 1e-4
+    stack._begin_sweep(0.0)
+    stack.slam.finish_sweep([(1, 0, False), (2, 1, False), (11, 0, True)], shift=0.03)
     stack._offer_correction(30.0, force=True)
     assert stack.events[-1]["source"] == "revisit" and stack.events[-1]["verdict"] == "accept"
     assert stack.gate.correction[0] == pytest.approx(0.03) and stack.tracker.P[0, 0] == 0.0

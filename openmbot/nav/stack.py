@@ -85,7 +85,7 @@ class NavStack:
         self.sweeps_done = 0
         self.relocalizations = 0
         self.sweep_yaw0 = None
-        self.sweep_obs0 = np.zeros(0, np.int32)
+        self.summary_seen = 0
         self.slam_odom = None
         self.slam_events_seen = 0
         self.slam_rejected_seen = 0
@@ -198,16 +198,33 @@ class NavStack:
             return
         self.last_offer_t = t
         # Only a completed sweep may export a correction. Forward single-echo EKF updates are SLAM-internal: 14 of them with small
-        # chi2 each accumulated +0.215 m of map<-odom shift while odometry alone was 0.034 m off. After the reference, a sweep must
-        # additionally have re-observed walls that were mapped before it (a revisit); new walls only extend the map.
-        revisit = bool(len(self.sweep_obs0) and (slam.obs[:len(self.sweep_obs0)] > self.sweep_obs0).any())
-        if not force:
-            source = "forward-suppressed"
-        elif self.gate.reference is None:
-            source = "sweep"
-        else:
-            source = "revisit" if revisit else "sweep-no-revisit"
-        if source in ("forward-suppressed", "sweep-no-revisit"):
+        # chi2 each accumulated +0.215 m of map<-odom shift while odometry alone was 0.034 m off. After the reference, a sweep may
+        # shift the frame only if its accepted associations (LineSlam.sweep_summary, recorded before any merge) re-observed walls
+        # that were mapped before it on BOTH normal axes, with no refused/ambiguous association and no merge touching them: one
+        # re-observed wall (or several parallel ones) leaves the tangential axis unconstrained. Anything else HOLDS the correction
+        # (no partial per-axis shift: the gate's innovation test is on the full SE(2) offset).
+        source = "forward-suppressed"
+        if force:
+            summary = slam.sweep_summary
+            fresh = summary["sweep"] > self.summary_seen
+            self.summary_seen = max(self.summary_seen, summary["sweep"])
+            if self.gate.reference is None:
+                source = "sweep"
+            elif not fresh:
+                source = "sweep-no-revisit"
+            else:
+                old = [a for a in summary["associations"] if not a["new"] and a["id"] < summary["first_new_id"]]
+                ids = {a["id"] for a in old}
+                merged = any(m["removed"] in ids or m["survivor"] in ids for m in summary["merges"])
+                if summary["rejected"]:
+                    source = "revisit-ambiguous"
+                elif merged:
+                    source = "revisit-merged"
+                elif {a["axis"] for a in old} != {0, 1}:
+                    source = "revisit-one-axis" if old else "sweep-no-revisit"
+                else:
+                    source = "revisit"
+        if source not in ("sweep", "revisit"):
             pos_std, yaw_std = slam.spread()
             self._event(t, "correction", verdict="suppressed", reason=source, source=source,
                         slam_std=[round(pos_std, 4), round(math.degrees(yaw_std), 3)], correction=[round(v, 4) for v in self.gate.correction],
@@ -322,7 +339,6 @@ class NavStack:
     # -- sweeps (SLAM input) -----------------------------------------------------------------------------------
     def _begin_sweep(self, yaw):
         self.sweep_yaw0, self.sweep_acc, self.sweep_last = yaw, 0.0, yaw
-        self.sweep_obs0 = self.slam.obs[:self.slam.n].copy()      # observation counts of the walls known before this sweep
         self.slam.begin_sweep()
 
     def _sweep(self, now, yaw):

@@ -225,3 +225,32 @@ def test_first_sweep_without_prior_accounts_for_the_sonar_offset():
         k = round(al / (math.pi / 2))
         if k in found:
             assert abs(found[k] - d) < 0.02
+
+
+def _two_sweeps(read_summary):
+    clock = Clock()
+    arena = ArenaRobot(clock=clock, boxes=())
+    arena.sync()
+    f = L.LineSlam()
+    seen = []
+    sweep_at(arena, clock, -1.0, -2.0, 0.0, f, (0.0, 0.0, 0.0))
+    if read_summary:
+        seen.append(f.sweep_summary)
+    sweep_at(arena, clock, -0.9, -1.9, 0.0, f, (0.1, 0.1, 0.0))
+    if read_summary:
+        seen.append(f.sweep_summary)
+    return f, seen
+
+
+def test_sweep_summary_is_pure_bookkeeping_and_names_reobserved_walls():
+    plain, _ = _two_sweeps(False)
+    read, seen = _two_sweeps(True)
+    assert plain.x.tobytes() == read.x.tobytes() and plain.P.tobytes() == read.P.tobytes()
+    assert plain.n == read.n and plain.merged == read.merged and plain.rejected == read.rejected
+    first, second = seen
+    assert all(a["new"] for a in first["associations"]) and len(first["associations"]) == plain.n or first["merges"]
+    ids_first = {a["id"] for a in first["associations"]}
+    reobserved = [a for a in second["associations"] if not a["new"]]
+    assert reobserved and {a["id"] for a in reobserved} <= ids_first | {m["survivor"] for m in second["merges"]}
+    assert all(a["axis"] == a["k"] % 2 for a in second["associations"])
+    assert all(i in {int(v) for v in read.wall_id[:read.n]} for i in {a["id"] for a in reobserved})
