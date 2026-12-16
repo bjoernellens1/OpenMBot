@@ -2,7 +2,7 @@
 
 Contact with an obstacle the sonar did not report: a thin leg, glass, a soft or angled surface, something below the sonar cone, a reversing
 robot, a hit while the sonar had no echo. This slice is a **passive, opt-in, fixed-memory native detector qualified by host replay**. It does not
-steer, does not stop, does not touch the motion authority and is not wired into the firmware yet (see [Status](#status-and-next-steps)). Nothing
+steer, does not stop and does not touch the motion authority; it is wired into the firmware behind `OPENMBOT_CONTACT=1` (see [Firmware wiring](#firmware-wiring)). Nothing
 here is hardware evidence: the pulse shapes, the stiffness of the bumper and the real chip noise are assumptions until a supervised impact
 session measures them.
 
@@ -183,10 +183,89 @@ Latency on the robot adds what the replay does not model: the chip FIFO is drain
 20 ms later (15 to 35 ms in total from impact to event). The existing wheel stall rule (`motion_stall.h`) disarms a moving wheel after 220 ms without progress (450 ms from
 standstill), so the contact event is roughly 200 ms earlier than the stall rule for a wall that stops the wheels, and only differs by that much.
 
+## Firmware wiring
+
+`OPENMBOT_CONTACT=1` (needs the connected profile; `scripts/build_firmware.sh` with the variable exported, default off, default sources and objects unchanged):
+
+| piece | file | what it does |
+|---|---|---|
+| per-sample hook | `drivers/imu.c` | in the FIFO batch loop: `contact_feed_begin()` once per burst (device time of the newest sample, tracked period, scales, the motion authority's setpoint word), `contact_feed_sample()` per decoded sample. Direct (100 Hz) mode is not fed. |
+| feed | `contact_feed.c` | raw counts to m/s^2, gravity removed with the estimator's `up`; a uniform sample clock slewed toward the burst stamps (the detector needs a monotonic, evenly spaced time; a step over 2.5 ms resets it and is counted in `resyncs`); calls `contact_step`; publishes events |
+| context | `estimation.c` | the estimator task publishes `up`, gyro bias, wheel speed, sonar range and stamp in a seqlock (`contact_ctx_t`) on every pass, one writer |
+| command | `motion.c` | `openmbot_motion_command_word()`: one aligned read of the published setpoint (linear mm/s, angular mrad/s), 0 without a lease. Read-only; no motion behaviour changes. |
+| events | `contact_feed.c` | single-slot seqlock (`contact_wire_event_t`): the IMU task is the only writer, the MAVLink task the only reader; one event per 0.5 s refractory so one slot cannot lose an event, `seq` counts them |
+
+Nothing in the IMU path allocates, logs, locks or blocks (`tests/test_contact_feed.py` lists the forbidden calls and checks the hook, `contact_feed_sample` and the file). The only
+per-sample cost is `contact_step` plus the capture push. Host micro-benchmark of the per-sample path as the IMU task runs it (one `begin` per burst of 4, desktop core, gcc -O2): about **13 ns per sample
+idle, 15 ns busy (pulse every 100 ms), 16 ns with the capture ring attached**, pinned at 600 / 900 / 1200 ns by `tests/test_contact_feed.py`. The ESP32 figure is not measured; the capture
+info reports the measured cycle counts of the real push (max and trigger path) from the first run.
+
+**Detector additions for the wiring.** `contact_event_t.flags`: `CLIPPED` (a raw sample at the chip's full-scale code, or a travel-axis sample above the saturation level, in or up to 0.3 s before the pulse:
+`dv` is a lower bound) and `AFTER_LIFT` (a lift or tilt hold ended less than 1 s before the detection: the detector was masked just before this event). The saturation level follows
+the chip range (`contact_set_range`, 92 % of full scale: 18 m/s^2 at +/-2 g).
+
+## Telemetry
+
+`OPENMBOT_CONTACT_EVENT`, id **42280** (`firmware/core/mavlink/openmbot.xml`; 42240..42259 are the performance layer, 42260/42261 SLAM, 42280..42299 this feature). Generated with
+`python -m pymavlink.tools.mavgen --wire-protocol 2.0` (C and Python3); the existing headers are byte-identical. 39 bytes payload.
+
+| field | meaning |
+|---|---|
+| `time_us` | device clock (esp_timer) at the pulse onset |
+| `seq` | events since boot, 1 for the first: a jump over 1 is lost events, a seq that goes back with an older time is a reboot |
+| `direction` | 0 none, 1 front, 2 front left, 3 front right, 4 rear, 5 rear left, 6 rear right |
+| `peak_decel` `jerk` `dv` `confidence` | m/s^2, m/s^3, m/s (lower bound when clipped), 0.45..1 (do not gate on it) |
+| `sonar_state` `sonar_range` | 0 absent, 1 stale, 2 near, 3 far (the sonar missed it), 4 n/a (rear); range m |
+| `speed` | wheel speed before the pulse |
+| `flags` | bit0 clipped samples seen, bit1 masked by a lift hold shortly before |
+
+Each new event leaves on the first tick with room (the sender skips a tick whose batch is more than half full); the latest event is then repeated at about 1 Hz for 10 s with the same `seq`,
+about 50 B/s at most, last in the tick (lowest priority). Host: `openmbot/contact_wire.py`; `MavlinkRobot.contact_events()` returns each event once (deduplicated by `(seq, time_us)`, with
+`missed_before`, a `boot` counter that increments on a robot restart and on a device clock restart, and `host_s` when the clock is synchronised); `contact_latest` is the newest. Tests: `tests/test_contact_wire.py`.
+
+```python
+for e in robot.contact_events():
+    print(e.boot, e.seq, e.direction, e.peak_decel, e.sonar_state, e.clipped)
+```
+
+## Capture (raw IMU ring, frozen windows, export)
+
+For the supervised impact session the firmware keeps the raw stream so the detector can be re-run and recalibrated offline.
+
+* **Record**: 40 bytes per IMU sample, taken before any aggregation: device time, raw accel and gyro counts, and the context the detector used (command, wheel speed, sonar range and age, gravity vector, flags up-valid / wheel-fresh / clipped / event / mark).
+* **Ring**: 9000 records = **45 s at 200 Hz = 360 000 bytes in PSRAM**, circular, written only by the IMU task. **Frozen windows**: 4 x 400 records (1 s before the trigger sample, 1 s after) = 64 000 bytes, taken on every contact event and every host mark.
+  A trigger does not copy in the IMU task: it only records the trigger; the 200 pre-trigger records are copied from the ring at most 8 per later sample (`CAP_COPY_PER_SAMPLE`, 25 samples). A trigger while a window is still filling is counted (`trigger_dropped`); reusing a ready window is counted (`slot_overwrites`).
+  PSRAM total 424 000 bytes, internal RAM about 3.5 kB (state and the larger OTA reply buffer). Allocation happens once in `openmbot_imu_start()`; a failed allocation frees what was allocated and leaves the capture detached with a status the export reports.
+* **Export**: three ops on the authenticated OTA/Link TCP session (port 7448, the key of `scripts/ota_wifi.py`): `0x20` info, `0x21` read (24 records per reply, at least 2 ms apart), `0x22` mark. Info and read are refused with "robot is armed or in maintenance"
+  while a motion lease is active or a drive is published, so they never contend with control or pose streaming; mark (a length-checked request) is one atomic flag and is allowed at any time (the freeze happens on the next IMU sample).
+  Every window reply carries the window's identity (the trigger sequence assigned at the freeze and different on every reuse) and the request names the identity the reader expects: a reused window answers "overwritten".
+* **Host**: `scripts/contact_capture_read.py --host IP --key KEY --out PREFIX [--jsonl]` writes `PREFIX.npz` (`ring`, `slot0..3` as structured arrays of `openmbot.contact_capture.RECORD`), `PREFIX.manifest.json`
+  (image sha prefix, device time and `boot_epoch_host_s`, sample rate, clipped count, gaps, ring chunks and windows lost during the read, trigger counters, timing block) and optionally JSONL. `--mark` only requests a window. A window is kept only if every chunk and the info before and after carry the same identity; otherwise it is discarded and counted in `slots_overwritten_during_export`.
+* **Timing evidence** in the info (`manifest["timing"]`): cycle counts of the producer (`push_max`, `trigger_last`, `trigger_max`, `copy_max_records`, with `tick_hz`), the arrival interval of the FIFO bursts (min / max / mean, nominal 20 000 us) and the stamp error of the bursts against the sample grid (min / max / mean abs, us) with the sample count and `resyncs`.
+* **Offline labelling and scoring**: `scripts/contact_label.py template|label|score|candidates CAP.npz [LABELS.csv]`. `template` writes one empty row per candidate (detector events and host IMPACT pulses); `label` plots each candidate (accel, gyro, wheel, command, sonar) and takes keys
+  `c` contact (click the onset), `s` seam, `b` cable, `h` hard stop, `r` reversal, `t` turn, `p` pickup, `o` other, `n` skip, `q` quit; the CSV can also be edited by hand (`kind` contact or negative, `group`, `t0`, `t1`, `truth` onset in s). `score` runs `contact_logic` and the host IMPACT rule over the capture and prints the table of `scripts/contact_qualify.py`.
+  The accelerometer scale is inferred from the rest norm unless `--accel-lsb` is given. Tests: `tests/test_contact_capture.py`, `tests/test_contact_label.py`.
+
+### Stationary capture smoke (robot stopped and disarmed; the owner installs the image on the inactive OTA slot)
+
+1. Install the app-only image with the usual OTA path on the inactive slot and boot it. Confirm the link and `openmbot_imu_read()`: `ok`, `rate_hz` near 200, `accel_lsb_per_g` 16384 (the +/-8 g change is a separate commit and not in this image).
+2. Leave the robot flat, stopped, disarmed. Watch telemetry for 60 s: `contact_events()` must stay empty (no 42280 at rest) and the existing streams (odometry, IMU, sonar) must look as before.
+3. `scripts/contact_capture_read.py --host IP --key KEY --mark`; wait 3 s; then `--out ~/captures/rest1 --jsonl`.
+4. In `rest1.manifest.json`: `attached` true and `attach_status` "capturing"; `sample_rate_hz` 199..201; `gaps.ring` 0; `clipped_samples_in_ring` 0; `read_overwritten_chunks` 0 and `slots_overwritten_during_export` 0; `timing.burst_dt_*` around 20 000 us with a small stamp error; `timing.resyncs` 0; `timing.copy_max_records` at most 8 and `timing.trigger_max_us` a few microseconds.
+5. Frozen window: `slot0` has 400 records, the record at `slots[0].trigger_pos` (199) carries the `mark` flag, record times are 5 ms apart across the trigger, `flags` show up-valid and wheel-fresh at rest, the raw accel norm is about 16384 counts, `cmd_*` and `wheel_*` are 0.
+6. Arm the robot briefly (separate from the smoke, owner's call): a read must fail with "robot is armed or in maintenance". Disarm and read again.
+7. Roll back to the previous slot or keep it, as the owner decides.
+
+### Physical session protocol (first real wall hits; not run yet)
+
+Supervised, raised-wheel motion only with the owner's per-run go-ahead. **Do not mask the sonar or any other safety sensor in the first session**: the sonar, the stall rule and the stop paths stay as they are, the detector is passive. Per run: arm, drive straight at 0.1, 0.2, 0.3 m/s into (a) a padded and (b) a hard obstacle, frontal and oblique,
+reverse once into a padded one; stop and disarm; `contact_capture_read.py --out run_NN`; `contact_label.py template` then `label` (or fill the CSV: onset from the plot, obstacle and speed in `note`), negatives from the same files (stops, reversals, turns, a pickup, driving over a cable). `contact_label.py score` gives
+detected / missed / false events per minute against the host IMPACT rule. Wheel speed and command are in the capture. Calibrate the six numbers of the threshold table from these captures only.
+
 ## Build flag and tests
 
-`OPENMBOT_CONTACT=1` in the environment (build script: `OPENMBOT_CONTACT=1 scripts/build_firmware.sh ...`) adds `contact_logic.c` and the definition; the default build is unchanged
-(`tests/test_contact.py` configures the CMake file with and without the flag and checks that no other firmware source mentions the detector).
+`OPENMBOT_CONTACT=1` in the environment (build script: `OPENMBOT_CONTACT=1 scripts/build_firmware.sh ...`) adds `contact_logic.c`, `contact_feed.c`, `contact_capture.c` and the definition; the default build is unchanged
+(`tests/test_contact.py` configures the CMake file with and without the flag, `tests/test_contact_feed.py` checks that every other mention in the firmware sits inside an `#if OPENMBOT_CONTACT` region).
 
 ```
 python3 -m pytest -q tests/test_contact.py        # C strict build, labelled pulses, pinned replay summaries, flag guard, perf guard
@@ -213,14 +292,11 @@ the obstacle moves or yields (a cable, a cushion, a pet). For a later increment,
 
 ## Status and next steps
 
-Done in this slice: the detector, the host harness and replay, the corpus, the pinned qualification, the default-off build flag, this document.
+Done: the detector, the host harness and replay, the corpus, the pinned qualification, the firmware wiring, the telemetry message, the capture ring and its disarmed export, the offline labelling and scoring tools, the default-off build flag.
 Not done, on purpose:
 
-1. **Firmware wiring.** The estimator only sees 25 ms sums of the IMU (`imu_window`, `attitude_pass`); the detector needs the per-sample stream. The hook is the batch loop of
-   `drivers/imu.c` (one `contact_step` per FIFO sample, `up` and wheel/command snapshots from the last estimator publish). It needs an ESP-IDF build and an on-device timing run,
-   neither available in this slice.
-2. **Telemetry.** A private MAVLink message, proposed `OPENMBOT_CONTACT_EVENT` (id 42280, in the range after the SLAM messages), with the event counter, the last event's time, direction, peak,
-   dv, confidence, sonar state and range; plus the Python decoder and test. `contact_stats_t` already carries these fields. `openmbot.xml` and the generated headers are not touched here.
-3. **Accelerometer range.** Write `ACCEL_CONFIG` for +/-8 g (or at least 4 g) in `drivers/imu.c`: at +/-2 g every hit above 0.2 m/s clips (this changes `accel_lsb_per_g`, which the attitude path already reads back, and needs the 8 g sensitivity re-checked against the 1 g rest test).
-4. **Real data.** The impact session above, then recalibration of the six numbers in the threshold table.
-5. The pickup case wants the lift detection of the planned handling guard (`origin/feat/handling`) and the slip and lifted states of `origin/feat/stuck-detect` rather than the minimal tilt and vertical rules here.
+1. **Hardware evidence.** Nothing here ran on the robot: the sample clock against the real FIFO stamps, the ESP32 cost of the per-sample path (the capture info will report it), the PSRAM write cost, the 1 g rest reading, the pulse shapes. The stationary smoke above comes first, then the physical session.
+2. **Accelerometer range.** At the chip's reset value (+/-2 g) a wall stop clips for two or three samples; `dv` is then a lower bound and the event carries the clipped flag. Writing `ACCEL_CONFIG` for +/-8 g is a separate, droppable commit on the branch `claude/imu-contact-accel8g` (`drivers/imu.c` one register write, `tests/test_imu_accel_range.py`, a note on the 4x coarser LSB against the chip noise); it is not part of the opt-in image until the owner asks for it.
+3. **Real data**, then recalibration of the six numbers in the threshold table.
+4. The pickup case wants the lift detection of the planned handling guard (`origin/feat/handling`) and the slip and lifted states of `origin/feat/stuck-detect` rather than the minimal tilt and vertical rules here.
+5. **Open gaps**: events of the second 0.5 s refractory window are not reported; a hit while the attitude is invalid (gyro unhealthy) is not detected (the samples are still captured); the contact flags are not part of the 25 ms estimator history; direct (100 Hz) IMU mode is not fed; the command word is the lease setpoint, not the turn-controller output; the export needs the OTA TCP session, so it is reachable only over Wi-Fi.
