@@ -28,6 +28,30 @@ Stage M1 of the [MAVLink 2 plan](../ROADMAP.md): a native heartbeat and read-onl
 
 ### Private dialect (OpenMBot, ids 42000..42099)
 
+---
+
+## Host Mirror Recipe
+
+To enable a host mirror for dashboard viewing, start the teleop web server with the MAVLink mirror flag:
+
+```bash
+python scripts/teleop_web.py --mavlink-mirror 14650
+```
+
+Then launch RViz with the twin backend:
+
+```bash
+scripts/twin.sh backend:=robot mirror_port:=14650 rviz:=true foxglove:=false
+```
+
+### Notes
+- The dashboard retains sole control of the robot; the mirror sends no heartbeat or commands.
+- Use a separate port per viewer for multiple dashboards.
+- The link is legacy for maintenance/recovery and legacy speech; existing supported behavior is retained.
+
+---
+
+
 `OPENMBOT_HW` (42150, at most 5 Hz on change, 1 Hz keep-alive, 70 B) carries the hardware layer state: `shield_state` (0 ok, 1 silent, 2 answering_but_unpowered, 3 chassis_off), `shield_flags` (bit0 needs_power_cycle, bit1 chassis sense used, bit2 chassis sense valid, bit3 reset running), `shield_attempts`, `chassis_mv`, the last reset record (`reset_level`, `reset_seq`, `reset_ok_mask`, `reset_failed_mask`, one bit per step in the order of [POWER.md](POWER.md) "Full reset"), `power_level`, `cpu_mhz` and `periph_actual[12]` / `periph_mode[12]` (index = peripheral id above; actual 0 off, 1 on, 2 reduced, 3 unknown; index 11 is not a peripheral: `periph_actual[11]` is the colour-sensor LED brightness, always 255 = unsupported, `periph_mode[11]` 0; the peripheral command with id `color` accepts only `param3` = 0 and refuses any other value, see DRIVERS.md). While the shield needs a power cycle a CRITICAL `STATUSTEXT` "Power cycle: unplug USB, chassis off 10 s, on" repeats every 10 s. The reboot variants and the peripheral command are answered by `native_mavlink.c` (signature check and signed `COMMAND_ACK` as in `native_mavlink_cmd.c`, which stays motion-only).
 
 `firmware/core/mavlink/openmbot.xml` defines the two messages above, OPENMBOT_POWER (42220, the power-state model, docs/POWER.md "Power state") and OPENMBOT_HW (standalone dialect, primitive fields only). The C headers in `firmware/core/mavlink/` and the host module `openmbot/mavlink_openmbot.py` are generated from it with `python -m pymavlink.tools.mavgen --wire-protocol 2.0 --lang C|Python3`; re-generate both together. Values come from native snapshots only: `presentation.c` (a short spinlock copy fed by `native_core.leds/leds_off/sonar_eyes/color_light`, `native_core.present_screen(tag)` from `status_display.py` after each LCD redraw, and the audio tone/PCM/stream entry points), `quad_color_read`, `openmbot_fusion_read` and `openmbot_motion_status`. The send path does no I2C or UART access and no allocation. Both messages are unicast to the peer (never broadcast), sent only when their content changed, at most every 100 ms, and once per second as keep-alive. Size on the wire: 27 B and 57 B, so at most 840 B/s when everything changes continuously and about 84 B/s idle. The quad colour bytes are raw (not yet mapped to colours; the host shows them as grey levels), the stop reason uses the `motion_stop_t` order (0 idle, 1 requested, 2 expired, 3 encoder stale, 4 wheel stalled, 5 session changed, 6 VM reset, 7 maintenance, 8 watchdog failure, 9 link lost, 10 chassis off, 11 battery critical), the LED frame is the colour list before the firmware's gamma and brightness stage.

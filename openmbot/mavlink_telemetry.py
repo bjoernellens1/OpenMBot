@@ -103,8 +103,12 @@ class MavlinkTelemetry:
         if not available() or self._thread is not None:
             return self
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.bind(self._bind)
-        sock.settimeout(0.2)
+        try:
+            sock.bind(self._bind)
+            sock.settimeout(0.2)
+        except Exception:
+            sock.close()
+            raise
         self._sock = sock
         self._running = True
         self._thread = threading.Thread(target=self._run, args=(sock,), name="mavlink-telemetry", daemon=True)

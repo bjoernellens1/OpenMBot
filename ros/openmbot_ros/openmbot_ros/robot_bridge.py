@@ -39,6 +39,9 @@ class RobotBridge(Node):
             raise ValueError("A MAVLink mirror requires motion disabled and protocol=mavlink")
 
         def open_link(timeout_s):
+            if self._mirror_port:
+                # Mirror mode is passive: receiving is fed by the loopback subscriber, never by a backend.
+                raise RuntimeError("Mirror mode does not open a robot backend")
             connection = open_backend(
                 self._protocol, self.get_parameter("host").value, self.get_parameter("port").value,
                 key, timeout_s, self._allow_motion,
@@ -133,7 +136,10 @@ class RobotBridge(Node):
         return response
 
     def _publish(self):
-        if not self._link.connected and not self._reconnect():
+        if self._mirror_port:
+            if not self._link.connected:
+                return  # passive mirror: nothing to reconnect
+        elif not self._link.connected and not self._reconnect():
             return
         if self._governor is not None:
             try:
