@@ -262,3 +262,23 @@ def test_wait_slam_applied_returns_on_the_published_flag_and_times_out(robot):
 def test_corrupt_packets_do_not_raise(robot):
     feed(robot, b"\xfd\x01\x00\x00\x00\x01\x01\x94\xa4\x00garbage")
     assert robot.slam_snapshot() == (None, None)
+
+
+def test_slam_control_sends_command_42120_and_reports_duplicates(robot, monkeypatch):
+    sent = []
+    replies = iter([
+        mav2.MAVLink_command_ack_message(42120, mav2.MAV_RESULT_ACCEPTED),
+        mav2.MAVLink_command_ack_message(42120, mav2.MAV_RESULT_ACCEPTED, result_param2=20),
+        mav2.MAVLink_command_ack_message(42120, mav2.MAV_RESULT_DENIED, result_param2=19),
+    ])
+
+    def send(command, *params):
+        sent.append((command, *params))
+        return next(replies)
+
+    monkeypatch.setattr(robot, "_command", send)
+    assert robot.slam_control(slam_wire.SLAM_SWEEP_BEGIN, 7) == {"accepted": True, "duplicate": False, "reason": 0, "result": 0}
+    assert robot.slam_control(slam_wire.SLAM_SWEEP_BEGIN, 7)["duplicate"]
+    refused = robot.slam_control(slam_wire.SLAM_SWEEP_END, 8)
+    assert not refused["accepted"] and refused["reason"] == slam_wire.SLAM_GENERATION_MISMATCH
+    assert sent == [(42120, 4.0, 7.0), (42120, 4.0, 7.0), (42120, 5.0, 8.0)]

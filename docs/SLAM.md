@@ -483,14 +483,20 @@ rounding scale.
 - Long featureless corridors: only the two side walls are seen; the position along the corridor is unobservable (colour marks or a corner help).
 - Floor echo and tilt handling are modelled in the simulator only.
 
-The wall-line method is a simulator and portable-kernel experiment. The live dashboard preview uses the grid particle filter described above.
+The dashboard supports the host grid preview and a separate wall overlay from the opt-in firmware test release.
 
 
 ## Firmware test release
 
-Build the opt-in profile with `OPENMBOT_SLAM=1 scripts/build_firmware.sh --work ~/.cache/openmbot-slam-test`. A standard build excludes the SLAM task and telemetry. The test image starts with SLAM disabled and requires a signed `OPENMBOT_SLAM_CONTROL` command to enable it. The dashboard sends these commands from its **Onboard SLAM preview** card. Start and end a manual sweep around one full turn. The device ends the sweep near 320 paired sonar samples if it reaches its buffer limit. It can suggest a sweep and never issues a drive command.
+Build the opt-in profile with `OPENMBOT_SLAM=1 scripts/build_firmware.sh --work ~/.cache/openmbot-slam-test`. A standard build excludes the SLAM task and telemetry. The test image starts with SLAM disabled and requires a signed `OPENMBOT_SLAM_CONTROL` command to enable it. The dashboard sends these commands from its **Onboard SLAM preview** card. Start and end a manual sweep around one full turn. The device ends the sweep at 312 paired sonar samples if it reaches its buffer limit. It can suggest a sweep and never issues a drive command.
 
 The estimator feeds raw timestamped sonar and the fused quaternion from its pose stream to a bounded, non-blocking ring. An independent lower-priority task processes that stream and publishes the latest correction at the processed odometry timestamp. `OPENMBOT_SLAM_STATE` (42260) reports pose, uncertainty and telemetry counters. `OPENMBOT_SLAM_WALL` (42261) sends a frozen wall set over multiple datagrams. The host replaces a wall set only after every packet of the same generation, cycle and snapshot timestamp arrives. MAVLink `TIMESYNC` detects clock restarts. Standard ODOMETRY remains the local motion estimate.
+
+### Bench checks
+
+The SLAM worker consumes the onboard ultrasonic stream. MAVLink `DISTANCE_SENSOR` is scheduled at 10 Hz. The ultrasonic driver requests a report every 30 ms in push mode and falls back to bus polling. Before a sweep, measure the acquisition mode and rate in `native_core.drivers()['ultrasonic']` using `mode`, `rate_hz`, `push_rx` and `no_echo`. See the [driver hardware checklist](DRIVERS.md#hardware-checklist).
+
+A sweep needs at least 60 echoes that pass pairing and attitude checks, before the cap of 312 paired samples. One revolution in 6.5 seconds at 10 Hz gives about 65 raw samples, so a few misses can prevent a fit. The opt-in PSRAM configuration also places some Wi-Fi and lwIP static data in PSRAM. Compare MAVLink timing and link jitter with the matching drive profile, and record the SLAM task's `stack_free_bytes` and `cpu_us_per_s`.
 
 ### Gazebo sensor replay
 
@@ -501,6 +507,6 @@ Gazebo Harmonic seed 42120 recorded a flat route with three sweeps, a forward di
 | Recorded sensors | 2.0 cm / 1.28° | 1.0 cm / 0.45° |
 | Injected wheel scale and gyro bias | 7.8 cm / 9.83° | 1.5 cm / 0.60° |
 
-The C and Python pipelines found four matching walls in both replays. Their terminal positions agreed within 1 µm. A third replay removed 86 valid echoes in bursts and added 0.45 m to another 27 echoes. With the injected wheel and gyro errors, SLAM kept four walls and finished 2.6 cm and 0.98° from Gazebo truth. These synthetic range faults exercise dropout and delayed-return behavior. Real sonar, physical slip during sweeps and the installed firmware still need bench validation.
+The C and Python pipelines found four matching walls in both replays. Their terminal positions agreed within 1 µm. A third replay removed 86 valid echoes in bursts and added 0.45 m to another 27 echoes. With the injected wheel and gyro errors, SLAM kept four walls and finished 2.6 cm and 0.98° from Gazebo truth. These synthetic range faults exercise dropout and delayed-return behavior. Decimating the original sonar trace to 10 Hz retained two walls with the recorded sensors and one with injected wheel and gyro errors. In the latter replay the final error was 7.3 cm and 9.82° after SLAM, close to the uncorrected 7.8 cm and 9.83°. Real sonar, physical slip during sweeps and the installed firmware still need bench validation.
 
 The next localization step is to apply a quality-gated, timestamp-matched map-to-odometry transform to the global map. The controller and local obstacle map should retain continuous fused odometry. Feeding SLAM corrections back into the onboard estimate needs separate validation of innovations, dropouts, false wall matches and relocalization against independent pose truth.
