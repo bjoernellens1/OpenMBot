@@ -205,5 +205,6 @@ if("$ENV{OPENMBOT_CONTACT}" STREQUAL "1")
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_CONTACT=1)
     target_sources(usermod_openmbot_core INTERFACE
         ${CMAKE_CURRENT_LIST_DIR}/contact_logic.c
-        ${CMAKE_CURRENT_LIST_DIR}/contact_feed.c)
+        ${CMAKE_CURRENT_LIST_DIR}/contact_feed.c
+        ${CMAKE_CURRENT_LIST_DIR}/contact_capture.c)
 endif()

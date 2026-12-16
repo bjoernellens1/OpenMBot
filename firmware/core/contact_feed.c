@@ -2,6 +2,8 @@
 // See contact_feed.h and docs/CONTACT.md.
 #include "contact_feed.h"
 
+#include "contact_capture.h"
+
 #include <string.h>
 
 #define G_MS2 9.80665f
@@ -28,6 +30,7 @@ typedef struct {
     float a_scale, g_scale, ax_full, up_g[3];
     float cmd_v, cmd_w, wheel_v, wheel_w, sonar_m, sonar_age_s, bias;
     bool wheel_fresh, up_valid;
+    cap_rec_t proto;               // per-burst part of a capture record
     int64_t t_next, period_us;
     bool clock_ok;
     float range_ms2;
@@ -38,6 +41,10 @@ typedef struct {
 static ctx_slot_t ctx_slot;
 static event_slot_t event_slot;
 static feed_t feed;
+
+static int16_t to_i16(float v) {
+    return v >= 32767.0f ? 32767 : (v <= -32768.0f ? -32768 : (int16_t)v);
+}
 
 void contact_feed_init(void) {
     memset(&ctx_slot, 0, sizeof(ctx_slot));
@@ -140,6 +147,15 @@ void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, 
     f->sonar_m = x->sonar_us != 0 ? x->sonar_m : 0.0f;
     const int64_t age = newest_us - x->sonar_us;
     f->sonar_age_s = x->sonar_us != 0 && age > 0 ? (float)age * 1e-6f : 0.0f;
+    f->proto.cmd_v_mms = (int16_t)(cmd_word & 0xFFFFu);
+    f->proto.cmd_w_mrads = (int16_t)(cmd_word >> 16);
+    f->proto.wheel_v_mms = to_i16(x->wheel_v_mps * 1000.0f);
+    f->proto.wheel_w_mrads = to_i16(x->wheel_w_rps * 1000.0f);
+    f->proto.sonar_mm = (uint16_t)(f->sonar_m > 0.0f ? (f->sonar_m < 65.0f ? f->sonar_m * 1000.0f : 65000.0f) : 0.0f);
+    f->proto.sonar_age_ms = (uint16_t)(f->sonar_age_s < 65.0f ? f->sonar_age_s * 1000.0f : 65000.0f);
+    f->proto.up[0] = to_i16(x->up[0] * 16384.0f);
+    f->proto.up[1] = to_i16(x->up[1] * 16384.0f);
+    f->proto.up[2] = to_i16(x->up[2] * 16384.0f);
     f->cmd_v = (float)(int16_t)(cmd_word & 0xFFFFu) * 0.001f;
     f->cmd_w = (float)(int16_t)(cmd_word >> 16) * 0.001f;
 
@@ -176,34 +192,38 @@ void contact_feed_sample(const int16_t a[3], const int16_t g[3]) {
     const int64_t t = f->t_next;
     f->t_next += f->period_us;
     ++f->stats.samples;
-    if (!f->up_valid) {
-        ++f->stats.skipped_no_up;
-        return;
-    }
     const bool clipped = a[0] >= 32767 || a[0] <= -32768 || a[1] >= 32767 || a[1] <= -32768 || a[2] >= 32767 || a[2] <= -32768;
     f->stats.clipped += clipped;
-    contact_in_t in;
-    in.t_us = t;
-    in.ax = (float)a[0] * f->a_scale - f->up_g[0];
-    in.ay = (float)a[1] * f->a_scale - f->up_g[1];
-    in.az = (float)a[2] * f->a_scale - f->up_g[2];
-    in.gz_rps = GYRO_Z_SIGN * (float)g[2] * f->g_scale - f->bias;
-    in.up_x = f->up_g[0] * (1.0f / G_MS2);
-    in.up_y = f->up_g[1] * (1.0f / G_MS2);
-    in.up_z = f->up_g[2] * (1.0f / G_MS2);
-    in.up_valid = true;
-    in.cmd_v_mps = f->cmd_v;
-    in.cmd_w_rps = f->cmd_w;
-    in.wheel_v_mps = f->wheel_v;
-    in.wheel_w_rps = f->wheel_w;
-    in.wheel_fresh = f->wheel_fresh;
-    in.sonar_m = f->sonar_m;
-    in.sonar_age_s = f->sonar_age_s;
-    in.clipped = clipped;
-    contact_event_t e;
-    if (contact_step(&f->c, &in, &e)) {
-        publish_event(&e);
+    uint8_t trigger = 0;
+    if (!f->up_valid) {
+        ++f->stats.skipped_no_up;
+    } else {
+        contact_in_t in;
+        in.t_us = t;
+        in.ax = (float)a[0] * f->a_scale - f->up_g[0];
+        in.ay = (float)a[1] * f->a_scale - f->up_g[1];
+        in.az = (float)a[2] * f->a_scale - f->up_g[2];
+        in.gz_rps = GYRO_Z_SIGN * (float)g[2] * f->g_scale - f->bias;
+        in.up_x = f->up_g[0] * (1.0f / G_MS2);
+        in.up_y = f->up_g[1] * (1.0f / G_MS2);
+        in.up_z = f->up_g[2] * (1.0f / G_MS2);
+        in.up_valid = true;
+        in.cmd_v_mps = f->cmd_v;
+        in.cmd_w_rps = f->cmd_w;
+        in.wheel_v_mps = f->wheel_v;
+        in.wheel_w_rps = f->wheel_w;
+        in.wheel_fresh = f->wheel_fresh;
+        in.sonar_m = f->sonar_m;
+        in.sonar_age_s = f->sonar_age_s;
+        in.clipped = clipped;
+        contact_event_t e;
+        if (contact_step(&f->c, &in, &e)) {
+            publish_event(&e);
+            trigger = CAP_KIND_EVENT;
+        }
     }
+    contact_capture_push(&f->proto, t, a, g,
+        (uint8_t)((f->up_valid ? CAP_F_UP_VALID : 0) | (f->wheel_fresh ? CAP_F_WHEEL_FRESH : 0) | (clipped ? CAP_F_CLIPPED : 0)), trigger);
 }
 
 contact_feed_stats_t contact_feed_stats(void) {

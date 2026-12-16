@@ -17,6 +17,10 @@
 #include "mbedtls/sha256.h"
 
 #include "motion.h"
+#if OPENMBOT_CONTACT
+#include "contact_capture.h"
+#include "contact_feed.h"
+#endif
 #include "native_ota.h"
 #include "native_link.h"
 
@@ -39,6 +43,13 @@ enum {
     OP_END = 3,
     OP_CONFIRM = 0x10,
     OP_STATE = 0x11,
+    #if OPENMBOT_CONTACT
+    OP_CAP_INFO = 0x20,   // docs/CONTACT.md "Capture": raw IMU capture export, refused while a motion lease is active
+    OP_CAP_READ = 0x21,
+    OP_CAP_MARK = 0x22,
+    CAP_REPLY_EXTRA = 6 + CAP_READ_MAX * CAP_REC_BYTES,
+    CAP_READ_MIN_US = 2000,
+    #endif
     ST_OK = 0,
     ST_BAD_REQUEST = 1,
     ST_ARMED = 2,
@@ -74,7 +85,11 @@ static ota_t ota = {.fd = -1};
 static int64_t reboot_at_us;
 static uint8_t rx_buffer[HEADER_BYTES + MAX_PAYLOAD + TAG_BYTES];
 static uint8_t mac_input[1 + 4 + HEADER_BYTES + MAX_PAYLOAD];
+#if OPENMBOT_CONTACT
+static uint8_t tx_buffer[HEADER_BYTES + 1 + CAP_REPLY_EXTRA + TAG_BYTES];
+#else
 static uint8_t tx_buffer[HEADER_BYTES + 1 + OPENMBOT_OTA_LABEL_MAX + 1 + TAG_BYTES];
+#endif
 
 static bool md_start(mbedtls_md_context_t *md, const uint8_t *key) {
     mbedtls_md_init(md);
@@ -226,6 +241,50 @@ static uint8_t finish_update(void) {
     return ST_OK;
 }
 
+#if OPENMBOT_CONTACT
+// Capture export (docs/CONTACT.md): read only, never while a lease is active, at most one chunk per CAP_READ_MIN_US so it cannot starve the
+// control and pose tasks. Mark is O(1) (an atomic flag the IMU task consumes) and allowed at any time.
+static uint8_t handle_capture(const uint8_t *payload, size_t length) {
+    static int64_t last_read_us;
+    if (payload[0] == OP_CAP_MARK) {
+        contact_capture_request_mark();
+        return length == 1 ? ST_OK : ST_BAD_REQUEST;
+    }
+    const openmbot_motion_status_t motion = openmbot_motion_status();
+    if (!contact_capture_export_allowed(motion.owner != 0, motion.driving)) {
+        return ST_ARMED;
+    }
+    static uint8_t extra[CAP_REPLY_EXTRA];  // the Link task is the only user: not on its stack
+    if (payload[0] == OP_CAP_INFO) {
+        if (length != 1) {
+            return ST_BAD_REQUEST;
+        }
+        uint8_t sha[16] = {0};
+        const esp_app_desc_t *desc = esp_ota_get_app_description();
+        if (desc != NULL) {
+            memcpy(sha, desc->app_elf_sha256, sizeof(sha));
+        }
+        const uint32_t n = contact_capture_info(extra, esp_timer_get_time(), sha, contact_feed_stats().resyncs);
+        return reply(ST_OK, extra, n) ? 0xFF : ST_FLASH;
+    }
+    if (length != 7 || payload[6] == 0) {  // buffer, index u32, count
+        return ST_BAD_REQUEST;
+    }
+    const int64_t now = esp_timer_get_time();
+    if (now - last_read_us < CAP_READ_MIN_US) {
+        vTaskDelay(1);
+    }
+    last_read_us = esp_timer_get_time();
+    const uint32_t index = payload[2] | (uint32_t)payload[3] << 8 | (uint32_t)payload[4] << 16 | (uint32_t)payload[5] << 24;
+    uint8_t flags;
+    const uint32_t n = contact_capture_read(payload[1], index, payload[6], extra + 6, &flags);
+    extra[0] = flags;
+    extra[1] = (uint8_t)n;
+    memcpy(extra + 2, &index, 4);  // little endian target
+    return reply(ST_OK, extra, 6 + (size_t)n * CAP_REC_BYTES) ? 0xFF : ST_FLASH;
+}
+#endif
+
 // Returns a status; nonzero closes the session (after an error reply).
 static uint8_t handle(const uint8_t *payload, size_t length, bool *reboot) {
     switch (payload[0]) {
@@ -270,6 +329,12 @@ static uint8_t handle(const uint8_t *payload, size_t length, bool *reboot) {
             memcpy(extra + 1, label, n);
             return reply(ST_OK, extra, 1 + n) ? 0xFF : ST_FLASH;  // 0xFF: reply already sent
         }
+        #if OPENMBOT_CONTACT
+        case OP_CAP_INFO:
+        case OP_CAP_READ:
+        case OP_CAP_MARK:
+            return ota.phase == PHASE_IDLE ? handle_capture(payload, length) : ST_STATE;
+        #endif
         default:
             return ST_BAD_REQUEST;
     }

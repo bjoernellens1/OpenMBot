@@ -32,7 +32,7 @@ def lib(tmp_path_factory):
         pytest.skip("no gcc")
     out = tmp_path_factory.mktemp("feed") / "feed.so"
     subprocess.run([gcc, *STRICT, "-DCONTACT_FEED_TEST", "-shared", "-fPIC", "-I", str(CORE), "-o", str(out), str(ROOT / "tests/contact_feed_host.c"),
-                    str(CORE / "contact_feed.c"), str(CORE / "contact_logic.c"), "-lpthread"], check=True, capture_output=True)
+                    str(CORE / "contact_feed.c"), str(CORE / "contact_capture.c"), str(CORE / "contact_logic.c"), "-lpthread"], check=True, capture_output=True)
     lib = ctypes.CDLL(str(out))
     lib.h_ctx.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.c_int64, ctypes.c_float, ctypes.c_int64, ctypes.c_float]
     lib.h_begin.argtypes = [ctypes.c_int64, ctypes.c_int32, ctypes.c_uint32, ctypes.c_float, ctypes.c_float, ctypes.c_uint32]
@@ -180,8 +180,8 @@ FORBIDDEN = (r"\b(malloc|calloc|realloc|free|heap_caps_\w+|printf|fprintf|snprin
 def test_imu_hook_and_the_per_sample_path_call_nothing_forbidden():
     imu = (CORE / "drivers/imu.c").read_text()
     blocks = re.findall(r"#if OPENMBOT_CONTACT\n(.*?)#endif", imu, re.S)
-    assert len(blocks) == 3, "include, begin and sample hooks"
-    hook = re.sub(r"//[^\n]*", "", "\n".join(blocks[1:]))
+    assert len(blocks) == 4, "include, begin, sample hooks and the capture storage in openmbot_imu_start"
+    hook = re.sub(r"//[^\n]*", "", "\n".join(blocks[1:3]))
     calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", hook))
     assert calls == {"contact_feed_begin", "contact_feed_sample", "openmbot_motion_command_word"}, calls
     assert not re.search(FORBIDDEN, hook)
@@ -193,10 +193,10 @@ def test_imu_hook_and_the_per_sample_path_call_nothing_forbidden():
         assert not re.search(r"\b(for|while|do)\b", body.replace("for (int", "FOR")) or fn == "contact_feed_begin"
     sample = feed[feed.index("void contact_feed_sample("):]
     sample = sample[:sample.index("\n}\n")]
-    assert not re.search(r"\b(for|while)\b", sample) and set(re.findall(r"\b([a-z_]\w*)\s*\(", sample)) <= {"contact_feed_sample", "contact_step", "publish_event", "if", "sizeof"}
+    assert not re.search(r"\b(for|while)\b", sample) and set(re.findall(r"\b([a-z_]\w*)\s*\(", sample)) <= {"contact_feed_sample", "contact_step", "publish_event", "contact_capture_push", "if", "sizeof"}
     # the whole file: no allocation, logging, blocking or ESP-IDF include; init is the only memset user
     assert not re.search(FORBIDDEN.replace("|memset", ""), feed.replace("memset(", "MEMSET("))
-    assert sorted(re.findall(r'#include\s+[<"]([^>"]+)[>"]', feed)) == ["contact_feed.h", "string.h"]
+    assert sorted(re.findall(r'#include\s+[<"]([^>"]+)[>"]', feed)) == ["contact_capture.h", "contact_feed.h", "string.h"]
     assert feed.count("memset(") == 3 and "contact_feed_init" in feed[:feed.index("memset(") + 200]
 
 
@@ -219,3 +219,10 @@ def test_default_build_does_not_compile_the_wiring():
             elif not any(depth) and re.search(r"contact", line, re.I) and not s.startswith(("//", "/*", "*")):
                 kept.append(line)
         assert not kept, (path.name, kept)
+
+
+def test_capture_adds_a_bounded_cost_per_sample(lib):
+    base = min(lib.h_bench_ns(400_000, 20) for _ in range(5))
+    with_capture = min(lib.h_bench_ns(400_000, -20) for _ in range(5))
+    print(f"per-sample feed path with the capture ring attached: {with_capture:.1f} ns (without {base:.1f} ns)")
+    assert with_capture < 1200, with_capture

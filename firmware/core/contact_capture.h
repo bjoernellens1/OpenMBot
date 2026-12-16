@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: MIT */
+// Raw IMU capture ring for the supervised impact session (docs/CONTACT.md "Capture"). Opt-in with OPENMBOT_CONTACT. Pure C, portable: the platform
+// glue attaches the storage (PSRAM on the robot), the IMU task is the only writer, the Link task only reads, and only while no motion lease
+// is active. Nothing here blocks, allocates or logs.
+//
+// One 40-byte record per IMU sample (200 Hz): the raw chip counts and the device time before any aggregation, plus the context the detector
+// used for that sample. A trigger (a contact event, or a host mark) freezes [-1 s, +1 s] around it into one of CAP_SLOTS fixed slots so the
+// ring can keep overwriting.
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+enum {
+    CAP_REC_BYTES = 40,
+    CAP_SLOTS = 4,
+    CAP_PRE = 200,                 // 1 s at 200 Hz before the trigger sample
+    CAP_POST = 200,                // 1 s after
+    CAP_WIN = CAP_PRE + CAP_POST,
+    CAP_RING_DEFAULT = 9000,       // 45 s at 200 Hz, 360 000 bytes
+    CAP_READ_MAX = 24,             // records per read reply (960 bytes)
+    CAP_MARGIN = 64,               // a ring read must stay this many records behind the writer
+    CAP_INFO_BYTES = 4 + 4 * 4 + 5 * 4 + 8 + 16 + CAP_SLOTS * 20,
+};
+
+// cap_rec_t.flags
+enum { CAP_F_UP_VALID = 1, CAP_F_WHEEL_FRESH = 2, CAP_F_CLIPPED = 4, CAP_F_EVENT = 8, CAP_F_MARK = 16 };
+// trigger kinds
+enum { CAP_KIND_EVENT = 1, CAP_KIND_MARK = 2 };
+// read status flags
+enum { CAP_R_OVERWRITTEN = 1, CAP_R_UNAVAILABLE = 2 };
+
+typedef struct __attribute__((packed)) {
+    int64_t t_us;                  // device clock (esp_timer) of the sample
+    int16_t a[3], g[3];            // raw chip counts
+    int16_t cmd_v_mms, cmd_w_mrads;
+    int16_t wheel_v_mms, wheel_w_mrads;
+    uint16_t sonar_mm, sonar_age_ms;  // 0 mm = no echo; age saturates at 65535
+    int16_t up[3];                 // gravity-up vector in the body frame, 1/16384
+    uint8_t flags, kind;           // CAP_F_*, kind of the trigger when CAP_F_EVENT or CAP_F_MARK
+} cap_rec_t;
+
+typedef char cap_rec_size_must_be_40[sizeof(cap_rec_t) == CAP_REC_BYTES ? 1 : -1];
+
+typedef struct {
+    uint32_t records;              // written since boot (the ring's absolute index of the next sample)
+    uint32_t capacity;
+    uint32_t clipped;
+    uint32_t triggers, trigger_dropped, slot_overwrites;
+    uint32_t marks;
+} cap_stats_t;
+
+// Platform: hand over the storage once, before the IMU task runs. ring: capacity records, slots: CAP_SLOTS * CAP_WIN records.
+void contact_capture_attach(cap_rec_t *ring, uint32_t capacity, cap_rec_t *slots);
+bool contact_capture_attached(void);
+// IMU task: one sample. trigger = 0 none, else CAP_KIND_*. A pending host mark turns into a trigger on this sample.
+void contact_capture_push(const cap_rec_t *proto, int64_t t_us, const int16_t a[3], const int16_t g[3], uint8_t flags, uint8_t trigger);
+
+// Any task: ask the producer to freeze a window at its next sample.
+void contact_capture_request_mark(void);
+cap_stats_t contact_capture_stats(void);
+
+// Reader (Link task), only while disarmed. Fills CAP_INFO_BYTES, little endian; returns the length.
+uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], uint32_t feed_resyncs);
+// buffer 0 = the ring (index = absolute record index), 1..CAP_SLOTS = a frozen window (index within the window).
+// Copies up to max_n records into out (n * CAP_REC_BYTES) and returns the number copied; *flags gets CAP_R_*.
+uint32_t contact_capture_read(uint8_t buffer, uint32_t index, uint32_t max_n, uint8_t *out, uint8_t *flags);
+
+// Export gate: true when the Link task may serve ring or slot reads (no motion lease, nothing driving).
+bool contact_capture_export_allowed(bool lease_active, bool driving);

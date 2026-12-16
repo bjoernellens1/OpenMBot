@@ -5,11 +5,19 @@
 #include <string.h>
 #include <time.h>
 
+#include "contact_capture.h"
 #include "contact_feed.h"
 
 bool contact_feed_test_ctx_read(contact_ctx_t *out);
 
-void h_init(void) { contact_feed_init(); }
+static cap_rec_t cap_ring[CAP_RING_DEFAULT], cap_slots[CAP_SLOTS * CAP_WIN];
+void h_init(void) { contact_feed_init(); contact_capture_attach(0, 0, 0); }
+void h_attach(int capacity) { contact_capture_attach(cap_ring, (uint32_t)capacity, cap_slots); }
+long h_capture(cap_stats_t *s) { *s = contact_capture_stats(); return (long)sizeof(*s); }
+int h_info(uint8_t *out) { const uint8_t sha[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}; return (int)contact_capture_info(out, 123456789, sha, 7); }
+int h_read(int buffer, uint32_t index, int n, uint8_t *out, uint8_t *flags) { return (int)contact_capture_read((uint8_t)buffer, index, (uint32_t)n, out, flags); }
+void h_mark(void) { contact_capture_request_mark(); }
+int h_allowed(int lease, int driving) { return contact_capture_export_allowed(lease, driving); }
 void h_ctx(int up_valid, int wheel_valid, float v, float w, int64_t wheel_us, float sonar_m, int64_t sonar_us, float bias) {
     contact_ctx_t c = {.up_valid = up_valid, .wheel_valid = wheel_valid, .up = {0, 0, 1}, .bias_rps = bias, .wheel_v_mps = v,
         .wheel_w_rps = w, .wheel_us = wheel_us, .sonar_m = sonar_m, .sonar_us = sonar_us};
@@ -71,6 +79,12 @@ long h_stress(long reads, long *torn) {
 // in samples (0 = none), like contact_bench_ns.
 double h_bench_ns(long n, long period) {
     contact_feed_init();
+    if (period < 0) {  // capture attached, trigger every |period| samples
+        contact_capture_attach(cap_ring, CAP_RING_DEFAULT, cap_slots);
+        period = -period;
+    } else {
+        contact_capture_attach(0, 0, 0);
+    }
     h_ctx(1, 1, 0.3f, 0.0f, 1000, 1.0f, 1000, 0.0f);
     volatile int sink = 0;
     struct timespec t0, t1;
