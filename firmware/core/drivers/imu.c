@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 // CyberPi onboard IMU driver (docs/MAVLINK.md, firmware/core/README.md). Device 0x69 on the
 // board_io I2C bus, MPU-6050-compatible register map, WHO_AM_I reads 0x2e on this unit.
-// Preprocessing runs on the chip: DLPF ~42 Hz, 200 Hz sample rate, +/-500 dps, +/-8 g, accel+gyro FIFO.
+// Preprocessing runs on the chip: DLPF ~42 Hz, 200 Hz sample rate, +/-500 dps, accel+gyro FIFO.
 // The tick path (imu_task poll) allocates nothing, never prints and only takes the spinlock
 // to copy/publish a struct.
 
@@ -55,7 +55,6 @@
 #define SMPLRT_DIV_200HZ 4       // 1 kHz gyro rate with DLPF on / (1 + 4)
 #define DLPF_42HZ 3              // CONFIG[2:0] = 3: gyro 42 Hz, accel 44 Hz
 #define GYRO_FS_500DPS 0x08
-#define ACCEL_FS_8G 0x10         // ACCEL_CONFIG AFS_SEL = 2: +/-8 g, 4096 LSB/g (the chip resets to +/-2 g; docs/CONTACT.md "Accelerometer range")
 #define NOMINAL_RATE_HZ 200.0f
 #define DIRECT_RATE_HZ 100.0f
 #define FIFO_SAMPLE_BYTES 14     // accel xyz, temp, gyro xyz (this MPU-6886/6887-family chip always packs temp; measured: 12-byte packets misaligned)
@@ -358,7 +357,6 @@ static esp_err_t bring_up(bool reset) {
     if ((error = write_reg(REG_SMPLRT_DIV, SMPLRT_DIV_200HZ)) != ESP_OK
         || (error = write_reg(REG_CONFIG, DLPF_42HZ)) != ESP_OK
         || (error = write_reg(REG_GYRO_CONFIG, GYRO_FS_500DPS)) != ESP_OK
-        || (error = write_reg(REG_ACCEL_CONFIG, ACCEL_FS_8G)) != ESP_OK
         || (error = write_reg(REG_FIFO_EN, 0x00)) != ESP_OK) {
         return error;
     }

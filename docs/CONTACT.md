@@ -183,19 +183,6 @@ Latency on the robot adds what the replay does not model: the chip FIFO is drain
 20 ms later (15 to 35 ms in total from impact to event). The existing wheel stall rule (`motion_stall.h`) disarms a moving wheel after 220 ms without progress (450 ms from
 standstill), so the contact event is roughly 200 ms earlier than the stall rule for a wall that stops the wheels, and only differs by that much.
 
-## Accelerometer range (+/-8 g)
-
-`drivers/imu.c` writes `ACCEL_CONFIG` (0x1C) = 0x10 (AFS_SEL 2, +/-8 g, 4096 LSB/g) next to `GYRO_CONFIG` in `configure()`; before, the register kept its reset value
-+/-2 g (16384 LSB/g) and a wall stop clipped for two or three samples. `accel_lsb_per_g` is derived from the read-back register, so every consumer follows without a
-change: `estimation.c` (`imu_window`, `attitude_pass`: window means in g), `selftest.c` (mg values), `native_mavlink.c` (SCALED_IMU in mG), `imu_burst_check.h` and `one_g()`
-(they divide by the scale). `contact_feed.c` sets the detector's saturation level to 92 % of the full scale it reads from the same value (18 m/s^2 at +/-2 g, 72 at +/-8 g).
-Trade-off: one count is 4 times larger (0.24 mg instead of 0.06 mg, 2.4 mm/s^2). The chip's own noise at the 44 Hz filter is about 2 mg rms, so the quantisation
-step stays below the noise floor and the rest tests (`REST_ACCEL_BAND_G` 0.06 g, `REST_ACCEL_SPREAD_G` 0.04 g) and the 2 m/s^2 detection threshold (800 counts) are unaffected;
-the fixed count tolerances of the burst self-check (1500 and 600 counts) become four times looser in g. The wake-on-motion threshold register is in mg (4 mg LSB) and
-does not depend on the range. **Not measured on hardware:** the 1 g rest reading at 4096 LSB/g, the noise at the new range, and the self-test limits; check
-`openmbot_imu_read()` `accel_cfg == 0x10`, `accel_lsb_per_g == 4096` and a rest norm near 1 g before the first impact session. The change is its own commit
-(`tests/test_imu_accel_range.py`) and can be dropped on its own: the detector then runs at +/-2 g with the saturation rule.
-
 ## Build flag and tests
 
 `OPENMBOT_CONTACT=1` in the environment (build script: `OPENMBOT_CONTACT=1 scripts/build_firmware.sh ...`) adds `contact_logic.c` and the definition; the default build is unchanged
@@ -234,6 +221,6 @@ Not done, on purpose:
    neither available in this slice.
 2. **Telemetry.** A private MAVLink message, proposed `OPENMBOT_CONTACT_EVENT` (id 42280, in the range after the SLAM messages), with the event counter, the last event's time, direction, peak,
    dv, confidence, sonar state and range; plus the Python decoder and test. `contact_stats_t` already carries these fields. `openmbot.xml` and the generated headers are not touched here.
-3. **Accelerometer range.** Done in its own commit, see [Accelerometer range](#accelerometer-range-8-g); the 8 g sensitivity still has to be checked against the 1 g rest test on the robot.
+3. **Accelerometer range.** Write `ACCEL_CONFIG` for +/-8 g (or at least 4 g) in `drivers/imu.c`: at +/-2 g every hit above 0.2 m/s clips (this changes `accel_lsb_per_g`, which the attitude path already reads back, and needs the 8 g sensitivity re-checked against the 1 g rest test).
 4. **Real data.** The impact session above, then recalibration of the six numbers in the threshold table.
 5. The pickup case wants the lift detection of the planned handling guard (`origin/feat/handling`) and the slip and lifted states of `origin/feat/stuck-detect` rather than the minimal tilt and vertical rules here.
