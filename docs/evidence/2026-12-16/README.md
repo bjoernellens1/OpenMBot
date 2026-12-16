@@ -36,6 +36,10 @@ The separate ±8 g image used 4096 counts/g. The stationary IMU measured 4093 co
 - [Rear turning impact](rear-turning-8g.npz) reached the wall at about 0.25 m/s measured wheel speed. The strongest raw longitudinal sample was 14,860 counts, or 3.63 g, with no clipping. The detector emitted no event.
 - [Aborted rear turning approach](braking-arc-8g.npz) ended short of the wall on video. The detector emitted an event following the onset of deceleration. This is a likely false positive and is kept as a braking comparison.
 
+### Matched hard stops on clear floor
+
+The [forward stop](brake-forward-8g.npz) and [reverse stop](brake-reverse-8g.npz) used the same 0.43 m/s requested speed as the front contact. Encoder speed was 0.438 m/s and −0.407 m/s before the respective commands went to zero. The measured longitudinal peaks were −4.59 and +4.63 m/s². Reverse braking also produced a pitch-rate peak near 170°/s. Neither run caused a detector event. The video verified clearance from the wall during both stops. See the [stop metrics](braking-summary.json).
+
 ## Other physical results
 
 - [A4-referenced webcam yaw comparison](camera-keypoint-results.json)
