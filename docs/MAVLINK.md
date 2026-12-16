@@ -191,12 +191,12 @@ with connect_robot("10.42.0.230") as robot:          # protocol="mavlink" by def
 | `scripts/dashboard.py --host` | MAVLink by default (adds `/imu/attitude`, `/estimate`, `/status`); `--protocol link` fallback |
 | ROS twin bridge (`robot_bridge`, launch `protocol:=mavlink\|link`) | MAVLink by default; also publishes `imu/data` (orientation from `ATTITUDE`) and `battery` (voltage) |
 | `scripts/mavlink_monitor.py`, QGroundControl | MAVLink, read-only |
-| `scripts/teleop_web.py` (web teleop) | switched separately |
+| `scripts/teleop_web.py` (web teleop) | MAVLink by default with an optional loopback mirror for read-only viewers |
 | `scripts/qemu_*` | Link only: QEMU has no MAVLink transport |
 | `scripts/robot_recover.py`, USB install/OTA/REPL tools, ROS `native_reader` | Link over USB (maintenance and recovery) |
 | `say()` speech streaming | Link only |
 
-There is no host gamepad bridge: the DualShock 4 is read by the firmware itself ([Gamepad](GAMEPAD.md)). Link stays as the explicit fallback and for USB maintenance until M4.
+There is no host gamepad bridge: the DualShock 4 is read by the firmware itself ([Gamepad](GAMEPAD.md)). OpenMBot Link is the legacy transport for maintenance, recovery, provisioning and existing Link-only workflows.
 
 ## Tests
 
