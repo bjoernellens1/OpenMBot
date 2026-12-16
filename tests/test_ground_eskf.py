@@ -350,3 +350,66 @@ def test_longitudinal_inertial_travel_stops_after_the_configured_horizon():
     for _ in range(10):
         filt.predict(DT, np.zeros(3), 0.0, wheel_yaw_rate=0.0, specific_force=still)
     assert filt.p[0] == pytest.approx(stopped)
+
+
+# --------------------------------------------------------------------------
+# Gravity update must not move yaw (regression for the Gazebo fused-odometry
+# defect: an acceleration-corrupted tilt innovation was explained as yaw).
+# --------------------------------------------------------------------------
+def _spun_filter(bias_sigma=0.01, pitch=-0.02, roll=0.01):
+    """Filter that spun for 20 s (yaw variance ~0.06 rad^2 from bias uncertainty)
+    and now sits slightly tilted, so tilt axes correlate with yaw in the body frame."""
+    f = GroundESKF(adaptive=True, P0=np.diag([1e-2] * 6 + [bias_sigma ** 2] * 3))
+    for _ in range(400):
+        f.predict(0.05, [0.0, 0.0, 0.5], 0.0, contact=True)
+    f.q = q_normalize(q_mul(f.q, q_exp([roll, pitch, 0.0])))
+    return f
+
+
+def _world_rotation_vector(q_before, q_after):
+    dq = q_mul(q_after, np.array([q_before[0], *(-q_before[1:])]))
+    return 2.0 * dq[1:4]
+
+
+def test_gravity_update_does_not_change_yaw_or_yaw_bias_or_position():
+    f = _spun_filter()
+    f.P[3:6, 3:6] += 1e-4 * np.eye(3)
+    assert f.P[5, 5] > 0.05
+    # Tilt-correlated yaw covariance, as the SO(3) reset produces it.
+    h0 = rot_from_q(f.q).T @ np.array([0.0, 0.0, -1.0])
+    f.P[3:6, 3:6] += 0.05 * 0.2 * (np.outer(h0, [0, 0, 1]) + np.outer([0, 0, 1], h0))
+    f.P = 0.5 * (f.P + f.P.T)
+    p0, bg0, q0 = f.p.copy(), f.bg.copy(), f.q.copy()
+    # 0.1 g forward acceleration read as gravity direction (norm stays ~1 g).
+    measured = h0 + np.array([-0.1, 0.0, 0.0])
+    assert f.observe_gravity(measured) is True
+    assert np.linalg.norm(_world_rotation_vector(q0, f.q)) > 1e-3          # tilt did move
+    assert abs(_world_rotation_vector(q0, f.q)[2]) < 1e-9                  # vertical axis untouched
+    assert abs((f.bg - bg0) @ h0) < 1e-9                                   # no bias about the vertical
+    assert np.allclose(f.p, p0, atol=1e-12)
+
+
+def test_gravity_update_yaw_stays_put_over_a_manoeuvre_with_acceleration():
+    with_gravity, without = _spun_filter(), _spun_filter()
+    for k in range(200):
+        a_x = 1.0 * (k % 40 < 20)                       # m/s^2 start/stop pulses
+        for f in (with_gravity, without):
+            f.predict(0.005, [0.0, 0.0, 0.3], 0.001, contact=True)
+        h = rot_from_q(with_gravity.q).T @ np.array([0.0, 0.0, -1.0])
+        with_gravity.observe_gravity(-(np.array([a_x, 0.0, 9.81]) / 9.81) + 0.0 * h)
+    heading = lambda q: np.arctan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] ** 2 + q[3] ** 2))
+    dyaw = heading(with_gravity.q) - heading(without.q)
+    assert abs(np.arctan2(np.sin(dyaw), np.cos(dyaw))) < 0.01
+    assert np.linalg.norm((with_gravity.p - without.p)[:2]) < 0.005
+
+
+def test_gravity_update_still_corrects_roll_and_pitch():
+    f = GroundESKF(adaptive=True)
+    truth = q_exp([0.12, -0.08, 0.0])
+    g_body = rot_from_q(truth).T @ np.array([0.0, 0.0, -1.0])
+    err0 = np.linalg.norm(error_from_pair([0] * 3, truth, [0] * 3, [0] * 3, f.q, [0] * 3)[3:6])
+    for _ in range(40):
+        f.predict(0.005, np.zeros(3), 0.0, contact=True)
+        f.observe_gravity(g_body)
+    err1 = np.linalg.norm(error_from_pair([0] * 3, truth, [0] * 3, [0] * 3, f.q, [0] * 3)[3:6])
+    assert err1 < 0.1 * err0

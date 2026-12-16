@@ -19,6 +19,11 @@ coordinates after quaternion injection:
   * at-rest gyro-bias update (raw gyro reading observes ``b_g`` directly),
   * optional gated position correction from an independent position source.
 
+The gravity update is tilt-only: its gain is computed with the vertical
+(yaw / yaw-rate bias) and position parts of the covariance decoupled, so it
+can never move yaw, the vertical gyro bias or planar position (see
+:meth:`GroundESKF.observe_gravity`).
+
 Observability limits (documented, not fixed here): with only wheels + gravity,
 yaw is unobservable (no absolute heading reference); gravity constrains only
 2 of 3 orientation DOF. The wheel displacement models forward travel only
@@ -378,9 +383,13 @@ class GroundESKF:
         return Q
 
     # -- generic gated Joseph update --------------------------------------
-    def _joseph(self, nu, H, R, *, gravity=False):
+    def _joseph(self, nu, H, R, *, gravity=False, gain_cov=None):
+        """Gated Joseph update. ``gain_cov`` replaces P only in the gain K = P H^T S^-1.
+
+        Any K keeps the Joseph covariance valid; a restricted gain just refuses
+        corrections the measurement cannot support. S and the gate use the full P."""
         S = H @ self.P @ H.T + R
-        cross = self.P @ H.T
+        cross = (self.P if gain_cov is None else gain_cov) @ H.T
         try:
             chol = np.linalg.cholesky(S)
             whitened = np.linalg.solve(chol, nu)
@@ -442,7 +451,25 @@ class GroundESKF:
         H = np.zeros((2, 9))
         H[0:2, 3:6] = Pi @ skew(h0)
         R = (self.sigma_grav ** 2 * self.gravity_r_scale) * np.eye(2)
-        applied = self._joseph(nu, H, R, gravity=True)
+        # Gravity says nothing about rotation about the vertical (yaw). With a
+        # small body tilt tau the body-frame error of a large yaw uncertainty
+        # sigma_yaw^2 shows up in the tilt axes as P_tilt,yaw ~ sigma_yaw^2 * tau
+        # (the SO(3) reset adds the same term after every tilt correction), so
+        # an unmodelled linear acceleration in the tilt innovation would be
+        # explained as a yaw error with gain P_tilt,yaw / S (~0.7 per step at
+        # sigma_yaw 0.24 rad, tau 0.02 rad). Gain from a covariance with the
+        # vertical component of the orientation error and of the gyro bias
+        # (a bias about the vertical is the same unobservable yaw drift)
+        # decoupled: corrections then stay in the tilt plane (horizontal world
+        # axes) and cannot move yaw or the yaw-rate bias. Position is decoupled
+        # too: the planar position error correlates with orientation only through
+        # heading (unobservable here), so tilt innovations must not shift it.
+        tilt = _I3 - np.outer(h0, h0)
+        T = _I9.copy()
+        T[0:3, 0:3] = 0.0
+        T[3:6, 3:6] = tilt
+        T[6:9, 6:9] = tilt
+        applied = self._joseph(nu, H, R, gravity=True, gain_cov=T @ self.P @ T.T)
         self.last_gravity_gated = not applied
         if applied and self.adaptive and norm_error <= _GRAVITY_FULL_G:
             # Use two-dimensional NIS from accepted, independently quiet
