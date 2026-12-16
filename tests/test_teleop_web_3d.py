@@ -532,10 +532,11 @@ def test_6d_sonar_uses_interpolated_pose_and_rejects_floor_echo_for_map_and_slam
     assert map_samples[0] == (2.1, *pose, distance, offset)
 
 
-def test_real_floor_codes_are_recorded_once_at_the_bracketed_transition():
+def test_real_floor_records_the_baseline_and_bracketed_changes():
     hub = teleop_web.TelemetryHub(SimpleNamespace(diagnostics=None))
     for stamp, x in ((2.0, 0.0), (2.1, 0.1)):
         hub.track.add(stamp, x, 1.0, math.pi / 2)
+    hub._real_floor(1990, 4, [0, 0, 0, 0], None)  # too early to locate
     hub._real_floor(2000, 4, [0, 0, 0, 0], None)  # initial baseline
     hub._real_floor(2050, 4, [6, 0, 0, 0], None)
     hub._real_floor(2080, 4, [6, 0, 0, 0], None)  # reissued with new packet timestamp
@@ -544,14 +545,16 @@ def test_real_floor_codes_are_recorded_once_at_the_bracketed_transition():
     hub._real_floor(2100, 5, [0, 0, 0, 0], None)  # new baseline
     hub._real_floor(2200, 5, [0, 0, 6, 6], None)  # needs a future pose
     rows = hub.floor.snapshot()["samples"]
-    assert len(rows) == 1
-    assert rows[0]["t_us"] == 2_050_000 and rows[0]["codes"] == (6, 0, 0, 0) and rows[0]["rgb"] is None
-    assert rows[0]["light"] == 4
-    assert [x for x, _ in rows[0]["xy"]] == pytest.approx((0.0725, 0.0575, 0.0425, 0.0275))
-    assert [y for _, y in rows[0]["xy"]] == pytest.approx((1.082,) * 4)
+    assert [row["t_us"] for row in rows] == [2_000_000, 2_050_000, 2_100_000]
+    assert rows[0]["codes"] == (0, 0, 0, 0)
+    change = rows[1]
+    assert change["codes"] == (6, 0, 0, 0) and change["rgb"] is None
+    assert change["light"] == 4
+    assert [x for x, _ in change["xy"]] == pytest.approx((0.0725, 0.0575, 0.0425, 0.0275))
+    assert [y for _, y in change["xy"]] == pytest.approx((1.082,) * 4)
     hub.track.add(2.22, 0.22, 1.0, math.pi / 2)
     hub._real_floor(2210, 5, [0, 0, 6, 6], None)
-    assert [row["t_us"] for row in hub.floor.snapshot()["samples"]] == [2_050_000, 2_200_000]
+    assert [row["t_us"] for row in hub.floor.snapshot()["samples"]] == [2_000_000, 2_050_000, 2_100_000, 2_200_000]
 
 
 def test_floor_pattern_snapshot_records_sim_array_and_clears():

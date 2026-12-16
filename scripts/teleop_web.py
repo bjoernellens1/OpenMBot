@@ -911,10 +911,12 @@ class TelemetryHub:
             signature = (light, *codes)
             if signature != self._floor_signature:
                 previous = self._floor_signature
+                if previous is None and (not self.track.h or report_ms / 1000 < self.track.h[0][0]):
+                    return  # Wait for a report that can be located in the pose history.
                 self._floor_signature = signature
-                # Legacy packets carry the report time. Latch only observed changes so repeated
-                # packets cannot paint an old reading along the path. Light changes start a new baseline.
-                self._floor_pending = (report_ms * 1000, tuple(codes), rgb) if previous and previous[0] == light else None
+                # The first valid report marks the observed floor. Reissued values must not paint
+                # the same reading along the path, and illumination changes are not floor edges.
+                self._floor_pending = (report_ms * 1000, tuple(codes), rgb) if previous is None or previous[0] == light else None
             if self._floor_pending is None:
                 return
             stamp, codes, rgb = self._floor_pending

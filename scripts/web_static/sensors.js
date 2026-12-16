@@ -91,6 +91,14 @@ let floorWanted = null, floorTimer = null;
 const floorButton = document.querySelector('[data-floor-pattern]');
 const floorStatus = document.getElementById('floor-pattern-status');
 let floorVisible = localStorage.getItem('floorPattern') !== 'off';
+function describeFloor(cols, codes) {
+  const count = Math.floor(stampMesh.count / SPOT);
+  const observations = count === 1 ? '1 floor observation' : `${count} floor observations`;
+  const reading = codes && !cols ? `Raw codes ${codes.join(' · ')}` : cols ? 'RGB floor samples' : 'Waiting for floor readings';
+  const message = count ? `${reading} · ${observations}` :
+    codes ? `${reading} · waiting for a pose or a change` : reading;
+  if (floorStatus.textContent !== message) floorStatus.textContent = message;
+}
 function showFloor() {
   stampMesh.visible = floorVisible;
   floorButton.setAttribute('aria-pressed', String(floorVisible));
@@ -147,7 +155,8 @@ function loadFloor() {
           TMPC.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
         } else {
           // A stable display colour for each raw code. Keep the four values categorical.
-          TMPC.setHSL((sample.codes[k] * 0.61803398875) % 1, 0.72, 0.56);
+          if (sample.codes[k] === 0) TMPC.set('#a2bac5');
+          else TMPC.setHSL((sample.codes[k] * 0.61803398875) % 1, 0.72, 0.56);
         }
         stampMesh.setMatrixAt(floorHead, SM.makeTranslation(x, y, 0.002));
         stampMesh.setColorAt(floorHead, TMPC);
@@ -156,11 +165,9 @@ function loadFloor() {
       }
     }
     if (data.samples.length) {
-      const latest = data.samples.at(-1);
-      floorStatus.textContent = latest.codes && !latest.rgb ? 'Display colours distinguish raw codes' :
-        latest.codes ? 'Calibrated floor colours' : 'Simulated floor colours';
       if (stampMesh.count > 0) stampMesh.instanceMatrix.needsUpdate = stampMesh.instanceColor.needsUpdate = true;
     }
+    describeFloor(TELE.tel?.colors, TELE.tel?.colors_raw);
   }).catch(() => {}).finally(() => {
     floorBusy = false;
     if (floorWanted !== requested || floorReset !== reset) syncFloor();
@@ -284,7 +291,7 @@ export function buildSensors() {
   for (const s of shafts) reflect(s.f); reflect(pathMesh); reflect(trail);
 }
 export const resetSensors = () => { resetFloorView(); trN = 0; };
-export const sensors = { addHit, syncFloor, tick(cur, disp, now, dt, fresh) {
+export const sensors = { addHit, syncFloor, describeFloor, tick(cur, disp, now, dt, fresh) {
   updatePath(dt); ring.position.set(disp.x, disp.y, 0); yawArm.rotation.z = disp.yaw; imuArm.visible = cur.yawImu != null; imuArm.rotation.z = cur.yawImu || 0;
   if (!cur.onStand) pushTrail(disp.x, disp.y);
   updateSonar(cur.range, now, fresh, dt); updateColor(cur.colors, cur.colorsRaw);

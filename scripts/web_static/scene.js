@@ -52,7 +52,10 @@ function onTelemetry(p) {
   const codes = listOk(p.colors_raw, 4) ? p.colors_raw : null;
   const colorsChanged = !!colors !== !!cur.colors || (colors && colors.some((c, i) =>
     c.r !== cur.colors[i].r || c.g !== cur.colors[i].g || c.b !== cur.colors[i].b));
-  if (colorsChanged || !!codes !== !!cur.colorsRaw || (codes && changed(codes, cur.colorsRaw))) activeAt = now;
+  if (colorsChanged || !!codes !== !!cur.colorsRaw || (codes && changed(codes, cur.colorsRaw))) {
+    activeAt = now;
+    sensors.describeFloor(colors, codes);
+  }
   cur.colors = colors; cur.colorsRaw = codes;
   cur.yawImu = isNum(p.yaw_imu_odom) ? p.yaw_imu_odom : (isNum(p.yaw_imu) ? p.yaw_imu : null);
   cur.onStand = !!p.on_stand; cur.quality = p.pose_quality || null; cur.stream = p.stream || null;

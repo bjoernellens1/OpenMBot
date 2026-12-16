@@ -249,10 +249,13 @@ function renderSlam(s){
     slamPending=null;
   }
   slamEnable.textContent=slam.enabled?'Disable':'Enable';
-  slamSweep.textContent=slam.sweep_active?'End sweep':'Begin sweep';
+  slamSweep.textContent=slam.sweep_active?'End sweep':'Record sweep';
   slamEnable.disabled=!controlActive||!!slamPending;
   slamSweep.disabled=slamReset.disabled=slamEnable.disabled||!slam.enabled;
-  const hint=slam.sweep_active?' · turn through 360°':slam.sweep_auto_ended?' · sweep reached sample limit':slam.sweep_wanted?' · sweep suggested':'';
+  const hint=slam.sweep_active?' · recording · turn slowly through 360°, then End sweep':
+    slam.sweep_auto_ended?' · sweep reached sample limit':
+    slam.sweep_wanted?' · sweep suggested · steer manually':
+    slam.enabled?' · steer manually during a sweep':'';
   $('slam-status').textContent=`${slam.walls} walls · ${slam.sweeps} sweeps${hint}`;
 }
 async function requestSlam(action,applied){
