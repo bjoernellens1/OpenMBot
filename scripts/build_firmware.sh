@@ -154,18 +154,13 @@ run_container() {
     extra_env+="export OPENMBOT_GAMEPAD_COMPONENTS=/openmbot/firmware/core/gamepad\n"
   fi
 
-  # When overriding the upstream make variable, keep its user-module CMake argument.
-  local app_args=""
-  if [[ -n "$APP_VERSION" ]]; then
-    app_args="CMAKE_ARGS=\"-DUSER_C_MODULES=/work/user.cmake -DPROJECT_VER=$APP_VERSION\""
-  fi
-
+  # Override the cached app label on each build and keep the user-module CMake argument.
   local inner
   inner=$(cat <<EOF
 set -euo pipefail
 $extra_env
 cd /work/source && make -C mpy-cross
-cd /work/source/ports/esp32 && export MICROPY_MPYCROSS=/work/source/mpy-cross/build/mpy-cross && make -j4 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM BUILD=/work/build USER_C_MODULES=/work/user.cmake $app_args
+cd /work/source/ports/esp32 && export MICROPY_MPYCROSS=/work/source/mpy-cross/build/mpy-cross && make -j4 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM BUILD=/work/build CMAKE_ARGS="-DUSER_C_MODULES=/work/user.cmake -DPROJECT_VER=$APP_VERSION"
 EOF
 )
 
