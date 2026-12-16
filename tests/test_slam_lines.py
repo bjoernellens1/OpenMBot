@@ -218,7 +218,7 @@ def test_first_sweep_without_prior_accounts_for_the_sonar_offset():
     truth = [(0.0, 1.45), (math.pi / 2, 1.60), (math.pi, 0.80), (-math.pi / 2, 1.50)]   # (normal bearing, distance from origin)
     ranges = np.min([np.where(ok, pred, 9.0) for pred, ok, _, _ in
                      (wall_model(al, d, beta, px, py) for al, d in truth)], axis=0)
-    walls = extract_walls(beta, ranges, px, py)
+    walls = extract_walls(beta, ranges, px, py, project_first_sweep=True)
     found = {round(w["al"] / (math.pi / 2)): w["d"] for w in walls}
     assert len(walls) >= 3
     for al, d in truth:

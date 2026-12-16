@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run navigation trials one at a time, each on its own private Gazebo server container.
-# usage: sim/gazebo/nav_matrix.sh OUTDIR TRIAL [TRIAL...]   (trials: see `python3 -m sim.gazebo.nav run -h`)
+# usage: [SEED=42] sim/gazebo/nav_matrix.sh OUTDIR TRIAL [TRIAL...]   (trials: see `python3 -m sim.gazebo.nav run -h`)
+# SEED seeds Gazebo (`gz sim --seed`, sensor noise) and the range-fault generator; results go to OUTDIR/TRIAL.
 set -u
+seed=${SEED:-42}
 out=$(realpath -m "$1"); shift
 root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$out"
@@ -19,14 +21,14 @@ PY
     -v "$root:/work:ro" -v "$dir:/data" -w /work localhost/openmbot-gazebo:motor bash -c "
       source /opt/ros/jazzy/setup.bash
       PYTHONPATH=/work python3 -m sim.gazebo.nav world $scene /data/world.sdf &&
-      exec gz sim -s -r --headless-rendering --seed 42 /data/world.sdf" >/dev/null || exit 1
+      exec gz sim -s -r --headless-rendering --seed $seed /data/world.sdf" >/dev/null || exit 1
   ready=0
   for _ in $(seq 60); do
     if podman exec "$name" bash -c 'source /opt/ros/jazzy/setup.bash; gz topic -l 2>/dev/null | grep -q /world/bench/pose/info'; then ready=1; break; fi
     sleep 1
   done
   if [ "$ready" = 1 ]; then
-    timeout 560 podman exec -e PYTHONPATH=/work "$name" bash -c "source /opt/ros/jazzy/setup.bash; python3 -m sim.gazebo.nav run $trial /data" \
+    timeout 560 podman exec -e PYTHONPATH=/work "$name" bash -c "source /opt/ros/jazzy/setup.bash; python3 -m sim.gazebo.nav run $trial /data --seed $seed" \
       > "$dir/run.log" 2>&1 || echo "trial $trial failed (see $dir/run.log)"
   else
     echo "server for $trial did not start" >&2

@@ -17,6 +17,7 @@ import numpy as np
 from openmbot.ground_eskf import GroundESKF
 from openmbot.model.mbot2_spec import WHEEL_RADIUS_M, WHEEL_TRACK_M
 from openmbot.nav.stack import Goal, NavStack, StackConfig
+from openmbot.nav.validity import OdometryNoise
 from sim.gazebo import generate
 from sim.gazebo.nav_geometry import Box, footprint_clearance
 
@@ -41,7 +42,7 @@ BIAS = {"wheel_scale": 1.075, "gyro_bias": 0.008}
 TRIALS = {
     # trial: (scene, options)
     "A-detour": ("detour", {}),
-    "B-detour-stock-fused": ("detour", {"gravity": True}),
+    "A-detour-gravity": ("detour", {"gravity": True}),
     "B-stale-pose": ("open", {"drop_pose_at_x": 1.0}),
     "B-stale-sonar": ("open", {"drop_sonar_at_x": 1.0}),
     "B-doorway-recorded": ("doorway", {}),
@@ -50,7 +51,7 @@ TRIALS = {
     "B-clutter-recorded": ("clutter", {}),
     "B-clutter-biased": ("clutter", dict(BIAS)),
 }
-NAVIGATION_TRIALS = ("A-detour",)
+NAVIGATION_TRIALS = ("A-detour", "A-detour-gravity")
 SIM_TIMEOUT_S = {"detour": 70, "open": 40, "doorway": 330, "clutter": 330}
 
 
@@ -94,10 +95,24 @@ def heading(q):
     return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
 
+# Error model of the simulated gyro, measured on the 2.4 s rest segment at the start of every recorded run (identical across runs):
+# white noise 0.32-0.62 mrad/s per sample at 200 Hz gives an angle random walk of 0.62e-3 * sqrt(0.005 s) = 4.4e-5 rad/sqrt(s); the
+# scatter of 0.5 s block means of gyro z (2.3e-5 rad/s) bounds the bias random walk at 2.3e-5 / sqrt(0.5 s) = 3.3e-5 (rad/s)/sqrt(s).
+# GroundESKF's own defaults (0.01 and 0.002) are for an unknown real gyro and are ~200x and ~60x larger. The gyro-bias variance is the
+# estimator's P[8, 8] at the end of the start-up rest calibration, grown by this random walk; wheel noise is the estimator's.
+GYRO_ARW = 4.4e-5
+GYRO_BIAS_RW = 3.3e-5
+# Roll/pitch error of the fused attitude while driving (acceleration leaks into the gravity update): 0.0072 rad rms (0.4 deg, max 0.03)
+# against Gazebo truth over the driving part of an A-detour run with the fixed estimator (the chassis itself stays level within 1e-7 rad).
+TILT_RMS = 0.0072
+
+
 class FusedOdometry:
     """Online GroundESKF on the simulated IMU and wheel samples, as in sim.gazebo.replay (same adaptive profile).
 
-    Optional injected wheel-scale and gyro-bias faults model the evidence's biased variants as input perturbations."""
+    Optional injected wheel-scale and gyro-bias faults model the evidence's biased variants as input perturbations. The gyro-bias
+    fault only starts once the start-up rest calibration (the estimator's `update_gyro_bias` on 20-sample blocks, as its documentation
+    prescribes at validated rest) has finished, so it is drift the estimator did not calibrate away."""
 
     def __init__(self, wheel_scale=1.0, gyro_bias=0.0, gravity=True):
         self.eskf = GroundESKF(adaptive=True)
@@ -107,6 +122,11 @@ class FusedOdometry:
         self.prev_wheel = None
         self.before = None
         self.pose = None
+        self.bias_var, self.bias_var_t = 1e-4, 0.0
+        self.calibrate_until = -1.0   # sim time up to which the robot rests and the gyro bias is calibrated
+        self.block = []
+        self.motion = None         # (wheel forward speed, gravity-compensated forward acceleration) for the stall check
+        self.noise = OdometryNoise()
 
     def on_wheels(self, t, pair):
         self.prev_wheel, self.wheel = self.wheel, (t, pair)
@@ -118,13 +138,24 @@ class FusedOdometry:
         dt = t - self.before
         self.before = t
         distance, left, right = None, 0.0, 0.0
+        wheel_speed = None
         if self.prev_wheel is not None and t - self.wheel[0] < 0.06:
             t0, a = self.prev_wheel
             t1, b = self.wheel
             left, right = [(y[0] - x[0]) * WHEEL_RADIUS_M / (t1 - t0) for x, y in zip(a, b)]
             distance = self.scale * (left + right) * 0.5 * dt
+            wheel_speed = self.scale * (left + right) * 0.5
+        calibrating = t < self.calibrate_until
+        if calibrating and wheel_speed is not None:
+            self.block.append(omega)
+            if self.eskf.note_motion(omega, wheel_speed) and len(self.block) >= 20:
+                self.eskf.update_gyro_bias(np.mean(self.block[-20:], axis=0))
+                self.block = []
+        bias = 0.0 if calibrating else self.bias
+        if calibrating:
+            self.bias_var, self.bias_var_t = float(self.eskf.P[8, 8]), t       # estimator's calibrated gyro-bias variance
         if 0 < dt <= 0.035:
-            self.eskf.predict(dt, [omega[0], omega[1], omega[2] + self.bias], distance,
+            self.eskf.predict(dt, [omega[0], omega[1], omega[2] + bias], distance,
                               wheel_yaw_rate=(right - left) / WHEEL_TRACK_M, specific_force=accel)
         else:
             self.eskf.predict(max(dt, 1e-3), None, None)
@@ -135,6 +166,13 @@ class FusedOdometry:
         roll = math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
         self.attitude = (roll, pitch, float(self.eskf.p[2]), False)
         self.pose = (t, float(self.eskf.p[0]), float(self.eskf.p[1]), heading(self.eskf.q))
+        forward_accel = accel[0] - 9.81 * 2 * (x * z - w * y)
+        self.motion = None if wheel_speed is None else (wheel_speed, forward_accel)
+        e = self.eskf
+        self.noise = OdometryNoise(sigma_gyro=GYRO_ARW, sigma_bias_rw=GYRO_BIAS_RW, sigma_wheel=e.sigma_wheel,
+                                   sigma_wheel0=e.sigma_wheel0,
+                                   bias_var=self.bias_var + GYRO_BIAS_RW ** 2 * max(t - self.bias_var_t, 0.0),
+                                   tilt_sigma=TILT_RMS)
         return self.pose
 
 
@@ -142,7 +180,7 @@ def yaw_of(truth):
     return heading(truth[3:7])
 
 
-def run_trial(trial, outdir, host_timeout_s=420.0):
+def run_trial(trial, outdir, host_timeout_s=420.0, seed=42):
     from sim.gazebo.bench import Bench
     case, opts = TRIALS[trial]
     outdir = Path(outdir)
@@ -153,8 +191,8 @@ def run_trial(trial, outdir, host_timeout_s=420.0):
     goals = [Goal(x, y, sweep) for x, y, sweep in SCENES[case][2]]
     config = StackConfig(bounds=(x0 - 0.3, x1 + 0.3, y0 - 0.3, y1 + 0.3))
     stack = NavStack(goals, config)
-    fused = FusedOdometry(opts.get("wheel_scale", 1.0), opts.get("gyro_bias", 0.0), gravity=opts.get("gravity", False))
-    rng = np.random.default_rng(42)
+    fused = FusedOdometry(opts.get("wheel_scale", 1.0), opts.get("gyro_bias", 0.0), gravity=opts.get("gravity", True))
+    rng = np.random.default_rng(seed)
     wall0 = time.monotonic()
     trace = (outdir / "trace.jsonl").open("w")
     raw = (outdir / "raw-sensors.jsonl").open("w")
@@ -174,6 +212,7 @@ def run_trial(trial, outdir, host_timeout_s=420.0):
     last_step = -1.0
     last_log = -1.0
     warmup_end = bench.clock + 2.5
+    fused.calibrate_until = warmup_end
     zero_cmd_log = []          # (clock, reason) first zero after a stop event, for stop distance
     stop_marks = {}
     sim_start = bench.clock
@@ -205,7 +244,7 @@ def run_trial(trial, outdir, host_timeout_s=420.0):
             elif kind == "imu":
                 pose = fused.on_imu(t, *value)
                 if pose is not None and not faults["pose"] and now >= warmup_end:
-                    stack.on_odometry(*pose, att=fused.attitude)
+                    stack.on_odometry(*pose, att=fused.attitude, motion=fused.motion, noise=fused.noise)
             else:
                 sonar_count += 1
                 echo = value
@@ -310,7 +349,7 @@ def run_trial(trial, outdir, host_timeout_s=420.0):
     if before_stop is not None and after is not None and end_reason.startswith("stopped"):
         stop_distance = round(math.hypot(after[1][0] - before_stop[1][0], after[1][1] - before_stop[1][1]), 4)
     result = {
-        "trial": trial, "scene": case, "options": opts, "end_reason": end_reason,
+        "trial": trial, "seed": seed, "scene": case, "options": opts, "end_reason": end_reason,
         "goal_error_m": round(math.hypot(final[0] - last_goal.x, final[1] - last_goal.y), 4),
         "goals_reached": stack.goal_index, "goals_total": len(goals),
         "path_length_m": round(stats["path_m"], 3),
@@ -378,13 +417,14 @@ def main():
     run = sub.add_parser("run")
     run.add_argument("trial", choices=TRIALS)
     run.add_argument("outdir", type=Path)
+    run.add_argument("--seed", type=int, default=42)
     tab = sub.add_parser("table")
     tab.add_argument("dirs", nargs="+", type=Path)
     args = parser.parse_args()
     if args.command == "world":
         build_world(args.case, args.out, args.rtf)
     elif args.command == "run":
-        run_trial(args.trial, args.outdir)
+        run_trial(args.trial, args.outdir, seed=args.seed)
         # The Gazebo transport threads can abort the interpreter during finalisation; the result files are already written.
         import os
         import sys

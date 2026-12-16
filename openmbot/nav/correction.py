@@ -2,7 +2,8 @@
 
 SLAM never drives the robot's continuous pose. It offers candidate corrections C_k = slam_pose (+) odom_pose^-1; this gate accepts
 one only if it is consistent with the current correction, otherwise holds the last credible value. Persistent disagreement
-or a flagged ambiguity beyond a bound latches 'localization ambiguous' and the stack stops.
+or a flagged ambiguity beyond a bound latches 'localization ambiguous' and the stack stops. How long an accepted correction stays
+usable is not decided here: see validity.py (covariance since the correction, sonar-vs-map consistency, stall).
 """
 
 import math
@@ -36,8 +37,6 @@ class GateConfig:
     settle_offers: int = 2             # consistent offers needed after a map_generation change
     ambiguous_hold_s: float = 8.0      # continuous holding on disagreement before 'localization ambiguous'
     ambiguous_rejects: int = 4         # ... or this many rejected offers in a row
-    max_unverified_travel_m: float = 2.0   # dead reckoning allowed since the last credible (accepted) correction ...
-    max_unverified_s: float = 25.0         # ... and the time (a gyro bias drifts heading even while stationary)
     competing_pos_m: float = 0.08      # rejected offers within this of each other form a competing hypothesis
     competing_deg: float = 2.5
 
@@ -62,23 +61,7 @@ class CorrectionGate:
         self.reject_streak = []          # recent rejected candidates (delta C)
         self.reject_since = None
         self.ambiguous = False
-        self.travel = 0.0                # odometry path length since the last accepted correction
-        self.verified_t = None           # time of the last accepted correction (or of the first odometry sample)
         self.history = []                # (t, Decision) for logs
-
-    def note_travel(self, ds):
-        """Add odometry path length. Beyond the unverified budget the pose can no longer be trusted: latch ambiguity."""
-        self.travel += abs(ds)
-        if self.travel > self.cfg.max_unverified_travel_m:
-            self.ambiguous = True
-        return self.ambiguous
-
-    def note_time(self, t):
-        if self.verified_t is None:
-            self.verified_t = t
-        elif t - self.verified_t > self.cfg.max_unverified_s:
-            self.ambiguous = True
-        return self.ambiguous
 
     def _log(self, t, decision):
         self.history.append((t, decision))
@@ -94,7 +77,7 @@ class CorrectionGate:
                 return self._log(t, Decision("hold", "reference not credible"))
             self.reference, self.generation = raw, generation
             self.correction, self.cov, self.accept_t = (0.0, 0.0, 0.0), (pos_std ** 2, yaw_std ** 2), t
-            self.travel, self.ambiguous, self.verified_t = 0.0, False, t
+            self.ambiguous = False
             return self._log(t, Decision("reference", "first credible offset defines the start frame"))
         cand = compose(inverse(self.reference), raw)               # delta C relative to the start frame
         d = compose(inverse(self.correction), cand)                # innovation vs the current correction
@@ -118,7 +101,6 @@ class CorrectionGate:
             return self._hold(t, "innovation gate", info, chi2, cand, count=True)
         self.correction, self.cov, self.accept_t = cand, (pos_std ** 2, yaw_std ** 2), t
         self.reject_streak, self.reject_since, self.ambiguous = [], None, False
-        self.travel, self.verified_t = 0.0, t
         return self._log(t, Decision("accept", "consistent", info, chi2))
 
     def _hold(self, t, reason, info, chi2, cand, count):

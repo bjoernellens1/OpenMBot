@@ -220,11 +220,7 @@ def test_held_out_rooms_agree_with_python(exe, name, seed):
     assert r["truth_pos_err_c"] < 0.15
 
 
-# laps seed 3 is the one drive with a duplicate merge. It diverges while ph_starts() in slam_pipeline.c lacks the sensor-offset
-# term that slam_lines._starts() now has for the no-prior first sweep (owner: the C pipeline integration).
-@pytest.mark.parametrize("scenario,seed,merges", [
-    ("lroom", 0, 0),
-    pytest.param("laps", 3, 1, marks=pytest.mark.xfail(reason="C no-prior start guess lacks the sensor offset", strict=False))])
+@pytest.mark.parametrize("scenario,seed,merges", [("lroom", 0, 0), ("laps", 3, 1)])      # laps seed 3 is the one drive with a duplicate merge
 def test_recorded_sim_drive_replays_identically(exe, scenario, seed, merges):
     """The samples of a slam_sim drive (recorded from LineSlam) replayed sweep by sweep through the C pipeline (the C scheduler is bypassed)."""
     r = Q.replay_case(scenario, exe, seed)

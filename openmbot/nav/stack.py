@@ -15,6 +15,7 @@ from .control import ControlLimits, Watchdog, WaypointController, clamp, wrap
 from .correction import CorrectionGate, GateConfig, compose, inverse
 from .grid import InflatedGrid
 from .planner import path_blocked, plan
+from .validity import OdometryNoise, SonarMapConsistency, StallDetector, UncertaintyTracker, ValidityConfig
 
 
 @dataclass
@@ -41,6 +42,8 @@ class StackConfig:
     resume_fresh_s: float = 0.5
     mark_min_range_m: float = 0.05
     offer_period_s: float = 1.0
+    max_relocalizations: int = 3     # in-place sweeps allowed to bring the pose uncertainty back inside its bound
+    validity: ValidityConfig = None   # derived from inflate_m and the controller lookahead when None
 
 
 class NavStack:
@@ -54,7 +57,14 @@ class NavStack:
         self.controller = WaypointController(cfg.limits)
         self.watchdog = Watchdog(cfg.pose_bound_s, cfg.sonar_bound_s)
         self.gate = CorrectionGate(cfg.gate)
-        self.slam = LineSlam()
+        vcfg = cfg.validity or ValidityConfig(inflate_m=cfg.inflate_m, lookahead_m=cfg.limits.lookahead)
+        self.noise = OdometryNoise()
+        self.tracker = UncertaintyTracker(self.noise, vcfg)      # dead-reckoning covariance since the last accepted correction
+        self.consistency = SonarMapConsistency(vcfg)
+        self.stall = StallDetector(self.noise, vcfg)
+        self.inconsistent = None                          # reason, set by the sonar-vs-map check
+        self.stalled = None
+        self.slam = LineSlam(project_first_sweep=True)
         self.odom = None                                  # (t, x, y, yaw) continuous fused odometry
         self.att = None                                   # (roll, pitch, z, jolt) from the fused 6D pose
         self.sonar = None                                 # (t, range or None)
@@ -73,6 +83,7 @@ class NavStack:
         self.scan_plan = []
         self.sweep_target = None
         self.sweeps_done = 0
+        self.relocalizations = 0
         self.sweep_yaw0 = None
         self.slam_odom = None
         self.slam_events_seen = 0
@@ -84,9 +95,19 @@ class NavStack:
         self.ticks = 0
 
     # -- sensor inputs ---------------------------------------------------------------------------------
-    def on_odometry(self, t, x, y, yaw, att=None):
+    def on_odometry(self, t, x, y, yaw, att=None, motion=None, noise=None):
+        """`motion` = (wheel forward speed m/s, gravity-compensated forward acceleration m/s^2) for the stall check; `noise` =
+        the estimator's OdometryNoise (including its current gyro-bias variance)."""
+        ds = 0.0
         if self.odom is not None:
-            self.gate.note_travel(math.hypot(x - self.odom[1], y - self.odom[2]))
+            ds = (x - self.odom[1]) * math.cos(self.odom[3]) + (y - self.odom[2]) * math.sin(self.odom[3])
+        if noise is not None:
+            self.noise = noise
+            self.tracker.set_noise(noise)
+            self.stall.noise = noise
+        self.tracker.propagate(t, ds, yaw)
+        if self.odom is not None and self.stalled is None:
+            self.stalled = self.stall.update(t, self.cmd[0], ds, *(motion or (None, None)))
         self.odom = (t, x, y, yaw)
         self.att = att
 
@@ -102,6 +123,8 @@ class NavStack:
         px, py, pyaw = self.pose_map()
         sx, sy = px + SENSOR_FORWARD_M * math.cos(pyaw), py + SENSOR_FORWARD_M * math.sin(pyaw)
         self.smap.add_sample(t, sx, sy, pyaw, rng, pivot=(px, py))
+        if self.state in ("navigate", "scan") and self.inconsistent is None:
+            self.inconsistent = self.consistency.update(sx, sy, pyaw, rng, self.tracker.pos_sigma, self.tracker.yaw_sigma)
         self._update_marks(sx, sy, pyaw, rng)
         self.last_hit = (t, rng)
         self.slam_odom = (ox, oy, oyaw)
@@ -140,6 +163,17 @@ class NavStack:
                 grid.core[iy, ix] = True
             grid._inflate()
 
+    def _refresh_walls(self):
+        """SLAM walls in the corrected frame for the sonar-vs-map check."""
+        if self.gate.reference is None:
+            return
+        inv = inverse(self.gate.reference)
+        segs = []
+        for x0, y0, x1, y1, *_ in self.slam.segments(min_obs=1):
+            a, b = compose(inv, (x0, y0, 0.0)), compose(inv, (x1, y1, 0.0))
+            segs.append((a[0], a[1], b[0], b[1]))
+        self.consistency.set_walls(segs)
+
     # -- logging helpers ---------------------------------------------------------------------------------
     def _event(self, t, kind, **info):
         self.events.append({"t": round(t, 4), "kind": kind, **info})
@@ -170,9 +204,13 @@ class NavStack:
         pos_std, yaw_std = slam.spread()
         decision = self.gate.offer(t, slam.pose(), self.slam_odom, pos_std, yaw_std, generation=slam.merged, ambiguity=ambiguity)
         self._event(t, "correction", verdict=decision.verdict, reason=decision.reason,
+                    slam_std=[round(pos_std, 4), round(math.degrees(yaw_std), 3)],
                     innovation=None if decision.innovation is None else [round(v, 4) for v in decision.innovation],
                     chi2=None if decision.chi2 is None else round(decision.chi2, 2),
                     correction=[round(v, 4) for v in self.gate.correction])
+        if decision.verdict in ("reference", "accept"):
+            self.tracker.reset()
+        self._refresh_walls()
         if decision.verdict == "ambiguous" and self.stop_reason is None:
             self.stop_reason = "localization ambiguous"
             self._count_stop(t, self.stop_reason)
@@ -203,18 +241,30 @@ class NavStack:
         if self.stop_reason is not None or self.done:
             return self._zero()
         self._offer_correction_if_due(now)
-        self.gate.note_time(now)
-        if self.gate.ambiguous and self.stop_reason is None:
-            self.stop_reason = "localization ambiguous"
-            self._event(now, "ambiguous", unverified_travel_m=round(self.gate.travel, 3),
-                        unverified_s=round(now - (self.gate.verified_t or now), 2))
-            self._count_stop(now, self.stop_reason)
+        self._check_validity(now)
         if self.stop_reason is not None:
             return self._zero()
         v, w = self._behave(now)
         self.moving_forward = v > 0.01
         self.cmd = (v, w)
         return v, w
+
+    def _check_validity(self, now):
+        """Latch the first failed check. Uncertainty only matters once the robot translates (an in-place sweep is how it is reduced)."""
+        reason = detail = None
+        if self.stalled is not None:
+            reason, detail = "stalled", self.stalled
+        elif self.inconsistent is not None:
+            reason, detail = "localization inconsistent", self.inconsistent
+        elif self.gate.ambiguous:
+            reason, detail = "localization ambiguous", "competing or persistently rejected corrections"
+        elif self.state == "navigate" and (why := self.tracker.check()) is not None:
+            reason, detail = "localization uncertain", why
+        if reason is not None and self.stop_reason is None:
+            self.stop_reason = reason
+            self._event(now, "validity", reason=reason, detail=detail, pos_sigma=round(self.tracker.pos_sigma, 4),
+                        yaw_sigma_deg=round(math.degrees(self.tracker.yaw_sigma), 3))
+            self._count_stop(now, reason)
 
     def _zero(self):
         self.controller.v = self.controller.w = 0.0
@@ -288,6 +338,17 @@ class NavStack:
             return 0.0, 0.0
         goal = self.goals[self.goal_index]
         t, ox, oy, oyaw = self.odom
+        # Corrections are decided once per offer period: if the next period of driving would break the uncertainty bound, spin
+        # in place first (the sweep re-observes the walls). The bound itself stops the robot in _check_validity.
+        if (self.relocalizations < cfg.max_relocalizations and self.tracker.check() is None
+                and self.tracker.would_exceed(cfg.offer_period_s, cfg.limits.v_max)):
+            self.relocalizations += 1
+            self._event(now, "relocalize", pos_sigma=round(self.tracker.pos_sigma, 4),
+                        yaw_sigma_deg=round(math.degrees(self.tracker.yaw_sigma), 3))
+            self.controller.reset()
+            self.state = "sweep"
+            self._begin_sweep(oyaw)
+            return 0.0, 0.0
         px, py, pyaw = self.pose_map()
         # first-contact obstacle check inside the stopping distance
         if self.sonar is not None and self.sonar[1] is not None and now - self.sonar[0] <= 0.13:

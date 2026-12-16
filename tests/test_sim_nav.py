@@ -12,6 +12,8 @@ from openmbot.nav.correction import CorrectionGate, GateConfig, compose, inverse
 from openmbot.nav.grid import InflatedGrid
 from openmbot.nav.planner import path_blocked, plan
 from openmbot.nav.stack import Goal, NavStack, StackConfig
+from openmbot.nav.validity import (OdometryNoise, SonarMapConsistency, StallDetector, UncertaintyTracker, ValidityConfig,
+                                   ROBOT_RADIUS_M)
 from openmbot.sparse_map import SparseMap
 from sim.gazebo import nav
 from sim.gazebo.nav_geometry import Box, KinematicPlant, footprint_clearance
@@ -121,6 +123,9 @@ def test_watchdog_bounds_and_forward_only_sonar_rule():
     assert wd.check(1.0, None, 1.0, False)[0] == "stale pose"
 
 
+PERFECT_ODOMETRY = OdometryNoise(0.0, 0.0, 0.0, 0.0, 0.0, 0.004)      # the kinematic plant has no odometry error
+
+
 def kinematic_run(boxes, goals, config, limit_s=60.0, hook=None, dt=0.01):
     plant = KinematicPlant(boxes)
     stack = NavStack(goals, config)
@@ -129,7 +134,7 @@ def kinematic_run(boxes, goals, config, limit_s=60.0, hook=None, dt=0.01):
         if hook:
             hook(plant, stack)
         if not getattr(stack, "drop_pose", False):
-            stack.on_odometry(plant.t, plant.x, plant.y, plant.yaw)
+            stack.on_odometry(plant.t, plant.x, plant.y, plant.yaw, noise=PERFECT_ODOMETRY)
         if plant.t >= next_sonar:
             if not getattr(stack, "drop_sonar", False):
                 stack.on_sonar(plant.t, plant.sonar())
@@ -144,8 +149,7 @@ def arena(x1=4.0):
 
 
 def config():
-    return StackConfig(bounds=(-1.2, 4.4, -1.7, 1.7), initial_sweep=False,
-                       gate=GateConfig(max_unverified_travel_m=100.0, max_unverified_s=1e9))
+    return StackConfig(bounds=(-1.2, 4.4, -1.7, 1.7), initial_sweep=False)
 
 
 def test_stale_pose_stops_within_the_bound_and_records_latency():
@@ -222,21 +226,166 @@ def test_gate_stops_after_continuous_disagreement_time():
     assert offer(gate, 4.5, (-0.8, 0.1, 0.0)).verdict == "ambiguous"
 
 
-def test_gate_unverified_dead_reckoning_budget_latches_ambiguity():
-    gate = CorrectionGate(GateConfig(max_unverified_travel_m=2.0))
-    for _ in range(19):
-        assert not gate.note_travel(0.1)
-    assert gate.note_travel(0.2)
-    offer(gate, 0.0)                                        # a credible reference clears it
-    assert not gate.ambiguous and gate.travel == 0.0
+# -- localization validity ------------------------------------------------------------------------------------------
+def test_validity_limits_follow_the_planning_geometry():
+    cfg = ValidityConfig()
+    assert cfg.margin_m == pytest.approx(0.17 - ROBOT_RADIUS_M)
+    assert cfg.pos_limit_m == pytest.approx(cfg.margin_m / 2.0)
+    assert cfg.lookahead_m * 2.0 * cfg.yaw_limit_rad == pytest.approx(cfg.margin_m)       # lateral error at the lookahead point
 
 
-def test_gate_unverified_time_budget_latches_ambiguity():
-    gate = CorrectionGate(GateConfig(max_unverified_s=30.0))
-    assert not gate.note_time(100.0) and not gate.note_time(129.0)
-    assert gate.note_time(131.0)
-    offer(gate, 140.0)
-    assert not gate.ambiguous and not gate.note_time(150.0)
+def drive(tracker, metres, speed=0.3, rate=200.0, t0=0.0, yaw=0.0):
+    t, ds = t0, speed / rate
+    for _ in range(int(metres / ds)):
+        t += 1.0 / rate
+        tracker.propagate(t, ds, yaw)
+    return t
+
+
+def test_tracker_grows_with_travel_and_heading_error_and_resets_on_a_correction():
+    n = OdometryNoise(bias_var=0.0)                         # a calibrated bias: only wheel and gyro noise remain
+    tracker = UncertaintyTracker(n)
+    tracker.reset(0.01, math.radians(0.5))
+    drive(tracker, 1.0)
+    # closed form: wheel noise sqrt(sigma_wheel^2 * 1 m + ...) plus the 0.5 deg heading error carried over 1 m
+    expected_pos = math.sqrt(n.sigma_wheel ** 2 * 1.0 + n.sigma_wheel0 ** 2 * (1 / 0.3) + 0.01 ** 2)
+    assert tracker.pos_sigma > expected_pos and tracker.pos_sigma < math.hypot(expected_pos, math.radians(0.5) * 1.0) + 0.01
+    far = drive(tracker, 3.0, t0=4.0)
+    assert tracker.pos_sigma > 0.02 and tracker.check() is not None and "position" in tracker.check()
+    tracker.reset(0.01, math.radians(0.5))
+    assert tracker.check() is None
+
+
+def test_tracker_gyro_bias_uncertainty_bounds_the_time_between_corrections():
+    n = OdometryNoise(bias_var=0.01 ** 2)                   # the estimator's default 0.01 rad/s prior
+    tracker = UncertaintyTracker(n)
+    tracker.reset(0.005, math.radians(0.5))
+    t = 0.0
+    while tracker.check() is None and t < 60.0:
+        t += 0.005
+        tracker.propagate(t, 0.0, 0.0)                      # standing still: only the heading uncertainty grows
+    limit = ValidityConfig().yaw_limit_rad
+    assert 5.0 < t < 8.0                                    # sigma_yaw ~ 0.01 rad/s * t reaches the 0.072 rad heading limit
+    assert "heading" in tracker.check()
+    assert tracker.yaw_sigma == pytest.approx(limit, rel=0.05)
+
+
+def test_stack_stops_navigation_when_uncertain_but_not_during_an_in_place_sweep():
+    stack = NavStack([Goal(3.0, 0.0)], StackConfig(initial_sweep=False, max_relocalizations=0))
+    noisy = OdometryNoise(bias_var=0.01 ** 2)
+    stack.state = "navigate"
+    t = x = 0.0
+    while t < 12.0 and stack.stop_reason is None:
+        t += 0.01
+        x += stack.cmd[0] * 0.01                            # the chassis follows the command
+        stack.on_odometry(t, x, 0.0, 0.0, noise=noisy)
+        stack.on_sonar(t, 3.0)
+        stack.step(t)
+    assert stack.stop_reason == "localization uncertain" and stack.stops == {"localization uncertain": 1}
+    assert any(e["kind"] == "validity" and "position" in e["detail"] for e in stack.events) and t < 8.0   # heading error becomes lateral error while driving
+    sweeping = NavStack([Goal(3.0, 0.0)], StackConfig(initial_sweep=True))      # the in-place sweep is how uncertainty is reduced
+    t = 0.0
+    while t < 12.0:
+        t += 0.01
+        sweeping.on_odometry(t, 0.0, 0.0, 0.0, noise=noisy)
+        sweeping.on_sonar(t, 2.0)
+        sweeping.step(t)
+    assert sweeping.stop_reason is None and sweeping.state == "sweep"
+
+
+def test_stack_relocalizes_before_the_bound_when_the_next_offer_period_would_break_it():
+    stack = NavStack([Goal(3.0, 0.0)], StackConfig(initial_sweep=False))
+    noisy = OdometryNoise(bias_var=0.01 ** 2)
+    stack.state = "navigate"
+    t = x = 0.0
+    while t < 12.0 and stack.state == "navigate" and stack.stop_reason is None:
+        t += 0.01
+        x += stack.cmd[0] * 0.01
+        stack.on_odometry(t, x, 0.0, 0.0, noise=noisy)
+        stack.on_sonar(t, 3.0)
+        stack.step(t)
+    assert stack.stop_reason is None and stack.state == "sweep" and stack.relocalizations == 1
+    assert stack.tracker.check() is None                                # still inside the bound when it chose to spin
+    assert any(e["kind"] == "relocalize" for e in stack.events)
+
+
+def mapped_wall(x_wall, y_half=0.6):
+    """A consistency checker that knows one wall segment at x = x_wall, |y| <= y_half."""
+    check = SonarMapConsistency()
+    check.set_walls([(x_wall, -y_half, x_wall, y_half)])
+    return check
+
+
+def test_consistency_accepts_echoes_that_match_the_map_within_noise():
+    check = mapped_wall(2.0)
+    for _ in range(50):
+        assert check.update(0.0, 0.0, 0.0, 2.0 + 0.01, 0.01, 0.005) is None
+    assert check.streak == 0 and check.max_streak == 0
+
+
+def test_consistency_flags_a_run_of_echoes_beyond_a_mapped_surface():
+    check = mapped_wall(2.0)
+    reasons = [check.update(0.0, 0.0, 0.0, 2.45, 0.01, 0.005) for _ in range(5)]    # the mapped wall is 0.45 m "missing"
+    assert reasons[:4] == [None] * 4 and "mapped wall" in reasons[4]
+
+
+def test_consistency_ignores_shorter_echoes_missing_echoes_and_unmapped_space():
+    check = mapped_wall(2.0)
+    for _ in range(20):
+        assert check.update(0.0, 0.0, 0.0, 1.0, 0.01, 0.005) is None        # a new obstacle in front of a mapped wall
+        assert check.update(0.0, 0.0, 0.0, None, 0.01, 0.005) is None       # dropped echo
+        assert check.update(0.0, 1.5, math.pi / 2, 2.4, 0.01, 0.005) is None   # looking at unmapped space
+    one_off = mapped_wall(2.0)
+    one_off.update(0.0, 0.0, 0.0, 2.45, 0.01, 0.005)
+    one_off.update(0.0, 0.0, 0.0, 2.0, 0.01, 0.005)
+    assert one_off.streak == 0                                               # a run is consecutive
+
+
+def test_consistency_sigma_widens_with_pose_uncertainty():
+    check = SonarMapConsistency()
+    assert check.sigma(2.0, 0.02, math.radians(2.0)) > 1.3 * check.sigma(2.0, 0.0, 0.0)
+    assert check.sigma(1.0, 0.0, 0.0) == pytest.approx(math.sqrt((0.004 + 0.006) ** 2 + 0.01 ** 2), rel=1e-6)
+
+
+def run_stall(v_cmd, wheel, accel, seconds=3.0, dt=0.005, progress=None, impact_at=None):
+    det = StallDetector()
+    t, reason = 0.0, None
+    while t < seconds and reason is None:
+        t += dt
+        impact = impact_at is not None and t >= impact_at
+        moved = (wheel if progress is None else progress) * dt
+        a = -wheel / dt if impact and abs(t - impact_at) < dt / 2 else (accel if not impact else 0.0)
+        reason = det.update(t, v_cmd, moved, wheel_speed=wheel, forward_accel=a)
+    return t, reason
+
+
+def test_stall_detector_stays_quiet_when_the_chassis_follows_the_command():
+    t, reason = run_stall(0.3, 0.3, 0.0, seconds=5.0)
+    assert reason is None
+    t, reason = run_stall(0.0, 0.0, 0.0, seconds=5.0, progress=0.0)          # nothing commanded, nothing moving
+    assert reason is None
+
+
+def test_stall_detector_flags_wheels_spinning_against_a_fixed_obstacle_from_the_imu():
+    t, reason = run_stall(0.3, 0.3, 0.0, seconds=3.0, impact_at=1.0)         # IMU sees the stop, wheels keep turning
+    assert reason is not None and "IMU" in reason and 1.2 < t < 1.6
+    det_limit = StallDetector().limit
+    assert det_limit == pytest.approx(3 * 9.81 * 0.0072 * 0.5, rel=1e-6)      # 3 sigma of the tilt-induced steady mismatch
+
+
+def test_stall_detector_holds_its_verdict_while_the_command_ramps():
+    det = StallDetector()
+    reason = None
+    for k in range(400):                                   # 0 -> 0.3 m/s over 0.3 s; the wheels lead the IMU by 0.17 m/s
+        t = 0.005 * (k + 1)
+        v = min(0.3, 1.0 * t)
+        reason = reason or det.update(t, v, v * 0.005, wheel_speed=v, forward_accel=0.0)
+    assert reason is None
+
+
+def test_stall_detector_flags_commanded_motion_without_fused_travel():
+    t, reason = run_stall(0.3, 0.0, 0.0, seconds=3.0, progress=0.0)          # wheels, IMU and fused travel all agree: not moving
+    assert reason is not None and "fused travel" in reason and 0.9 < t < 1.1
 
 
 def test_correction_applies_and_inverts():

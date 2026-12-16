@@ -144,7 +144,7 @@ def contiguous(beta, al, inl, gap=math.radians(5.0)):
     return out
 
 
-def _starts(beta, r, px, py, prior):
+def _starts(beta, r, px, py, prior, project_first_sweep):
     """Initial (al, d, tolerance) guesses. Without a prior: a ring of bearings with the median range of their
     neighbourhood. With the Manhattan prior (expected wall bearings): a Hough vote on the implied distance
     D = r cos(offset past the cone edge) of the samples around each bearing, so walls behind clutter are found too."""
@@ -153,9 +153,11 @@ def _starts(beta, r, px, py, prior):
         for a0 in np.radians(np.arange(-180.0, 180.0, 5.0)):
             near = np.abs(wrap_arr(beta - a0)) < math.radians(12.0)
             if near.sum() >= 5:
-                # d is measured from the robot origin, r from the sensor (SENSOR_FORWARD_M ahead): add the sensor's
-                # offset along the wall normal or the guess is up to 0.1 m off, outside the 3 sigma fit gate
-                out.append((a0, float(np.median(r[near] + math.cos(a0) * px[near] + math.sin(a0) * py[near])), None))
+                ranges = r[near]
+                if project_first_sweep:
+                    # The range starts at the sensor, while the wall distance starts at the axle.
+                    ranges = ranges + math.cos(a0) * px[near] + math.sin(a0) * py[near]
+                out.append((a0, float(np.median(ranges)), None))
         return out
     for a0 in prior:
         e = np.maximum(np.abs(wrap_arr(beta - a0)) - HALF, 0.0)
@@ -173,12 +175,12 @@ def _starts(beta, r, px, py, prior):
     return out
 
 
-def extract_walls(beta, r, px, py, prior=None, *, gap=math.radians(5.0)):
+def extract_walls(beta, r, px, py, prior=None, *, gap=math.radians(5.0), project_first_sweep=False):
     """RCD / wall extraction from one sweep: samples (sensor heading beta [rad], range r, sensor position px, py in
     the robot frame). `prior`: expected wall-normal bearings (Manhattan) or None. Returns walls sorted by support:
     dict(al, d, cov, n, tau (along-wall extent in the robot frame))."""
     walls, used, cands = [], np.zeros(len(r), bool), []
-    for a0, d0, tol in _starts(beta, r, px, py, prior):
+    for a0, d0, tol in _starts(beta, r, px, py, prior, project_first_sweep):
         al, d, inl, cov = fit_wall(a0, d0, beta, r, px, py)
         if cov is None:
             continue
@@ -240,7 +242,8 @@ _SPARSE_SWEEP_STEP = math.radians(3.5)
 class LineSlam:
     """EKF over the robot pose, odometry calibration and Manhattan wall offsets; same sample interface as GridSlam."""
 
-    def __init__(self, max_lines=64, dtype=np.float64, marks=None, noise=None):
+    def __init__(self, max_lines=64, dtype=np.float64, marks=None, noise=None, *, project_first_sweep=False):
+        self.project_first_sweep = project_first_sweep
         self.dt = dtype
         self.max = max_lines
         N = POSE + max_lines
@@ -405,7 +408,7 @@ class LineSlam:
         px, py = cx + SENSOR_FORWARD_M * cp * np.cos(psi), cy + SENSOR_FORWARD_M * cp * np.sin(psi)
         prior = [k * HALF_PI - float(self.x[2]) for k in range(4)] if self.frame_set else None
         gap = min(math.radians(11.0), 2.2 * self._sweep_step) if sparse else math.radians(5.0)
-        walls = extract_walls(psi, r, px, py, prior, gap=gap)
+        walls = extract_walls(psi, r, px, py, prior, gap=gap, project_first_sweep=self.project_first_sweep)
         self.sweeps += 1
         if not self.frame_set:
             self._set_frame(walls)
