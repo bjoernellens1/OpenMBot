@@ -496,7 +496,13 @@ The estimator feeds raw timestamped sonar and the fused quaternion from its pose
 
 The SLAM worker consumes the onboard ultrasonic stream. MAVLink `DISTANCE_SENSOR` is scheduled at 10 Hz. The ultrasonic driver requests a report every 30 ms in push mode and falls back to bus polling. Before a sweep, measure the acquisition mode and rate in `native_core.drivers()['ultrasonic']` using `mode`, `rate_hz`, `push_rx` and `no_echo`. See the [driver hardware checklist](DRIVERS.md#hardware-checklist).
 
-A sweep needs at least 60 echoes that pass pairing and attitude checks, before the cap of 312 paired samples. One revolution in 6.5 seconds at 10 Hz gives about 65 raw samples, so a few misses can prevent a fit. The opt-in PSRAM configuration also places some Wi-Fi and lwIP static data in PSRAM. Compare MAVLink timing and link jitter with the matching drive profile, and record the SLAM task's `stack_free_bytes` and `cpu_us_per_s`.
+The worker caps a sweep at 312 paired samples. One revolution in 6.5 seconds at 10 Hz gives about 65 raw samples. Missing or gated echoes can leave too few usable returns for a fit. The opt-in PSRAM configuration also places some Wi-Fi and lwIP static data in PSRAM. Compare MAVLink timing and link jitter with the matching drive profile, and record the SLAM task's `stack_free_bytes` and `cpu_us_per_s`.
+
+### Sparse sweeps
+
+The fitter measures the angle between paired sonar samples before discarding missing and invalid echoes. When that spacing exceeds 3.5°, it allows a gap of up to 2.2 sample steps, capped at 11°, and requires at least 45 usable echoes for an extraction attempt. The individual wall-fit criteria still apply. Denser sweeps use a 5° fit gap and a 60-echo minimum.
+
+On 36 held-out 10 Hz routes across six geometric scene families, the change reduced p90 final position error from 1.67 m to 0.12 m and p90 yaw error from 29.4° to 1.2°. Matched wall recall rose from 18% to 42% and precision from 62% to 63%. The 72 tested 20 Hz and 36 tested 32 Hz cases gave the same results as the baseline. Three Gazebo captures replayed at 10 Hz still show poor localization on several inputs. The change addresses fragmentation of sparsely sampled sweeps. Gyro drift and ambiguous walls remain separate failure modes.
 
 ### Gazebo sensor replay
 

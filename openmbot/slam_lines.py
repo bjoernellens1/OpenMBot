@@ -171,7 +171,7 @@ def _starts(beta, r, px, py, prior):
     return out
 
 
-def extract_walls(beta, r, px, py, prior=None):
+def extract_walls(beta, r, px, py, prior=None, *, gap=math.radians(5.0)):
     """RCD / wall extraction from one sweep: samples (sensor heading beta [rad], range r, sensor position px, py in
     the robot frame). `prior`: expected wall-normal bearings (Manhattan) or None. Returns walls sorted by support:
     dict(al, d, cov, n, tau (along-wall extent in the robot frame))."""
@@ -184,7 +184,7 @@ def extract_walls(beta, r, px, py, prior=None):
         if tol is not None and abs(wrap(al - a0)) > tol:
             continue
         for _ in range(2):                                     # refit on the contiguous run only
-            run = contiguous(beta, al, inl)
+            run = contiguous(beta, al, inl, gap)
             if run.sum() < 8:
                 break
             al2, d2, inl2, cov2 = fit_wall(al, d, beta[run], r[run], px[run], py[run])
@@ -193,7 +193,7 @@ def extract_walls(beta, r, px, py, prior=None):
             al, d, cov = wrap(al2), d2, cov2
             inl = np.zeros(len(r), bool)
             inl[np.flatnonzero(run)[inl2]] = True
-        inl = contiguous(beta, al, inl) if inl.any() else inl
+        inl = contiguous(beta, al, inl, gap) if inl.any() else inl
         pred, _, e, _ = wall_model(al, d, beta, px, py)
         off = e[inl]
         n_pl, n_sh = int((off == 0).sum()), int((off > math.radians(3.0)).sum())
@@ -232,6 +232,9 @@ def wrap_arr(a):
 
 
 # -- the SLAM -----------------------------------------------------------------------------------------------------
+_SPARSE_SWEEP_STEP = math.radians(3.5)
+
+
 class LineSlam:
     """EKF over the robot pose, odometry calibration and Manhattan wall offsets; same sample interface as GridSlam."""
 
@@ -259,6 +262,7 @@ class LineSlam:
         self._t = 0.0
         self._yaw = 0.0                                          # unwrapped odometry yaw
         self.sweeping = False
+        self._sweep_step = self._previous_sweep_yaw = 0.0
         self._buf = []
         self.events = []                                         # loop closures
         self.rejected = 0
@@ -286,6 +290,7 @@ class LineSlam:
 
     def begin_sweep(self):
         self.sweeping, self._buf = True, []
+        self._sweep_step, self._previous_sweep_yaw = 0.0, self._yaw
 
     def end_sweep(self):
         if self.sweeping:
@@ -300,6 +305,11 @@ class LineSlam:
         dropped for the wall map (the pose still predicts)."""
         self._predict(t, odo_pose)
         self.last_range = range_m
+        if self.sweeping:
+            gap = abs(wrap(self._yaw - self._previous_sweep_yaw))
+            if 0.0 < gap < math.radians(10.0):
+                self._sweep_step = 0.9 * self._sweep_step + 0.1 * gap if self._sweep_step > 0.0 else gap
+            self._previous_sweep_yaw = self._yaw
         if range_m is None:
             return
         cp = 1.0
@@ -380,7 +390,8 @@ class LineSlam:
     def _process_sweep(self):
         buf = self._buf
         self._buf = []
-        if len(buf) < 60:
+        sparse = self._sweep_step > _SPARSE_SWEEP_STEP
+        if len(buf) < (45 if sparse else 60):
             return
         t, ox, oy, yaw, r, cp = (np.array(c, np.float64) for c in zip(*buf))
         t1, ox1, oy1, yaw1 = self._t, self._odo[0], self._odo[1], self._yaw
@@ -391,7 +402,8 @@ class LineSlam:
         cy = (-(ox - ox1) * s1 + (oy - oy1) * c1) * (1 + kap)
         px, py = cx + SENSOR_FORWARD_M * cp * np.cos(psi), cy + SENSOR_FORWARD_M * cp * np.sin(psi)
         prior = [k * HALF_PI - float(self.x[2]) for k in range(4)] if self.frame_set else None
-        walls = extract_walls(psi, r, px, py, prior)
+        gap = min(math.radians(11.0), 2.2 * self._sweep_step) if sparse else math.radians(5.0)
+        walls = extract_walls(psi, r, px, py, prior, gap=gap)
         self.sweeps += 1
         if not self.frame_set:
             self._set_frame(walls)

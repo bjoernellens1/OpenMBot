@@ -69,6 +69,7 @@ def test_firmware_packed_private_messages_decode_on_the_host():
         rx.feed(data, now=1.0)
     tel = rx.snapshot(now=1.1)
     assert tel["colors_raw"] == [10, 20, 30, 40] and tel["colors"][1] == (20, 20, 20)
+    assert tel["color_report_ms"] == 123456 and tel["color_light"] == 4
     assert tel["stop_reason"] == "encoder_stale" and tel["yaw_gyro"] == pytest.approx(0.5)
     assert tel["screen_counter"] == 42 and tel["eyes"] == [0, 5, 10, 15, 20, 25, 30, 35]
     assert tel["sound"] == {"counter": 7, "kind": 1, "hz": 880, "ms": 120}

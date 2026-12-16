@@ -4,7 +4,7 @@
 import { THREE, odom, world, radialTex, reflect, L } from './core.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { BlockCache } from './lib/mapblock.js';
-import { TOKEN, q } from './lib/tele.js';
+import { postJson } from './lib/tele.js';
 
 // ---------------------------------------------------------------- floor
 const gridMat = new THREE.ShaderMaterial({
@@ -189,4 +189,4 @@ export function resetMap() { cache.clear(); epoch = -1; clearMapView(); onSlamWa
 makeVox(8192);
 for (const e of document.querySelectorAll('[data-mapstyle]')) e.addEventListener('click', () => { mapStyle = { voxels: 'tsdf', tsdf: 'off', off: 'voxels' }[mapStyle]; localStorage.setItem('mapStyle', mapStyle); clearMapView(); applyMapStyle(); });
 for (const e of document.querySelectorAll('[data-ghost]')) e.addEventListener('click', () => { ghost = !ghost; localStorage.setItem('ghost', ghost ? 'on' : 'off'); arena.visible = ghost && arenaKey !== ''; applyMapStyle(); });
-for (const e of document.querySelectorAll('[data-mapclear]')) e.addEventListener('click', () => fetch('/map/clear' + q, { method: 'POST', body: JSON.stringify({ token: TOKEN }) }).catch(() => {}));
+for (const e of document.querySelectorAll('[data-mapclear]')) e.addEventListener('click', () => postJson('/map/clear', {}).catch(() => {}));

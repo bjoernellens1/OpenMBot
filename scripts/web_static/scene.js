@@ -16,7 +16,7 @@ import { xr, xrFrame, initXR } from './xr.js';
 
 const buf = new TelemetryBuffer(), disp = { x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, left: 0, right: 0, qw: 1, qx: 0, qy: 0, qz: 0, hasQ: 0, lift: 0, liftX: 0, liftY: 0 };   // qw..qz/hasQ: native pose quaternion [w,x,y,z] FLU body->world when pose.q arrives; legacy Euler axes stay for HUD/camera/fallback
 const park = $('park-sound') && parkingAlert($('park-sound'), enabled => postJson('/park', { enabled }));
-const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, colorsFresh: false, yawImu: null, mode: 'sim', robotGeneration: 0, led: null, ledDirty: false, eyes: null, screenV: 0 };
+const cur = { onStand: false, quality: null, stream: null, range: null, colors: null, colorsRaw: null, yawImu: null, mode: 'sim', robotGeneration: 0, led: null, ledDirty: false, eyes: null, screenV: 0 };
 let lastS = null, fresh = false, streamAt = 0, mapStats = null, activeAt = 0;
 const DISP_KEYS = ['x', 'y', 'z', 'yaw', 'roll', 'pitch', 'left', 'right', 'qw', 'qx', 'qy', 'qz', 'hasQ', 'lift', 'liftX', 'liftY'], goodDisp = { ...disp };
 let visualZ = 0, fallSpeed = 0, floor = null;
@@ -35,7 +35,10 @@ function onTelemetry(p) {
   if (listOk(p.led, 15) && changed(p.led, cur.led)) { cur.led = p.led; cur.ledDirty = true; }   // 5 LEDs x rgb
   if (p.screen && p.screen !== cur.screenV) { cur.screenV = p.screen; setScreen(p.screen); }
   if (listOk(p.eyes, 8) && changed(p.eyes, cur.eyes)) { cur.eyes = p.eyes; applyEyes(p.eyes); activeAt = now; }
-  if (p.mode === undefined) return;                       // lights/screen-only update
+  if (p.mode === undefined) {
+    sensors.syncFloor(p.floor_rev);
+    return;
+  }
   const generation = p.robot_generation ?? 0;
   if (p.mode !== cur.mode || generation !== cur.robotGeneration) {
     cur.robotGeneration = generation;
@@ -44,7 +47,7 @@ function onTelemetry(p) {
     buf.delay = p.mode === 'real' ? 150 : 50;
     buf.reset(); park?.reset(); resetSensors(); W.resetMap(); goodAt = null; lastS = null; visualZ = fallSpeed = 0;
   }
-  TELE.tel = p; W.setArena(p.arena, p.mode === 'sim');
+  TELE.tel = p; W.setArena(p.arena, p.mode === 'sim'); sensors.syncFloor(p.floor_rev);
   const colors = Array.isArray(p.colors) && p.colors.length === 4 && p.colors.every(rgbOk) ? p.colors : null;
   const codes = listOk(p.colors_raw, 4) ? p.colors_raw : null;
   const colorsChanged = !!colors !== !!cur.colors || (colors && colors.some((c, i) =>
@@ -75,7 +78,7 @@ function onTelemetry(p) {
       const moved = !lastS || ['x', 'y', 'z', 'lift', 'liftX', 'liftY', 'yaw', 'roll', 'pitch'].some(k => Math.abs(s[k] - lastS[k]) > 1e-4) || rangeChanged || !!q !== !!lastS.q || (q && changed(q, lastS.q));
       lastS = s;
       if (moved) {
-        fresh = true; cur.colorsFresh = !cur.onStand;
+        fresh = true;
         if (cur.range != null && !cur.onStand && s.lift < 0.025) sensors.addHit(s, cur.range);
       }
     }
@@ -213,7 +216,7 @@ function frame(time, xrFrameObj) {
   N.base_footprint.position.set(disp.x + disp.liftX, disp.y + disp.liftY, visualZ);
   N.left_wheel.rotation.y = disp.left; N.right_wheel.rotation.y = disp.right;
   W.floorTick(disp.x, disp.y, cur.mode, xr.active && xr.mode === 'ar');
-  sensors.tick(cur, disp, now, dt, fresh); fresh = false; cur.colorsFresh = false;
+  sensors.tick(cur, disp, now, dt, fresh); fresh = false;
   if (cur.ledDirty && cur.led) { cur.ledDirty = false; applyLed(cur.led); }
   yawMark.material.color.copy(ACC[cur.mode] || ACC.real);
   if (xr.active) xrFrame(xrFrameObj, disp, now); else updateCamera(dt);

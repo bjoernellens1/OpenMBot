@@ -323,6 +323,8 @@ class MavlinkTelemetry:
             if state.flags & 4:
                 raw = [int(v) for v in state.colour]
                 tel["colors_raw"] = raw
+                tel["color_report_ms"] = int(state.time_boot_ms)
+                tel["color_light"] = int(state.quad_light)
                 # The four raw bytes are not mapped to colours yet: shown as grey levels, unverified.
                 tel["colors"] = [(v, v, v) for v in raw]
             code = state.stop_reason

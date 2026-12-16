@@ -180,7 +180,7 @@ def test_first_load_stays_under_budget():
 
 def test_page_js_line_budget():
     lines = sum(len(f.read_text().splitlines()) for f in PAGE_JS)
-    assert lines <= 1700, lines   # includes the opt-in onboard SLAM panel and overlay
+    assert lines <= 1770, lines   # includes the floor-pattern layer and onboard SLAM preview
 
 
 def test_make_certificate_in_tmp_dir(tmp_path):
@@ -530,6 +530,50 @@ def test_6d_sonar_uses_interpolated_pose_and_rejects_floor_echo_for_map_and_slam
     assert distance == pytest.approx(0.8 * math.cos(0.2))
     assert offset[0] == pytest.approx(0.10 * math.cos(0.2) - teleop_web.SONAR_LINK_Z * math.sin(0.2))
     assert map_samples[0] == (2.1, *pose, distance, offset)
+
+
+def test_real_floor_codes_are_recorded_once_at_the_bracketed_transition():
+    hub = teleop_web.TelemetryHub(SimpleNamespace(diagnostics=None))
+    for stamp, x in ((2.0, 0.0), (2.1, 0.1)):
+        hub.track.add(stamp, x, 1.0, math.pi / 2)
+    hub._real_floor(2000, 4, [0, 0, 0, 0], None)  # initial baseline
+    hub._real_floor(2050, 4, [6, 0, 0, 0], None)
+    hub._real_floor(2080, 4, [6, 0, 0, 0], None)  # reissued with new packet timestamp
+    hub._real_floor(2090, 5, [3, 3, 3, 3], None)  # illumination changed
+    hub._real_floor(2095, 5, None, None)  # unavailable, including off the ground
+    hub._real_floor(2100, 5, [0, 0, 0, 0], None)  # new baseline
+    hub._real_floor(2200, 5, [0, 0, 6, 6], None)  # needs a future pose
+    rows = hub.floor.snapshot()["samples"]
+    assert len(rows) == 1
+    assert rows[0]["t_us"] == 2_050_000 and rows[0]["codes"] == (6, 0, 0, 0) and rows[0]["rgb"] is None
+    assert rows[0]["light"] == 4
+    assert [x for x, _ in rows[0]["xy"]] == pytest.approx((0.0725, 0.0575, 0.0425, 0.0275))
+    assert [y for _, y in rows[0]["xy"]] == pytest.approx((1.082,) * 4)
+    hub.track.add(2.22, 0.22, 1.0, math.pi / 2)
+    hub._real_floor(2210, 5, [0, 0, 6, 6], None)
+    assert [row["t_us"] for row in hub.floor.snapshot()["samples"]] == [2_050_000, 2_200_000]
+
+
+def test_floor_pattern_snapshot_records_sim_array_and_clears():
+    clock = [0.0]
+    arena = ArenaRobot(boxes=(), clock=lambda: clock[0])
+    arena._x, arena._y, arena._yaw = 0.0, -1.13, math.pi / 2
+    sim = teleop_web.SimBackend()
+    sim.arena = arena
+    hub = teleop_web.TelemetryHub(SimpleNamespace(diagnostics=None))
+    for _ in range(10):
+        sim.command_velocity(0.20, 0, 0.12)
+        clock[0] += 0.101
+        hub._map_events(sim)
+    snapshot = hub.floor.snapshot()
+    rows = snapshot["samples"]
+    assert len(rows) > 4
+    assert any((230, 57, 70) in row["rgb"] for row in rows)  # red stripe on the simulator floor
+    assert all(len(row["xy"]) == len(row["rgb"]) == 4 and row["codes"] is None for row in rows)
+    assert hub.floor.snapshot(snapshot["rev"], snapshot["epoch"])["samples"] == []
+    hub.clear_map()
+    after_clear = hub.floor.snapshot(snapshot["rev"], snapshot["epoch"])
+    assert after_clear["epoch"] != snapshot["epoch"] and after_clear["samples"] == []
 
 
 # ---- telemetry maths ---------------------------------------------------------------------------
