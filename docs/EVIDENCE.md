@@ -26,6 +26,12 @@ Watch the [webcam clip of the straight, oblique and rear approaches](img/physica
 
 [Front webcam still](img/physical-wall-straight-2.jpg) · [Oblique webcam still](img/physical-wall-right-oblique-2.jpg) · [Rear webcam still](img/physical-wall-rear.jpg)
 
+### RViz over the local MAVLink mirror
+
+The ROS twin received live quaternion odometry from the dashboard's single robot connection. RViz was a passive receiver. The browser remained connected.
+
+![RViz showing the real robot's mirrored MAVLink pose](img/rviz-physical-mavlink.png)
+
 ## Simulation
 
 [Desktop dashboard](img/teleop-desktop.png) · [Phone layout](img/teleop-phone.png) · [Phone landscape](img/teleop-landscape.png) · [Tablet](img/teleop-tablet.png) · [Ultrawide](img/teleop-ultrawide.png). These screenshots use the browser simulator.

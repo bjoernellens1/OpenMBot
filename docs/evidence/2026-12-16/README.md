@@ -38,7 +38,7 @@ The separate ±8 g image used 4096 counts/g. The stationary IMU measured 4093 co
 
 ### Matched hard stops on clear floor
 
-The [forward stop](brake-forward-8g.npz) and [reverse stop](brake-reverse-8g.npz) used the same 0.43 m/s requested speed as the front contact. Encoder speed was 0.438 m/s and −0.407 m/s before the respective commands went to zero. The measured longitudinal peaks were −4.59 and +4.63 m/s². Reverse braking also produced a pitch-rate peak near 170°/s. Neither run caused a detector event. The video verified clearance from the wall during both stops. See the [stop metrics](braking-summary.json).
+The [forward stop](brake-forward-8g.npz) and [reverse stop](brake-reverse-8g.npz) used the same 0.43 m/s requested speed as the front contact. Encoder speed was 0.438 m/s and −0.407 m/s before the respective commands went to zero. The measured longitudinal peaks were −4.59 and +4.63 m/s². Reverse braking also produced a pitch-rate peak near 170°/s. Neither run caused a detector event. The video verified clearance from the wall during both stops. See the [stop metrics](braking-summary.json). In the [impact-versus-braking comparison](shock-comparison.json), the turning impact exceeded half its peak for one sample, compared with 11 and 17 samples for the forward and reverse hard stops. The direct stream does not resolve a repeatable impact spectrum above its effective bandwidth.
 
 ## Other physical results
 
