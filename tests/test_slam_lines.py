@@ -206,3 +206,22 @@ def test_tilt_scenario_stays_accurate():
     r = slam_sim.line_summary(run)
     assert run["pf"].floor_rejects > 0 and run["pf"].gated > 0 and not run["collisions"]
     assert r["slam"]["rms_m"] <= 0.10 and r["slam"]["max_m"] <= 0.20 and r["slam"]["heading_deg"] <= 3 and r["slam"]["precision"] >= 0.9
+
+
+def test_first_sweep_without_prior_accounts_for_the_sonar_offset():
+    """The no-prior start guess must refer wall distance to the robot origin, not the sensor 0.1065 m ahead of it."""
+    import math
+    import numpy as np
+    from openmbot.slam_lines import SENSOR_FORWARD_M, extract_walls, wall_model
+    beta = np.radians(np.arange(-180.0, 180.0, 3.8))              # a sparse 95-sample turn, as the Gazebo sweep delivers
+    px, py = SENSOR_FORWARD_M * np.cos(beta), SENSOR_FORWARD_M * np.sin(beta)
+    truth = [(0.0, 1.45), (math.pi / 2, 1.60), (math.pi, 0.80), (-math.pi / 2, 1.50)]   # (normal bearing, distance from origin)
+    ranges = np.min([np.where(ok, pred, 9.0) for pred, ok, _, _ in
+                     (wall_model(al, d, beta, px, py) for al, d in truth)], axis=0)
+    walls = extract_walls(beta, ranges, px, py)
+    found = {round(w["al"] / (math.pi / 2)): w["d"] for w in walls}
+    assert len(walls) >= 3
+    for al, d in truth:
+        k = round(al / (math.pi / 2))
+        if k in found:
+            assert abs(found[k] - d) < 0.02

@@ -153,7 +153,9 @@ def _starts(beta, r, px, py, prior):
         for a0 in np.radians(np.arange(-180.0, 180.0, 5.0)):
             near = np.abs(wrap_arr(beta - a0)) < math.radians(12.0)
             if near.sum() >= 5:
-                out.append((a0, float(np.median(r[near])), None))
+                # d is measured from the robot origin, r from the sensor (SENSOR_FORWARD_M ahead): add the sensor's
+                # offset along the wall normal or the guess is up to 0.1 m off, outside the 3 sigma fit gate
+                out.append((a0, float(np.median(r[near] + math.cos(a0) * px[near] + math.sin(a0) * py[near])), None))
         return out
     for a0 in prior:
         e = np.maximum(np.abs(wrap_arr(beta - a0)) - HALF, 0.0)
