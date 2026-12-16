@@ -252,7 +252,7 @@ function renderSlam(s){
   slamSweep.textContent=slam.sweep_active?'End sweep':'Record sweep';
   slamEnable.disabled=!controlActive||!!slamPending;
   slamSweep.disabled=slamReset.disabled=slamEnable.disabled||!slam.enabled;
-  const hint=slam.sweep_active?' · recording · turn slowly through 360°, then End sweep':
+  const hint=slam.sweep_active?' · recording · complete one turn before the sample limit, then End sweep':
     slam.sweep_auto_ended?' · sweep reached sample limit':
     slam.sweep_wanted?' · sweep suggested · steer manually':
     slam.enabled?' · steer manually during a sweep':'';
