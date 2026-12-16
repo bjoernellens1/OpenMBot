@@ -1,0 +1,41 @@
+{
+  "turning wall contact": {
+    "peak_longitudinal_ms2": 35.45932368774414,
+    "peak_linear_axes_ms2": [
+      35.45932368774414,
+      16.010026501464843,
+      -1.6101006164550782
+    ],
+    "consecutive_samples_above_half_peak": 1,
+    "sample_bracket_ms": 19.3,
+    "peak_vector_jerk_ms3": 4519.3664347756985,
+    "median_sample_interval_ms": 10.626999999999498,
+    "onboard_event_count": 0
+  },
+  "forward braking": {
+    "peak_longitudinal_ms2": 4.714781619262695,
+    "peak_linear_axes_ms2": [
+      -4.714781619262695,
+      0.4548983154296875,
+      -3.394977954101563
+    ],
+    "consecutive_samples_above_half_peak": 11,
+    "sample_bracket_ms": 147.8,
+    "peak_vector_jerk_ms3": 582.7316322094491,
+    "median_sample_interval_ms": 10.635999999998091,
+    "onboard_event_count": 0
+  },
+  "reverse braking": {
+    "peak_longitudinal_ms2": 4.334103555297851,
+    "peak_linear_axes_ms2": [
+      4.334103555297851,
+      -0.8852560638427733,
+      0.357933148193359
+    ],
+    "consecutive_samples_above_half_peak": 17,
+    "sample_bracket_ms": 187.0,
+    "peak_vector_jerk_ms3": 1157.346076033456,
+    "median_sample_interval_ms": 10.602000000005773,
+    "onboard_event_count": 0
+  }
+}

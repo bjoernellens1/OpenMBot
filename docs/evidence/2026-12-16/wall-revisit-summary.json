@@ -1,0 +1,14 @@
+{
+  "number_of_walls_at_each_viewpoint": [
+    1,
+    1
+  ],
+  "raw_map_endpoint_difference_m": 1.0728836059570312e-06,
+  "aligned_overlay_wall_endpoint_displacement_mm": [
+    83.02993615332232,
+    84.65143402488589
+  ],
+  "alignment_heading_change_deg": 2.607840319003018,
+  "distance_between_viewpoints_mm": 129.87,
+  "known_wall_locations_measured_independently": false
+}
