@@ -1,8 +1,9 @@
-"""One-line choice of the robot protocol for apps: MAVLink 2 (default) or OpenMBot Link."""
+"""Connect apps over MAVLink 2 or the legacy OpenMBot Link."""
 
 import os
 
 PROTOCOLS = ("mavlink", "link")
+DEFAULT_LINK_KEY_PATH = "~/.config/openmbot/link.key"
 
 
 def connect_robot(host: str, protocol: str = "mavlink", *, key=None, timeout_s: float = 2.0, port: int | None = None,
@@ -16,9 +17,8 @@ def connect_robot(host: str, protocol: str = "mavlink", *, key=None, timeout_s: 
         from .mavlink_robot import DEFAULT_PORT, MavlinkRobot
         return MavlinkRobot.connect(host, key=key, port=port or DEFAULT_PORT, timeout_s=timeout_s)
     if protocol == "link":
-        from .mavlink_robot import DEFAULT_KEY_PATH
         from .native_robot import NativeRobot
         if key is None:
-            key = os.path.expanduser(DEFAULT_KEY_PATH)
+            key = os.path.expanduser(DEFAULT_LINK_KEY_PATH)
         return NativeRobot.connect_tcp(host, port or 7447, key=key, timeout_s=timeout_s, allow_motion=allow_motion)
     raise ValueError(f"unknown protocol {protocol!r}; choose one of {PROTOCOLS}")

@@ -64,8 +64,9 @@ def decode_post(message):
 
 
 class MavlinkTelemetry:
-    def __init__(self, host, port=PORT, *, clock=time.monotonic, bind=("0.0.0.0", 0)):
+    def __init__(self, host, port=PORT, *, clock=time.monotonic, bind=("0.0.0.0", 0), mirror=None):
         self.host, self.port, self._clock, self._bind = host, port, clock, bind
+        self._mirror = mirror
         self._lock = threading.Lock()
         self._latest = {}  # message name -> (host receive time, message)
         self.counts = {}
@@ -89,6 +90,15 @@ class MavlinkTelemetry:
             self._private.robust_parsing = True
 
     # ---- lifecycle ----
+    @classmethod
+    def listen_local(cls, port):
+        """Receive a loopback mirror without sending heartbeat, TIMESYNC, or control."""
+        if not available():
+            raise RuntimeError("The MAVLink mirror requires pymavlink")
+        if not 1 <= port <= 65535:
+            raise ValueError("MAVLink mirror port must be between 1 and 65535")
+        return cls(None, bind=("127.0.0.1", port)).start()
+
     def start(self):
         if not available() or self._thread is not None:
             return self
@@ -114,7 +124,7 @@ class MavlinkTelemetry:
         next_heartbeat = 0.0
         while self._running and self._sock is sock:
             now = self._clock()
-            if now >= next_heartbeat:
+            if self.host is not None and now >= next_heartbeat:
                 next_heartbeat = now + 1.0
                 try:
                     self._send_hello(sock)
@@ -140,6 +150,8 @@ class MavlinkTelemetry:
     # ---- parsing ----
     def feed(self, datagram, now=None):
         """Parse one datagram (any number of packets); remember the newest message of each type."""
+        if self._mirror is not None:
+            self._mirror.send(datagram)
         if not available():
             return
         now = self._clock() if now is None else now
@@ -228,6 +240,28 @@ class MavlinkTelemetry:
         if entry is None or now - entry[0] > stale_s:
             return None
         return entry[1]
+
+    def sensor_sample(self, now=None):
+        """Return the wheel and range subset for passive local ROS viewers."""
+        from .mavlink_robot import WHEEL_RADIUS_M
+        from .sensors import SensorSample
+
+        now = self._clock() if now is None else now
+        with self._lock:
+            wheels = self._latest.get("WHEEL_DISTANCE")
+            distance = self._latest.get("DISTANCE_SENSOR")
+        left = right = range_m = encoder_us = range_us = None
+        receipt = now
+        if wheels is not None and now - wheels[0] <= STALE_S and wheels[1].count >= 2:
+            receipt, message = wheels
+            left, right = (message.distance[i] / WHEEL_RADIUS_M for i in range(2))
+            encoder_us = message.time_usec
+        if distance is not None and now - distance[0] <= STALE_S:
+            seen, message = distance
+            range_m, range_us = message.current_distance / 100.0, message.time_boot_ms * 1000
+            if encoder_us is None:
+                receipt = seen
+        return SensorSample(left, right, range_m, receipt, "host_receipt", encoder_us, range_us)
 
     # Streams the robot unicasts to its last peer; the heartbeat alone does not prove we still receive them.
     STREAM_NAMES = ("ATTITUDE", "ODOMETRY", "WHEEL_DISTANCE", "DISTANCE_SENSOR", "SCALED_IMU")

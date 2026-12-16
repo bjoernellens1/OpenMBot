@@ -22,6 +22,7 @@ from pymavlink.dialects.v20 import common as mav  # noqa: E402
 
 import teleop_web  # noqa: E402
 from openmbot import mavlink_telemetry as mt  # noqa: E402
+from openmbot.mavlink_mirror import MavlinkMirror  # noqa: E402
 from openmbot import telemetry  # noqa: E402
 
 SOURCE = (ROOT / "firmware/core/native_mavlink.c").read_text()
@@ -300,3 +301,31 @@ def test_pack_cost_micro_benchmark():
     cc_out = subprocess.run([str(EXE), "20000"], check=True, capture_output=True,
                             text=True, timeout=30).stdout
     assert float(cc_out) < 20000.0, cc_out    # ns per state+presentation pack pair on a desktop CPU
+def test_same_datagram_reaches_dashboard_and_two_passive_mirror_ports():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+        receiver.bind(("127.0.0.1", 0))
+        receiver.settimeout(1.0)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as port_probe:
+            port_probe.bind(("127.0.0.1", 0))
+            second = port_probe.getsockname()[1]
+        passive = mt.MavlinkTelemetry.listen_local(second)
+        mirror = MavlinkMirror((receiver.getsockname()[1], second))
+        try:
+            live = mt.MavlinkTelemetry("192.0.2.1", mirror=mirror)
+            encoder = mav.MAVLink(None, srcSystem=1, srcComponent=1)
+            packet = encoder.wheel_distance_encode(1000, 2, [0.0325, 0.065] + [0.0] * 14).pack(encoder)
+            live.feed(packet)
+            assert receiver.recv(2048) == packet
+            deadline = time.monotonic() + 1
+            while passive.sensor_sample().left_encoder_rad is None and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert passive.sensor_sample().right_encoder_rad == pytest.approx(2)
+            assert passive.sensor_sample().device_time_us == 1000
+            assert passive.sensor_sample(time.monotonic() + 2).left_encoder_rad is None
+            assert live.sensor_sample().left_encoder_rad == pytest.approx(1)
+            mirror._sock.settimeout(0.25)
+            with pytest.raises(socket.timeout):
+                mirror._sock.recv(2048)
+        finally:
+            passive.stop()
+            mirror.close()

@@ -33,11 +33,19 @@ fi
 inner='set -e
 source /opt/ros/jazzy/setup.bash
 need=(); for p in xacro foxglove-bridge; do dpkg -s ros-jazzy-$p >/dev/null 2>&1 || need+=(ros-jazzy-$p); done
+use_mavlink=false
+if [[ " $* " == *" backend:=robot "* && " $* " != *" protocol:=link "* ]] && ! python3 -c "import pymavlink" 2>/dev/null; then
+    use_mavlink=true
+    python3 -m pip --version >/dev/null 2>&1 || need+=(python3-pip)
+fi
 if ((${#need[@]})); then (apt-get update -qq && apt-get install -y -qq "${need[@]}") || echo "WARNING: could not install ${need[*]} (offline?)"; fi
 ws=$(mktemp -d)
 cp -r /src/openmbot "$ws/src"
-# The SDK has no dependencies and the image has no pip: use the source tree directly.
 export PYTHONPATH="$ws/src${PYTHONPATH:+:$PYTHONPATH}"
+if $use_mavlink; then
+    python3 -m pip install --quiet --target "$ws/deps" "pymavlink==2.4.50"
+    export PYTHONPATH="$ws/deps:$PYTHONPATH"
+fi
 colcon --log-base "$ws/log" build --base-paths "$ws/src/ros/openmbot_ros" --build-base "$ws/build" --install-base "$ws/install" >/dev/null
 source "$ws/install/setup.bash"
 exec ros2 launch openmbot_ros twin.launch.py "$@"'

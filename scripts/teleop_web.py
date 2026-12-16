@@ -484,14 +484,14 @@ class ReconnectingRobot:
                 pass
 
 
-def make_real_robot(host, protocol="mavlink", key=None, port=None, connect=None):
+def make_real_robot(host, protocol="mavlink", key=None, port=None, connect=None, *, mirror=None):
     """Real backend: commands, deadman and telemetry over one protocol. With MAVLink the telemetry reader
     is fed from the robot's own receiver (one UDP endpoint per process); with the Link it opens its own."""
     from openmbot.mavlink_telemetry import MavlinkTelemetry
     from openmbot.robot_factory import connect_robot
     connect = connect or connect_robot
-    robot = ReconnectingRobot(lambda: connect(host, protocol, key=key, timeout_s=3.0, port=port),
-                              mavlink=MavlinkTelemetry(host, port) if (protocol == "mavlink" and port) else MavlinkTelemetry(host))
+    telemetry = MavlinkTelemetry(host, port, mirror=mirror) if protocol == "mavlink" and port else MavlinkTelemetry(host, mirror=mirror)
+    robot = ReconnectingRobot(lambda: connect(host, protocol, key=key, timeout_s=3.0, port=port), mavlink=telemetry)
     robot.protocol = protocol
     robot.address = host
     return robot
@@ -1433,7 +1433,9 @@ def main(argv=None):
     ap.add_argument("--host", help="robot Link host (default 10.42.0.230)")
     ap.add_argument("--protocol", choices=("mavlink", "link"), default="mavlink",
                     help="real-robot protocol: MAVLink 2 over UDP (default; commands, deadman and telemetry) "
-                         "or the OpenMBot Link over TCP (fallback)")
+                         "or legacy OpenMBot Link over TCP")
+    ap.add_argument("--mavlink-mirror", type=int, action="append", default=[], metavar="PORT",
+                    help="mirror received MAVLink to a local UDP port for a read-only viewer; repeat for more viewers")
     ap.add_argument("--port", type=int, help="robot port (default 14550 MAVLink, 7447 Link)")
     ap.add_argument("--key", default="~/.config/openmbot/link.key")
     ap.add_argument("--calibration", type=Path, help="real robot sensor and fusion calibration JSON")
@@ -1457,6 +1459,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
+    if args.mavlink_mirror and (args.protocol != "mavlink" or any(not 1 <= port <= 65535 for port in args.mavlink_mirror)):
+        ap.error("--mavlink-mirror needs MAVLink and a port between 1 and 65535")
     calibration = _CAL
     quad_palette = {}
     if args.calibration is not None:
@@ -1472,6 +1476,8 @@ def main(argv=None):
         except (OSError, ValueError, TypeError, AttributeError) as error:
             ap.error(f"Cannot load calibration: {error}")
     host_name = args.host or "10.42.0.230"
+    from openmbot.mavlink_mirror import MavlinkMirror
+    mirror = MavlinkMirror(args.mavlink_mirror) if args.mavlink_mirror else None
     sim = SimBackend()
     debug = None
     if args.debug_log:
@@ -1480,7 +1486,7 @@ def main(argv=None):
         debug.log("start", argv=sys.argv[1:], host=host_name, protocol=args.protocol)
 
     def real_factory(address):
-        real = make_real_robot(address, args.protocol, os.path.expanduser(args.key), args.port)
+        real = make_real_robot(address, args.protocol, os.path.expanduser(args.key), args.port, mirror=mirror)
         real.debug = debug.log if debug is not None else None
         real.diagnostics = LinkDiagnostics(real, host=address)
         return real
@@ -1508,6 +1514,8 @@ def main(argv=None):
     finally:
         shutdown(robot, teleop, worker, server)
         robot.close()
+        if mirror is not None:
+            mirror.close()
         if debug is not None:
             debug.close()
     print("teleop ended; robot stopped")

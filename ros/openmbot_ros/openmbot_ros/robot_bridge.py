@@ -24,8 +24,9 @@ class RobotBridge(Node):
     def __init__(self, robot=None, connect=None):
         super().__init__("openmbot_bridge")
         self.declare_parameter("host", "")
-        self.declare_parameter("protocol", "mavlink")  # "mavlink" (default) or "link" (fallback)
+        self.declare_parameter("protocol", "mavlink")  # "mavlink" (default) or legacy "link"
         self.declare_parameter("port", 0)              # 0 = protocol default (UDP 14550 / TCP 7447)
+        self.declare_parameter("mirror_port", 0)       # loopback-only read-only subscriber when nonzero
         self.declare_parameter("key", "~/.config/openmbot/link.key")
         self.declare_parameter("allow_motion", False)
         self.declare_parameter("base_frame", "base_footprint")
@@ -33,21 +34,28 @@ class RobotBridge(Node):
         self._base = self.get_parameter("base_frame").value
         key = os.path.expanduser(self.get_parameter("key").value)
         self._protocol = self.get_parameter("protocol").value
+        self._mirror_port = self.get_parameter("mirror_port").value
+        if self._mirror_port and (self._allow_motion or self._protocol != "mavlink"):
+            raise ValueError("A MAVLink mirror requires motion disabled and protocol=mavlink")
 
         def open_link(timeout_s):
-            return open_backend(
+            connection = open_backend(
                 self._protocol, self.get_parameter("host").value, self.get_parameter("port").value,
                 key, timeout_s, self._allow_motion,
             )
+            if self._telemetry is not None:
+                connection.on_datagram = self._telemetry.feed
+            return connection
 
-        self._connect = connect or open_link
-        self._robot = robot if robot is not None else self._connect(3.0)
-        # MAVLink-only extras (ATTITUDE, BATTERY_STATUS) come from a telemetry receiver beside the session.
         self._telemetry = None
         if self._protocol == "mavlink" and robot is None:
             from openmbot.mavlink_telemetry import MavlinkTelemetry
-            self._telemetry = MavlinkTelemetry(self.get_parameter("host").value,
-                                               self.get_parameter("port").value or 14550).start()
+            self._telemetry = (MavlinkTelemetry.listen_local(self._mirror_port) if self._mirror_port
+                               else MavlinkTelemetry(self.get_parameter("host").value))
+        self._connect = connect or open_link
+        self._robot = robot
+        if self._robot is None and not self._mirror_port:
+            self._robot = self._connect(3.0)
         # NOTE: never name this `_clock`: rclpy.Node.get_clock() returns Node._clock.
         self._steady = Clock(clock_type=ClockType.STEADY_TIME)
         self._link = LinkSupervisor(backoff_s=1.0)
@@ -66,7 +74,8 @@ class RobotBridge(Node):
         self.create_service(Trigger, "~/stop", self._stop)
         self.create_timer(0.05, self._publish, clock=self._steady)
         self.get_logger().info(
-            "Robot backend connected; motion %s" % ("ENABLED" if self._allow_motion else "disabled"),
+            ("Listening for read-only MAVLink on 127.0.0.1:%d" % self._mirror_port) if self._mirror_port
+            else "Robot backend connected; motion %s" % ("ENABLED" if self._allow_motion else "disabled"),
         )
 
     def _now_s(self):
@@ -133,13 +142,15 @@ class RobotBridge(Node):
                 self._link_lost("Stop failed: %s" % error)
                 return
         try:
-            sample = self._robot.read_sensors()
+            sample = self._telemetry.sensor_sample() if self._mirror_port else self._robot.read_sensors()
         except Exception as error:
             self._link_lost("Sensor read failed: %s" % error)
             return
         stamp = self._sample_stamp(sample)
-        if sample.left_encoder_rad is not None and sample.right_encoder_rad is not None:
-            self._publish_motion(stamp, sample)
+        snapshot = self._telemetry.snapshot() if self._telemetry is not None else {}
+        pose = snapshot.get("pose") if self._mirror_port else None
+        if pose is not None or (not self._mirror_port and sample.left_encoder_rad is not None and sample.right_encoder_rad is not None):
+            self._publish_motion(stamp, sample, pose)
         if sample.range_m is not None:
             sonar = Range()
             sonar.header.stamp = stamp
@@ -150,13 +161,12 @@ class RobotBridge(Node):
             sonar.max_range = 3.0
             sonar.range = sample.range_m
             self._sonar.publish(sonar)
-        self._publish_mavlink_extras(stamp)
+        self._publish_mavlink_extras(stamp, snapshot)
 
-    def _publish_mavlink_extras(self, stamp):
+    def _publish_mavlink_extras(self, stamp, snapshot):
         """Imu orientation from ATTITUDE and BatteryState voltage; nothing is published while a stream is stale."""
         if self._telemetry is None:
             return
-        snapshot = self._telemetry.snapshot()
         orientation = flu_attitude(snapshot)
         if orientation is not None:
             imu = Imu()
@@ -185,22 +195,25 @@ class RobotBridge(Node):
                 now = now - Duration(seconds=age_s)
         return now.to_msg()
 
-    def _publish_motion(self, stamp, sample):
-        joints = JointState()
-        joints.header.stamp = stamp
-        joints.name = ["left_wheel_joint", "right_wheel_joint"]
-        joints.position = [sample.left_encoder_rad, sample.right_encoder_rad]
-        self._joints.publish(joints)
-
+    def _publish_motion(self, stamp, sample, pose=None):
         state = self._odom_state
-        state.update(sample.left_encoder_rad, sample.right_encoder_rad, self._now_s())
-        orientation = Quaternion(z=math.sin(state.yaw / 2), w=math.cos(state.yaw / 2))
+        if sample.left_encoder_rad is not None and sample.right_encoder_rad is not None:
+            joints = JointState()
+            joints.header.stamp = stamp
+            joints.name = ["left_wheel_joint", "right_wheel_joint"]
+            joints.position = [sample.left_encoder_rad, sample.right_encoder_rad]
+            self._joints.publish(joints)
+            state.update(sample.left_encoder_rad, sample.right_encoder_rad, self._now_s())
+        x, y, z, yaw = (pose["x"], pose["y"], pose.get("z", 0.0), pose["yaw"]) if pose else (state.x, state.y, 0.0, state.yaw)
+        w, qx, qy, qz = pose["q"] if pose and "q" in pose else (math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2))
+        orientation = Quaternion(x=qx, y=qy, z=qz, w=w)
         odom = Odometry()
         odom.header.stamp = stamp
         odom.header.frame_id = "odom"
         odom.child_frame_id = self._base
-        odom.pose.pose.position.x = state.x
-        odom.pose.pose.position.y = state.y
+        odom.pose.pose.position.x = x
+        odom.pose.pose.position.y = y
+        odom.pose.pose.position.z = z
         odom.pose.pose.orientation = orientation
         odom.pose.covariance = _diagonal(1e-3, 1e-3, _UNOBSERVED, _UNOBSERVED, _UNOBSERVED, 1e-3)
         odom.twist.twist.linear.x = state.linear
@@ -211,8 +224,9 @@ class RobotBridge(Node):
         transform = TransformStamped()
         transform.header = odom.header
         transform.child_frame_id = self._base
-        transform.transform.translation.x = state.x
-        transform.transform.translation.y = state.y
+        transform.transform.translation.x = x
+        transform.transform.translation.y = y
+        transform.transform.translation.z = z
         transform.transform.rotation = orientation
         self._tf.sendTransform(transform)
 
@@ -220,7 +234,8 @@ class RobotBridge(Node):
         try:
             if self._governor is not None:
                 self._governor.stop()
-            self._robot.close()
+            if self._robot is not None:
+                self._robot.close()
         except Exception:
             pass
         if self._telemetry is not None:
