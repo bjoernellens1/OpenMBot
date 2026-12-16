@@ -26,6 +26,12 @@ Watch the [webcam clip of the straight, oblique and rear approaches](img/physica
 
 [Front webcam still](img/physical-wall-straight-2.jpg) · [Oblique webcam still](img/physical-wall-right-oblique-2.jpg) · [Rear webcam still](img/physical-wall-rear.jpg)
 
+### Acoustic contact recording
+
+The webcam microphone recorded a rear bumper contact and a clear-floor stop, both commanded at 0.15 m/s. The strongest 2 ms burst in the 1–10 kHz band was −39.6 dBFS for the hit and −51.4 dBFS for the stop, a difference of 11.8 dB in this pair. Neither recording clipped. Audio was recorded at 48 kHz, with 20.8 µs between samples. Capture did not measure audio-to-IMU clock offset. See the [analysis settings and RMS traces](evidence/2026-12-16/contact-acoustic.json).
+
+![Measured band energy around the strongest window in each acoustic recording](img/physical-contact-acoustic.png)
+
 ### RViz over the local MAVLink mirror
 
 The ROS twin received live quaternion odometry from the dashboard's single robot connection. RViz was a passive receiver. The browser remained connected.
@@ -41,3 +47,7 @@ The ROS twin received live quaternion odometry from the dashboard's single robot
 The plotted navigation run is the Gazebo A-detour trial with seed 42. The robot reached the goal with 7.46 cm true position error, at least 24.27 cm clearance and zero recorded contact samples. The [Gazebo world, sampled trace and metrics](evidence/2026-12-16/gazebo-detour.json) are included. This trial belongs to the Gazebo-only navigation preview.
 
 ![Gazebo navigation detour plotted from the simulation log](img/gazebo-nav-detour.png)
+
+### Lichtblick telemetry
+
+The OpenMBot Foxglove bridge streamed the simulator's robot model, sonar and motion telemetry into Lichtblick during a turn. [Drive layout](img/lichtblick-drive.png) · [Diagnostics layout](img/lichtblick-diagnostics.png).
