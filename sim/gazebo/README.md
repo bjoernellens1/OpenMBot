@@ -365,9 +365,9 @@ are available individually through `--manoeuvre`.
 
 ## Gazebo-only navigation slice
 
-Simulation only: nothing here touches firmware, the physical robot or a Link/OTA path. `openmbot/nav/` holds the stack and
-`sim/gazebo/nav.py` the scenes, runner and scorer. The stack sees only fused odometry (an online `GroundESKF` on the
-simulated IMU and wheels) and the sonar; Gazebo truth is read by the scorer alone.
+This preview runs on the simulator host. `openmbot/nav/` holds the stack and `sim/gazebo/nav.py` contains the scenes,
+runner and scorer. The stack consumes fused odometry from the simulated IMU and wheels, plus simulated sonar.
+Gazebo ground truth is used only for scoring.
 
 The runner enables gravity updates by default. The corrected host filter restricts gravity to tilt and horizontal gyro bias. In a replay of the previously colliding detour, p90 yaw error fell from 52.20° to 0.13° and planar position RMS fell from 0.463 m to 0.017 m. The inputs were the same recorded IMU and encoders. The preview also seeds the first sweep with wall distance measured from the axle and checks sonar freshness before issuing any forward command, including the first one from rest.
 
@@ -382,22 +382,22 @@ The runner enables gravity updates by default. The corrected host filter restric
 * **Watchdogs**: zero command when no fused odometry arrived for 200 ms, or no sonar for 250 ms while moving forward. Stop
   reason, expiry time and the sim time of the zero command are recorded. A forward echo inside
   `v*0.3 s + v^2/(2*2 m/s^2) + 0.10 m` also stops and triggers a replan.
-* **SLAM correction** (`correction.py`): `LineSlam` (Python reference, 6D odometry input) never drives the pose. Each
-  offer is a candidate map<-odom correction; it is accepted only when the covariance is small, `map_generation` has settled
-  and the innovation passes a chi-square (99 %) and jump gate; otherwise the last credible value is held. Repeated or
-  mutually agreeing rejections, flagged ambiguity (large revisit jump, rejected associations) or an unverified
-  dead-reckoning budget (2 m of travel or 25 s since the last accepted correction) stop the robot with
-  `localization ambiguous`. The correction is applied to planning and mapping; the controller keeps following continuous
-  odometry.
+* **SLAM correction** (`correction.py`): a newly processed sweep can establish the map reference. A later sweep can
+  update the full map←odom transform when it re-observes previously mapped walls on both normal axes and passes the
+  covariance, innovation and jump checks. A one-axis or ambiguous sweep holds the accepted transform. Forward echoes
+  still map obstacles and check sonar consistency. The controller follows continuous odometry.
+* **Localization validity** (`validity.py`): dead-reckoning covariance grows with estimated yaw and travel uncertainty.
+  The stack can try a bounded sweep before reaching the planning margin. Persistent sonar disagreement with a wall
+  visible at near-normal incidence, a stall or excess uncertainty can stop the run.
 
-Each trial starts a private server (`claude-nav-*` container, own `GZ_PARTITION`, `--seed 42`), runs one trial in it and
-removes it. Keep each batch to a couple of trials per call.
+Each trial starts a private server with its own `GZ_PARTITION` and removes it afterward. The default seed is 42.
+Set `SEED` to repeat the run with a different sensor-noise realization.
 
 ```bash
 sim/gazebo/nav_matrix.sh "$HOME/.cache/claude-nav/runs/final" A-detour B-stale-pose B-stale-sonar B-detour-stock-fused \
   B-doorway-recorded B-doorway-biased B-doorway-faulted B-clutter-recorded B-clutter-biased
 python3 -m sim.gazebo.nav table "$HOME/.cache/claude-nav/runs/final"
-python3 -m pytest -q tests/test_sim_nav.py
+python3 -m pytest -q tests/test_sim_nav.py tests/test_nav_start_guard.py
 ```
 
 Per trial the directory holds `world.sdf/json`, `raw-sensors.jsonl` (every Gazebo sample), `trace.jsonl` (20 Hz truth, odometry,
@@ -441,9 +441,9 @@ Findings and remaining gaps:
 * **SLAM contributed little in the initial trials.** The first sweep rarely extracted walls with the original start guesses, so a second
   sweep is spent, and `B-doorway-faulted` and `B-clutter-recorded` produced no walls at all. The gate therefore mostly accepts small, consistent drift
   or holds on covariance; it has never seen a real wrong-closure here, only the synthetic cases in `tests/test_sim_nav.py`.
-* **Biased odometry is only bounded by the budget.** The stops fired after 0.2-0.8 m of pose error while moving (clutter-biased 0.81 m,
-  with a 0.058 m clearance and no contact). Nothing contradicts a slowly drifting pose except that budget, which also stops healthy runs
-  (the `recorded` controls) once SLAM stops confirming them. A sonar-versus-map consistency check and a stall/contact detector are open.
+* **The historical trials used a fixed dead-reckoning budget.** The stops fired after 0.2–0.8 m of pose error while moving.
+  The current stack uses the localization-validity checks described above.
 * Obstacle-inside-stopping-distance stop and replan is covered by the kinematic test plant, not by a Gazebo trial (no dynamic obstacle
   spawning). Stale-to-stop latency is measured in sim time on a 10 ms control tick; the physical stack and link latency are not modelled.
-* One seed per trial (Gazebo `--seed 42`, fault generator seed 42); no repeat statistics.
+* The historical table uses one seed per trial. Use `python3 -m sim.gazebo.nav aggregate RUNS` to compare repeated runs in
+  `RUNS/s42/`, `RUNS/s7/` and other seed directories.
