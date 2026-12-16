@@ -504,3 +504,71 @@ Gazebo Harmonic seed 42120 recorded a flat route with three sweeps, a forward di
 The C and Python pipelines found four matching walls in both replays. Their terminal positions agreed within 1 µm. This single route exercises simulated direct echoes, including missed returns. It leaves Gazebo multipath, real sonar, slip during sweeps and the installed firmware unqualified.
 
 The next localization step is to apply a quality-gated, timestamp-matched map-to-odometry transform to the global map. The controller and local obstacle map should retain continuous fused odometry. Feeding SLAM corrections back into the onboard estimate needs separate validation of innovations, dropouts, false wall matches and relocalization against independent pose truth.
+
+## Firmware test release
+
+An opt-in, passive test image of the C SLAM pipeline. It is not part of the standard build, the SLAM code is never linked unless the build flag is set, and even then SLAM is off until a signed command enables it. SLAM never commands motion: the planner's sweep request is only the advisory `sweep_wanted` flag in the state message, and sweeps are delimited by an operator with signed `SWEEP_BEGIN` / `SWEEP_END` commands while the robot is turned in place by hand or by the normal teleop.
+
+### Build
+
+```
+OPENMBOT_SLAM=1 scripts/build_firmware.sh --work ~/.cache/openmbot-build-slam --out out/openmbot-slam.bin
+```
+
+`OPENMBOT_SLAM=1` (default off) is passed into the container by `scripts/build_firmware.sh` only behind that option and adds `firmware/core/sdkconfig.slam` (`CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y`) to the MicroPython tree, so the roughly 64 kB of SLAM state (`SLAM_BSS`, `EXT_RAM_BSS_ATTR`) lives in PSRAM. Use a separate `--work` directory: the tree stamp includes the fragment. `firmware/core/micropython.cmake` adds `slam/slam_core.c`, `slam_pipeline.c`, `slam_feed.c`, `slam_svc.c`, `slam_task.c` and the definitions `OPENMBOT_SLAM=1`, `SLAM_STATE_IN_PSRAM=1` only inside its last block, which needs the connected profile (physical motion, estimator, Link TCP, MAVLink). The result is an app-only image (`micropython.bin`, about 1.4 MB, slot size 3 MB) for the inactive OTA slot; there is no bootloader or partition table in it.
+
+Standard build stays off (`tests/test_slam_firmware.py`): with `OPENMBOT_SLAM` unset `test_default_build_has_no_slam_sources_or_definitions` configures `micropython.cmake` with CMake and finds no SLAM source and no SLAM definition; `test_firmware_sources_mention_slam_only_inside_the_flag` (estimation.c, native_mavlink.c, native_mavlink_cmd.c, native_core.c), `test_cmake_slam_block_is_the_only_slam_reference` and `test_build_script_passes_the_flag_only_behind_the_option` show that every SLAM reference sits behind `#if OPENMBOT_SLAM` / the cmake block. In that build command 42120 answers `COMMAND_ACK` UNSUPPORTED (`test_default_build_answers_unsupported_and_sends_no_slam_traffic`) and nothing sends 42260 / 42261.
+
+### Enable, sweep, disable
+
+A signed `COMMAND_LONG` with `command = 42120` (`OPENMBOT_SLAM_CONTROL`, the next free id in the command namespace, a `MAV_CMD`; `MAV_CMD_USER_1..5` are untouched). `param1` = action: 1 ENABLE, 2 DISABLE, 3 RESET, 4 SWEEP_BEGIN, 5 SWEEP_END. `param2` = the `map_generation` the sweep command is meant for (0 = any; honoured for BEGIN / END). `param3..7` must be 0. With the host library:
+
+```python
+robot.slam_control(1)                                  # enable (fresh map, map_generation + 1)
+robot.wait_slam_applied(lambda s: s["enabled"])        # applied = visible in the worker's STATE
+robot.slam_control(4); robot.wait_slam_applied(lambda s: s["sweep_active"])
+# ... turn the robot once around in place (about 7 s, at most 312 samples) ...
+robot.slam_control(5); robot.wait_slam_applied(lambda s: not s["sweep_active"])
+robot.slam_control(2)                                  # disable: roll back to the normal behaviour, map stays frozen
+```
+
+The acknowledgement says only that the request was queued ("acceptance"). A repeated identical request (same action and guard, still queued or already applied) is answered ACCEPTED with `result_param2 = 20` (duplicate); RESET is never a duplicate. Reasons in `result_param2`: 0 ok, 1 unsigned, 2 bad parameters, 3 mailbox full, 11 no signing key, 14 unsupported (firmware without the flag), 17 SLAM not enabled, 19 map generation mismatch, 20 duplicate. Only the worker-published STATE flags and `map_generation` count as applied. ENABLE from disabled starts a new map (`map_generation` + 1); the state is never persisted: after a reboot SLAM is off. A sweep that reaches the pipeline buffer (312 samples, about 10 s at 32 Hz) is closed automatically (`sweep_auto_ended`); the operator's END then only clears the flag. Passive in-place detection is not implemented (it would need its own validation).
+
+### What is published
+
+| Id | Name | Rate | Content |
+|---|---|---|---|
+| 42260 | `OPENMBOT_SLAM_STATE` | 2 Hz (0.5 Hz while disabled), at once on enable / sweep / generation change (at most 10 Hz) | device time `time_us`, `pose_time_us` (the odometry instant of the SLAM pose), corrected pose x y yaw, covariance diagonal, wheel scale, gyro bias, counters (sweeps, closures, rejected, ring drops, bracket rejects), `map_generation`, `walls`, `wall_cycle`, `stack_free_bytes`, `cpu_us_per_s`, `frame_id`, flags (enabled, sweep active, sweep wanted, pose valid, ring full, sweep auto-ended) |
+| 42261 | `OPENMBOT_SLAM_WALL` | at most 5 Hz, one wall per packet, round-robin | `time_us` of the snapshot, `last_obs_us`, segment x0 y0 x1 y1, `k` (normal = k * 90 deg), `obs`, `map_generation`, `cycle`, `wall_index`, `wall_count`, `frame_id` |
+
+Both are skipped for a tick when the datagram already holds half a batch. The ids sit in `firmware/core/mavlink/openmbot.xml` (42260..42279; 42240..42259 stay free); the generated C headers are `mavlink/mavlink_msg_openmbot_slam_{state,wall}.h`, the Python dialect `openmbot/mavlink_openmbot.py`. All times are the device clock (esp_timer, microseconds). `frame_id` 1 is the SLAM map frame of `map_generation` (origin at the robot position when the generation started, x forward at the start, y left, metres, yaw counter-clockwise). The fused ODOMETRY stream stays the authoritative pose; the host computes map-from-odom at `pose_time_us`.
+
+Wall lists: every worker snapshot has its own `wall_cycle` (a cycle number is never reused with other contents; an empty map gets a new `wall_cycle` per snapshot with `walls == 0` and no WALL packets). A transmit pass sends one frozen snapshot. A client assembles by `(map_generation, cycle, time_us)` and replaces its set only when all `wall_count` indices of one cycle have arrived; a wall missing from a complete cycle is removed; indices are not stable across cycles (`last_obs_us` is the age).
+
+### Decoder
+
+`openmbot/slam_wire.py` decodes the two messages; `MavlinkRobot` (openmbot/mavlink_robot.py) keeps the result:
+
+- `robot.slam_snapshot() -> (state, walls)`: the coherent read, taken under the receiver lock. `state` is a copied dict of the latest `OPENMBOT_SLAM_STATE` (keys as in the table, plus decoded flags `enabled`, `sweep_active`, `sweep_wanted`, `pose_valid`, `ring_full`, `sweep_auto_ended`) or None; `walls` is an immutable `SlamWalls(map_generation, cycle, time_us, rows)` of the last complete cycle with `rows` a tuple of `SlamWall(index, k, x0, y0, x1, y1, obs, last_obs_us)`, or None. Walls of another generation than the state are never returned. Clients must still compare `map_generation` with what they hold.
+- `robot.slam_state`, `robot.slam_walls`: copies of the same (use `slam_snapshot()` for a coherent read).
+- `robot.slam_control(action, generation=0) -> {"accepted", "duplicate", "reason", "result"}`; `robot.wait_slam_applied(predicate, timeout=2.0)`.
+
+Reboot and reordering: within one boot a STATE older than the last applied one (or of an older generation) is ignored. A device clock that goes back by more than 1 s (a reboot) or a restart seen by the clock estimator (`ClockSync.restarts`) starts a new epoch: state, walls and the assembler are reset and generation numbering starts over. In the assembler a packet of an older snapshot than the newest seen in its generation is ignored, a new `time_us` within a cycle number resets the partial buffer (`tests/test_slam_wire.py`: `test_late_older_state_is_ignored`, `test_reboot_restarts_epoch_and_new_walls_assemble`, `test_reboot_seen_first_in_wall_packets`, `test_clock_sync_restart_resets_slam_state`, `test_mixed_passes_with_packet_loss_never_mix`, `test_same_cycle_number_with_new_time_resets_the_partial`, `test_order_change_between_passes_gives_a_clean_new_cycle`, `test_partial_cycle_is_not_published_until_complete`, `test_wall_removed_by_a_complete_cycle_and_empty_map_replaces`, `test_concurrent_updates_never_yield_a_mixed_cycle_or_generation`). The teleop GUI and `sparse_map` are not changed by this release.
+
+### Data path and threading
+
+- One true producer: the estimator task (core 0, priority 4). At every published pair it calls `slam_feed_pose()` with the 6D fused position and the attitude quaternion that ODOMETRY carries; at every new sonar sample `slam_feed_sonar()` with the sample's own acquisition stamp. Disabled: one atomic load. No lock, allocation, log or wait on the tick (`test_tick_side_feed_code_calls_nothing_blocking`, `test_estimator_tick_slam_hooks_call_only_the_wait_free_feed`).
+- Each sonar sample is paired with the linear interpolation of the two fused poses that bracket its stamp (at most 150 ms apart); a sample with no bracket is rejected and counted (`bracket_rejects`). A pose gap above 2 s or device time going backwards (sleep / wake, estimator restart) bumps `map_generation` and resets the pairing.
+- The feed ring (128 records, 8 slots reserved for control records) is single-producer / single-consumer with release/acquire publication and drops the NEW record when full (`ring_drops`), so the worker never reads a record being rewritten. Requests from the command task (reset, sweep markers) travel through a small ordered mailbox into the same ring, so markers stay in sequence with samples; a marker waits until older pending samples are in the ring.
+- The worker task `slam` (core 1, priority 1, below estimation 4, MAVLink 3, Link 4 and motion 6; stack 6144 bytes allocated from the internal heap) owns all SLAM state and every `slam_get_*` call: one bounded `slam_step()` per pass, 1 tick sleep while work is pending, 5 ticks when idle. It publishes `slam_snap_t` (state plus up to 64 walls) in a release/acquire double buffer with a per-buffer sequence check; the MAVLink sender only reads that snapshot (`slam_svc_read`, bounded retries, skipped tick on collision).
+- Stack: 6144 bytes (the bench measured 2.7 kB used of 6 kB); the integrated high-water mark is reported live as `stack_free_bytes` and has not been measured on the robot yet.
+
+### Verification
+
+Host (`tests/test_slam_firmware.py`, `tests/test_slam_wire.py`): command semantics against the real `native_mavlink_cmd.c`; pairing, drop-new, ordering and session resets of the feed; a threaded simulation (`tests/slam_feed_sim.c`: producer at 50 Hz poses and the fixture's 32 Hz sonar into the ring, worker and reader threads) against the existing harness on the frozen bench fixture: same 3 walls, 3 sweeps and 61 forward updates, pose within 0.06 mm / 0.22 degrees. The micro-benchmark `tests/slam_feed_bench.c` measures the tick-side cost on the x86 host (about 2 ns disabled, 3 ns per `slam_feed_pose`, 18 ns per bracketed `slam_feed_sonar`); the Xtensa cost is not measured. At 10 Hz sonar (every third fixture sample) the pipeline finds no sweep (a sweep needs 60 echo samples), so the real sonar rate matters (open gap).
+
+### Roll back and open gaps
+
+Disable with `robot.slam_control(2)`, or reboot: SLAM starts disabled, nothing is persisted. To remove the image, OTA the standard build into the inactive slot as usual (the test image is app-only and goes to the inactive slot).
+
+Open gaps: not run on the robot (no bench or rollout in this release); stack high-water, task CPU use and sonar sample rate in the integrated image are unmeasured; the option `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` also moves about 8.6 kB of Wi-Fi and lwIP BSS into PSRAM (internal BSS shrinks by about 10 kB) which could slow those paths slightly; ThreadSanitizer is not available on the development host (the test skips); the yaw of the SLAM pose differs from the harness by 3.8 mrad on the fixture because of the 50 Hz interpolation; wall indices are not stable across cycles; CPU time per second is wall time of the worker passes (includes preemption); no passive in-place detection; the planner request is advisory only.

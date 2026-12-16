@@ -16,7 +16,7 @@ typedef struct { int64_t t; float range; } pend_t;
 static atomic_int ctl_enabled, ctl_want_sweep;
 static atomic_uint ctl_gen;
 // Ordered command mailbox (single writer: the command task, single reader: the producer): resets and sweep markers stay in the order requested.
-#define CTLQ 8u
+#define CTLQ 8
 static uint8_t ctl_q[CTLQ];
 static atomic_uint ctl_qh, ctl_qt;
 

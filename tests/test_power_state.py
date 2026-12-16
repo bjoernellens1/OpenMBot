@@ -366,7 +366,7 @@ def test_c_header_matches_the_xml():
     header = (CORE / "mavlink/mavlink_msg_openmbot_power.h").read_text()
     assert "#define MAVLINK_MSG_ID_OPENMBOT_POWER 42220" in header
     xml = (CORE / "mavlink/openmbot.xml").read_text()
-    for field in re.findall(r'<field type="[^"]+" name="([a-z_0-9]+)"', xml.split('name="OPENMBOT_POWER"')[1]):
+    for field in re.findall(r'<field type="[^"]+" name="([a-z_0-9]+)"', xml.split('name="OPENMBOT_POWER"')[1].split("</message>")[0]):
         assert field in header, field
 
 

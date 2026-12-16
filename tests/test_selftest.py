@@ -319,7 +319,7 @@ def test_telemetry_snapshot_carries_post():
 def test_rerun_command_dialect_range_and_files():
     xml = (CORE / "mavlink/openmbot.xml").read_text()
     ids = [int(i) for i in re.findall(r'<message id="(\d+)"', xml)]
-    assert 42200 in ids and all(42000 <= i <= 42239 for i in ids)
+    assert 42200 in ids and all(42000 <= i <= 42239 or 42260 <= i <= 42279 for i in ids)
     assert (CORE / "mavlink/mavlink_msg_openmbot_post.h").exists()
     assert "#define OPENMBOT_CMD_SELFTEST 31012" in (CORE / "hw_command.h").read_text()
 

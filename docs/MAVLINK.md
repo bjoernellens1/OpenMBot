@@ -181,3 +181,5 @@ There is no host gamepad bridge: the DualShock 4 is read by the firmware itself 
 ## Events and memory metric
 
 Every robot event (boot services, POST stages, warnings, errors; `native_core.event(severity, text)` and `visibility.py`) goes into a ring of the last 16 (`event_ring.c`) and out as STATUSTEXT. When a ground station appears (`have_peer` becomes true) the whole ring is sent again, so a host that connects later still gets the boot history. `NAMED_VALUE_INT` `om_iram` (largest free internal block) and `om_ifree` (internal free) go to the peer at 1 Hz. `python3 scripts/robot_log.py ROBOT_HOST [--errors]` prints them live. See [STATUS.md](STATUS.md) and [MEMORY.md](MEMORY.md).
+
+Opt-in SLAM test release (build flag `OPENMBOT_SLAM=1`, off by default): `COMMAND_LONG` 42120 `OPENMBOT_SLAM_CONTROL` (signed) and the private messages `OPENMBOT_SLAM_STATE` (42260) and `OPENMBOT_SLAM_WALL` (42261); see [SLAM.md](SLAM.md) "Firmware test release".

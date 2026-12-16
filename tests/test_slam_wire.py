@@ -225,3 +225,19 @@ def test_wait_slam_applied_returns_on_the_published_flag_and_times_out(robot):
 def test_corrupt_packets_do_not_raise(robot):
     feed(robot, b"\xfd\x01\x00\x00\x00\x01\x01\x94\xa4\x00garbage")
     assert robot.slam_snapshot() == (None, None)
+
+
+def test_slam_control_sends_command_42120_and_reports_duplicates(robot):
+    sent = []
+
+    class Ack:
+        def __init__(self, result, reason):
+            self.result, self.result_param2 = result, reason
+
+    replies = iter([Ack(mav2.MAV_RESULT_ACCEPTED, 0), Ack(mav2.MAV_RESULT_ACCEPTED, 20), Ack(mav2.MAV_RESULT_DENIED, 19)])
+    robot._command = lambda command, *params, **kw: (sent.append((command, params)), next(replies))[1]
+    assert robot.slam_control(slam_wire.SLAM_SWEEP_BEGIN, 7) == {"accepted": True, "duplicate": False, "reason": 0, "result": 0}
+    assert robot.slam_control(slam_wire.SLAM_SWEEP_BEGIN, 7)["duplicate"] is True
+    refused = robot.slam_control(slam_wire.SLAM_SWEEP_END, 8)
+    assert not refused["accepted"] and refused["reason"] == slam_wire.SLAM_GENERATION_MISMATCH
+    assert sent[0] == (42120, (4.0, 7.0))
