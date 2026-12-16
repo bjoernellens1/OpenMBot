@@ -314,6 +314,12 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
     return accepted;
 }
 
+#if OPENMBOT_CONTACT
+uint32_t openmbot_motion_command_word(void) {
+    return c4_output_generation != 0 ? c4_output_setpoint : 0;  // both are single aligned volatile words; passive read for docs/CONTACT.md
+}
+#endif
+
 #if OPENMBOT_MOTION
 bool openmbot_motion_wheel_request(float *left_rpm, float *right_rpm, bool *stop, int64_t now_us) {
     portENTER_CRITICAL(&motion_lock);

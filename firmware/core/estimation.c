@@ -26,6 +26,9 @@
 #if OPENMBOT_SLAM
 #include "slam_feed.h"
 #endif
+#if OPENMBOT_CONTACT
+#include "contact_feed.h"
+#endif
 
 enum {
     WAIT_MS = 15,  // notification timeout; the old 10 ms poll cadence is only the fallback
@@ -364,6 +367,24 @@ static void slam_sonar_tick(uint32_t *last_sequence, int64_t now) {
 }
 #endif
 
+#if OPENMBOT_CONTACT
+// docs/CONTACT.md: publish the attitude, wheel and sonar state the per-sample contact detector needs (a seqlock write, no lock).
+static void contact_context_publish(const attitude_t *att, const openmbot_fusion_t *fusion, const openmbot_estimation_t *wheel,
+    bool encoders_current) {
+    core_sample_t sonar;
+    openmbot_core_snapshot(MBUILD_SONAR, 1, &sonar);
+    const bool echo = sonar.result == MBUILD_SAMPLE && sonar.wire_value > 0 && sonar.wire_value <= 4000;  // wire value: mm; 0 = no echo
+    const contact_ctx_t ctx = {
+        .up_valid = att->valid, .up = {att->gx, att->gy, att->gz}, .bias_rps = fusion->bias_rps,
+        .wheel_valid = encoders_current && wheel->valid && wheel->rate_valid, .wheel_v_mps = wheel->v_mps, .wheel_w_rps = wheel->w_rps,
+        .wheel_us = wheel->time_us,
+        .sonar_m = echo ? (float)sonar.wire_value * 0.001f : 0.0f,
+        .sonar_us = sonar.result == MBUILD_SAMPLE ? (sonar.stamp_us != 0 ? sonar.stamp_us : sonar.receipt_us) : 0,
+    };
+    contact_feed_ctx_publish(&ctx);
+}
+#endif
+
 static void estimate(void *arg) {
     openmbot_estimation_t next = {0};
     openmbot_fusion_t fusion = {.bias_rps = GYRO_BIAS_PRIOR_RPS};
@@ -410,6 +431,9 @@ static void estimate(void *arg) {
         if (gate) {
             attitude_pass(&att, &att_base, &next, encoders_current, &fusion, now);
         }
+        #endif
+        #if OPENMBOT_CONTACT
+        contact_context_publish(&att, &fusion, &next, encoders_current);
         #endif
         if (usable) {
             const int64_t left = wheels[0].receipt_us;

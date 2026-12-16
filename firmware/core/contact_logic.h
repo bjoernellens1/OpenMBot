@@ -128,7 +128,14 @@ typedef struct {
     bool wheel_fresh;             // the wheel values are from the current encoder pair
     float sonar_m;                // last forward range, <= 0 when there is no echo
     float sonar_age_s;            // age of that sample
+    bool clipped;                 // a raw accelerometer axis of this sample sits at the chip's full-scale code
 } contact_in_t;
+
+// contact_event_t.flags
+enum {
+    CONTACT_FLAG_CLIPPED = 1,     // a clipped (or saturation-level) sample was seen in or just before the pulse: dv is a lower bound
+    CONTACT_FLAG_AFTER_LIFT = 2,  // a lift/tilt hold ended less than 1 s before the detection (the detector was masked just before)
+};
 
 typedef struct {
     int64_t onset_us;             // start of the pulse (truth-comparable contact time)
@@ -142,6 +149,7 @@ typedef struct {
     float yaw_kick_rps;           // signed yaw-rate excursion in the pulse
     float confidence;             // 0..1
     float sonar_m;                // the range the sonar showed (<= 0 none)
+    uint32_t flags;               // CONTACT_FLAG_*
 } contact_event_t;
 
 typedef struct {
@@ -171,6 +179,8 @@ typedef struct {
     int64_t onset_us;
     float dv, peak, peak_vert, jerk, prev_f, thr, speed0, cmd_red0, yaw_min, yaw_max;
     uint8_t below, hi;
+    float sat_ms2;                // runtime saturation level (contact_set_range); CONTACT_SAT_MS2 by default
+    int64_t clip_until_us, lift_last_us;
     float confirm_s;              // runtime copy of CONTACT_CONFIRM_S (the replay qualification sweeps it)
     bool pending;                 // a confirmed event waits for its confirm delay
     int64_t pending_due_us;
@@ -178,5 +188,7 @@ typedef struct {
 } contact_t;
 
 void contact_reset(contact_t *c);
+// Full-scale range of the accelerometer in m/s^2 (19.6 at +/-2 g, 78.5 at +/-8 g): samples above 92 % of it count as saturated.
+void contact_set_range(contact_t *c, float full_scale_ms2);
 // One IMU sample. Returns true and fills *out when a contact was confirmed on this sample.
 bool contact_step(contact_t *c, const contact_in_t *in, contact_event_t *out);

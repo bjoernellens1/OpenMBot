@@ -193,10 +193,17 @@ if("$ENV{OPENMBOT_SLAM}" STREQUAL "1")
     target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/slam)
 endif()
 
-# Opt-in passive IMU contact detector (docs/CONTACT.md): OPENMBOT_CONTACT=1 in the environment. Off by default; the default source list and
-# definitions are unchanged (tests/test_contact.py). This slice compiles the pure detector only; nothing in the motion path reads it.
+# Opt-in passive IMU contact detector (docs/CONTACT.md): OPENMBOT_CONTACT=1 in the environment. Off by default; the default source list,
+# definitions and objects are unchanged (tests/test_contact.py, tests/test_contact_feed.py). Passive: it reports, nothing in the motion path
+# reads it. Needs the connected profile: the IMU FIFO loop feeds it, the estimator publishes its context and MAVLink sends the events.
 if("$ENV{OPENMBOT_CONTACT}" STREQUAL "1")
+    if(NOT "$ENV{OPENMBOT_MOTION}" STREQUAL "1" OR NOT "$ENV{OPENMBOT_LINK_TCP}" STREQUAL "1" OR "$ENV{OPENMBOT_MAVLINK}" STREQUAL "0"
+        OR "$ENV{OPENMBOT_ESTIMATION}" STREQUAL "0" OR "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
+        message(FATAL_ERROR "OPENMBOT_CONTACT needs the connected profile: the IMU, the estimator and MAVLink over Link TCP")
+    endif()
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_CONTACT=1)
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_CONTACT=1)
-    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/contact_logic.c)
+    target_sources(usermod_openmbot_core INTERFACE
+        ${CMAKE_CURRENT_LIST_DIR}/contact_logic.c
+        ${CMAKE_CURRENT_LIST_DIR}/contact_feed.c)
 endif()

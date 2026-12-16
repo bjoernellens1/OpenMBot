@@ -1,0 +1,96 @@
+// Host harness for firmware/core/contact_feed.c (tests/test_contact_feed.py): drives the real feed + detector with raw chip counts, stress
+// tests the seqlock with a second thread and micro-benchmarks the per-sample path as the IMU task runs it.
+#include <pthread.h>
+#include <stdint.h>
+#include <string.h>
+#include <time.h>
+
+#include "contact_feed.h"
+
+bool contact_feed_test_ctx_read(contact_ctx_t *out);
+
+void h_init(void) { contact_feed_init(); }
+void h_ctx(int up_valid, int wheel_valid, float v, float w, int64_t wheel_us, float sonar_m, int64_t sonar_us, float bias) {
+    contact_ctx_t c = {.up_valid = up_valid, .wheel_valid = wheel_valid, .up = {0, 0, 1}, .bias_rps = bias, .wheel_v_mps = v,
+        .wheel_w_rps = w, .wheel_us = wheel_us, .sonar_m = sonar_m, .sonar_us = sonar_us};
+    contact_feed_ctx_publish(&c);
+}
+void h_begin(int64_t newest_us, int32_t period_ns, uint32_t n, float alsb, float glsb, uint32_t cmd) {
+    contact_feed_begin(newest_us, period_ns, n, alsb, glsb, cmd);
+}
+void h_sample(int a0, int a1, int a2, int g2) {
+    const int16_t a[3] = {(int16_t)a0, (int16_t)a1, (int16_t)a2}, g[3] = {0, 0, (int16_t)g2};
+    contact_feed_sample(a, g);
+}
+int h_event(contact_wire_event_t *e) { return contact_feed_event_read(e); }
+void h_stats(contact_feed_stats_t *s) { *s = contact_feed_stats(); }
+int h_event_size(void) { return (int)sizeof(contact_wire_event_t); }
+int h_stats_size(void) { return (int)sizeof(contact_feed_stats_t); }
+
+// ---- seqlock stress: the writer publishes records whose fields all carry the same counter; a torn read shows as a mismatch.
+static volatile int stop_flag;
+static void *writer(void *arg) {
+    (void)arg;
+    float k = 1.0f;
+    while (!stop_flag) {
+        contact_ctx_t c;
+        memset(&c, 0, sizeof c);
+        c.up_valid = true;
+        c.up[0] = c.up[1] = c.up[2] = c.bias_rps = c.wheel_v_mps = c.wheel_w_rps = c.sonar_m = k;
+        c.wheel_us = c.sonar_us = (int64_t)k;
+        contact_feed_ctx_publish(&c);
+        k += 1.0f;
+    }
+    return NULL;
+}
+long h_stress(long reads, long *torn) {
+    pthread_t t;
+    contact_feed_init();  // an empty slot reads as unpublished, so only the writer thread's records are seen
+    stop_flag = 0;
+    pthread_create(&t, NULL, writer, NULL);
+    long ok = 0;
+    *torn = 0;
+    for (long i = 0; i < reads; ++i) {
+        contact_ctx_t c;
+        if (!contact_feed_test_ctx_read(&c)) {
+            continue;
+        }
+        ++ok;
+        const float k = c.up[0];
+        if (c.up[1] != k || c.up[2] != k || c.bias_rps != k || c.wheel_v_mps != k || c.wheel_w_rps != k || c.sonar_m != k
+            || c.wheel_us != (int64_t)k || c.sonar_us != (int64_t)k) {
+            ++*torn;
+        }
+    }
+    stop_flag = 1;
+    pthread_join(t, NULL);
+    return ok;
+}
+
+// Mean ns per sample of the IMU-task path: one begin per burst of 4 samples (the usual 20 ms poll), the rest per sample. period = pulse period
+// in samples (0 = none), like contact_bench_ns.
+double h_bench_ns(long n, long period) {
+    contact_feed_init();
+    h_ctx(1, 1, 0.3f, 0.0f, 1000, 1.0f, 1000, 0.0f);
+    volatile int sink = 0;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int64_t t = 1000000;
+    for (long i = 0; i < n; i += 4) {
+        t += 20000;
+        contact_feed_begin(t, 5000000, 4, 16384.0f, 65.5f, 300u);
+        for (int k = 0; k < 4; ++k) {
+            const long j = i + k;
+            const int s = (int)(j % 17) - 8;
+            int16_t a[3] = {(int16_t)(s * 20 + (period && (j % period) >= period / 2 && (j % period) < period / 2 + 6 ? -6000 : 0)),
+                (int16_t)(s * 5), (int16_t)(16384 + s * 3)};
+            int16_t g[3] = {0, 0, (int16_t)s};
+            contact_feed_sample(a, g);
+        }
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    contact_wire_event_t e;
+    sink += contact_feed_event_read(&e);
+    (void)sink;
+    return ((t1.tv_sec - t0.tv_sec) * 1e9 + (t1.tv_nsec - t0.tv_nsec)) / (double)n;
+}

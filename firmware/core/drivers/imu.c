@@ -27,6 +27,10 @@
 #if OPENMBOT_MAVLINK
 #include "../native_mavlink.h"
 #endif
+#if OPENMBOT_CONTACT
+#include "../contact_feed.h"
+#include "../motion.h"
+#endif
 
 #define ADDR_IMU 0x69
 #define I2C_HZ 400000
@@ -611,10 +615,18 @@ static void imu_task(void *arg) {
                     }
                     batch.newest_ns = imu_clock_batch(&clock, t_ref_us * 1000, (uint32_t)samples,
                         (uint32_t)(count / FIFO_SAMPLE_BYTES - samples));
+                    #if OPENMBOT_CONTACT
+                    // docs/CONTACT.md: the passive contact detector sees every sample (the estimator only sees 25 ms sums).
+                    contact_feed_begin(batch.newest_ns / 1000 - imu_dlpf_delay_us[DLPF_42HZ], clock.period_ns, (uint32_t)samples,
+                        accel_lsb, gyro_lsb, openmbot_motion_command_word());
+                    #endif
                     for (size_t i = 0; i < samples; ++i) {
                         sample_t s;
                         decode(raw + i * FIFO_SAMPLE_BYTES, accel_first, &s);
                         add(&batch, &s);
+                        #if OPENMBOT_CONTACT
+                        contact_feed_sample(s.a, s.g);
+                        #endif
                     }
                     if (count % FIFO_SAMPLE_BYTES != 0) {  // slipped by a byte: drop and realign
                         ++state.fifo_misaligned;

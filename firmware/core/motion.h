@@ -54,6 +54,11 @@ bool openmbot_motion_try_maintenance(void);
 // Disarms of an armed owner per motion_stop_t reason since boot.
 void openmbot_motion_stop_counts(uint32_t out[16]);
 
+#if OPENMBOT_CONTACT
+// Read-only: the published setpoint word (int16 linear mm/s | int16 angular mrad/s << 16), 0 while no lease is active. One aligned load.
+uint32_t openmbot_motion_command_word(void);
+#endif
+
 #if OPENMBOT_MOTION
 // UART2 owner only. Returns true with wheel rpm for a fresh lease; *stop reports and clears a
 // pending stop. A pending stop suppresses the drive request.

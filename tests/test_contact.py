@@ -156,16 +156,12 @@ def test_default_build_has_no_contact_source_or_definition():
     off = _configure({})
     assert "contact" not in off.lower()
     on = _configure({"OPENMBOT_CONTACT": "1"})
-    assert "/contact_logic.c" in on and "OPENMBOT_CONTACT=1" in on
+    assert "/contact_logic.c" in on and "/contact_feed.c" in on and "OPENMBOT_CONTACT=1" in on
     assert _configure({"OPENMBOT_CONTACT": "0"}) == off
 
 
-def test_firmware_sources_do_not_mention_contact_outside_the_flag():
-    """The slice is passive and unwired: no firmware source other than the detector and the build plumbing refers to it."""
-    for path in CORE.rglob("*.[ch]"):
-        if path.name in ("contact_logic.c", "contact_logic.h"):
-            continue
-        assert not re.search(r"OPENMBOT_CONTACT|contact_logic|contact_step", path.read_text(errors="ignore")), path
+def test_build_plumbing_mentions_contact_only_behind_the_flag():
+    """Sources that refer to the detector outside an `#if OPENMBOT_CONTACT` region are checked in tests/test_contact_feed.py."""
     text = (CORE / "micropython.cmake").read_text()
     marker = text.index("# Opt-in passive IMU contact detector")
     assert not re.search(r"contact", text[:marker], re.I)

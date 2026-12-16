@@ -28,7 +28,7 @@ MATCH_BEFORE_S, MATCH_AFTER_S = 0.05, 0.60        # an event counts for a truth 
 
 class Event(ctypes.Structure):
     _fields_ = [("onset_us", ctypes.c_int64), ("detect_us", ctypes.c_int64), ("dir", ctypes.c_int), ("sonar", ctypes.c_int)] + [
-        (n, ctypes.c_float) for n in ("peak_decel", "jerk", "dv", "speed_mps", "yaw_kick_rps", "confidence", "sonar_m")]
+        (n, ctypes.c_float) for n in ("peak_decel", "jerk", "dv", "speed_mps", "yaw_kick_rps", "confidence", "sonar_m")] + [("flags", ctypes.c_uint32)]
 
 
 class Stats(ctypes.Structure):
@@ -82,7 +82,7 @@ def run_detector(clip, confirm_s=0.0):
         e = events[i]
         out.append({"onset_s": (e.onset_us - 1) * 1e-6, "detect_s": (e.detect_us - 1) * 1e-6, "dir": DIRS[e.dir],
                     "sonar": SONAR[e.sonar], "peak_decel": e.peak_decel, "jerk": e.jerk, "dv": e.dv, "speed": e.speed_mps,
-                    "yaw_kick": e.yaw_kick_rps, "confidence": e.confidence, "sonar_m": e.sonar_m})
+                    "yaw_kick": e.yaw_kick_rps, "confidence": e.confidence, "sonar_m": e.sonar_m, "flags": e.flags})
     return out, list(stats.rejected)
 
 

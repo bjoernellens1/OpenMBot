@@ -44,6 +44,11 @@ static float lpk(float state, float x, float k) {
 void contact_reset(contact_t *c) {
     memset(c, 0, sizeof(*c));
     c->confirm_s = CONTACT_CONFIRM_S;
+    c->sat_ms2 = CONTACT_SAT_MS2;
+}
+
+void contact_set_range(contact_t *c, float full_scale_ms2) {
+    c->sat_ms2 = 0.92f * full_scale_ms2;
 }
 
 // Largest command reduction (m/s) toward the travel direction within the command window.
@@ -121,6 +126,12 @@ bool contact_step(contact_t *c, const contact_in_t *in, contact_event_t *out) {
         c->lift_until_us = until > c->lift_until_us ? until : c->lift_until_us;
     }
     const bool lifted = in->t_us < c->lift_until_us;
+    if (lifted) {
+        c->lift_last_us = in->t_us;
+    }
+    if (in->clipped || (c->dir_sign && -(float)c->dir_sign * in->ax >= c->sat_ms2)) {
+        c->clip_until_us = in->t_us + 300000;  // a pulse lasts at most CONTACT_PULSE_MAX_S
+    }
 
     // ---- travel direction (latched while a pulse runs: the wheels stall during the contact)
     if (!c->pulsing) {
@@ -211,7 +222,7 @@ bool contact_step(contact_t *c, const contact_in_t *in, contact_event_t *out) {
             const int i = (c->head + CONTACT_RING - k) % CONTACT_RING;
             const int p = (i + CONTACT_RING - 1) % CONTACT_RING;
             const float step = k == back ? dt : (float)(c->ring_t[i] - c->ring_t[p]) * 1e-6f;
-            c->dv += c->ring_ad[i] * step * (c->ring_ad[i] >= CONTACT_SAT_MS2 ? CONTACT_SAT_WEIGHT : 1.0f);
+            c->dv += c->ring_ad[i] * step * (c->ring_ad[i] >= c->sat_ms2 ? CONTACT_SAT_WEIGHT : 1.0f);
             c->peak_vert = absf(c->ring_az[i]) > c->peak_vert ? absf(c->ring_az[i]) : c->peak_vert;
             c->yaw_min = c->ring_gz[i] < c->yaw_min ? c->ring_gz[i] : c->yaw_min;
             c->yaw_max = c->ring_gz[i] > c->yaw_max ? c->ring_gz[i] : c->yaw_max;
@@ -219,7 +230,7 @@ bool contact_step(contact_t *c, const contact_in_t *in, contact_event_t *out) {
         c->peak = c->a_f;
         c->prev_f = prev_f;
     } else {
-        c->dv += a_d * dt * (a_d >= CONTACT_SAT_MS2 ? CONTACT_SAT_WEIGHT : 1.0f);
+        c->dv += a_d * dt * (a_d >= c->sat_ms2 ? CONTACT_SAT_WEIGHT : 1.0f);
         c->peak_vert = absf(az_dev) > c->peak_vert ? absf(az_dev) : c->peak_vert;
         const float yaw = gz_res - c->gz_ref;
         c->yaw_min = yaw < c->yaw_min ? yaw : c->yaw_min;
@@ -267,6 +278,8 @@ bool contact_step(contact_t *c, const contact_in_t *in, contact_event_t *out) {
         e.dir = c->dir_sign > 0 ? (side ? (left ? CONTACT_DIR_FRONT_LEFT : CONTACT_DIR_FRONT_RIGHT) : CONTACT_DIR_FRONT)
                                 : (side ? (left ? CONTACT_DIR_REAR_LEFT : CONTACT_DIR_REAR_RIGHT) : CONTACT_DIR_REAR);
         e.sonar = sonar_state(c, in, &e.sonar_m);
+        e.flags = (in->t_us < c->clip_until_us ? CONTACT_FLAG_CLIPPED : 0u)
+            | (c->lift_last_us != 0 && in->t_us - c->lift_last_us < 1000000 ? CONTACT_FLAG_AFTER_LIFT : 0u);
         const float strength = (c->peak / c->thr - 1.0f) * 0.5f;
         const float slim = 1.0f - c->peak_vert / (CONTACT_VERTICAL_RATIO * c->peak);
         e.confidence = 0.45f + 0.25f * (strength > 1.0f ? 1.0f : strength)
