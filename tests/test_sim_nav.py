@@ -731,3 +731,14 @@ def test_deferred_reacquisition_still_stops_for_stale_sonar():
         stack.on_odometry(t, 0.0, 0.0, 0.0, noise=noisy)
         stack.step(t)
     assert stack.stopped_for == "stale sonar" and stack.cmd == (0.0, 0.0)
+
+
+def test_a_merged_outcome_does_not_defer_the_next_reacquisition():
+    stack, noisy = reacquire_stack()
+    stack.relocalizations = 0
+    t = drive_until(stack, noisy, 2.0, lambda s: s.state == "sweep")
+    stack._begin_sweep(0.0)
+    stack.slam.finish_sweep([(1, 0, False), (2, 1, False)], merges=[(11, 2)])
+    stack.sweep_acc = 7.0
+    stack.step(t + 0.01)
+    assert stack.last_source == "revisit-merged" and stack.failed_reacq_pose is None

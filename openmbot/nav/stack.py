@@ -86,6 +86,7 @@ class NavStack:
         self.sweep_target = None
         self.sweeps_done = 0
         self.relocalizations = 0
+        self.last_source = None
         self.reacq_pose = None                            # where the running reacquisition sweep started
         self.failed_reacq_pose = None                     # where the last reacquisition sweep brought no accepted correction
         self.sweep_yaw0 = None
@@ -228,6 +229,7 @@ class NavStack:
                     source = "revisit-one-axis" if old else "sweep-no-revisit"
                 else:
                     source = "revisit"
+        self.last_source = source
         if source not in ("sweep", "revisit"):
             pos_std, yaw_std = slam.spread()
             self._event(t, "correction", verdict="suppressed", reason=source, source=source,
@@ -387,7 +389,9 @@ class NavStack:
             self.slam.end_sweep()
             self._offer_correction(now, force=True)
             if self.reacq_pose is not None:
-                if self.relocalizations > 0:                # an accepted correction would have reset the count
+                # Only a viewpoint-diversity failure (new walls only, or one normal axis re-observed) is repeated by sweeping again from
+                # the same place; a held or merged outcome changed the SLAM state, so another sweep there is a different experiment.
+                if self.relocalizations > 0 and self.last_source in ("revisit-one-axis", "sweep-no-revisit"):
                     self.failed_reacq_pose = self.reacq_pose
                 self.reacq_pose = None
             self._event(now, "sweep_end", walls=self.slam.n)
