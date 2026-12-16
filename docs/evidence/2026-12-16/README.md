@@ -1,5 +1,20 @@
 # December 16 OpenMBot recordings
 
+## Raised-wheel motion stops
+
+The supervised bench used the previously confirmed `0.1.0rc2-cal1` image. The chassis was powered and both wheels were clear of the floor. Authenticated Link TCP commanded 0.12 m/s. The existing MAVLink dashboard provided encoder readings independently of the command session.
+
+| Test | Device stop reason | Encoder settling observed after trigger |
+| --- | --- | --- |
+| Explicit stop request | Requested stop | 122 ms |
+| Setpoints withheld while the Link TCP session stayed active | Lease expired | 240 ms |
+| All Link TCP traffic withheld on the command connection | Link lost | 532 ms |
+| Command socket closed before the lease expired | Link lost | 175 ms |
+
+Both encoders stayed at their final recorded angles for at least 283 ms in all four trials. The device incremented the expected stop counter once per trial and refused a new drive request without a fresh arm. Times are host-observed, including telemetry delivery and encoder sampling. For the lease and silence trials, the trigger was the start of observation after the final drive acknowledgement and status read. The [encoder traces and request timestamps](raised-wheel-stop.json) carry the timing details.
+
+These are raised-wheel transport and command-authority results for one image. Shield-only expiry when the CyberPi cannot send a stop, stale-packet injection, and loaded floor stopping remain separate physical qualifications. [Physical release checklist](https://github.com/bjoernellens1/OpenMBot/issues/61).
+
 ## Physical contact recordings
 
 The board stored raw signed IMU counts with device acquisition timestamps. The export shifts each recording so its first timestamp is zero. It preserves all intervals, including missed polls and jitter. The chip used its hardware anti-aliasing filter and ±2 g accelerometer range. Use 16384 counts/g for acceleration and 65.5 counts/(°/s) for the gyro. The firmware used direct register reads, with effective mean rates of 90.5 Hz at rest and 85.6 Hz around the straight impact.
