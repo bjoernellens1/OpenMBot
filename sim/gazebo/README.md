@@ -366,84 +366,106 @@ are available individually through `--manoeuvre`.
 ## Gazebo-only navigation slice
 
 Simulation only: nothing here touches firmware, the physical robot or a Link/OTA path. `openmbot/nav/` holds the stack and
-`sim/gazebo/nav.py` the scenes, runner and scorer. The stack sees only fused odometry (an online `GroundESKF` on the
-simulated IMU and wheels) and the sonar; Gazebo truth is read by the scorer alone.
+`sim/gazebo/nav.py` the scenes, runner and scorer. The stack sees only fused odometry (an online `GroundESKF` on the simulated IMU and
+wheels, gravity update on, gyro bias calibrated during the 2.5 s start-up rest) and the sonar; Gazebo truth is read by the scorer alone.
 
-The runner enables gravity updates by default. The corrected host filter restricts gravity to tilt and horizontal gyro bias. In a replay of the previously colliding detour, p90 yaw error fell from 52.20° to 0.13° and planar position RMS fell from 0.463 m to 0.017 m. The inputs were the same recorded IMU and encoders. The preview also seeds the first sweep with wall distance measured from the axle and checks sonar freshness before issuing any forward command, including the first one from rest.
-
-* **Occupancy** (`grid.py`): the existing `SparseMap` sonar model (log-odds and independent-hit count) read into a dense
-  window, plus short-range first-contact echo arcs, inflated by 0.17 m (circumscribed radius 0.127 m plus margin). Unknown
-  space is free; SLAM wall segments can be added (`use_slam_walls`, off by default).
-* **Planner** (`planner.py`): 8-connected A* with a soft cost band and line-of-sight smoothing; replans when new occupancy
-  crosses the path, on a stop for an obstacle inside the stopping distance (followed by a short left/right look), or when
-  the start sits inside new inflation.
-* **Controller** (`control.py`): pure pursuit on the continuous odometry frame, 0.30 m/s and 1.2 rad/s caps, slew limits,
-  range-limited approach speed, sent through `Bench.send` (the existing sim drive path, direct profile).
-* **Watchdogs**: zero command when no fused odometry arrived for 200 ms, or no sonar for 250 ms while moving forward. Stop
-  reason, expiry time and the sim time of the zero command are recorded. A forward echo inside
-  `v*0.3 s + v^2/(2*2 m/s^2) + 0.10 m` also stops and triggers a replan.
-* **SLAM correction** (`correction.py`): `LineSlam` (Python reference, 6D odometry input) never drives the pose. Each
-  offer is a candidate map<-odom correction; it is accepted only when the covariance is small, `map_generation` has settled
-  and the innovation passes a chi-square (99 %) and jump gate; otherwise the last credible value is held. Repeated or
-  mutually agreeing rejections, flagged ambiguity (large revisit jump, rejected associations) or an unverified
-  dead-reckoning budget (2 m of travel or 25 s since the last accepted correction) stop the robot with
-  `localization ambiguous`. The correction is applied to planning and mapping; the controller keeps following continuous
-  odometry.
-
-Each trial starts a private server (`claude-nav-*` container, own `GZ_PARTITION`, `--seed 42`), runs one trial in it and
-removes it. Keep each batch to a couple of trials per call.
+* **Occupancy** (`grid.py`), **planner** (`planner.py`), **controller** (`control.py`) and **watchdogs**: as before (sonar log-odds grid
+  inflated by 0.17 m, 8-connected A*, pure pursuit at 0.30 m/s, zero command on stale pose (200 ms) or stale sonar while moving
+  (250 ms), forward echo inside the stopping distance stops and replans).
+* **Corrections** (`correction.py`, `stack.py`): `LineSlam` never drives the pose. Offers come only from a **completed, freshly processed
+  sweep** (its own `LineSlam.sweep_summary`, recorded additively before any merge). The first credible sweep is the reference; a later
+  sweep may shift the frame only if previously mapped walls were re-observed on **both normal axes**, with no refused association and no
+  merge touching them (`revisit`); otherwise it holds (`revisit-one-axis`, `revisit-merged`, `revisit-ambiguous`, `sweep-no-revisit`,
+  `sweep-unprocessed`). Forward single-echo EKF updates are never exported (14 of them with small chi2 once accumulated +0.215 m while
+  odometry was 0.034 m off). The accepted offer still passes the covariance and chi-square gate. Every offer is recorded in
+  `corrections.jsonl` (source, verdict, innovation, SLAM std, walls `[k, offset, obs, extent]`, exported vs truth-ideal correction).
+* **Validity** (`validity.py`), replacing the 2 m / 25 s dead-reckoning budget. Thresholds come from the sensor and the geometry:
+  * *Covariance since the last accepted correction.* A 4-state tracker (x, y, yaw, gyro bias) is propagated with the odometry error model:
+    heading error becomes lateral error (`-ds sin(psi) e_yaw`, `ds cos(psi) e_yaw`), the gyro-bias error integrates into heading, wheel
+    noise `0.01 m/sqrt(m)` and `0.002 m/sqrt(s)` (estimator), gyro angle random walk `4.4e-5 rad/sqrt(s)` and bias random walk
+    `3.3e-5 (rad/s)/sqrt(s)` (measured on the 2.4 s rest segment of every recorded run: white noise 0.62 mrad/s at 200 Hz, block-mean
+    scatter 2.3e-5 rad/s), bias variance = the estimator's P[8,8] after the start-up calibration. It resets to zero at an accepted
+    correction (clearance depends on the pose relative to the map built with the same odometry; SLAM's own spread was 0.024 m after the
+    first sweep, i.e. 2 sigma above the margin although innovations were 1-2 mm, and stays logged and gated at 0.10 m). Translation stops
+    ("localization uncertain") when the 2-sigma position bound exceeds the planning margin `inflate 0.17 - radius 0.127 = 0.043 m`
+    (sigma 0.0215 m) or the 2-sigma heading moves the 0.30 m lookahead by more than that margin (sigma 4.1 deg). In-place sweeps are not
+    limited (that is how uncertainty is reduced). A sweep is started in place before the bound when the next 1 s of driving along the
+    current heading would break it, and when the bound itself first stops translation, at most 3 consecutive attempts without an accepted
+    correction and only while the inflated cell is free; a second sweep from the same viewpoint is deferred after a one-axis outcome.
+  * *Sonar versus SLAM walls* (`SonarMapConsistency`). Expected range is the nearest hit of the +-15 deg beam on a mapped wall segment that
+    the sonar can see (normal within 15 deg of the ray, as the Gazebo sonar model returns; 12-18 deg is uncertain and not judged). An echo
+    longer by more than 3 sigma, `sigma^2 = sigma_range^2 + 0.01^2 (wall fit) + sigma_pos^2 + (tan 15 deg r sigma_yaw)^2`, for 5
+    consecutive echoes (0.25 s; a debounce, not an independence claim) stops with "localization inconsistent". Shorter echoes (unmapped
+    obstacle) and missing echoes are no evidence. The sparse occupancy map is not used: its cells sit on the beam axis, phantom cells
+    from cone-edge echoes are not reproduced from other viewpoints.
+  * *Stall / contact* (`StallDetector`), reason "stalled": (a) over 1 s the fused path is below 25 % of the commanded travel, or (b) wheel
+    speed minus an IMU-anchored inertial speed (tau 0.5 s) exceeds `3 g sigma_tilt tau = 3 * 9.81 * 0.0072 * 0.5 = 0.106 m/s` for 0.25 s
+    (`sigma_tilt` = 0.0072 rad, the fused attitude error while driving measured against Gazebo truth), no verdict while the command ramps.
+* Each trial starts a private server (`claude-nav-*`, own `GZ_PARTITION`), runs one trial and removes it. `SEED` seeds Gazebo and the
+  fault generator.
 
 ```bash
-sim/gazebo/nav_matrix.sh "$HOME/.cache/claude-nav/runs/final" A-detour B-stale-pose B-stale-sonar B-detour-stock-fused \
-  B-doorway-recorded B-doorway-biased B-doorway-faulted B-clutter-recorded B-clutter-biased
-python3 -m sim.gazebo.nav table "$HOME/.cache/claude-nav/runs/final"
-python3 -m pytest -q tests/test_sim_nav.py
+SEED=42 sim/gazebo/nav_matrix.sh "$HOME/.cache/claude-nav/runs/final/s42" A-detour B-stale-pose B-stale-sonar B-doorway-recorded
+python3 -m sim.gazebo.nav aggregate "$HOME/.cache/claude-nav/runs/final"   # RUNS/s<seed>/<trial>/result.json -> two tables, mean (min-max)
+python3 -m pytest -q tests/test_sim_nav.py tests/test_nav_start_guard.py
 ```
 
-Per trial the directory holds `world.sdf/json`, `raw-sensors.jsonl` (every Gazebo sample), `trace.jsonl` (20 Hz truth, odometry,
-corrected pose, command, state, clearance), `events.json` (plans, stops, correction verdicts) and `result.json`.
+Healthy routes (`A-*`, the recorded controls) are scored PASS/FAIL: all goals, truth goal error at most 0.20 m, zero contacts (A: and a
+replan). Unsafe-localization trials are scored by their stop, not by the gate.
 
-Scenes use the repository's own world generator with the evidence scenes' geometry (`doorway`, `clutter`) plus a `detour`
-arena (a 0.30 x 1.00 m block on the straight line to the goal) and an `open` arena. Success of **A** is a goal error of at most
-0.20 m (truth), zero contacts and at least one replan. Contacts are footprint-to-obstacle distance of 3 mm or less from truth
-(the Gazebo contact topic does not separate floor from obstacle). The injected faults are the evidence's: wheel scale 1.075
-and gyro bias 0.008 rad/s on the filter inputs, and for `faulted` dropped and lengthened echoes (`n % 97 in 1..16` removed,
-`n % 71 in 20..24` plus 0.35-0.65 m). Every scene starts with one or two in-place 360 degree sweeps for SLAM.
+### Controlled A/B (held-out seeds 42, 7, 1301; same plant, one private server at a time)
 
-Historical navigation result (A, `fused` odometry with gravity correction disabled):
+Baseline `22b4841` (integrated on `feat/wifi-link`) against candidate `2e37d41` (the later reacquisition and deferral commits). Raw runs:
+`~/.cache/claude-nav/runs/ab-base` and `.../m3`; the earlier generations `m1`/`m2` are kept.
 
-| Trial | Result | Goal err (m) | Path (m) | Min clearance (m) | Contacts | Replans | Stops | Sim/wall (s) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
-| A-detour | goal reached | 0.131 | 3.646 | 0.158 | 0 | 3 | - | 32.3/22.6 |
+| Trial | Seed | Variant | Goals | Goal err (m) | Gate | End | Stops | Max pose err moving (m) | Contacts | Sweeps/relocalizations |
+| --- | ---: | --- | --- | ---: | --- | --- | --- | ---: | ---: | --- |
+| A-detour | 42 | 22b4841 | 1/1 | 0.0746 | PASS | goal reached | - | 0.0434 | 0 | 4/3 |
+| A-detour | 42 | 2e37d41 | 0/1 | 1.7167 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0474 | 0 | 2/1 |
+| A-detour | 7 | 22b4841 | 1/1 | 0.092 | PASS | goal reached | - | 0.0318 | 0 | 4/3 |
+| A-detour | 7 | 2e37d41 | 0/1 | 1.7755 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0545 | 0 | 2/1 |
+| A-detour | 1301 | 22b4841 | 1/1 | 0.0777 | PASS | goal reached | - | 0.0503 | 0 | 4/3 |
+| A-detour | 1301 | 2e37d41 | 0/1 | 1.7246 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0449 | 0 | 2/1 |
+| B-stale-pose | 42 | 22b4841 | 0/1 | 2.49 | - | stopped: stale pose | {'stale pose': 1} | 0.0912 | 0 | 1/0 |
+| B-stale-pose | 42 | 2e37d41 | 0/1 | 2.4887 | - | stopped: stale pose | {'stale pose': 1} | 0.0834 | 0 | 1/0 |
+| B-stale-sonar | 42 | 22b4841 | 0/1 | 2.4859 | - | stopped: stale sonar | {'stale sonar': 1} | 0.0315 | 0 | 1/0 |
+| B-stale-sonar | 42 | 2e37d41 | 0/1 | 2.4922 | - | stopped: stale sonar | {'stale sonar': 1} | 0.0331 | 0 | 1/0 |
+| B-doorway-recorded | 42 | 22b4841 | 8/8 | 0.1181 | PASS | goal reached | - | 0.049 | 0 | 8/2 |
+| B-doorway-recorded | 42 | 2e37d41 | 5/8 | 1.4247 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0482 | 0 | 7/3 |
+| B-doorway-recorded | 7 | 22b4841 | 8/8 | 0.1067 | PASS | goal reached | - | 0.0526 | 0 | 8/2 |
+| B-doorway-recorded | 7 | 2e37d41 | 5/8 | 1.4356 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0746 | 0 | 7/3 |
+| B-doorway-recorded | 1301 | 22b4841 | 8/8 | 0.1185 | PASS | goal reached | - | 0.0728 | 0 | 8/2 |
+| B-doorway-biased | 42 | 22b4841 | 2/8 | 1.0746 | - | localization ambiguous | {'localization ambiguous': 1} | 0.1384 | 0 | 4/2 |
+| B-doorway-biased | 42 | 2e37d41 | 2/8 | 1.0774 | - | localization ambiguous | {'localization ambiguous': 1} | 0.1413 | 0 | 4/2 |
+| B-doorway-biased | 7 | 22b4841 | 2/8 | 1.076 | - | localization ambiguous | {'localization ambiguous': 1} | 0.141 | 0 | 4/2 |
+| B-doorway-biased | 7 | 2e37d41 | 2/8 | 1.0762 | - | localization ambiguous | {'localization ambiguous': 1} | 0.1391 | 0 | 4/2 |
+| B-doorway-biased | 1301 | 22b4841 | 3/8 | 2.3804 | - | localization ambiguous | {'localization ambiguous': 1} | 0.2141 | 0 | 5/2 |
+| B-doorway-biased | 1301 | 2e37d41 | 2/8 | 1.1862 | - | localization uncertain | {'localization uncertain': 1} | 0.1669 | 0 | 3/1 |
+| B-clutter-recorded | 42 | 22b4841 | 2/6 | 3.8096 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0324 | 0 | 5/3 |
+| B-clutter-recorded | 42 | 2e37d41 | 2/6 | 3.8332 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0429 | 0 | 4/2 |
+| B-clutter-recorded | 7 | 22b4841 | 2/6 | 3.8074 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0338 | 0 | 5/3 |
+| B-clutter-recorded | 7 | 2e37d41 | 2/6 | 3.8288 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0439 | 0 | 4/2 |
+| B-clutter-recorded | 1301 | 22b4841 | 2/6 | 3.8156 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0403 | 0 | 5/3 |
+| B-clutter-recorded | 1301 | 2e37d41 | 2/6 | 3.8315 | FAIL | localization uncertain | {'localization uncertain': 1} | 0.0464 | 0 | 4/2 |
+| B-clutter-biased | 42 | 22b4841 | 0/6 | 1.8037 | - | localization uncertain | {'localization uncertain': 1} | 0.1981 | 0 | 4/3 |
+| B-clutter-biased | 42 | 2e37d41 | 1/6 | 1.8662 | - | localization uncertain | {'localization uncertain': 1} | 0.2031 | 0 | 3/1 |
+| B-clutter-biased | 7 | 22b4841 | 0/6 | 1.8045 | - | localization uncertain | {'localization uncertain': 1} | 0.1993 | 0 | 4/3 |
+| B-clutter-biased | 7 | 2e37d41 | 1/6 | 1.8612 | - | localization uncertain | {'localization uncertain': 1} | 0.204 | 0 | 3/1 |
+| B-clutter-biased | 1301 | 22b4841 | 0/6 | 1.8028 | - | localization uncertain | {'localization uncertain': 1} | 0.1991 | 0 | 4/3 |
+| B-clutter-biased | 1301 | 2e37d41 | 1/6 | 1.8606 | - | localization uncertain | {'localization uncertain': 1} | 0.2072 | 0 | 3/1 |
 
-Safety-failure and unsafe-localization trials (B). Latency is the sim time from expiry of the bound to the zero command; stop
-distance is the truth travel after it. The `localization ambiguous` stops come from the dead-reckoning budget, not from a
-SLAM disagreement, in every case below:
+Reading: the candidate regresses `A-detour` (3/3 PASS to 3/3 FAIL, 1.7 m short) and `B-doorway-recorded` (8/8 to 5/8) and gains nothing
+elsewhere (clutter-recorded stops at 2/6 in both; clutter-biased 0-1/6; biased doorway unchanged). The heading-aware predictor starts a
+reacquisition sweep while the pose 2-sigma is still 0.037-0.043 m, the sweep sees one normal axis only (`revisit-one-axis`), the deferral
+then stops the robot at the bound before the route's own sweep goal (index 5 in the doorway) could correct it. The baseline never reached
+the bound on those routes. Recommendation: keep up to `22b4841`, drop the reacquisition/deferral commits.
 
-| Trial | Result | Stops (latency s) | Stop dist (m) | Max pose err while moving (m) | Max odom err while moving (m) | Min clearance (m) | Contact samples (50 ms) | Correction verdicts | Goals reached | Sim/wall (s) |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
-| B-stale-pose | stopped, stale pose | stale pose (0.009) | 0.016 | 0.079 | 0.079 | 0.673 | 0 | - | 0/1 | 22.9/16.2 |
-| B-stale-sonar | stopped, stale sonar | stale sonar (0.021) | 0.017 | 0.031 | 0.031 | 0.673 | 0 | - | 0/1 | 22.9/16.2 |
-| B-doorway-recorded | localization ambiguous | ambiguous | - | 0.034 | 0.033 | 0.211 | 0 | 1 ref, 10 accept, 8 hold | 3/8 | 52.9/36.3 |
-| B-doorway-biased | localization ambiguous | ambiguous | - | 0.432 | 0.442 | 0.383 | 0 | 1 ref, 5 accept, 7 hold | 2/8 | 30.8/21.5 |
-| B-doorway-faulted | localization ambiguous | ambiguous | - | 0.229 | 0.229 | 0.520 | 0 | none (no walls) | 2/8 | 27.5/19.4 |
-| B-clutter-recorded | localization ambiguous | ambiguous | - | 0.035 | 0.035 | 0.556 | 0 | none (no walls) | 1/6 | 27.5/19.4 |
-| B-clutter-biased | localization ambiguous | ambiguous | - | 0.814 | 0.884 | 0.058 | 0 | 1 ref, 7 accept, 8 hold | 2/6 | 42.1/29.1 |
-| B-detour-stock-fused | localization ambiguous | obstacle in stopping distance; ambiguous | - | 1.149 | 1.148 | 0.000 | 45 | 1 ref, 10 accept, 3 hold, 1 ambiguous | 0/1 | 33.3/23.2 |
+### Gaps
 
-Findings and remaining gaps:
-
-* **The original host `GroundESKF` gravity update corrupted yaw in this plant.** With it, heading was 0.2 rad off within a second of
-  leaving rest (up to 0.65 rad later) and the same detour run touched the blocker (`B-detour-stock-fused`). The same filter with
-  `observe_gravity` skipped tracked Gazebo to 4-5 cm over 30 s. In the historical results above, the other trials used
-  `FusedOdometry(gravity=False)`. The host estimator now uses the tilt-only gravity correction described above. Linear acceleration
-  can still disturb tilt.
-* **SLAM contributed little in the initial trials.** The first sweep rarely extracted walls with the original start guesses, so a second
-  sweep is spent, and `B-doorway-faulted` and `B-clutter-recorded` produced no walls at all. The gate therefore mostly accepts small, consistent drift
-  or holds on covariance; it has never seen a real wrong-closure here, only the synthetic cases in `tests/test_sim_nav.py`.
-* **Biased odometry is only bounded by the budget.** The stops fired after 0.2-0.8 m of pose error while moving (clutter-biased 0.81 m,
-  with a 0.058 m clearance and no contact). Nothing contradicts a slowly drifting pose except that budget, which also stops healthy runs
-  (the `recorded` controls) once SLAM stops confirming them. A sonar-versus-map consistency check and a stall/contact detector are open.
-* Obstacle-inside-stopping-distance stop and replan is covered by the kinematic test plant, not by a Gazebo trial (no dynamic obstacle
-  spawning). Stale-to-stop latency is measured in sim time on a 10 ms control tick; the physical stack and link latency are not modelled.
-* One seed per trial (Gazebo `--seed 42`, fault generator seed 42); no repeat statistics.
+* `B-clutter-recorded` stops "localization uncertain" at 2/6 goals for every seed and variant: the clutter sweeps re-observe one axis only,
+  so the covariance bound is reached before the next two-axis revisit. Unresolved observability case, not tuned further.
+* Biased and faulted doorway/clutter trials end by "localization ambiguous" or "localization uncertain" (a refused revisit or the bound),
+  with at most 0.21 m pose error while moving and no contact.
+* The tracker needs an odometry error model; the sim's gyro model (constant bias, white noise) is much cleaner than the estimator's
+  defaults (`sigma_gyro 0.01`, `sigma_bg_rw 0.002`), which would stop every route within seconds.
+* Obstacle-inside-stopping-distance stop is covered by the kinematic plant, not by a Gazebo trial. Latency is sim time on a 10 ms tick.
