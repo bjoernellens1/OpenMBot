@@ -1,0 +1,499 @@
+{
+ "confusion": {
+  "contact_logic": {
+   "contact_detected": 7,
+   "contact_missed": 1,
+   "events_on_negatives": 1,
+   "extra_events_on_contact_clips": 1,
+   "negative_minutes": 13.01,
+   "negative_quiet": 227,
+   "negative_with_event": 1
+  },
+  "host_impact_200hz": {
+   "contact_detected": 8,
+   "contact_missed": 0,
+   "events_on_negatives": 793,
+   "extra_events_on_contact_clips": 20,
+   "negative_minutes": 13.01,
+   "negative_quiet": 2,
+   "negative_with_event": 226
+  },
+  "host_impact_50hz": {
+   "contact_detected": 8,
+   "contact_missed": 0,
+   "events_on_negatives": 734,
+   "extra_events_on_contact_clips": 22,
+   "negative_minutes": 13.01,
+   "negative_quiet": 33,
+   "negative_with_event": 195
+  }
+ },
+ "files": 84,
+ "groups": {
+  "gazebo_+0.32_+0.66": {
+   "clips": 2,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 10,
+    "fp_per_min": 62.91,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 5,
+    "fp_per_min": 31.46,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.16,
+   "miss": 0
+  },
+  "gazebo_+0.34_+0.35": {
+   "clips": 2,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 10,
+    "fp_per_min": 63.01,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 9,
+    "fp_per_min": 56.71,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.16,
+   "miss": 0
+  },
+  "gazebo_+0.40_+0.00": {
+   "clips": 2,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 2,
+    "fp_per_min": 12.58,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 1,
+    "fp_per_min": 6.29,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.16,
+   "miss": 0
+  },
+  "gazebo_+0.40_+0.55": {
+   "clips": 2,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 13,
+    "fp_per_min": 81.86,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 12,
+    "fp_per_min": 75.56,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.16,
+   "miss": 0
+  },
+  "gazebo_+0.48_+0.80": {
+   "clips": 2,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 7,
+    "fp_per_min": 44.03,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 6,
+    "fp_per_min": 37.74,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.16,
+   "miss": 0
+  },
+  "gazebo_-0.40_-0.65": {
+   "clips": 2,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 10,
+    "fp_per_min": 69.97,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 10,
+    "fp_per_min": 69.97,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.14,
+   "miss": 0
+  },
+  "gazebo_chock": {
+   "clips": 26,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": null,
+   "hit": 0,
+   "impact200": {
+    "extra": 52,
+    "fp_per_min": 49.79,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 39,
+    "fp_per_min": 37.34,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "ambiguous",
+   "minutes": 1.04,
+   "miss": 0
+  },
+  "gazebo_constant_arc": {
+   "clips": 12,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 38,
+    "fp_per_min": 58.76,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 36,
+    "fp_per_min": 55.67,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.65,
+   "miss": 0
+  },
+  "gazebo_full_throttle": {
+   "clips": 31,
+   "contacts": 0,
+   "extra": 1,
+   "fp_per_min": 0.49,
+   "hit": 0,
+   "impact200": {
+    "extra": 128,
+    "fp_per_min": 62.53,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 118,
+    "fp_per_min": 57.64,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 2.05,
+   "miss": 0
+  },
+  "gazebo_hard_corners": {
+   "clips": 41,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 122,
+    "fp_per_min": 52.83,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 127,
+    "fp_per_min": 54.99,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 2.31,
+   "miss": 0
+  },
+  "gazebo_normal": {
+   "clips": 2,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 8,
+    "fp_per_min": 52.42,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 11,
+    "fp_per_min": 72.08,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.15,
+   "miss": 0
+  },
+  "gazebo_slick": {
+   "clips": 2,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 3,
+    "fp_per_min": 20.44,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 1,
+    "fp_per_min": 6.81,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.15,
+   "miss": 0
+  },
+  "gazebo_small_obstacles": {
+   "clips": 25,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 196,
+    "fp_per_min": 141.85,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 195,
+    "fp_per_min": 141.13,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 1.38,
+   "miss": 0
+  },
+  "gazebo_spin_360": {
+   "clips": 25,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 53,
+    "fp_per_min": 38.44,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 37,
+    "fp_per_min": 26.84,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 1.38,
+   "miss": 0
+  },
+  "gazebo_split_traction": {
+   "clips": 45,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 71,
+    "fp_per_min": 34.81,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 47,
+    "fp_per_min": 23.04,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 2.04,
+   "miss": 0
+  },
+  "gazebo_tip_recovery": {
+   "clips": 25,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 105,
+    "fp_per_min": 71.66,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 104,
+    "fp_per_min": 70.98,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 1.47,
+   "miss": 0
+  },
+  "gazebo_wall_lowpass": {
+   "clips": 8,
+   "contacts": 8,
+   "extra": 1,
+   "fp_per_min": 2.0,
+   "hit": 7,
+   "impact200": {
+    "extra": 20,
+    "fp_per_min": 39.93,
+    "hit": 8,
+    "latency_ms_median": 7,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 22,
+    "fp_per_min": 43.93,
+    "hit": 8,
+    "latency_ms_median": 6,
+    "miss": 0
+   },
+   "label": "contact",
+   "latency_ms": {
+    "max": 14,
+    "median": 11,
+    "min": 10
+   },
+   "minutes": 0.5,
+   "miss": 1
+  },
+  "gazebo_wall_raw_samples": {
+   "clips": 8,
+   "contacts": 8,
+   "extra": 1,
+   "fp_per_min": 2.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 20,
+    "fp_per_min": 39.93,
+    "hit": 2,
+    "latency_ms_median": 9,
+    "miss": 6
+   },
+   "impact50": {
+    "extra": 22,
+    "fp_per_min": 43.93,
+    "hit": 1,
+    "latency_ms_median": 12,
+    "miss": 7
+   },
+   "label": "contact_raw",
+   "minutes": 0.5,
+   "miss": 8
+  },
+  "gazebo_wall_stopped_by_controller": {
+   "clips": 8,
+   "contacts": 0,
+   "extra": 0,
+   "fp_per_min": 0.0,
+   "hit": 0,
+   "impact200": {
+    "extra": 17,
+    "fp_per_min": 33.93,
+    "hit": 0,
+    "miss": 0
+   },
+   "impact50": {
+    "extra": 15,
+    "fp_per_min": 29.94,
+    "hit": 0,
+    "miss": 0
+   },
+   "label": "negative",
+   "minutes": 0.5,
+   "miss": 0
+  }
+ },
+ "peak_sweep": [
+  {
+   "contacts": 8,
+   "contacts_detected": 7,
+   "false_events": 1,
+   "fp_per_min": 0.08,
+   "min_peak_m_s2": 0.0
+  },
+  {
+   "contacts": 8,
+   "contacts_detected": 7,
+   "false_events": 1,
+   "fp_per_min": 0.08,
+   "min_peak_m_s2": 3.0
+  },
+  {
+   "contacts": 8,
+   "contacts_detected": 7,
+   "false_events": 1,
+   "fp_per_min": 0.08,
+   "min_peak_m_s2": 4.0
+  },
+  {
+   "contacts": 8,
+   "contacts_detected": 7,
+   "false_events": 0,
+   "fp_per_min": 0.0,
+   "min_peak_m_s2": 6.0
+  },
+  {
+   "contacts": 8,
+   "contacts_detected": 7,
+   "false_events": 0,
+   "fp_per_min": 0.0,
+   "min_peak_m_s2": 10.0
+  }
+ ],
+ "segments": 270
+}

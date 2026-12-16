@@ -37,6 +37,9 @@ GAMEPAD=0   # internal: set by build_gamepad_image.sh
 # --work directory: the tree gets the PSRAM sdkconfig fragment (firmware/core/sdkconfig.slam) and its stamp changes.
 SLAM=0
 [[ "${OPENMBOT_SLAM:-0}" == 1 ]] && SLAM=1
+# Opt-in passive IMU contact detector (docs/CONTACT.md): OPENMBOT_CONTACT=1 in the environment, off by default.
+CONTACT=0
+[[ "${OPENMBOT_CONTACT:-0}" == 1 ]] && CONTACT=1
 
 die() { echo "error: $*" >&2; exit 1; }
 note() { echo "==> $*"; }
@@ -146,6 +149,9 @@ run_container() {
   fi
   if (( SLAM )); then
     extra_env+=$'export OPENMBOT_SLAM=1\n'
+  fi
+  if (( CONTACT )); then
+    extra_env+=$'export OPENMBOT_CONTACT=1\n'
   fi
   if (( GAMEPAD )); then
     [[ -n "${OPENMBOT_BLUEPAD32_DIR:-}" ]] || die "OPENMBOT_BLUEPAD32_DIR is not set (build_gamepad_image.sh sets it)"

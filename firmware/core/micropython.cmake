@@ -192,3 +192,11 @@ if("$ENV{OPENMBOT_SLAM}" STREQUAL "1")
         ${CMAKE_CURRENT_LIST_DIR}/slam/slam_task.c)
     target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/slam)
 endif()
+
+# Opt-in passive IMU contact detector (docs/CONTACT.md): OPENMBOT_CONTACT=1 in the environment. Off by default; the default source list and
+# definitions are unchanged (tests/test_contact.py). This slice compiles the pure detector only; nothing in the motion path reads it.
+if("$ENV{OPENMBOT_CONTACT}" STREQUAL "1")
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_CONTACT=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_CONTACT=1)
+    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/contact_logic.c)
+endif()
