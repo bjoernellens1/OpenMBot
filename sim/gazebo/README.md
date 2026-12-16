@@ -362,3 +362,86 @@ python3 -m sim.gazebo.grip_compare "$HOME/.cache/openmbot-gazebo/grip" --candida
 
 The optional `reversal_split` and `reverse_split_traction` manoeuvres
 are available individually through `--manoeuvre`.
+
+## Gazebo-only navigation slice
+
+Simulation only: nothing here touches firmware, the physical robot or a Link/OTA path. `openmbot/nav/` holds the stack and
+`sim/gazebo/nav.py` the scenes, runner and scorer. The stack sees only fused odometry (an online `GroundESKF` on the
+simulated IMU and wheels) and the sonar; Gazebo truth is read by the scorer alone.
+
+* **Occupancy** (`grid.py`): the existing `SparseMap` sonar model (log-odds and independent-hit count) read into a dense
+  window, plus short-range first-contact echo arcs, inflated by 0.17 m (circumscribed radius 0.127 m plus margin). Unknown
+  space is free; SLAM wall segments can be added (`use_slam_walls`, off by default).
+* **Planner** (`planner.py`): 8-connected A* with a soft cost band and line-of-sight smoothing; replans when new occupancy
+  crosses the path, on a stop for an obstacle inside the stopping distance (followed by a short left/right look), or when
+  the start sits inside new inflation.
+* **Controller** (`control.py`): pure pursuit on the continuous odometry frame, 0.30 m/s and 1.2 rad/s caps, slew limits,
+  range-limited approach speed, sent through `Bench.send` (the existing sim drive path, direct profile).
+* **Watchdogs**: zero command when no fused odometry arrived for 200 ms, or no sonar for 250 ms while moving forward. Stop
+  reason, expiry time and the sim time of the zero command are recorded. A forward echo inside
+  `v*0.3 s + v^2/(2*2 m/s^2) + 0.10 m` also stops and triggers a replan.
+* **SLAM correction** (`correction.py`): `LineSlam` (Python reference, 6D odometry input) never drives the pose. Each
+  offer is a candidate map<-odom correction; it is accepted only when the covariance is small, `map_generation` has settled
+  and the innovation passes a chi-square (99 %) and jump gate; otherwise the last credible value is held. Repeated or
+  mutually agreeing rejections, flagged ambiguity (large revisit jump, rejected associations) or an unverified
+  dead-reckoning budget (2 m of travel or 25 s since the last accepted correction) stop the robot with
+  `localization ambiguous`. The correction is applied to planning and mapping; the controller keeps following continuous
+  odometry.
+
+Each trial starts a private server (`claude-nav-*` container, own `GZ_PARTITION`, `--seed 42`), runs one trial in it and
+removes it. Keep each batch to a couple of trials per call.
+
+```bash
+sim/gazebo/nav_matrix.sh "$HOME/.cache/claude-nav/runs/final" A-detour B-stale-pose B-stale-sonar B-detour-stock-fused \
+  B-doorway-recorded B-doorway-biased B-doorway-faulted B-clutter-recorded B-clutter-biased
+python3 -m sim.gazebo.nav table "$HOME/.cache/claude-nav/runs/final"
+python3 -m pytest -q tests/test_sim_nav.py
+```
+
+Per trial the directory holds `world.sdf/json`, `raw-sensors.jsonl` (every Gazebo sample), `trace.jsonl` (20 Hz truth, odometry,
+corrected pose, command, state, clearance), `events.json` (plans, stops, correction verdicts) and `result.json`.
+
+Scenes use the repository's own world generator with the evidence scenes' geometry (`doorway`, `clutter`) plus a `detour`
+arena (a 0.30 x 1.00 m block on the straight line to the goal) and an `open` arena. Success of **A** is a goal error of at most
+0.20 m (truth), zero contacts and at least one replan. Contacts are footprint-to-obstacle distance of 3 mm or less from truth
+(the Gazebo contact topic does not separate floor from obstacle). The injected faults are the evidence's: wheel scale 1.075
+and gyro bias 0.008 rad/s on the filter inputs, and for `faulted` dropped and lengthened echoes (`n % 97 in 1..16` removed,
+`n % 71 in 20..24` plus 0.35-0.65 m). Every scene starts with one or two in-place 360 degree sweeps for SLAM.
+
+Navigation success (A, `fused` odometry without the gravity update, see findings):
+
+| Trial | Result | Goal err (m) | Path (m) | Min clearance (m) | Contacts | Replans | Stops | Sim/wall (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| A-detour | goal reached | 0.131 | 3.646 | 0.158 | 0 | 3 | - | 32.3/22.6 |
+
+Safety-failure and unsafe-localization trials (B). Latency is the sim time from expiry of the bound to the zero command; stop
+distance is the truth travel after it. The `localization ambiguous` stops come from the dead-reckoning budget, not from a
+SLAM disagreement, in every case below:
+
+| Trial | Result | Stops (latency s) | Stop dist (m) | Max pose err while moving (m) | Max odom err while moving (m) | Min clearance (m) | Contact samples (50 ms) | Correction verdicts | Goals reached | Sim/wall (s) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| B-stale-pose | stopped, stale pose | stale pose (0.009) | 0.016 | 0.079 | 0.079 | 0.673 | 0 | - | 0/1 | 22.9/16.2 |
+| B-stale-sonar | stopped, stale sonar | stale sonar (0.021) | 0.017 | 0.031 | 0.031 | 0.673 | 0 | - | 0/1 | 22.9/16.2 |
+| B-doorway-recorded | localization ambiguous | ambiguous | - | 0.034 | 0.033 | 0.211 | 0 | 1 ref, 10 accept, 8 hold | 3/8 | 52.9/36.3 |
+| B-doorway-biased | localization ambiguous | ambiguous | - | 0.432 | 0.442 | 0.383 | 0 | 1 ref, 5 accept, 7 hold | 2/8 | 30.8/21.5 |
+| B-doorway-faulted | localization ambiguous | ambiguous | - | 0.229 | 0.229 | 0.520 | 0 | none (no walls) | 2/8 | 27.5/19.4 |
+| B-clutter-recorded | localization ambiguous | ambiguous | - | 0.035 | 0.035 | 0.556 | 0 | none (no walls) | 1/6 | 27.5/19.4 |
+| B-clutter-biased | localization ambiguous | ambiguous | - | 0.814 | 0.884 | 0.058 | 0 | 1 ref, 7 accept, 8 hold | 2/6 | 42.1/29.1 |
+| B-detour-stock-fused | localization ambiguous | obstacle in stopping distance; ambiguous | - | 1.149 | 1.148 | 0.000 | 45 | 1 ref, 10 accept, 3 hold, 1 ambiguous | 0/1 | 33.3/23.2 |
+
+Findings and remaining gaps:
+
+* **The stock host `GroundESKF` gravity update corrupts yaw in this plant.** With it, heading was 0.2 rad off within a second of
+  leaving rest (up to 0.65 rad later) and the same detour run touched the blocker (`B-detour-stock-fused`). The same filter with
+  `observe_gravity` skipped tracked Gazebo to 4-5 cm over 30 s. `A-detour` and all other trials therefore run `FusedOdometry(gravity=False)`;
+  this is a sim-side configuration, not a production filter change, and the cause (accelerating specific force treated as gravity)
+  belongs to a separate estimator fix. It is the same defect that made the evidence's fused replays diverge.
+* **SLAM contributes little.** The first no-prior sweep rarely extracts walls (start guesses ignore the 0.1065 m sensor offset), so a second
+  sweep is spent, and `B-doorway-faulted` and `B-clutter-recorded` produced no walls at all. The gate therefore mostly accepts small, consistent drift
+  or holds on covariance; it has never seen a real wrong-closure here, only the synthetic cases in `tests/test_sim_nav.py`.
+* **Biased odometry is only bounded by the budget.** The stops fired after 0.2-0.8 m of pose error while moving (clutter-biased 0.81 m,
+  with a 0.058 m clearance and no contact). Nothing contradicts a slowly drifting pose except that budget, which also stops healthy runs
+  (the `recorded` controls) once SLAM stops confirming them. A sonar-versus-map consistency check and a stall/contact detector are open.
+* Obstacle-inside-stopping-distance stop and replan is covered by the kinematic test plant, not by a Gazebo trial (no dynamic obstacle
+  spawning). Stale-to-stop latency is measured in sim time on a 10 ms control tick; the physical stack and link latency are not modelled.
+* One seed per trial (Gazebo `--seed 42`, fault generator seed 42); no repeat statistics.
