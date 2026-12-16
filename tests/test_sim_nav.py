@@ -584,3 +584,12 @@ def test_forward_updates_option_defaults_to_the_shared_behaviour_and_can_be_disa
     before = (s.x.copy(), s.P.copy())
     s._forward(1.0)
     assert (s.x == before[0]).all() and (s.P == before[1]).all()
+
+
+def test_consistency_does_not_judge_echoes_near_the_end_of_a_mapped_wall():
+    check = mapped_wall(2.0, y_half=0.6)                  # observed extent y in [-0.6, 0.6]
+    for _ in range(20):                                   # a beam grazing the segment end at y ~ 0.55: the wall may end sooner or go on
+        assert check.update(0.0, 0.35, 0.0, 2.7, 0.01, 0.005) is None
+    assert check.max_streak == 0
+    check = mapped_wall(2.0, y_half=1.0)
+    assert [check.update(0.0, 0.0, 0.0, 2.45, 0.01, 0.005) for _ in range(5)][-1] is not None      # well inside: still judged

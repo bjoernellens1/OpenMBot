@@ -451,6 +451,60 @@ def table(dirs):
     return "\n".join(lines)
 
 
+def _stat(values, digits=3):
+    values = [v for v in values if v is not None]
+    if not values:
+        return "-"
+    return f"{sum(values) / len(values):.{digits}f} ({min(values):.{digits}f}-{max(values):.{digits}f})"
+
+
+def _count(dicts):
+    total = {}
+    for d in dicts:
+        for k, v in d.items():
+            total[k] = total.get(k, 0) + v
+    return ", ".join(f"{k} x{v}" for k, v in sorted(total.items())) or "-"
+
+
+def aggregate(dirs):
+    """Per trial over the seed directories (RUNS/s42/TRIAL/result.json ...): mean (min-max). Two tables, as in `table`."""
+    groups = {}
+    for d in dirs:
+        for path in sorted(Path(d).glob("s*/*/result.json")):
+            r = json.loads(path.read_text())
+            groups.setdefault(r["trial"], []).append(r)
+    order = {t: i for i, t in enumerate(TRIALS)}
+    nav, unsafe = [], []
+    for trial in sorted(groups, key=lambda t: order.get(t, 99)):
+        (nav if trial in NAVIGATION_TRIALS else unsafe).append((trial, groups[trial]))
+
+    def common(rs):
+        gate = [r.get("gate") for r in rs]
+        passed = f"{gate.count('PASS')}/{len(rs)} PASS" if gate[0] else f"{sum(r['end_reason'] == rs[0]['end_reason'] for r in rs)}/{len(rs)} same end"
+        ends = _count([{r["end_reason"]: 1} for r in rs])
+        return passed, ends
+    lines = ["Navigation success (mean (min-max) over seeds)", "",
+             "| Trial | Seeds | Gate | End | Goal err (m) | Path (m) | Min clearance (m) | Contacts | Replans | Max pose err moving (m) | Stops | Correction verdicts |",
+             "| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"]
+    for trial, rs in nav:
+        passed, ends = common(rs)
+        lines.append(f"| {trial} | {len(rs)} | {passed} | {ends} | {_stat([r['goal_error_m'] for r in rs])} | {_stat([r['path_length_m'] for r in rs], 2)} | "
+                     f"{_stat([r['min_clearance_m'] for r in rs])} | {_stat([r['contact_samples'] for r in rs], 0)} | {_stat([r['replans'] for r in rs], 1)} | "
+                     f"{_stat([r['max_pose_error_moving_m'] for r in rs])} | {_count([r['stops'] for r in rs])} | {_count([r['correction']['verdicts'] for r in rs])} |")
+    lines += ["", "Safety-failure and unsafe-localization trials (mean (min-max) over seeds)", "",
+              "| Trial | Seeds | Gate | End | Goal err (m) | Goals reached | Stale->stop latency (s) | Stops | Stop dist (m) | Max pose err moving (m) | Max odom err moving (m) | Min clearance (m) | Contacts | Correction verdicts |",
+              "| --- | ---: | --- | --- | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |"]
+    for trial, rs in unsafe:
+        passed, ends = common(rs)
+        lat = [v for r in rs for v in r["stale_to_stop_latency_s"]]
+        lines.append(f"| {trial} | {len(rs)} | {passed} | {ends} | {_stat([r['goal_error_m'] for r in rs])} | "
+                     f"{_stat([r['goals_reached'] for r in rs], 1)}/{rs[0]['goals_total']} | {_stat(lat)} | {_count([r['stops'] for r in rs])} | "
+                     f"{_stat([r['stop_distance_after_command_m'] for r in rs])} | {_stat([r['max_pose_error_moving_m'] for r in rs])} | "
+                     f"{_stat([r['max_odom_error_moving_m'] for r in rs])} | {_stat([r['min_clearance_m'] for r in rs])} | "
+                     f"{_stat([r['contact_samples'] for r in rs], 0)} | {_count([r['correction']['verdicts'] for r in rs])} |")
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -464,6 +518,8 @@ def main():
     run.add_argument("--seed", type=int, default=42)
     tab = sub.add_parser("table")
     tab.add_argument("dirs", nargs="+", type=Path)
+    agg = sub.add_parser("aggregate")
+    agg.add_argument("dirs", nargs="+", type=Path)
     args = parser.parse_args()
     if args.command == "world":
         build_world(args.case, args.out, args.rtf)
@@ -474,6 +530,8 @@ def main():
         import sys
         sys.stdout.flush()
         os._exit(0)
+    elif args.command == "aggregate":
+        print(aggregate(args.dirs))
     else:
         print(table(args.dirs))
 

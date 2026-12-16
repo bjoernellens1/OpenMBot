@@ -143,6 +143,8 @@ class UncertaintyTracker:
 
 # -- 2. sonar versus map ------------------------------------------------------------------------------------------------
 WALL_SIGMA_M = 0.01               # SLAM wall offset accuracy from one sweep (slam_lines.py: "distance (to ~1 cm)")
+END_MARGIN_M = 0.30              # uncertainty of a mapped wall's extent along itself (LineSlam associates with this much slack)
+AMBIGUOUS = -1.0
 CONE_RAYS = 15                    # rays across the +-15 deg beam (same as the simulated sonar)
 
 
@@ -177,19 +179,30 @@ class SonarMapConsistency:
         self._walls = np.array([s[:4] for s in segments], float).reshape(-1, 4)
 
     def expected(self, sx, sy, yaw):
+        """Nearest certain wall hit of the beam, or None. A hit within END_MARGIN_M of a segment end is not certain (the observed
+        extent comes from cone-edge shoulder points; LineSlam itself associates with +-0.3 m of slack on it): when such a possible
+        hit is nearer than every certain one, or is the only one, the echo is not evaluated (returns `AMBIGUOUS`)."""
         w = self._walls
         if len(w) == 0:
             return None
         a = yaw + self._offsets
         dx, dy = np.cos(a)[:, None], np.sin(a)[:, None]                       # rays x segments
         ex, ey = (w[:, 2] - w[:, 0])[None, :], (w[:, 3] - w[:, 1])[None, :]
+        length = np.hypot(ex, ey)
         den = dx * ey - dy * ex
         qx, qy = (w[:, 0] - sx)[None, :], (w[:, 1] - sy)[None, :]
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (qx * ey - qy * ex) / den                                     # distance along the ray
-            u = (qx * dy - qy * dx) / den                                     # position along the segment
-        hit = (np.abs(den) > 1e-9) & (t > 0.05) & (t <= MAX_RANGE_M) & (u >= 0.0) & (u <= 1.0)
-        return float(t[hit].min()) if hit.any() else None
+            along = (qx * dy - qy * dx) / den * length                        # metres along the segment from its first end
+        ok = (np.abs(den) > 1e-9) & (t > 0.05) & (t <= MAX_RANGE_M)
+        possible = ok & (along >= -END_MARGIN_M) & (along <= length + END_MARGIN_M)
+        certain = ok & (along >= END_MARGIN_M) & (along <= length - END_MARGIN_M)
+        if not possible.any():
+            return None
+        nearest_possible = float(t[possible].min())
+        if not certain.any() or nearest_possible < float(t[certain].min()) - 1e-9:
+            return AMBIGUOUS
+        return float(t[certain].min())
 
     def sigma(self, r, pos_sigma, yaw_sigma):
         return math.sqrt(float(sigma_range(r)) ** 2 + WALL_SIGMA_M ** 2 + pos_sigma ** 2
@@ -199,7 +212,7 @@ class SonarMapConsistency:
         """Feed one echo at the corrected sensor pose. Returns the reason once the run is complete, else None."""
         cfg = self.cfg
         exp = None if rng is None else self.expected(sx, sy, yaw)
-        if rng is None or exp is None:
+        if rng is None or exp is None or exp == AMBIGUOUS:
             self.last = None
             self.streak = 0
             return None
