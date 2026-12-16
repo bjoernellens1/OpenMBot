@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0rc2 testing
+
+- Added a Gazebo navigation preview with sonar occupancy, A* planning, replanning, a stale-sensor stop and gated SLAM corrections. The preview runs on the simulator host. See the [navigation results and limits](sim/gazebo/README.md#gazebo-only-navigation-slice).
+- Added a dashboard floor-pattern layer for four-spot colour observations and recovery of sparse ultrasonic sweeps using measured angular sample spacing.
+- The CyberPi test image can include passive onboard SLAM. It starts disabled and can be evaluated from the dashboard while the existing fused pose and motor authority remain in use. See the [SLAM test profile](docs/SLAM.md#firmware-test-release).
+
 ## 0.1.0rc1
 
 - Added one Python sensor API for the mBot2 simulator, the stock F3 USB reader and OpenMBot Link. The stock and ordinary Link adapters provide read-only telemetry.

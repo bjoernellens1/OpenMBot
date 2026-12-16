@@ -1,7 +1,9 @@
 """Deterministic unit tests for the simulation-only navigation slice (no Gazebo needed)."""
 
 import ast
+import io
 import math
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,7 @@ from openmbot.nav.validity import (OdometryNoise, SonarMapConsistency, StallDete
                                    ROBOT_RADIUS_M)
 from openmbot.sparse_map import SparseMap
 from sim.gazebo import nav
+from sim.gazebo.bench import Bench
 from sim.gazebo.nav_geometry import Box, KinematicPlant, footprint_clearance
 
 
@@ -28,6 +31,17 @@ def block(grid, x0, x1, y0, y1):
     iy1, ix1 = grid.cell(x1, y1)
     grid.core[iy0:iy1 + 1, ix0:ix1 + 1] = True
     grid._inflate()
+
+
+def test_late_gazebo_sensor_callback_after_recording_closes():
+    bench = Bench.__new__(Bench)
+    bench.lock = threading.Lock()
+    trace = bench.trace = io.StringIO()
+    bench.samples = {}
+    bench.record(0.1, "imu", [1])
+    bench.close_trace()
+    bench.record(0.2, "imu", [2])
+    assert trace.closed and bench.samples == {"imu": [(0.1, [1])]}
 
 
 # -- occupancy and inflation ----------------------------------------------------------------------------------------

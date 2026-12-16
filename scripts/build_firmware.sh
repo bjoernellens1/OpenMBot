@@ -4,7 +4,7 @@
 # reused when the recorded patch hashes match, and re-created otherwise.
 #
 # Usage: scripts/build_firmware.sh [--work DIR] [--out FILE] [--usb-only] [--clean]
-#                                  [--install HOST] [--dry-run]
+#                                  [--app-version VERSION] [--install HOST] [--dry-run]
 #
 # No sudo. Network use: MicroPython, its pinned ESP32 submodules, and the container image.
 set -euo pipefail
@@ -27,6 +27,7 @@ CORE="$REPO/firmware/core"
 
 WORK="${OPENMBOT_WORK:-$HOME/.cache/openmbot-build}"
 OUT=""
+APP_VERSION=""
 USB_ONLY=0
 CLEAN=0
 INSTALL_HOST=""
@@ -49,6 +50,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --work)      [[ $# -ge 2 ]] || die "--work needs a directory"; WORK="$2"; shift 2 ;;
     --out)       [[ $# -ge 2 ]] || die "--out needs a file"; OUT="$2"; shift 2 ;;
+    --app-version)
+      [[ $# -ge 2 && "$2" =~ ^[a-zA-Z0-9._-]{1,31}$ ]] ||
+        die "--app-version needs 1–31 letters, digits, dots, underscores or hyphens"
+      APP_VERSION="$2"; shift 2 ;;
     --usb-only)  USB_ONLY=1; shift ;;
     --clean)     CLEAN=1; shift ;;
     --install)   [[ $# -ge 2 ]] || die "--install needs a host"; INSTALL_HOST="$2"; shift 2 ;;
@@ -149,12 +154,13 @@ run_container() {
     extra_env+="export OPENMBOT_GAMEPAD_COMPONENTS=/openmbot/firmware/core/gamepad\n"
   fi
 
+  # Override the cached app label on each build and keep the user-module CMake argument.
   local inner
   inner=$(cat <<EOF
 set -euo pipefail
 $extra_env
 cd /work/source && make -C mpy-cross
-cd /work/source/ports/esp32 && export MICROPY_MPYCROSS=/work/source/mpy-cross/build/mpy-cross && make -j4 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM BUILD=/work/build USER_C_MODULES=/work/user.cmake
+cd /work/source/ports/esp32 && export MICROPY_MPYCROSS=/work/source/mpy-cross/build/mpy-cross && make -j4 BOARD=ESP32_GENERIC BOARD_VARIANT=SPIRAM BUILD=/work/build CMAKE_ARGS="-DUSER_C_MODULES=/work/user.cmake -DPROJECT_VER=$APP_VERSION"
 EOF
 )
 
@@ -203,6 +209,9 @@ if (( DRY_RUN )); then
   echo "DRY-RUN: repo        = $REPO"
   echo "DRY-RUN: work dir    = $WORK"
   echo "DRY-RUN: container   = ${CONTAINER:-<podman or docker required>}"
+  if [[ -n "$APP_VERSION" ]]; then
+    echo "DRY-RUN: app version = $APP_VERSION"
+  fi
   echo "DRY-RUN: image       = $IDF_IMAGE"
   echo "DRY-RUN: clone       = git clone --depth 1 --branch $MICROPYTHON_TAG $MICROPYTHON_URL \$WORK/source"
   echo "DRY-RUN: verify HEAD = $MICROPYTHON_COMMIT"

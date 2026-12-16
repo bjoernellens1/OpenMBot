@@ -38,6 +38,8 @@ SDKCONFIG_LINES = [
     "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y",
     "CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE=y",
     "CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y",
+    "# Keep the optional test-release label in the ESP app descriptor.",
+    "# CONFIG_APP_EXCLUDE_PROJECT_VER_VAR is not set",
 ]
 
 
@@ -141,6 +143,14 @@ def test_gamepad_dry_run_with_acceptance(tmp_path):
     assert BTSTACK_COMMIT in out
     assert "OPENMBOT_GAMEPAD=1" in out
     assert not (tmp_path / "work").exists(), "dry-run must not clone into the work dir"
+
+
+def test_build_accepts_a_testing_image_label(tmp_path):
+    result = _run(BUILD, ["--dry-run", "--app-version", "0.1.0rc2-testing"], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "app version = 0.1.0rc2-testing" in result.stdout
+    bad = _run(BUILD, ["--dry-run", "--app-version", "0.1.0 rc2"], tmp_path)
+    assert bad.returncode != 0 and "--app-version" in bad.stderr
 
 
 def test_build_dry_run_prints_plan(tmp_path):
