@@ -655,6 +655,10 @@ static void imu_task(void *arg) {
                         s.g[i] = be16(raw + 8 + 2 * i);
                     }
                     add(&batch, &s);
+                    #if OPENMBOT_CONTACT
+                    contact_feed_begin(batch.newest_ns / 1000, 0, 1, accel_lsb, gyro_lsb, openmbot_motion_command_word());
+                    contact_feed_sample(s.a, s.g);
+                    #endif
                 }
             }
             // WOM: one single-byte INT_STATUS read per cycle. Reading it clears the WOM bits whether

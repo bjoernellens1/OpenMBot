@@ -248,6 +248,10 @@ For the supervised impact session the firmware keeps the raw stream so the detec
 
 ### Stationary capture smoke (robot stopped and disarmed; the owner installs the image on the inactive OTA slot)
 
+The capture also records direct-register reads. They carry the device read timestamp and a direct-source flag. Check
+`direct_samples` and `source_switches` in the manifest alongside the measured rate. Direct polling usually delivers about
+100 Hz, and the 400-record trigger window then spans about four seconds. Keep direct and FIFO trials distinguishable in replay.
+
 1. Install the app-only image with the usual OTA path on the inactive slot and boot it. Confirm the link and `openmbot_imu_read()`: `ok`, `rate_hz` near 200, `accel_lsb_per_g` 16384 (the +/-8 g change is a separate commit and not in this image).
 2. Leave the robot flat, stopped, disarmed. Watch telemetry for 60 s: `contact_events()` must stay empty (no 42280 at rest) and the existing streams (odometry, IMU, sonar) must look as before.
 3. `scripts/contact_capture_read.py --host IP --key KEY --mark`; wait 3 s; then `--out ~/captures/rest1 --jsonl`.

@@ -180,8 +180,9 @@ FORBIDDEN = (r"\b(malloc|calloc|realloc|free|heap_caps_\w+|printf|fprintf|snprin
 def test_imu_hook_and_the_per_sample_path_call_nothing_forbidden():
     imu = (CORE / "drivers/imu.c").read_text()
     blocks = re.findall(r"#if OPENMBOT_CONTACT\n(.*?)#endif", imu, re.S)
-    assert len(blocks) == 5, "include, begin, sample hooks, the cycle counter and the capture storage in openmbot_imu_start"
-    hook = re.sub(r"//[^\n]*", "", "\n".join(blocks[1:3]))
+    hooks = [block for block in blocks if "contact_feed_begin(" in block or "contact_feed_sample(" in block]
+    assert len(hooks) == 3, "FIFO begin/sample hooks and direct-register hook"
+    hook = re.sub(r"//[^\n]*", "", "\n".join(hooks))
     calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", hook))
     assert calls == {"contact_feed_begin", "contact_feed_sample", "openmbot_motion_command_word"}, calls
     assert not re.search(FORBIDDEN, hook)

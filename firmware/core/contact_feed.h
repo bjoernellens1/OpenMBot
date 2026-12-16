@@ -47,6 +47,7 @@ void contact_feed_init(void);
 void contact_feed_ctx_publish(const contact_ctx_t *ctx);
 // IMU task, once per FIFO burst before its samples. newest_us = acquisition time of the newest sample of the burst (esp_timer),
 // period_ns = tracked sample period, cmd_word = the motion authority's setpoint word (int16 mm/s | int16 mrad/s << 16, 0 = none).
+// A direct register read supplies samples=1 and period_ns=0 to retain its actual timestamp.
 void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, float accel_lsb_per_g, float gyro_lsb_per_dps,
     uint32_t cmd_word);
 // IMU task, per sample of the burst, in order. Raw chip counts.

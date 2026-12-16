@@ -32,7 +32,7 @@ typedef struct {
     bool wheel_fresh, up_valid;
     cap_rec_t proto;               // per-burst part of a capture record
     int64_t t_next, period_us;
-    bool clock_ok;
+    bool clock_ok, direct;
     float range_ms2;
     uint32_t event_seq;
     contact_feed_stats_t stats;
@@ -163,6 +163,14 @@ void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, 
     f->cmd_v = (float)(int16_t)(cmd_word & 0xFFFFu) * 0.001f;
     f->cmd_w = (float)(int16_t)(cmd_word >> 16) * 0.001f;
 
+    const bool direct = period_ns == 0;
+    if (f->clock_ok && f->direct != direct) {
+        detector_reset(f);
+        ++f->stats.resyncs;
+        f->clock_ok = false;
+        f->last_newest_us = 0;
+    }
+    f->direct = direct;
     // Sample clock: a uniform, monotonic grid slewed toward the batch times. The detector integrates over dt and resets on a step back,
     // so the raw per-batch times (which carry the stamp jitter) are not used directly.
     int64_t period = ((int64_t)period_ns + 500) / 1000;
@@ -179,6 +187,12 @@ void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, 
         ++f->dt_n;
     }
     f->last_newest_us = newest_us;
+    if (direct) {
+        // A register read has one observed timestamp. Preserve its jitter and missed polls in the recording.
+        f->t_next = newest_us;
+        f->clock_ok = true;
+        return;
+    }
     if (!f->clock_ok) {
         f->t_next = first;
         f->clock_ok = true;
@@ -240,8 +254,9 @@ void contact_feed_sample(const int16_t a[3], const int16_t g[3]) {
             trigger = CAP_KIND_EVENT;
         }
     }
-    contact_capture_push(&f->proto, t, a, g,
-        (uint8_t)((f->up_valid ? CAP_F_UP_VALID : 0) | (f->wheel_fresh ? CAP_F_WHEEL_FRESH : 0) | (clipped ? CAP_F_CLIPPED : 0)), trigger);
+    uint8_t flags = (f->up_valid ? CAP_F_UP_VALID : 0) | (f->wheel_fresh ? CAP_F_WHEEL_FRESH : 0)
+        | (clipped ? CAP_F_CLIPPED : 0) | (f->direct ? CAP_F_DIRECT : 0);
+    contact_capture_push(&f->proto, t, a, g, flags, trigger);
 }
 
 contact_feed_stats_t contact_feed_stats(void) {

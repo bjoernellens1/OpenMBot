@@ -26,7 +26,7 @@ enum {
 };
 
 // cap_rec_t.flags
-enum { CAP_F_UP_VALID = 1, CAP_F_WHEEL_FRESH = 2, CAP_F_CLIPPED = 4, CAP_F_EVENT = 8, CAP_F_MARK = 16 };
+enum { CAP_F_UP_VALID = 1, CAP_F_WHEEL_FRESH = 2, CAP_F_CLIPPED = 4, CAP_F_EVENT = 8, CAP_F_MARK = 16, CAP_F_DIRECT = 32 };
 // trigger kinds
 enum { CAP_KIND_EVENT = 1, CAP_KIND_MARK = 2 };
 // read status flags

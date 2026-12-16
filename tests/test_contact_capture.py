@@ -182,6 +182,28 @@ def test_batch_reader_round_trip_against_the_c_ring(lib):
     assert manifest["read_overwritten_chunks"] == 0
 
 
+def test_direct_capture_preserves_poll_timestamps_and_flags_missed_intervals(lib):
+    lib.h_init()
+    lib.h_attach(2000)
+    stamps = [1_000_000, 1_009_800, 1_020_000, 1_040_000, 1_050_000]
+    for stamp in stamps:
+        lib.h_begin(stamp, 0, 1, 16384.0, 65.5, 0)
+        lib.h_sample(0, 0, 16384, 0)
+    lib.h_begin(1_060_000, 5_000_000, 2, 16384.0, 65.5, 0)
+    lib.h_sample(0, 0, 16384, 0)
+    lib.h_sample(0, 0, 16384, 0)
+
+    def call(payload):
+        return _info(lib) if payload[0] == cc.OP_CAP_INFO else _c_read_reply(lib, payload)
+
+    manifest, buffers = cc.read_capture(call, ring_headroom=0)
+    assert buffers["ring"]["t_us"].tolist() == stamps + [1_055_000, 1_060_000]
+    assert manifest["direct_samples"]["ring"] == 5
+    assert manifest["source_switches"]["ring"] == 1
+    assert manifest["gaps"]["ring"] == 1
+    assert manifest["feed_resyncs"] == 1
+
+
 def test_decoder_rejects_a_malformed_blob():
     with pytest.raises(cc.CaptureError):
         cc.decode_info(b"\x00" * 10)

@@ -17,6 +17,7 @@ READ_MAX = 24
 RING_MARGIN = 64
 R_OVERWRITTEN, R_UNAVAILABLE = 1, 2
 F_UP_VALID, F_WHEEL_FRESH, F_CLIPPED, F_EVENT, F_MARK = 1, 2, 4, 8, 16
+F_DIRECT = 32
 KINDS = {0: "none", 1: "event", 2: "mark"}
 SLOT_STATES = {0: "empty", 1: "filling", 2: "ready"}
 
@@ -147,6 +148,8 @@ def read_capture(call, *, ring=True, slots=True, ring_headroom=800, clock=time.t
         "slots_discarded": discarded,
         "buffers": {name: len(r) for name, r in out.items()},
         "gaps": {name: _gaps(r) for name, r in out.items()},
+        "direct_samples": {name: int(np.count_nonzero(r["flags"] & F_DIRECT)) for name, r in out.items()},
+        "source_switches": {name: int(np.count_nonzero(np.diff(r["flags"] & F_DIRECT))) for name, r in out.items()},
     })
     return manifest, out
 
@@ -159,11 +162,14 @@ def _rate(recs):
     return float(1e6 / np.median(dt)) if len(dt) else None
 
 
-def _gaps(recs, limit_us=7500):
-    """Intervals between consecutive records longer than limit_us: samples the chip or the driver lost (a drop shows here)."""
+def _gaps(recs):
+    """Count long or non-monotonic intervals, using the nominal interval of each acquisition mode."""
     if len(recs) < 2:
         return 0
-    return int((np.diff(recs["t_us"].astype(np.int64)) > limit_us).sum())
+    dt = np.diff(recs["t_us"].astype(np.int64))
+    direct = ((recs["flags"][:-1] | recs["flags"][1:]) & F_DIRECT) != 0
+    limit_us = np.where(direct, 15000, 7500)
+    return int(np.count_nonzero((dt > limit_us) | (dt <= 0)))
 
 
 def request_mark(call):
