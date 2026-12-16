@@ -43,6 +43,7 @@ class StackConfig:
     mark_min_range_m: float = 0.05
     offer_period_s: float = 1.0
     slam_forward_updates: bool = True  # False: LineSlam takes no single-echo EKF updates while driving (sweeps only)
+    new_viewpoint_m: float = 0.30      # after an unsuccessful reacquisition sweep, drive this far (one lookahead) before the next one
     max_relocalizations: int = 3     # consecutive in-place sweeps without an accepted correction allowed to bring the pose uncertainty back inside its bound
     validity: ValidityConfig = None   # derived from inflate_m and the controller lookahead when None
 
@@ -85,6 +86,8 @@ class NavStack:
         self.sweep_target = None
         self.sweeps_done = 0
         self.relocalizations = 0
+        self.reacq_pose = None                            # where the running reacquisition sweep started
+        self.failed_reacq_pose = None                     # where the last reacquisition sweep brought no accepted correction
         self.sweep_yaw0 = None
         self.summary_seen = 0
         self.slam_odom = None
@@ -252,7 +255,8 @@ class NavStack:
                     walls=self._wall_records())
         if decision.verdict in ("reference", "accept"):
             self.tracker.reset()
-            self.relocalizations = 0                       # the limit counts consecutive attempts that brought no accepted correction
+            self.relocalizations = 0
+            self.failed_reacq_pose = None                  # the limit counts consecutive attempts that brought no accepted correction
         self._refresh_walls()
         if decision.verdict == "ambiguous" and self.stop_reason is None:
             self.stop_reason = "localization ambiguous"
@@ -320,15 +324,22 @@ class NavStack:
         if self.relocalizations >= self.cfg.max_relocalizations:
             return False
         px, py, _ = self.pose_map()
+        if self.failed_reacq_pose is not None and math.hypot(px - self.failed_reacq_pose[0], py - self.failed_reacq_pose[1]) < self.cfg.new_viewpoint_m:
+            return False                                  # a second sweep from the same viewpoint sees the same walls: move first
         return not self.grid.blocked_at(px, py)
 
     def _reacquire_note(self):
         if self.relocalizations >= self.cfg.max_relocalizations:
             return f"; {self.relocalizations} reacquisition sweeps used"
+        if self.failed_reacq_pose is not None:
+            px, py, _ = self.pose_map()
+            if math.hypot(px - self.failed_reacq_pose[0], py - self.failed_reacq_pose[1]) < self.cfg.new_viewpoint_m:
+                return "; no new viewpoint since the last unsuccessful reacquisition sweep"
         return "; footprint not clear for an in-place sweep"
 
     def _reacquire(self, now, yaw, why):
         self.relocalizations += 1
+        self.reacq_pose = self.pose_map()[:2]
         self._event(now, "relocalize", why=why, attempt=self.relocalizations, pos_sigma=round(self.tracker.pos_sigma, 4),
                     yaw_sigma_deg=round(math.degrees(self.tracker.yaw_sigma), 3))
         self.controller.reset()
@@ -375,6 +386,10 @@ class NavStack:
         if self.sweep_acc >= math.tau - 0.05:
             self.slam.end_sweep()
             self._offer_correction(now, force=True)
+            if self.reacq_pose is not None:
+                if self.relocalizations > 0:                # an accepted correction would have reset the count
+                    self.failed_reacq_pose = self.reacq_pose
+                self.reacq_pose = None
             self._event(now, "sweep_end", walls=self.slam.n)
             self.sweeps_done += 1
             if self.slam.n == 0 and self.sweeps_done < 2:

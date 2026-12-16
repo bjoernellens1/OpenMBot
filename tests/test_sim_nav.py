@@ -692,3 +692,42 @@ def test_bound_with_attempts_exhausted_stops():
     drive_until(stack, noisy, 2.0, lambda s: s.stop_reason is not None, limit=15.0)
     assert stack.stop_reason == "localization uncertain" and stack.state == "navigate"
     assert "reacquisition sweeps used" in next(e for e in stack.events if e["kind"] == "validity")["detail"]
+
+
+def test_no_second_reacquisition_sweep_from_the_same_viewpoint():
+    stack, noisy = reacquire_stack()
+    stack.relocalizations = 0
+    t = drive_until(stack, noisy, 2.0, lambda s: s.state == "sweep")
+    pose = stack.pose_map()[:2]
+    stack._begin_sweep(0.0)
+    stack.slam.finish_sweep([(1, 0, False), (11, 0, True)], shift=0.0)          # only one axis: unsuccessful
+    stack.sweep_acc = 7.0
+    stack.step(t + 0.01)
+    assert stack.state == "navigate" and stack.failed_reacq_pose == pytest.approx(pose)
+    assert not stack.reacquire_allowed()                                        # same viewpoint: deferred
+    assert "no new viewpoint" in stack._reacquire_note()
+    stack.odom = (t, stack.odom[1] + 0.31, 0.0, 0.0)                            # one lookahead further along the route
+    assert stack.reacquire_allowed()
+
+
+def test_deferred_reacquisition_stops_at_the_hard_bound_before_a_new_viewpoint():
+    stack, _ = reacquire_stack()
+    fast = OdometryNoise(sigma_gyro=3.0, bias_var=1e-4)                                     # the bound is reached within a few centimetres
+    stack.on_odometry(1.9, 0.0, 0.0, 0.0, noise=fast)
+    stack.failed_reacq_pose = stack.pose_map()[:2]                              # an unsuccessful sweep right here
+    drive_until(stack, fast, 2.0, lambda s: s.stop_reason is not None)
+    assert stack.stop_reason == "localization uncertain" and stack.relocalizations == 0
+    detail = next(e for e in stack.events if e["kind"] == "validity")["detail"]
+    assert "no new viewpoint" in detail and stack.odom[1] < stack.cfg.new_viewpoint_m
+
+
+def test_deferred_reacquisition_still_stops_for_stale_sonar():
+    stack, noisy = reacquire_stack()
+    stack.on_odometry(1.9, 0.0, 0.0, 0.0, noise=noisy)
+    stack.failed_reacq_pose = stack.pose_map()[:2]
+    t = drive_until(stack, noisy, 2.0, lambda s: s.cmd[0] > 0.1, limit=2.0)
+    for k in range(60):                                                         # sonar stops arriving while driving
+        t += 0.01
+        stack.on_odometry(t, 0.0, 0.0, 0.0, noise=noisy)
+        stack.step(t)
+    assert stack.stopped_for == "stale sonar" and stack.cmd == (0.0, 0.0)
