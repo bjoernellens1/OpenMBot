@@ -463,3 +463,52 @@ def test_footprint_clearance_and_table_rendering(tmp_path):
         (d / "result.json").write_text(nav.json.dumps(dict(base, trial=trial)))
     text = nav.table([tmp_path])
     assert text.index("A-detour") < text.index("Safety-failure") < text.index("B-stale-pose")
+
+
+class FakeSlam:
+    """Just enough of LineSlam for the correction path: a pose that the forward updates keep nudging."""
+
+    def __init__(self):
+        self.frame_set, self.n, self.events, self.rejected, self.merged = True, 1, [], 0, 0
+        self.obs, self.k, self.x, self.ext = np.array([1]), np.array([0]), np.zeros(8), np.zeros((1, 2))
+        self.shift = 0.0
+
+    def pose(self):
+        return (self.shift, 0.0, 0.0)
+
+    def spread(self):
+        return (0.02, math.radians(1.0))
+
+    def segments(self, min_obs=1):
+        return []
+
+    def begin_sweep(self):
+        pass
+
+
+def test_forward_updates_never_move_the_exported_correction_and_a_sweep_needs_a_revisit():
+    stack = NavStack([Goal(3.0, 0.0)], StackConfig(initial_sweep=False))
+    stack.slam = FakeSlam()
+    stack.slam_odom = (0.0, 0.0, 0.0)
+    stack.state = "sweep"
+    stack._begin_sweep(0.0)
+    stack._offer_correction(1.0, force=True)                              # a completed first sweep defines the reference
+    assert stack.gate.reference is not None and stack.events[-1]["source"] == "sweep"
+    stack.tracker.P[:] = 0.0
+    stack.tracker.propagate(0.0, 0.0, 0.0)
+    stack.tracker.P[0, 0] = 1e-4                                          # some dead-reckoning uncertainty has accumulated
+    for k in range(14):                                                   # each shift is small, each would pass the chi2 gate alone
+        stack.slam.shift = 0.015 * (k + 1)
+        stack._offer_correction(2.0 + k, force=False)
+    assert stack.gate.correction == (0.0, 0.0, 0.0)                       # 0.21 m of accumulated SLAM shift was never exported
+    assert {e["verdict"] for e in stack.events[-14:]} == {"suppressed"}
+    assert stack.tracker.P[0, 0] == pytest.approx(1e-4)                   # and none of them reset the uncertainty budget
+    stack._begin_sweep(0.0)                                               # a sweep that only mapped new walls is no revisit either
+    stack._offer_correction(20.0, force=True)
+    assert stack.events[-1]["source"] == "sweep-no-revisit" and stack.gate.correction == (0.0, 0.0, 0.0)
+    stack._begin_sweep(0.0)
+    stack.slam.obs = np.array([2])                                        # re-observed a wall mapped before the sweep
+    stack.slam.shift = 0.03
+    stack._offer_correction(30.0, force=True)
+    assert stack.events[-1]["source"] == "revisit" and stack.events[-1]["verdict"] == "accept"
+    assert stack.gate.correction[0] == pytest.approx(0.03) and stack.tracker.P[0, 0] == 0.0

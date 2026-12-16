@@ -85,6 +85,7 @@ class NavStack:
         self.sweeps_done = 0
         self.relocalizations = 0
         self.sweep_yaw0 = None
+        self.sweep_obs0 = np.zeros(0, np.int32)
         self.slam_odom = None
         self.slam_events_seen = 0
         self.slam_rejected_seen = 0
@@ -174,6 +175,11 @@ class NavStack:
             segs.append((a[0], a[1], b[0], b[1]))
         self.consistency.set_walls(segs)
 
+    def _wall_records(self):
+        slam = self.slam
+        return [[int(slam.k[i]), round(float(slam.x[5 + i]), 4), int(slam.obs[i]), round(float(slam.ext[i, 0]), 3),
+                 round(float(slam.ext[i, 1]), 3)] for i in range(slam.n)]       # [k, offset c, observations, extent lo, hi]
+
     # -- logging helpers ---------------------------------------------------------------------------------
     def _event(self, t, kind, **info):
         self.events.append({"t": round(t, 4), "kind": kind, **info})
@@ -191,6 +197,22 @@ class NavStack:
         if not force and t - self.last_offer_t < self.cfg.offer_period_s:
             return
         self.last_offer_t = t
+        # Only a completed sweep may export a correction. Forward single-echo EKF updates are SLAM-internal: 14 of them with small
+        # chi2 each accumulated +0.215 m of map<-odom shift while odometry alone was 0.034 m off. After the reference, a sweep must
+        # additionally have re-observed walls that were mapped before it (a revisit); new walls only extend the map.
+        revisit = bool(len(self.sweep_obs0) and (slam.obs[:len(self.sweep_obs0)] > self.sweep_obs0).any())
+        if not force:
+            source = "forward-suppressed"
+        elif self.gate.reference is None:
+            source = "sweep"
+        else:
+            source = "revisit" if revisit else "sweep-no-revisit"
+        if source in ("forward-suppressed", "sweep-no-revisit"):
+            pos_std, yaw_std = slam.spread()
+            self._event(t, "correction", verdict="suppressed", reason=source, source=source,
+                        slam_std=[round(pos_std, 4), round(math.degrees(yaw_std), 3)], correction=[round(v, 4) for v in self.gate.correction],
+                        slam_pose=[round(v, 4) for v in slam.pose()], odom=[round(v, 4) for v in self.slam_odom], walls=self._wall_records())
+            return
         ambiguity = None
         events = slam.events[self.slam_events_seen:]
         self.slam_events_seen = len(slam.events)
@@ -203,11 +225,13 @@ class NavStack:
             ambiguity = f"{rejected} wall associations rejected (competing hypothesis)"
         pos_std, yaw_std = slam.spread()
         decision = self.gate.offer(t, slam.pose(), self.slam_odom, pos_std, yaw_std, generation=slam.merged, ambiguity=ambiguity)
-        self._event(t, "correction", verdict=decision.verdict, reason=decision.reason,
+        self._event(t, "correction", verdict=decision.verdict, reason=decision.reason, source=source,
                     slam_std=[round(pos_std, 4), round(math.degrees(yaw_std), 3)],
                     innovation=None if decision.innovation is None else [round(v, 4) for v in decision.innovation],
                     chi2=None if decision.chi2 is None else round(decision.chi2, 2),
-                    correction=[round(v, 4) for v in self.gate.correction])
+                    correction=[round(v, 4) for v in self.gate.correction],
+                    slam_pose=[round(v, 4) for v in slam.pose()], odom=[round(v, 4) for v in self.slam_odom],
+                    walls=self._wall_records())
         if decision.verdict in ("reference", "accept"):
             self.tracker.reset()
         self._refresh_walls()
@@ -298,6 +322,7 @@ class NavStack:
     # -- sweeps (SLAM input) -----------------------------------------------------------------------------------
     def _begin_sweep(self, yaw):
         self.sweep_yaw0, self.sweep_acc, self.sweep_last = yaw, 0.0, yaw
+        self.sweep_obs0 = self.slam.obs[:self.slam.n].copy()      # observation counts of the walls known before this sweep
         self.slam.begin_sweep()
 
     def _sweep(self, now, yaw):

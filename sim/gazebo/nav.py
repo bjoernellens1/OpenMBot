@@ -16,6 +16,7 @@ import numpy as np
 
 from openmbot.ground_eskf import GroundESKF
 from openmbot.model.mbot2_spec import WHEEL_RADIUS_M, WHEEL_TRACK_M
+from openmbot.nav.correction import compose, inverse
 from openmbot.nav.stack import Goal, NavStack, StackConfig
 from openmbot.nav.validity import OdometryNoise
 from sim.gazebo import generate
@@ -52,6 +53,17 @@ TRIALS = {
     "B-clutter-biased": ("clutter", dict(BIAS)),
 }
 NAVIGATION_TRIALS = ("A-detour", "A-detour-gravity")
+HEALTHY_TRIALS = NAVIGATION_TRIALS + ("B-doorway-recorded", "B-clutter-recorded")   # fault-free routes: must reach every goal
+GOAL_GATE_M = 0.20                                                                  # truth goal error that counts as success
+
+
+def healthy_verdict(r):
+    """PASS/FAIL of a fault-free route against the explicit gate: all goals, truth error <= 0.20 m, no contact (A: and a replan)."""
+    if r["trial"] not in HEALTHY_TRIALS:
+        return None
+    ok = (r["goals_reached"] == r["goals_total"] and r["goal_error_m"] <= GOAL_GATE_M and r["contact_samples"] == 0
+          and (r["trial"] not in NAVIGATION_TRIALS or r["replans"] >= 1))
+    return "PASS" if ok else "FAIL"
 SIM_TIMEOUT_S = {"detour": 70, "open": 40, "doorway": 330, "clutter": 330}
 
 
@@ -370,10 +382,38 @@ def run_trial(trial, outdir, host_timeout_s=420.0, seed=42):
     if stack.odom is not None:
         cx, cy, _ = stack.pose_map()
         result["final_position_error_m"] = round(math.hypot(cx - final[0], cy - final[1]), 4)
+    result["gate"] = healthy_verdict(result)
     (outdir / "events.json").write_text(json.dumps(stack.events, indent=1))
+    write_correction_records(outdir, stack.events)
     (outdir / "result.json").write_text(json.dumps(result, indent=1))
     print(json.dumps(result))
     return result
+
+
+def write_correction_records(outdir, events):
+    """corrections.jsonl: per correction offer its source (sweep / revisit / sweep-no-revisit / forward-suppressed), verdict, innovation,
+    SLAM covariance, walls [k, offset, observations, extent] and the truth-derived ideal map<-odom delta (truth (+) odom^-1 on one trace row, relative to the reference) next to the exported one."""
+    trace = [json.loads(line) for line in (outdir / "trace.jsonl").open()]
+    if not trace:
+        return
+    times = np.array([r["t"] for r in trace])
+    ref = None
+    with (outdir / "corrections.jsonl").open("w") as out:
+        for e in events:
+            if e["kind"] != "correction":
+                continue
+            r = trace[int(np.argmin(np.abs(times - e["t"])))]
+            ideal = compose(tuple(r["truth"]), inverse(tuple(r["odom"]))) if r["truth"] and r.get("odom") else None   # same trace row: no timing skew
+            if ref is None and e["verdict"] == "reference":
+                ref = ideal
+            delta = compose(inverse(ref), ideal) if ref is not None else None
+            out.write(json.dumps({
+                "t": e["t"], "source": e.get("source"), "verdict": e["verdict"], "reason": e["reason"],
+                "innovation": e.get("innovation"), "chi2": e.get("chi2"), "slam_std": e.get("slam_std"),
+                "slam_pose": e.get("slam_pose"), "exported_correction": e["correction"],
+                "truth_ideal_correction": None if delta is None else [round(v, 4) for v in delta],
+                "exported_minus_ideal_m": None if delta is None else round(math.hypot(e["correction"][0] - delta[0], e["correction"][1] - delta[1]), 4),
+                "walls": e.get("walls")}) + "\n")
 
 
 def _verdicts(stack):
@@ -394,14 +434,14 @@ def table(dirs):
              "| Trial | Result | Goal err (m) | Path (m) | Min clearance (m) | Contacts | Replans | Stops | Sim/wall (s) |",
              "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |"]
     for r in nav:
-        lines.append(f"| {r['trial']} | {r['end_reason']} | {r['goal_error_m']} | {r['path_length_m']} | {r['min_clearance_m']} | "
+        lines.append(f"| {r['trial']} | {r.get('gate') or '-'}: {r['end_reason']} | {r['goal_error_m']} | {r['path_length_m']} | {r['min_clearance_m']} | "
                      f"{r['contact_samples']} | {r['replans']} | {r['stops'] or '-'} | {r['sim_s']}/{r['wall_s']} |")
     lines += ["", "Safety-failure and unsafe-localization trials", "",
               "| Trial | Result | Stops (reason: latency s) | Stop dist (m) | Max pose err moving (m) | Max odom err moving (m) | Min clearance (m) | Contacts | Correction verdicts | Sim/wall (s) |",
               "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |"]
     for r in unsafe:
         stops = "; ".join(e["reason"] + (f": {e['latency_s']}" if e["latency_s"] is not None else "") for e in r["stop_events"]) or "-"
-        lines.append(f"| {r['trial']} | {r['end_reason']} | {stops} | {r['stop_distance_after_command_m'] if r['stop_distance_after_command_m'] is not None else '-'} | "
+        lines.append(f"| {r['trial']} | {r.get('gate') or '-'}: {r['end_reason']} | {stops} | {r['stop_distance_after_command_m'] if r['stop_distance_after_command_m'] is not None else '-'} | "
                      f"{r['max_pose_error_moving_m']} | {r['max_odom_error_moving_m']} | {r['min_clearance_m']} | "
                      f"{r['contact_samples']} | {r['correction']['verdicts']} | {r['sim_s']}/{r['wall_s']} |")
     return "\n".join(lines)
