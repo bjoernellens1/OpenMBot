@@ -143,7 +143,8 @@ class UncertaintyTracker:
 
 # -- 2. sonar versus map ------------------------------------------------------------------------------------------------
 WALL_SIGMA_M = 0.01               # SLAM wall offset accuracy from one sweep (slam_lines.py: "distance (to ~1 cm)")
-END_MARGIN_M = 0.30              # uncertainty of a mapped wall's extent along itself (LineSlam associates with this much slack)
+INCIDENCE_MAX = math.radians(15.0)   # an echo needs the surface normal within this angle of the ray
+INCIDENCE_BAND = math.radians(3.0)   # +-band around it: uncertain prediction
 AMBIGUOUS = -1.0
 CONE_RAYS = 15                    # rays across the +-15 deg beam (same as the simulated sonar)
 
@@ -154,6 +155,7 @@ class SonarMapConsistency:
     The expected range is the nearest intersection of the +-15 deg beam with a mapped wall segment, from the corrected sensor
     pose (a wide-beam sonar reports the nearest surface in its cone). The sparse occupancy map is not used for this: its cells
     sit on the beam axis at the echo range, so an echo from a cone edge leaves a phantom cell that no other viewpoint reproduces.
+    Only walls the beam can see are predicted: the ray must be within 15 deg of the wall normal (12-18 deg is uncertain, not judged).
     An echo LONGER than the expected one by more than `consistency_k` sigma says a mapped wall is not where the pose puts it.
     Shorter echoes are not evidence (an unmapped obstacle looks the same, the planner's normal replan case) and a missing echo is
     not either (range faults drop echoes).
@@ -162,8 +164,9 @@ class SonarMapConsistency:
             + WALL_SIGMA_M^2 (the wall offset from the SLAM fit)
             + sigma_pos^2 (pose position error, from the tracker)
             + (tan(15 deg) r sigma_yaw)^2 (heading error shifts the foot of the perpendicular along an oblique surface).
-    `consistency_run` consecutive unexplained echoes (0.25 s at the 20 Hz sonar): under noise alone P(z > 3) = 1.35e-3 per echo, so
-    five in a row is 4e-15.
+    `consistency_run` consecutive unexplained echoes (0.25 s at the 20 Hz sonar) are only a DEBOUNCE: echoes of one wall over time are
+    strongly correlated (same wall, same pose error), so no probability is claimed for the run, and a persistent model error shorter than
+    0.25 s of beam time is ignored while a real pose error that persists is not.
     """
 
     def __init__(self, config=None):
@@ -179,9 +182,8 @@ class SonarMapConsistency:
         self._walls = np.array([s[:4] for s in segments], float).reshape(-1, 4)
 
     def expected(self, sx, sy, yaw):
-        """Nearest certain wall hit of the beam, or None. A hit within END_MARGIN_M of a segment end is not certain (the observed
-        extent comes from cone-edge shoulder points; LineSlam itself associates with +-0.3 m of slack on it): when such a possible
-        hit is nearer than every certain one, or is the only one, the echo is not evaluated (returns `AMBIGUOUS`)."""
+        """Nearest certain wall hit of the beam, None when no wall is visible, or AMBIGUOUS when the nearest hit lies in the 12-18 deg
+        incidence band (or is the only one): that echo is not evaluated."""
         w = self._walls
         if len(w) == 0:
             return None
@@ -194,9 +196,15 @@ class SonarMapConsistency:
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (qx * ey - qy * ex) / den                                     # distance along the ray
             along = (qx * dy - qy * dx) / den * length                        # metres along the segment from its first end
-        ok = (np.abs(den) > 1e-9) & (t > 0.05) & (t <= MAX_RANGE_M)
-        possible = ok & (along >= -END_MARGIN_M) & (along <= length + END_MARGIN_M)
-        certain = ok & (along >= END_MARGIN_M) & (along <= length - END_MARGIN_M)
+        # Incidence: the sonar (and the Gazebo model of it, bench.echo) returns an echo only from a surface patch whose normal is within
+        # 15 deg of the ray. |cross(ray, segment direction)| is the cosine of that angle. 12-18 deg is a band where a prediction is
+        # uncertain (neither consistent nor inconsistent evidence): possible, not certain.
+        cos_inc = np.abs(den) / np.maximum(length, 1e-12)
+        ok = (np.abs(den) > 1e-9) & (t > 0.05) & (t <= MAX_RANGE_M) & (cos_inc >= math.cos(INCIDENCE_MAX + INCIDENCE_BAND))
+        near_normal = cos_inc >= math.cos(INCIDENCE_MAX - INCIDENCE_BAND)
+        on_segment = (along >= 0.0) & (along <= length)
+        possible = ok & on_segment
+        certain = possible & near_normal
         if not possible.any():
             return None
         nearest_possible = float(t[possible].min())

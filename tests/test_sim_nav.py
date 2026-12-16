@@ -586,10 +586,39 @@ def test_forward_updates_option_defaults_to_the_shared_behaviour_and_can_be_disa
     assert (s.x == before[0]).all() and (s.P == before[1]).all()
 
 
-def test_consistency_does_not_judge_echoes_near_the_end_of_a_mapped_wall():
-    check = mapped_wall(2.0, y_half=0.6)                  # observed extent y in [-0.6, 0.6]
-    for _ in range(20):                                   # a beam grazing the segment end at y ~ 0.55: the wall may end sooner or go on
-        assert check.update(0.0, 0.35, 0.0, 2.7, 0.01, 0.005) is None
-    assert check.max_streak == 0
-    check = mapped_wall(2.0, y_half=1.0)
-    assert [check.update(0.0, 0.0, 0.0, 2.45, 0.01, 0.005) for _ in range(5)][-1] is not None      # well inside: still judged
+def oblique_wall(angle_deg):
+    """A long wall through (2, 0) whose normal is rotated by angle_deg from the beam axis (x)."""
+    a = math.radians(angle_deg)
+    check = SonarMapConsistency()
+    check.set_walls([(2.0 - 3.0 * math.sin(a), 3.0 * math.cos(a), 2.0 + 3.0 * math.sin(a), -3.0 * math.cos(a))])
+    return check
+
+
+def test_consistency_predicts_an_echo_only_within_15_degrees_of_the_wall_normal():
+    from openmbot.nav.validity import AMBIGUOUS
+    # The +-15 deg beam sees wall normals rotated up to 15 + 15 deg from the axis: only its edge ray meets a wall rotated 30 deg.
+    assert oblique_wall(0.0).expected(0.0, 0.0, 0.0) == pytest.approx(2.0, abs=1e-6)          # normal incidence unchanged
+    assert oblique_wall(20.0).expected(0.0, 0.0, 0.0) is not AMBIGUOUS                          # edge rays at 5 deg: certain
+    assert oblique_wall(20.0).expected(0.0, 0.0, 0.0) is not None
+    boundary = oblique_wall(30.0)                                                               # best ray at 15 deg: inside the 12-18 band
+    assert boundary.expected(0.0, 0.0, 0.0) == AMBIGUOUS
+    assert all(boundary.update(0.0, 0.0, 0.0, 2.9, 0.01, 0.005) is None for _ in range(20)) and boundary.max_streak == 0
+    grazing = oblique_wall(40.0)                                                                # best ray at 25 deg: no echo is predicted
+    assert grazing.expected(0.0, 0.0, 0.0) is None
+    assert all(grazing.update(0.0, 0.0, 0.0, 2.9, 0.01, 0.005) is None for _ in range(20)) and grazing.max_streak == 0
+
+
+def test_recorded_doorway_trace_produces_no_inconsistency_evidence():
+    """Replay of the last 3 s before a false 'localization inconsistent' stop (B-doorway-recorded, seed 42): the nearest predicted wall
+    intersections there were at 41-56 deg incidence, outside the sonar's 15 deg limit, so no echo is predicted and none is judged."""
+    fx = nav.json.loads((Path(__file__).parent / "fixtures" / "nav_doorway_false_inconsistent.json").read_text())
+    check = SonarMapConsistency()
+    check.set_walls(fx["walls"])
+    evidence_after_scan = []
+    for t, x, y, yaw, rng in fx["rows"]:
+        sx, sy = x + 0.1065 * math.cos(yaw), y + 0.1065 * math.sin(yaw)
+        assert check.update(sx, sy, yaw, rng, fx["pos_sigma"], math.radians(fx["yaw_sigma_deg"])) is None     # never a stop
+        if t > 69.0 and check.last is not None:
+            evidence_after_scan.append(check.last[2])
+    # the rows right before the false stop (turning towards the doorway, walls at 41-56 deg incidence) are consistent
+    assert all(z < 3.0 for z in evidence_after_scan) and check.max_streak < 5 and len(fx["rows"]) > 40
