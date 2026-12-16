@@ -43,7 +43,7 @@ class StackConfig:
     mark_min_range_m: float = 0.05
     offer_period_s: float = 1.0
     slam_forward_updates: bool = True  # False: LineSlam takes no single-echo EKF updates while driving (sweeps only)
-    max_relocalizations: int = 3     # in-place sweeps allowed to bring the pose uncertainty back inside its bound
+    max_relocalizations: int = 3     # consecutive in-place sweeps without an accepted correction allowed to bring the pose uncertainty back inside its bound
     validity: ValidityConfig = None   # derived from inflate_m and the controller lookahead when None
 
 
@@ -252,6 +252,7 @@ class NavStack:
                     walls=self._wall_records())
         if decision.verdict in ("reference", "accept"):
             self.tracker.reset()
+            self.relocalizations = 0                       # the limit counts consecutive attempts that brought no accepted correction
         self._refresh_walls()
         if decision.verdict == "ambiguous" and self.stop_reason is None:
             self.stop_reason = "localization ambiguous"
