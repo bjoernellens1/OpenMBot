@@ -301,12 +301,38 @@ class NavStack:
         elif self.gate.ambiguous:
             reason, detail = "localization ambiguous", "competing or persistently rejected corrections"
         elif self.state == "navigate" and (why := self.tracker.check()) is not None:
-            reason, detail = "localization uncertain", why
+            # The bound stops translation. Reacquire in place if attempts remain and the inflated footprint is clear; the robot
+            # continues only once a new processed sweep brought the uncertainty back inside the bound (checked again next tick).
+            if self.reacquire_allowed():
+                self._reacquire(now, self.odom[3], "bound")
+            else:
+                reason, detail = "localization uncertain", why + self._reacquire_note()
         if reason is not None and self.stop_reason is None:
             self.stop_reason = reason
             self._event(now, "validity", reason=reason, detail=detail, pos_sigma=round(self.tracker.pos_sigma, 4),
                         yaw_sigma_deg=round(math.degrees(self.tracker.yaw_sigma), 3))
             self._count_stop(now, reason)
+
+    def reacquire_allowed(self):
+        """Attempts left (they share the relocalization limit) and the robot's inflated cell, which contains the in-place turning
+        footprint (0.17 m inflation > 0.127 m circumscribed radius), is free."""
+        if self.relocalizations >= self.cfg.max_relocalizations:
+            return False
+        px, py, _ = self.pose_map()
+        return not self.grid.blocked_at(px, py)
+
+    def _reacquire_note(self):
+        if self.relocalizations >= self.cfg.max_relocalizations:
+            return f"; {self.relocalizations} reacquisition sweeps used"
+        return "; footprint not clear for an in-place sweep"
+
+    def _reacquire(self, now, yaw, why):
+        self.relocalizations += 1
+        self._event(now, "relocalize", why=why, attempt=self.relocalizations, pos_sigma=round(self.tracker.pos_sigma, 4),
+                    yaw_sigma_deg=round(math.degrees(self.tracker.yaw_sigma), 3))
+        self.controller.reset()
+        self.state = "sweep"
+        self._begin_sweep(yaw)
 
     def _stop_for_stale(self, now, reason, expiry):
         if self.stopped_for != reason:
@@ -389,14 +415,9 @@ class NavStack:
         t, ox, oy, oyaw = self.odom
         # Corrections are decided once per offer period: if the next period of driving would break the uncertainty bound, spin
         # in place first (the sweep re-observes the walls). The bound itself stops the robot in _check_validity.
-        if (self.relocalizations < cfg.max_relocalizations and self.tracker.check() is None
-                and self.tracker.would_exceed(cfg.offer_period_s, cfg.limits.v_max)):
-            self.relocalizations += 1
-            self._event(now, "relocalize", pos_sigma=round(self.tracker.pos_sigma, 4),
-                        yaw_sigma_deg=round(math.degrees(self.tracker.yaw_sigma), 3))
-            self.controller.reset()
-            self.state = "sweep"
-            self._begin_sweep(oyaw)
+        if (self.reacquire_allowed() and self.tracker.check() is None
+                and self.tracker.would_exceed(cfg.offer_period_s, cfg.limits.v_max, oyaw)):
+            self._reacquire(now, oyaw, "predicted")
             return 0.0, 0.0
         px, py, pyaw = self.pose_map()
         # first-contact obstacle check inside the stopping distance

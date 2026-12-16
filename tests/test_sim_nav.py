@@ -498,6 +498,12 @@ class FakeSlam:
     def begin_sweep(self):
         pass
 
+    def end_sweep(self):
+        pass
+
+    def add_sample(self, *args, **kwargs):
+        pass
+
 
 def sweep_stack():
     stack = NavStack([Goal(3.0, 0.0)], StackConfig(initial_sweep=False))
@@ -622,3 +628,67 @@ def test_recorded_doorway_trace_produces_no_inconsistency_evidence():
             evidence_after_scan.append(check.last[2])
     # the rows right before the false stop (turning towards the doorway, walls at 41-56 deg incidence) are consistent
     assert all(z < 3.0 for z in evidence_after_scan) and check.max_streak < 5 and len(fx["rows"]) > 40
+
+
+def test_would_exceed_uses_the_travel_heading_for_an_anisotropic_covariance():
+    tracker = UncertaintyTracker(OdometryNoise(bias_var=0.0))
+    tracker.P[:] = 0.0
+    tracker.P[2, 2] = math.radians(1.0) ** 2             # heading error carried over the travel becomes lateral error
+    tracker.P[1, 1] = 0.0203 ** 2                          # corridor: already uncertain along y, tight along x
+    tracker.P[0, 0] = 0.002 ** 2
+    assert tracker.check() is None
+    along_y = tracker.would_exceed(1.0, 0.3, yaw=math.pi / 2)
+    along_x = tracker.would_exceed(1.0, 0.3, yaw=0.0)
+    assert along_x and not along_y                        # lateral growth (heading error) lands on y when travelling along x
+    assert along_x != along_y
+
+
+def reacquire_stack(max_relocalizations=3):
+    stack = NavStack([Goal(3.0, 0.0)], StackConfig(initial_sweep=False, max_relocalizations=max_relocalizations))
+    stack.slam = FakeSlam()
+    stack.slam_odom = (0.0, 0.0, 0.0)
+    stack.state = "sweep"
+    stack._begin_sweep(0.0)
+    stack.slam.finish_sweep([(1, 0, True), (2, 1, True)])
+    stack._offer_correction(1.0, force=True)
+    stack.state = "navigate"
+    noisy = OdometryNoise(bias_var=0.01 ** 2)
+    return stack, noisy
+
+
+def drive_until(stack, noisy, t0, predicate, limit=15.0):
+    t, x = t0, 0.0
+    while t < t0 + limit and not predicate(stack) and stack.stop_reason is None:
+        t += 0.01
+        x += stack.cmd[0] * 0.01
+        stack.on_odometry(t, x, 0.0, 0.0, noise=noisy)
+        stack.on_sonar(t, 3.0)
+        stack.step(t)
+    return t
+
+
+def test_bound_reached_while_clear_reacquires_in_place_and_continues_after_a_credible_sweep():
+    stack, noisy = reacquire_stack()
+    stack.relocalizations = 0
+    t = drive_until(stack, noisy, 2.0, lambda s: s.state == "sweep")
+    assert stack.state == "sweep" and stack.stop_reason is None and stack.relocalizations == 1
+    stack._begin_sweep(0.0)
+    stack.slam.finish_sweep([(1, 0, False), (2, 1, False)], shift=0.01)         # a new processed two-axis revisit
+    stack.sweep_acc = 7.0
+    stack.step(t + 0.01)                                                        # the sweep completes
+    assert stack.state == "navigate" and stack.tracker.check() is None and stack.stop_reason is None
+
+
+def test_bound_with_a_blocked_footprint_stops_instead_of_sweeping():
+    stack, noisy = reacquire_stack()
+    stack.grid.blocked_at = lambda x, y: True
+    drive_until(stack, noisy, 2.0, lambda s: s.stop_reason is not None, limit=15.0)
+    assert stack.stop_reason == "localization uncertain" and stack.relocalizations == 0
+    assert "footprint" in next(e for e in stack.events if e["kind"] == "validity")["detail"]
+
+
+def test_bound_with_attempts_exhausted_stops():
+    stack, noisy = reacquire_stack(max_relocalizations=0)
+    drive_until(stack, noisy, 2.0, lambda s: s.stop_reason is not None, limit=15.0)
+    assert stack.stop_reason == "localization uncertain" and stack.state == "navigate"
+    assert "reacquisition sweeps used" in next(e for e in stack.events if e["kind"] == "validity")["detail"]

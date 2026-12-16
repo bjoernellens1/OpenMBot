@@ -119,13 +119,14 @@ class UncertaintyTracker:
     def yaw_sigma(self):
         return math.sqrt(max(float(self.P[2, 2]), 0.0))
 
-    def would_exceed(self, horizon_s, speed):
-        """True if driving straight at `speed` for `horizon_s` more would break the bound (used to relocalize before the bound)."""
+    def would_exceed(self, horizon_s, speed, yaw=0.0):
+        """True if driving straight at `speed` along heading `yaw` for `horizon_s` more would break the bound
+        (used to relocalize before the bound; the heading matters because the covariance is anisotropic)."""
         saved = self.P.copy(), self._last
         steps = max(1, int(horizon_s / 0.05))
         self._last = 0.0
         for k in range(1, steps + 1):
-            self.propagate(k * horizon_s / steps, speed * horizon_s / steps, 0.0)
+            self.propagate(k * horizon_s / steps, speed * horizon_s / steps, yaw)
         bad = self.check() is not None
         self.P, self._last = saved
         return bad
