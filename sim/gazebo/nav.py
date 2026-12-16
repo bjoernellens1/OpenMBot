@@ -296,7 +296,7 @@ def run_trial(trial, outdir, host_timeout_s=420.0):
         bench.send(0.0, 0.0)
         time.sleep(0.12)
         trace.close()
-        raw.close()
+        bench.close_trace()
     final = truth_now()[1]
     last_goal = goals[-1]
     stop_events = []

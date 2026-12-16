@@ -112,8 +112,15 @@ class Bench:
 
     def record(self, t, kind, value):
         with self.lock:
+            if self.trace is None:
+                return
             self.samples.setdefault(kind, []).append((t, value))
             self.trace.write(json.dumps({"t": t, "kind": kind, "value": value}, allow_nan=False) + "\n")
+
+    def close_trace(self):
+        with self.lock:
+            self.trace.close()
+            self.trace = None
 
     def on_pose(self, message):
         for pose in message.pose:
