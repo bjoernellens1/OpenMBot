@@ -45,6 +45,7 @@ The [forward stop](brake-forward-8g.npz) and [reverse stop](brake-reverse-8g.npz
 - [A4-referenced webcam yaw comparison](camera-keypoint-results.json)
 - [Calibrated wheel and yaw checks](calibrated-odometry.json)
 - [Onboard wall snapshot exports](onboard-slam-wall-cycles.json) and [short baseline revisit](wall-revisit-summary.json)
+- [Webcam contact acoustics](contact-acoustic.json) includes a rear bumper contact, a clear-floor stop, and an aborted turn that lost camera tracking. The first two tracks have band-energy excerpts centered on each track's strongest window. They came from separate trials with different approaches. The levels compare those recordings and do not establish an angle- or speed-independent contact threshold.
 
 ## Simulated data
 
