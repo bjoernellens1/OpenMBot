@@ -1,7 +1,7 @@
 # Multi-sensor fusion: synchronized streams, features, events, estimators
 
-Status: host-side foundation (recorder, features, events, synthetic tests). Nothing here runs on the robot yet and
-no real recording has been analysed; every threshold in `EventConfig` is a starting value to calibrate.
+Status: host-side recorder, features, events and replay. The impact replay below uses physical contact recordings.
+Thresholds in `EventConfig` remain starting values.
 
 ## Layers
 
@@ -16,6 +16,22 @@ synchronized streams -> features -> events -> estimators
 | Features | `openmbot/sensor_features.py` (numpy only) | host; cheap parts marked in the module |
 | Events | `openmbot/sensor_events.py` (`analyze(data)`, `EVENT_COST`) | host now, device for the cheap events |
 | Test data | `openmbot/sensor_synth.py` (70 s scenario with ground truth) | tests |
+
+## Physical impact and wheel reliability replay
+
+The [published contact recordings](https://github.com/bjoernellens1/OpenMBot/tree/main/docs/evidence/2026-12-16)
+can be supplied with `python scripts/replay_impact_fusion.py --recordings /path/to/2026-12-16`.
+The command runs two copies of the ground-constrained 6DoF estimator on the same recorded inputs.
+A confirmed shock with fresh wheel motion starts a 0.5 s hold. Each propagation interval that
+starts during the hold uses the estimator's existing missing-wheel path. Position holds and the
+estimator increases its position covariance. Gyro-based attitude propagation continues.
+
+The development set produced one hold in each of four contacts and zero holds in five no-contact
+recordings. The four contact replays withheld 0.37–9.21 cm of raw encoder-indicated travel.
+Final position variance was 1.14–1.69 times nominal, and both estimators produced identical
+quaternions. The final positions differed by at most 2.74 mm. Without independent position truth,
+these are measurements of the response to the gate. The replay uses the IMU events because the
+published webcam audio and raw IMU were recorded in separate trials.
 
 ## What each sensor contributes
 
