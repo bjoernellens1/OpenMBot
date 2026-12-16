@@ -12,6 +12,7 @@ This is an independent project, not affiliated with Makeblock. We want existing 
 
 The default example runs the simulator. Physical robot qualification is deferred.
 See the [v0.1 release candidate guide](docs/RELEASE.md) for clean installation, software reproduction and measured limits.
+The [evidence gallery](docs/EVIDENCE.md) collects physical bench measurements, webcam footage and simulation results.
 
 | Backend or capability | Verified behavior |
 | --- | --- |

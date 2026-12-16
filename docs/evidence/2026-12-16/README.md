@@ -1,0 +1,47 @@
+# December 16 OpenMBot recordings
+
+## Physical contact recordings
+
+The board stored raw signed IMU counts with device acquisition timestamps. The export shifts each recording so its first timestamp is zero. It preserves all intervals, including missed polls and jitter. The chip used its hardware anti-aliasing filter and ±2 g accelerometer range. Use 16384 counts/g for acceleration and 65.5 counts/(°/s) for the gyro. The firmware used direct register reads, with effective mean rates of 90.5 Hz at rest and 85.6 Hz around the straight impact.
+
+| Recording | Label and context |
+| --- | --- |
+| [rest.npz](rest.npz) | Stationary baseline |
+| [front.npz](front.npz) | Visually confirmed straight bumper hit |
+| [front-oblique.npz](front-oblique.npz) | Visually confirmed right-oblique bumper hit |
+| [rear.npz](rear.npz) | Visually confirmed rear bumper hit |
+| [pivot-at-wall.npz](pivot-at-wall.npz) | Light pivot with a front corner at the wall. The peak is inconclusive about contact onset. |
+| [approach-aborted.npz](approach-aborted.npz) | Negative control from a reverse-arc approach that stopped before the wall |
+
+Open a record using NumPy with pickles disabled.
+
+```python
+import numpy as np
+
+with np.load("front.npz", allow_pickle=False) as data:
+    rows = data["ring"]
+time_s = rows["t_us"] * 1e-6
+acceleration_mps2 = rows["a"] * (9.80665 / 16384)
+angular_rate_rad_s = np.deg2rad(rows["g"] / 65.5)
+```
+
+The other fields contain commanded and wheel-derived linear speed in mm/s and yaw rate in mrad/s, sonar distance and age, and the estimated body gravity direction in units of 1/16384. Flags record attitude validity, wheel freshness, clipping, detector event, host mark and direct acquisition in bits 0 through 5. The recorded command may reach zero before the wheels have settled. The detector was passive.
+
+Firmware source for the raw recorder is `51520a6` on [fix/contact-direct-capture](https://github.com/bjoernellens1/OpenMBot/tree/fix/contact-direct-capture). The image preserved the measured 116.6 mm track and 0.9596 yaw scale of this unit. See the [evidence gallery](../../EVIDENCE.md#raw-imu-and-bumper-contact) for webcam footage and traces.
+
+## Wider-range IMU check
+
+The separate ±8 g image used 4096 counts/g. The stationary IMU measured 4093 counts/g. Use 4096 in the conversion above for these two files. Both trials were sampled by direct register reads.
+
+- [Rear turning impact](rear-turning-8g.npz) reached the wall at about 0.25 m/s measured wheel speed. The strongest raw longitudinal sample was 14,860 counts, or 3.63 g, with no clipping. The detector emitted no event.
+- [Aborted rear turning approach](braking-arc-8g.npz) ended short of the wall on video. The detector emitted an event following the onset of deceleration. This is a likely false positive and is kept as a braking comparison.
+
+## Other physical results
+
+- [A4-referenced webcam yaw comparison](camera-keypoint-results.json)
+- [Calibrated wheel and yaw checks](calibrated-odometry.json)
+- [Onboard wall snapshot exports](onboard-slam-wall-cycles.json) and [short baseline revisit](wall-revisit-summary.json)
+
+## Simulated data
+
+[Gazebo A-detour, seed 42](gazebo-detour.json) contains the world boxes, arrival metrics and time-stamped ground truth, fused odometry, corrected pose, commands and navigation state. Ground truth was used for scoring.

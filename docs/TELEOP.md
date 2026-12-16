@@ -35,9 +35,9 @@ Start it with `python scripts/teleop.py` (Wi-Fi, MAVLink 2 by default), `--proto
 
 One responsive page: status pill (DRIVING / STOPPED / REFUSED / NO LINK / MAINTENANCE), link dot with RTT, battery, a large joystick (mouse or touch), an always-visible STOP button, commanded-vs-measured velocity bars (measured from the encoder deltas in the `/cmd` reply), a 10 s speed chart, slow/normal/fast presets and the Debug table. `--fake` shows the link as `sim/fake`. On phones the settings sit in a drawer; landscape works.
 
-![Desktop](img/teleop-desktop.png)
-![Phone](img/teleop-phone.png)
-![Phone landscape](img/teleop-landscape.png)
+![Browser simulator on desktop](img/teleop-desktop.png)
+![Browser simulator in the phone layout](img/teleop-phone.png)
+![Browser simulator in landscape](img/teleop-landscape.png)
 
 ```
 python scripts/teleop_web.py            # http://127.0.0.1:8080
