@@ -1,12 +1,11 @@
 // Sensor overlays: the current sonar beam (from sonar_link, the transducer midpoint), colour-sensor
-// shafts/discs/stamps (at the quad_spot_* frames), predicted-path ribbon, trail and compass ring.
+// shafts/discs, recorded floor patches, predicted-path ribbon, trail and compass ring.
 import { THREE, odom, HALO, TMPC, TMPV, glow, attr, reflect } from './core.js';
 import { N } from './robot.js';
-import { TELE } from './lib/tele.js';
+import { TELE, q } from './lib/tele.js';
 import { RangeFilter } from './lib/rangefilter.js';
 
 export const hooks = { hit: null };        // (x, y) in odom of the newest sonar hit: wall cell flash
-const BW = new THREE.Vector3();
 const sonarCol = new THREE.Color();
 function ramp(r) {                          // cyan -> amber -> red under 0.3 / 0.15 m
   if (r >= 0.3) return sonarCol.set('#4cc9f0');
@@ -78,12 +77,95 @@ function addHit(pose, range) {
   if (hooks.hit) hooks.hit(pose.x + HV.x, pose.y + HV.y);
 }
 
-// ---------------------------------------------------------------- colour sensor: shafts, discs, bleed, stamps
-const SPOT = 4, shafts = [], STAMPS = 160;
-const stampMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.008, 12), new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), STAMPS);
-stampMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); stampMesh.frustumCulled = false;
-const stampT = new Float64Array(STAMPS).fill(-1e9), stampRGB = new Float32Array(STAMPS * 3); let stampHead = 0, stampX = 1e9, stampY = 1e9, stampUntil = 0;
+// ---------------------------------------------------------------- colour sensor and observed floor pattern
+const SPOT = 4, shafts = [], STAMPS = 512 * SPOT;
+const stampMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.013, 0.013),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.72, depthWrite: false }), STAMPS);
+stampMesh.name = 'floor-pattern';
+stampMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+stampMesh.frustumCulled = false;
+stampMesh.count = 0;
 const SM = new THREE.Matrix4();
+let floorEpoch = '', floorRev = -1, floorHead = 0, floorReset = 0, floorBusy = false;
+let floorWanted = null, floorTimer = null;
+const floorButton = document.querySelector('[data-floor-pattern]');
+const floorStatus = document.getElementById('floor-pattern-status');
+let floorVisible = localStorage.getItem('floorPattern') !== 'off';
+function showFloor() {
+  stampMesh.visible = floorVisible;
+  floorButton.setAttribute('aria-pressed', String(floorVisible));
+  floorButton.textContent = 'Floor pattern: ' + (floorVisible ? 'On' : 'Off');
+  floorStatus.hidden = !floorVisible;
+}
+floorButton.addEventListener('click', () => {
+  floorVisible = !floorVisible;
+  localStorage.setItem('floorPattern', floorVisible ? 'on' : 'off');
+  showFloor();
+  syncFloor(TELE.tel?.floor_rev);
+});
+showFloor();
+
+function resetFloorView() {
+  floorEpoch = '';
+  floorRev = -1;
+  floorHead = stampMesh.count = 0;
+  floorStatus.textContent = '';
+  floorReset++;
+}
+
+function syncFloor(rev) {
+  if (Number.isSafeInteger(rev)) floorWanted = rev;
+  if (!floorVisible || floorWanted === null || floorWanted === floorRev || floorBusy || floorTimer !== null) return;
+  floorTimer = setTimeout(loadFloor, 250);
+}
+
+function loadFloor() {
+  floorTimer = null;
+  if (!floorVisible) return;
+  floorBusy = true;
+  const reset = floorReset, requested = floorWanted;
+  const params = new URLSearchParams(q);
+  params.set('after', Math.max(0, floorRev));
+  params.set('epoch', floorEpoch);
+  fetch('/map/floor?' + params, { cache: 'no-store' }).then(response => {
+    if (!response.ok) throw new Error('floor patterns unavailable');
+    return response.json();
+  }).then(data => {
+    if (reset !== floorReset) return;
+    if (data.epoch !== floorEpoch) {
+      floorEpoch = data.epoch;
+      floorHead = stampMesh.count = 0;
+      floorStatus.textContent = '';
+    }
+    floorRev = data.rev;
+    for (const sample of data.samples) {
+      for (let k = 0; k < SPOT; k++) {
+        const [x, y] = sample.xy[k];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const rgb = sample.rgb?.[k];
+        if (rgb) {
+          TMPC.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+        } else {
+          // A stable display colour for each raw code. Keep the four values categorical.
+          TMPC.setHSL((sample.codes[k] * 0.61803398875) % 1, 0.72, 0.56);
+        }
+        stampMesh.setMatrixAt(floorHead, SM.makeTranslation(x, y, 0.002));
+        stampMesh.setColorAt(floorHead, TMPC);
+        floorHead = (floorHead + 1) % STAMPS;
+        stampMesh.count = Math.min(STAMPS, stampMesh.count + 1);
+      }
+    }
+    if (data.samples.length) {
+      const latest = data.samples.at(-1);
+      floorStatus.textContent = latest.codes && !latest.rgb ? 'Display colours distinguish raw codes' :
+        latest.codes ? 'Calibrated floor colours' : 'Simulated floor colours';
+      if (stampMesh.count > 0) stampMesh.instanceMatrix.needsUpdate = stampMesh.instanceColor.needsUpdate = true;
+    }
+  }).catch(() => {}).finally(() => {
+    floorBusy = false;
+    if (floorWanted !== requested || floorReset !== reset) syncFloor();
+  });
+}
 function buildColor() {
   N.base_footprint.updateWorldMatrix(true, true);
   for (let k = 0; k < SPOT; k++) {
@@ -104,7 +186,6 @@ function buildColor() {
     const shaft = new THREE.Mesh(sg, mat); f.add(shaft, disc, bleed, marker); shafts.push({ f, mat, disc, bleed, shaft, marker });
   }
   odom.add(stampMesh);
-  SM.makeScale(0, 0, 0); for (let i = 0; i < STAMPS; i++) { stampMesh.setMatrixAt(i, SM); stampMesh.setColorAt(i, TMPC.set(0)); }
 }
 const gamma = (v) => Math.pow(Math.max(0, Math.min(1, v)), 1 / 1.6), CV = [0, 0, 0];
 function colorVec(c, out) {        // gamma-corrected, normalised so dim readings still read
@@ -112,7 +193,7 @@ function colorVec(c, out) {        // gamma-corrected, normalised so dim reading
   out[0] = gamma(c.r / 255 * s); out[1] = gamma(c.g / 255 * s); out[2] = gamma(c.b / 255 * s);
 }
 const plain = (c) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 40 && Math.max(c.r, c.g, c.b) > 90;   // unpainted floor
-function updateColor(cols, codes, fresh, now) {
+function updateColor(cols, codes) {
   for (let k = 0; k < shafts.length; k++) {
     const s = shafts[k], on = !!cols; s.marker.visible = !on && !!codes;
     s.shaft.visible = s.disc.visible = s.bleed.visible = on; if (!on) continue;
@@ -121,24 +202,6 @@ function updateColor(cols, codes, fresh, now) {
     s.disc.material.color.setRGB(CV[0], CV[1], CV[2]); s.disc.material.opacity = 0.9 * q;
     s.bleed.material.color.setRGB(CV[0], CV[1], CV[2]);
   }
-  if (cols && fresh && shafts.length) {
-    shafts[0].f.getWorldPosition(BW); odom.worldToLocal(BW);
-    if (Math.hypot(BW.x - stampX, BW.y - stampY) > 0.02) {
-      stampX = BW.x; stampY = BW.y;
-      for (let k = 0; k < shafts.length; k++) {
-        if (plain(cols[k])) continue;
-        shafts[k].f.getWorldPosition(BW); odom.worldToLocal(BW);
-        const i = stampHead; stampHead = (stampHead + 1) % STAMPS; stampT[i] = now; stampUntil = now + 8000;
-        SM.makeTranslation(BW.x, BW.y, 0.0015); stampMesh.setMatrixAt(i, SM); colorVec(cols[k], CV); stampRGB.set(CV, i * 3);
-      }
-      stampMesh.instanceMatrix.needsUpdate = true;
-    }
-  }
-  if (!stampUntil) return;
-  if (now > stampUntil) stampUntil = 0;
-  const arr = stampMesh.instanceColor.array;
-  for (let i = 0; i < STAMPS; i++) { const age = (now - stampT[i]) / 8000, f = age < 0 || age >= 1 ? 0 : (1 - age) * 0.35; arr[i * 3] = stampRGB[i * 3] * f; arr[i * 3 + 1] = stampRGB[i * 3 + 1] * f; arr[i * 3 + 2] = stampRGB[i * 3 + 2] * f; }
-  stampMesh.instanceColor.needsUpdate = true;
 }
 
 // ---------------------------------------------------------------- path ribbon, trail, compass ring
@@ -220,9 +283,9 @@ export function buildSensors() {
   N.base_footprint.add(pathMesh); odom.add(trail);
   for (const s of shafts) reflect(s.f); reflect(pathMesh); reflect(trail);
 }
-export const resetSensors = () => { stampT.fill(-1e9); stampX = stampY = 1e9; trN = 0; };
-export const sensors = { addHit, tick(cur, disp, now, dt, fresh) {
+export const resetSensors = () => { resetFloorView(); trN = 0; };
+export const sensors = { addHit, syncFloor, tick(cur, disp, now, dt, fresh) {
   updatePath(dt); ring.position.set(disp.x, disp.y, 0); yawArm.rotation.z = disp.yaw; imuArm.visible = cur.yawImu != null; imuArm.rotation.z = cur.yawImu || 0;
   if (!cur.onStand) pushTrail(disp.x, disp.y);
-  updateSonar(cur.range, now, fresh, dt); updateColor(cur.colors, cur.colorsRaw, cur.colorsFresh, now);
+  updateSonar(cur.range, now, fresh, dt); updateColor(cur.colors, cur.colorsRaw);
 } };

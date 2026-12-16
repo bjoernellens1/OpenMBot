@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 import teleop as T  # noqa: E402
 from openmbot.diagnostics import LinkDiagnostics  # noqa: E402
+from openmbot.floor_patterns import FloorPatterns  # noqa: E402
 from openmbot.mapping import Calibration  # noqa: E402
 from openmbot.sensors import SensorSample  # noqa: E402
 from openmbot.sim_arena import TRACK, ArenaRobot  # noqa: E402
@@ -582,6 +583,9 @@ class TelemetryHub:
         self.tilt = TiltFilter()
         self.handling_preview = HandlingPreview()
         self.map = SparseMap()
+        self.floor = FloorPatterns()
+        self._floor_lock = threading.Lock()
+        self._floor_signature = self._floor_pending = None
         self.debug = debug         # optional DebugLog: telemetry snapshots at 5 Hz
         self.slam = None
         self.device_slam = SlamView()
@@ -606,6 +610,7 @@ class TelemetryHub:
         self.cv = threading.Condition()
         self.seq, self.payload, self.mode, self.generation = 0, b"", None, 0
         self._last_sample, self._map_t, self._rates, self._screen_sent = None, 0.0, [], 0
+        self._floor_sent = None
         self._last_pose_us = None
         self._map_stats = self.map.stats()
         self.running = True
@@ -620,8 +625,7 @@ class TelemetryHub:
         self._echo_t = None
         self._imu_alignment = None
         self._orientation_offset = 0.0
-        self.map.clear()
-        self._map_stats = self.map.stats()
+        self.clear_map()
         self.track = type(self.track)()
         self.tilt = type(self.tilt)()
         self.handling_preview.reset()
@@ -629,14 +633,18 @@ class TelemetryHub:
         self._last_pose_us = None
         self._slam_peer = None
         self.device_slam = type(self.device_slam)()
-        if self.slam is not None:
-            self.slam.reset()
 
     def clear_map(self):
         self.map.clear()
         self._map_stats = self.map.stats()
+        self._clear_floor()
         if self.slam is not None:
             self.slam.reset()
+
+    def _clear_floor(self):
+        with self._floor_lock:
+            self.floor.clear()
+            self._floor_signature = self._floor_pending = None
 
     def step(self):
         from openmbot.telemetry import range_to_m
@@ -663,13 +671,14 @@ class TelemetryHub:
         pose_us = tel.get("pose_t_us") if mode == "real" else None
         new_device_pose = pose_us is not None and pose_us != self._last_pose_us
         if not new_device_pose and (s is None or s is self._last_sample):
+            floor_rev = self.floor.revision
             if changed_target:
-                self._publish({"mode": mode, "robot_generation": generation})
+                self._publish({"mode": mode, "robot_generation": generation, "floor_rev": floor_rev})
                 return True
-            if led is None and screen == self._screen_sent:
+            if led is None and screen == self._screen_sent and floor_rev == self._floor_sent:
                 return False
             self._screen_sent = screen
-            self._publish({"led": led, "screen": screen})   # lights/screen changed between samples
+            self._publish({"led": led, "screen": screen, "floor_rev": floor_rev})
             return True
         self._last_sample = s
         self._last_pose_us = pose_us
@@ -756,6 +765,7 @@ class TelemetryHub:
             if self._track_t is not None and t_pose < self._track_t - 1.0:   # device clock restarted (reboot)
                 self.track = type(self.track)()
                 self._echo_t = None
+                self._clear_floor()
                 if self.slam is not None:
                     self.slam.reset()
             self._track_t = t_pose
@@ -791,6 +801,9 @@ class TelemetryHub:
             colors = [self.quad_palette.get(code) for code in codes]
             if any(color is None for color in colors):
                 colors = None
+        if mode == "real":
+            grounded = x is not None and not (lifted or tipped or lift_m > 0.025)
+            self._real_floor(tel.get("color_report_ms"), tel.get("color_light"), codes if grounded else None, colors)
         display_pose = None if x is None else {"x": x, "y": y, "yaw": yaw}
         if display_pose is not None and spatial:
             display_pose.update(z=spatial[0], roll=spatial[1], pitch=spatial[2])
@@ -825,6 +838,7 @@ class TelemetryHub:
                 {"r": c[0], "g": c[1], "b": c[2], "grey": round(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2])}
                 for c in colors],
             "colors_raw": codes,
+            "floor_rev": self.floor.revision,
             "color_source": ("calibrated" if codes is not None else "rgb") if colors is not None
                             else ("codes" if codes is not None else None),
             "yaw_gyro": tel.get("yaw_gyro"), "stop_reason": tel.get("stop_reason"),
@@ -889,8 +903,30 @@ class TelemetryHub:
             else:
                 self.slam.submit(stamp_us, planar, rng, offset)
 
+    def _real_floor(self, report_ms, light, codes, rgb):
+        with self._floor_lock:
+            if codes is None or report_ms is None:
+                self._floor_signature = self._floor_pending = None
+                return
+            signature = (light, *codes)
+            if signature != self._floor_signature:
+                previous = self._floor_signature
+                self._floor_signature = signature
+                # Legacy packets carry the report time. Latch only observed changes so repeated
+                # packets cannot paint an old reading along the path. Light changes start a new baseline.
+                self._floor_pending = (report_ms * 1000, tuple(codes), rgb) if previous and previous[0] == light else None
+            if self._floor_pending is None:
+                return
+            stamp, codes, rgb = self._floor_pending
+            pose = self.track.bracketed_at(stamp / 1e6, max_delta_s=0.15)
+            if pose is None:
+                return
+            self._floor_pending = None
+            if len(pose) == 3 or max(abs(pose[4]), abs(pose[5])) <= math.radians(12):
+                self.floor.add(stamp, pose, rgb, codes, light)
+
     def _map_events(self, robot):
-        """Sim: integrate every ultrasonic sample since the last tick at its own timestamp and pose."""
+        """Integrate simulator sonar and floor samples at their acquisition poses."""
         from openmbot.telemetry import range_to_m
         events = robot.drain_events() if hasattr(robot, "drain_events") else []
         self._sim_stream = bool(events) or (getattr(robot, "mode", "sim") == "sim" and hasattr(robot, "drain_events"))
@@ -898,12 +934,15 @@ class TelemetryHub:
             if ev["kind"] == "sonar":
                 x, y, yaw = ev["pose"]
                 self._map_sample(ev["t_us"] / 1e6, x, y, yaw, range_to_m(ev["range_m"]))
+            elif ev["kind"] == "color":
+                self.floor.add(ev["t_us"], ev["pose"], ev["colors"])
         now = time.monotonic()
         if now - self._decay_t >= 1.0:
             self.map.decay(now - self._decay_t if self._decay_t else 0.0)
             self._decay_t = now
 
     def _publish(self, payload):
+        self._floor_sent = payload.get("floor_rev", self._floor_sent)
         data = json.dumps(payload, separators=(",", ":")).encode()
         with self.cv:
             overlay = self.device_slam.overlay
@@ -1055,7 +1094,7 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                 self.reply(200, mesh_index, "application/json")
             elif path.startswith("/meshes/"):
                 self._file(MESHES, path[len("/meshes/"):], "public, max-age=3600")
-            elif path in ("/state", "/telemetry", "/map"):
+            elif path in ("/state", "/telemetry", "/map", "/map/floor"):
                 if not self._query_auth(url):
                     return self.reply(403, b"forbidden", "text/plain")
                 if path == "/state":
@@ -1064,6 +1103,13 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                     self.reply(404, b"not found", "text/plain")
                 elif path == "/map":
                     self.reply(200, json.dumps(hub.map.snapshot()).encode(), "application/json")
+                elif path == "/map/floor":
+                    query = parse_qs(url.query)
+                    after = query.get("after", ["0"])[0]
+                    if re.fullmatch(r"[0-9]{1,16}", after) is None:
+                        return self.reply(400, b"invalid floor cursor", "text/plain")
+                    floor = hub.floor.snapshot(int(after), query.get("epoch", [None])[0])
+                    self.reply(200, json.dumps(floor, separators=(",", ":")).encode(), "application/json")
                 else:
                     self._telemetry()
             else:
