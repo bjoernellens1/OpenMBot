@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "py/obj.h"
+#include "odometry_calibration.h"
 
 // Wheel-only planar odometry for the physical build (OPENMBOT_ESTIMATION).
 // Local frame: x forward, y left, yaw counter-clockwise, origin at the first encoder pair.

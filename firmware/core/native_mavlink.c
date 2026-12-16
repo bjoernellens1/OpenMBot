@@ -355,7 +355,8 @@ static void send_imu(int64_t now_us) {
     // SYS_STATUS carries the health bit, so zeros are never mistaken for a real standstill.
     const bool gyro_ok = imu.gyro_valid && !fusion.hold;
     const float gx = gyro_ok ? imu.gx * rad : 0.0f, gy = gyro_ok ? imu.gy * rad : 0.0f;
-    const float gz_ccw = gyro_ok ? GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps : 0.0f;  // rad/s, CCW positive
+    const float gz_ccw = gyro_ok
+        ? (GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps) * (float)OPENMBOT_GYRO_YAW_SCALE : 0.0f;
     const uint32_t boot_ms = (uint32_t)(imu.sample_us / 1000);  // acquisition time of the newest sample
     mavlink_msg_scaled_imu_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, boot_ms,
         (int16_t)(ax * 1000.0f), (int16_t)(-ay * 1000.0f), (int16_t)(-az * 1000.0f),
