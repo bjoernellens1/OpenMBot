@@ -42,7 +42,7 @@ enum {
 // Uncalibrated nominal mBot2 geometry. The right encoder is already negated by the mBuild
 // decoder, so forward motion is positive on both wheels.
 #define WHEEL_RADIUS_M 0.0325f
-#define HALF_TRACK_M 0.056f
+#define HALF_TRACK_M (0.0005f * (float)OPENMBOT_ODOMETRY_TRACK_MM)
 #define DEG_TO_RAD 0.017453292519943295f
 
 // Prior until a rest measurement exists: this unit's stock /flash/_config.py offset, -0.177 dps.
@@ -191,7 +191,7 @@ static void fuse_step(openmbot_fusion_t *f, float ds, float dyaw_w, float dt_s, 
     f->gyro_fresh = use;
     float gyro_rate = 0.0f;
     if (use) {
-        gyro_rate = gyro_mean_rps - f->bias_rps;
+        gyro_rate = (gyro_mean_rps - f->bias_rps) * (float)OPENMBOT_GYRO_YAW_SCALE;
         dyaw_g = gyro_rate * gyro_dt_s;
         f->gyro_valid = true;
         if (dt_s > 0.0f) {
@@ -321,7 +321,8 @@ static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_
         .ax_g = (float)(imu.sum_ax - base->sum_ax) * ag, .ay_g = (float)(imu.sum_ay - base->sum_ay) * ag,
         .az_g = (float)(imu.sum_az - base->sum_az) * ag,
         .gx_rps = (float)(imu.sum_gx - base->sum_gx) * to_rps, .gy_rps = (float)(imu.sum_gy - base->sum_gy) * to_rps,
-        .gz_rps = GYRO_Z_SIGN * (float)(imu.sum_gz - base->sum_gz) * to_rps - fusion->bias_rps,
+        .gz_rps = (GYRO_Z_SIGN * (float)(imu.sum_gz - base->sum_gz) * to_rps - fusion->bias_rps)
+            * (float)OPENMBOT_GYRO_YAW_SCALE,
         .v_mps = wheel->v_mps, .v_valid = encoders_current && wheel->valid && wheel->rate_valid,
         .still = fusion->stationary,
     };

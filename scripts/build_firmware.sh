@@ -147,6 +147,14 @@ run_container() {
   if (( SLAM )); then
     extra_env+=$'export OPENMBOT_SLAM=1\n'
   fi
+  local calibration value
+  for calibration in OPENMBOT_ODOMETRY_TRACK_MM OPENMBOT_GYRO_YAW_SCALE; do
+    value="${!calibration:-}"
+    if [[ -n "$value" ]]; then
+      [[ "$value" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "$calibration must be a positive decimal number"
+      extra_env+="export $calibration=$value"$'\n'
+    fi
+  done
   if (( GAMEPAD )); then
     [[ -n "${OPENMBOT_BLUEPAD32_DIR:-}" ]] || die "OPENMBOT_BLUEPAD32_DIR is not set (build_gamepad_image.sh sets it)"
     extra_env+=$'export OPENMBOT_GAMEPAD=1\n'

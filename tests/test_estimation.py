@@ -74,7 +74,7 @@ def test_arc_quarter_circle_radius_half_metre():
     assert y == pytest.approx(radius * (1 - math.cos(sweep)), abs=1e-4)
 
 
-def _compile():
+def _compile(c_flags=()):
     cc = shutil.which("cc") or shutil.which("gcc")
     if cc is None:
         pytest.skip("no host C compiler")
@@ -92,6 +92,7 @@ def _compile():
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "odometry_calibration.h"
 typedef struct {{ bool valid, rate_valid; float x_m, y_m, yaw_rad, v_mps, w_rps;
   int64_t time_us, oldest_receipt_us; uint32_t pairs; }} openmbot_estimation_t;
 {fusion_t}
@@ -110,7 +111,8 @@ void fuse_loop(openmbot_fusion_t *f, long n) {{
 """
     tmp = pathlib.Path(pytest.importorskip("tempfile").mkdtemp())
     (tmp / "h.c").write_text(source)
-    subprocess.run([cc, "-O2", "-shared", "-fPIC", "-o", str(tmp / "h.so"), str(tmp / "h.c"), "-lm"], check=True)
+    subprocess.run([cc, "-O2", "-shared", "-fPIC", "-I", str(ROOT / "firmware/core"), *c_flags,
+                    "-o", str(tmp / "h.so"), str(tmp / "h.c"), "-lm"], check=True)
     lib = ctypes.CDLL(str(tmp / "h.so"))
     c = ctypes
 
@@ -132,6 +134,24 @@ void fuse_loop(openmbot_fusion_t *f, long n) {{
     lib.rest.argtypes = [c.POINTER(Fusion)] + [c.c_float] * 4
     lib.State, lib.Fusion = State, Fusion
     return lib, State
+
+
+def test_device_calibration_corrects_turn_without_rescaling_distance():
+    nominal, state_type = _compile()
+    calibrated, calibrated_state_type = _compile(
+        ("-DOPENMBOT_ODOMETRY_TRACK_MM=116.6", "-DOPENMBOT_GYRO_YAW_SCALE=0.9596")
+    )
+    a, b = state_type(), calibrated_state_type()
+    nominal.step(ctypes.byref(a), 12, 12, 40_000)
+    calibrated.step(ctypes.byref(b), 12, 12, 40_000)
+    assert b.x == pytest.approx(a.x)
+    nominal.step(ctypes.byref(a), -30, 30, 40_000)
+    calibrated.step(ctypes.byref(b), -30, 30, 40_000)
+    assert b.yaw == pytest.approx(a.yaw * 112.0 / 116.6)
+    f = calibrated.Fusion()
+    f.bias = 0.08
+    calibrated.fuse(ctypes.byref(f), 0.0, 0.0, 0.04, False, 0.04, 0.50, 1.0, 0.0)
+    assert f.gyaw == pytest.approx((0.50 - 0.08) * 0.9596 * 0.04)
 
 
 def test_c_step_matches_mirror():

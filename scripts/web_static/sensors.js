@@ -112,7 +112,6 @@ floorButton.addEventListener('click', () => {
   syncFloor(TELE.tel?.floor_rev);
 });
 showFloor();
-
 function resetFloorView() {
   floorEpoch = '';
   floorRev = -1;
@@ -143,7 +142,6 @@ function loadFloor() {
     if (data.epoch !== floorEpoch) {
       floorEpoch = data.epoch;
       floorHead = stampMesh.count = 0;
-      floorStatus.textContent = '';
     }
     floorRev = data.rev;
     for (const sample of data.samples) {

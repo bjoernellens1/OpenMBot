@@ -243,7 +243,8 @@ static void turn_update(openmbot_turn_t *turn, uint32_t request, uint32_t sequen
         const openmbot_fusion_t fusion = openmbot_fusion_read();
         const float rad = 0.017453293f / imu.gyro_lsb_per_dps;
         corrected = openmbot_turn_step(turn, yaw, dt_s, pose.q, imu.gy * rad,
-            GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps, (now - pose.time_us) * 1.0e-6f);
+            (GYRO_Z_SIGN * imu.gz * rad - fusion.bias_rps) * (float)OPENMBOT_GYRO_YAW_SCALE,
+            (now - pose.time_us) * 1.0e-6f);
         corrected = openmbot_turn_bound(linear, yaw, corrected, HALF_TRACK_MM, STALL_CHECK_MIN_MM_S);
     } else {
         turn->tracking = false;

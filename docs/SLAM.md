@@ -498,6 +498,8 @@ The SLAM worker consumes the onboard ultrasonic stream. MAVLink `DISTANCE_SENSOR
 
 The worker caps a sweep at 312 paired samples. One revolution in 6.5 seconds at 10 Hz gives about 65 raw samples. Missing or gated echoes can leave too few usable returns for a fit. The opt-in PSRAM configuration also places some Wi-Fi and lwIP static data in PSRAM. Compare MAVLink timing and link jitter with the matching drive profile, and record the SLAM task's `stack_free_bytes` and `cpu_us_per_s`.
 
+The dashboard range update rate measures the MAVLink stream. On a physical mBot2, a 0.46 rad/s turn hit the onboard cap after about 11 s and recorded 261°. A 0.72 rad/s bench command completed a turn in about 10 s. Two such recordings from positions 13 cm apart retained the same wall with zero ring drops. Choose the turn rate from the actual acquisition rate and verify the completed angle.
+
 ### Sparse sweeps
 
 The fitter measures the angle between paired sonar samples before discarding missing and invalid echoes. When that spacing exceeds 3.5°, it allows a gap of up to 2.2 sample steps, capped at 11°, and requires at least 45 usable echoes for an extraction attempt. The individual wall-fit criteria still apply. Denser sweeps use a 5° fit gap and a 60-echo minimum.
