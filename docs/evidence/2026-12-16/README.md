@@ -47,6 +47,14 @@ The [forward stop](brake-forward-8g.npz) and [reverse stop](brake-reverse-8g.npz
 - [Onboard wall snapshot exports](onboard-slam-wall-cycles.json) and [short baseline revisit](wall-revisit-summary.json)
 - [Webcam contact acoustics](contact-acoustic.json) includes a rear bumper contact, a clear-floor stop, and an aborted turn that lost camera tracking. The first two tracks have band-energy excerpts centered on each track's strongest window. They came from separate trials with different approaches. The levels compare those recordings and do not establish an angle- or speed-independent contact threshold.
 
+## Passive impact replay
+
+Run `python scripts/replay_impacts.py` from the repository root with NumPy installed to read these NPZ files and reproduce the development-set results. The passive detector itself uses only the Python standard library. The replay found one impact in each of the four confirmed contact recordings and zero impact events across the five no-contact recordings. The pivot at the wall remains inconclusive and is excluded from scoring.
+
+The detector compares the gravity-compensated horizontal acceleration against a rolling baseline. It requires a short pulse spanning at least two samples, checks the horizontal and vertical responses, retains clipped samples, and discards pulses across acquisition gaps. A confirmed impact with fresh wheel motion marks wheel travel suspect for 0.5 s from detection.
+
+The webcam audio trial and raw IMU captures have separate clocks and no shared raw capture. The audio comparison is included in the replay report as separate evidence. For future paired recordings, the detector can mark an IMU event as corroborated by a nearby audio burst given a verified mapping to the IMU clock with uncertainty at most 20 ms. Impact detection and wheel holds require IMU evidence.
+
 ## Simulated data
 
 [Gazebo A-detour, seed 42](gazebo-detour.json) contains the world boxes, arrival metrics and time-stamped ground truth, fused odometry, corrected pose, commands and navigation state. Ground truth was used for scoring.
