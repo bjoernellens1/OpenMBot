@@ -260,7 +260,7 @@ static void acquire(void *arg) {
         #if OPENMBOT_MOTION
         {
             // This task owns UART2: motor frames go out between sensor reads.
-            float left_rpm, right_rpm;
+            float left_rpm = 0.0f, right_rpm = 0.0f;
             bool stop;
             int64_t now_us = esp_timer_get_time();
             bool request = openmbot_motion_wheel_request(&left_rpm, &right_rpm, &stop, now_us);
@@ -277,8 +277,13 @@ static void acquire(void *arg) {
                 note_write(DRV_SHIELD_MOTOR, mbuild_write_motor(frame, length), now_us);
             } else if (action == SHIELD_MOTOR_SEND_STOP) {
                 size_t length = mbuild_frame_car_stop(frame);
-                note_write(DRV_SHIELD_MOTOR, mbuild_write_motor(frame, length), now_us);
-                mbuild_write_motor(frame, length);
+                bool first = mbuild_write_motor(frame, length);
+                bool second = mbuild_write_motor(frame, length);
+                bool sent = first || second;
+                note_write(DRV_SHIELD_MOTOR, sent, now_us);
+                if (sent) {
+                    shield_motor_stop_sent(&motor_driver);
+                }
             }
         }
         #endif
