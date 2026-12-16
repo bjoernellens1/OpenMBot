@@ -242,9 +242,10 @@ _SPARSE_SWEEP_STEP = math.radians(3.5)
 class LineSlam:
     """EKF over the robot pose, odometry calibration and Manhattan wall offsets; same sample interface as GridSlam."""
 
-    def __init__(self, max_lines=64, dtype=np.float64, marks=None, noise=None, *, project_first_sweep=False):
+    def __init__(self, max_lines=64, dtype=np.float64, marks=None, noise=None, *, project_first_sweep=False, forward_updates=True):
         self.project_first_sweep = project_first_sweep
         self.dt = dtype
+        self.forward_updates = forward_updates               # False: no single-echo EKF updates while driving (NavStack variant)
         self.max = max_lines
         N = POSE + max_lines
         self.x = np.zeros(N, dtype)
@@ -367,6 +368,8 @@ class LineSlam:
     def _forward(self, r, gate_deg=9.0):
         """A forward echo whose beam axis is within ~9 deg of a wall normal IS the perpendicular distance to that wall
         (the cone contains the foot): update position along the travel direction against the associated landmark."""
+        if not self.forward_updates:
+            return
         th = float(self.x[2])
         k0 = int(round(th / HALF_PI)) % 4
         if abs(wrap(th - k0 * HALF_PI)) > math.radians(gate_deg) or r < 0.1:

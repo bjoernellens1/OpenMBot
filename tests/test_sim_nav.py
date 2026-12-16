@@ -559,3 +559,28 @@ def test_two_axis_revisit_shifts_the_frame_and_resets_the_budget():
     stack._offer_correction(30.0, force=True)
     assert stack.events[-1]["source"] == "revisit" and stack.events[-1]["verdict"] == "accept"
     assert stack.gate.correction[0] == pytest.approx(0.03) and stack.tracker.P[0, 0] == 0.0
+
+
+def test_an_unprocessed_sweep_cannot_set_the_reference_from_stale_associations():
+    stack = NavStack([Goal(3.0, 0.0)], StackConfig(initial_sweep=False))
+    stack.slam = FakeSlam()
+    stack.slam_odom = (0.0, 0.0, 0.0)
+    stack.slam.finish_sweep([(1, 0, True), (2, 1, True)])
+    stack.summary_seen = stack.slam.sweep_summary["sweep"]                # that summary was already consumed (or is carried over)
+    stack.state = "sweep"
+    stack._begin_sweep(0.0)                                               # a sweep that is then skipped: no new summary
+    stack.slam.shift = 0.04                                               # forward updates moved the SLAM pose in between
+    stack._offer_correction(5.0, force=True)
+    assert stack.gate.reference is None and stack.events[-1]["source"] == "sweep-unprocessed"
+    assert stack.events[-1]["verdict"] == "suppressed"
+
+
+def test_forward_updates_option_defaults_to_the_shared_behaviour_and_can_be_disabled():
+    from openmbot.slam_lines import LineSlam
+    assert NavStack([], StackConfig()).slam.forward_updates is True
+    assert NavStack([], StackConfig(slam_forward_updates=False)).slam.forward_updates is False
+    s = LineSlam(forward_updates=False)
+    s.x[:3] = 0.0
+    before = (s.x.copy(), s.P.copy())
+    s._forward(1.0)
+    assert (s.x == before[0]).all() and (s.P == before[1]).all()

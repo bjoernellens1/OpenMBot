@@ -42,6 +42,7 @@ class StackConfig:
     resume_fresh_s: float = 0.5
     mark_min_range_m: float = 0.05
     offer_period_s: float = 1.0
+    slam_forward_updates: bool = True  # False: LineSlam takes no single-echo EKF updates while driving (sweeps only)
     max_relocalizations: int = 3     # in-place sweeps allowed to bring the pose uncertainty back inside its bound
     validity: ValidityConfig = None   # derived from inflate_m and the controller lookahead when None
 
@@ -64,7 +65,7 @@ class NavStack:
         self.stall = StallDetector(self.noise, vcfg)
         self.inconsistent = None                          # reason, set by the sonar-vs-map check
         self.stalled = None
-        self.slam = LineSlam(project_first_sweep=True)
+        self.slam = LineSlam(project_first_sweep=True, forward_updates=cfg.slam_forward_updates)
         self.odom = None                                  # (t, x, y, yaw) continuous fused odometry
         self.att = None                                   # (roll, pitch, z, jolt) from the fused 6D pose
         self.sonar = None                                 # (t, range or None)
@@ -208,10 +209,10 @@ class NavStack:
             summary = slam.sweep_summary
             fresh = summary["sweep"] > self.summary_seen
             self.summary_seen = max(self.summary_seen, summary["sweep"])
-            if self.gate.reference is None:
+            if not fresh:
+                source = "sweep-unprocessed"            # this end_sweep produced no new association summary (skipped sweep)
+            elif self.gate.reference is None:
                 source = "sweep"
-            elif not fresh:
-                source = "sweep-no-revisit"
             else:
                 old = [a for a in summary["associations"] if not a["new"] and a["id"] < summary["first_new_id"]]
                 ids = {a["id"] for a in old}
