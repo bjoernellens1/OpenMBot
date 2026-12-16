@@ -1,0 +1,26 @@
+{
+  "forward": {
+    "stats": {
+      "peak_t_from_command_drop_s": 0.04879,
+      "peak_forward_accel_ms2": -4.592078784179687,
+      "longitudinal_counts": -1918,
+      "gyro_pitch_peak_dps": 22.229007633587788,
+      "wheel_speed_before_stop_mps": 0.438,
+      "automatic_event_count": 0,
+      "clipped_samples": 0
+    },
+    "window": "slot1"
+  },
+  "reverse": {
+    "stats": {
+      "peak_t_from_command_drop_s": 0.069378,
+      "peak_forward_accel_ms2": 4.6255976074218745,
+      "longitudinal_counts": 1932,
+      "gyro_pitch_peak_dps": 169.74045801526717,
+      "wheel_speed_before_stop_mps": -0.407,
+      "automatic_event_count": 0,
+      "clipped_samples": 0
+    },
+    "window": "slot2"
+  }
+}
