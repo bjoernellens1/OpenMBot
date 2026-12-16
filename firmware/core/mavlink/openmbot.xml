@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- OpenMBot private MAVLink dialect (docs/MAVLINK.md), standalone: it needs no include because it only uses primitive fields. Ids 42000..42099 are this dialect (42100..42149 belong to the M3 command messages, 42150..42199 to the hardware layer: reset, shield state, peripheral power; 42200..42219 to the power-on self-test; 42220..42239 to the power-state model; 42240..42259 are kept free for the performance layer; 42260..42279 belong to the opt-in SLAM test release, docs/SLAM.md "Firmware test release"). -->
+<!-- OpenMBot private MAVLink dialect (docs/MAVLINK.md), standalone: it needs no include because it only uses primitive fields. Ids 42000..42099 are this dialect (42100..42149 belong to the M3 command messages, 42150..42199 to the hardware layer: reset, shield state, peripheral power; 42200..42219 to the power-on self-test; 42220..42239 to the power-state model; 42240..42259 are kept free for the performance layer; 42260..42279 belong to the opt-in SLAM test release, docs/SLAM.md "Firmware test release"; 42280..42299 to the opt-in IMU contact detector, docs/CONTACT.md). -->
 <mavlink>
   <version>0</version>
   <dialect>0</dialect>
@@ -120,6 +120,20 @@
       <field type="uint8_t" name="wall_count">Walls in this cycle.</field>
       <field type="uint8_t" name="k">Wall normal = k * 90 degrees (0..3).</field>
       <field type="uint8_t" name="frame_id">Map frame id, as in OPENMBOT_SLAM_STATE.</field>
+    </message>
+    <message id="42280" name="OPENMBOT_CONTACT_EVENT">
+      <description>One contact the opt-in passive IMU detector confirmed (docs/CONTACT.md "Telemetry"): the robot hit something, whatever the sonar reported. Sent once immediately when the event is new, then the latest event is repeated at about 1 Hz for 10 s (same seq); skipped while the link is congested. A client keeps an event once per seq: a seq that jumps by more than 1 means events were lost, a seq that goes back (with an older time_us) means the robot rebooted. Informational: nothing in the motion path reads the detector.</description>
+      <field type="uint64_t" name="time_us" units="us">Device clock (esp_timer) at the onset of the contact pulse, accelerometer sample time.</field>
+      <field type="uint32_t" name="seq">Events since boot, 1 for the first.</field>
+      <field type="float" name="peak_decel" units="m/s/s">Peak deceleration opposing the travel direction.</field>
+      <field type="float" name="jerk" units="m/s/s/s">Steepest rise of the filtered pulse.</field>
+      <field type="float" name="dv" units="m/s">Velocity lost in the pulse up to detection (a lower bound when the clipped flag is set).</field>
+      <field type="float" name="confidence">0.45 to 1; does not separate hits from false events, do not gate on it.</field>
+      <field type="float" name="sonar_range" units="m">Forward sonar range at the event, 0 when none.</field>
+      <field type="float" name="speed" units="m/s">Wheel speed before the pulse, positive forward.</field>
+      <field type="uint8_t" name="direction">0 none, 1 front, 2 front left, 3 front right, 4 rear, 5 rear left, 6 rear right.</field>
+      <field type="uint8_t" name="sonar_state">0 absent (no echo), 1 stale, 2 near (valid, at most 0.30 m: expected), 3 far (valid and farther: the sonar missed it), 4 not applicable (rear contact).</field>
+      <field type="uint8_t" name="flags">bit0 clipped samples seen in or before the pulse, bit1 masked by a lift hold that ended less than 1 s before the detection.</field>
     </message>
   </messages>
 </mavlink>

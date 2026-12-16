@@ -53,7 +53,7 @@ def test_slam_messages_use_their_reserved_ids():
     nodes = ET.parse(ROOT / "firmware/core/mavlink/openmbot.xml").findall("./messages/message")
     ids = [int(message.attrib["id"]) for message in nodes]
     assert len(set(ids)) == len(ids)
-    assert all(42000 <= ident <= 42279 for ident in ids)
+    assert all(42000 <= ident <= 42299 for ident in ids)
     assert {message.attrib["name"]: int(message.attrib["id"]) for message in nodes if "_SLAM_" in message.attrib["name"]} == {
         "OPENMBOT_SLAM_STATE": 42260, "OPENMBOT_SLAM_WALL": 42261,
     }

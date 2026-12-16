@@ -15,7 +15,7 @@ from time import monotonic
 
 from pymavlink.dialects.v20 import common as mavlink
 
-from . import power_state, slam_wire
+from . import contact_wire, power_state, slam_wire
 from .clock_sync import ClockSync
 from .sensors import SensorSample
 
@@ -113,6 +113,7 @@ class MavlinkRobot:
         self._slam_state = None     # latest OPENMBOT_SLAM_STATE dict (docs/SLAM.md "Firmware test release")
         self._slam_walls = None     # last complete SlamWalls cycle
         self._slam_assembler = slam_wire.WallAssembler()
+        self._contact = contact_wire.EventTracker()  # OPENMBOT_CONTACT_EVENT (docs/CONTACT.md "Telemetry")
         self._acks = {}             # command -> (receipt_s, message)
         self._armed = False
         self._armed_at = None
@@ -261,6 +262,8 @@ class MavlinkRobot:
                     self._read_power(message.get_msgbuf(), now)
                 elif kind in ("UNKNOWN_42260", "UNKNOWN_42261"):
                     self._read_slam(message.get_msgbuf(), now)
+                elif kind == "UNKNOWN_42280":
+                    self._read_contact(message.get_msgbuf(), now)
                 elif message.get_srcSystem() == ROBOT_SYSTEM:
                     self._on_message(message, now)
             # Dispatch command acknowledgements before optional observer work on the same socket.
@@ -308,11 +311,34 @@ class MavlinkRobot:
         except Exception:  # a corrupt packet never breaks the read loop
             pass
 
+    def _read_contact(self, frame, now):
+        """OPENMBOT_CONTACT_EVENT (id 42280): private dialect, deduplicated by (seq, time_us) into the contact event queue."""
+        try:
+            if self._power_mav is None:
+                from . import mavlink_openmbot
+                self._power_mav = mavlink_openmbot.MAVLink(None)
+                self._power_mav.robust_parsing = True
+            message = self._power_mav.decode(bytearray(frame))
+            if message.get_srcSystem() != ROBOT_SYSTEM or message.get_srcComponent() != ROBOT_COMPONENT:
+                return
+            with self._state:
+                if message.get_type() != "OPENMBOT_CONTACT_EVENT" or not self.clock_sync.device_stamp_possible(message.time_us, now):
+                    return
+                try:
+                    host_s = self.clock_sync.device_to_host(message.time_us)
+                except RuntimeError:
+                    host_s = None
+                self._contact.feed(message, now, host_s)
+                self._state.notify_all()
+        except Exception:  # a corrupt packet never breaks the read loop
+            pass
+
     def _slam_epoch_reset(self):  # caller holds self._state
         """The robot rebooted (device clock restarted): drop the state and walls of the previous boot."""
         self._slam_state = None
         self._slam_walls = None
         self._slam_assembler = slam_wire.WallAssembler()
+        self._contact.note_epoch()
 
     def _apply_slam_state(self, state):  # caller holds self._state
         previous = self._slam_state
@@ -502,6 +528,20 @@ class MavlinkRobot:
     def _reason(ack):
         code = ack.result_param2
         return REASONS[code] if 0 <= code < len(REASONS) else f"code {code}"
+
+    # ------------------------------------------------------------------ IMU contact detector (docs/CONTACT.md)
+
+    def contact_events(self):
+        """ContactEvents received since the last call, oldest first, each once (repeats are dropped by (seq, time_us)). Empty on firmware
+        without OPENMBOT_CONTACT. `missed_before` counts events of the same boot lost before one; `boot` increments when the robot restarted."""
+        with self._state:
+            return self._contact.take()
+
+    @property
+    def contact_latest(self):
+        """The newest ContactEvent seen (not consumed by contact_events()), or None."""
+        with self._state:
+            return self._contact.latest
 
     # ------------------------------------------------------------------ SLAM test release (docs/SLAM.md)
 

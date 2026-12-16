@@ -368,6 +368,7 @@ MAVLINK_MSG_ID_OPENMBOT_POST = 42200
 MAVLINK_MSG_ID_OPENMBOT_POWER = 42220
 MAVLINK_MSG_ID_OPENMBOT_SLAM_STATE = 42260
 MAVLINK_MSG_ID_OPENMBOT_SLAM_WALL = 42261
+MAVLINK_MSG_ID_OPENMBOT_CONTACT_EVENT = 42280
 
 
 class MAVLink_openmbot_state_message(MAVLink_message):
@@ -746,6 +747,62 @@ class MAVLink_openmbot_slam_wall_message(MAVLink_message):
 setattr(MAVLink_openmbot_slam_wall_message, "name", mavlink_msg_deprecated_name_property())
 
 
+class MAVLink_openmbot_contact_event_message(MAVLink_message):
+    """
+    One contact the opt-in passive IMU detector confirmed
+    (docs/CONTACT.md "Telemetry"): the robot hit something, whatever
+    the sonar reported. Sent once immediately when the event is new,
+    then the latest event is repeated at about 1 Hz for 10 s (same
+    seq); skipped while the link is congested. A client keeps an event
+    once per seq: a seq that jumps by more than 1 means events were
+    lost, a seq that goes back (with an older time_us) means the robot
+    rebooted. Informational: nothing in the motion path reads the
+    detector.
+    """
+
+    id = MAVLINK_MSG_ID_OPENMBOT_CONTACT_EVENT
+    msgname = "OPENMBOT_CONTACT_EVENT"
+    fieldnames = ["time_us", "seq", "peak_decel", "jerk", "dv", "confidence", "sonar_range", "speed", "direction", "sonar_state", "flags"]
+    ordered_fieldnames = ["time_us", "seq", "peak_decel", "jerk", "dv", "confidence", "sonar_range", "speed", "direction", "sonar_state", "flags"]
+    fieldtypes = ["uint64_t", "uint32_t", "float", "float", "float", "float", "float", "float", "uint8_t", "uint8_t", "uint8_t"]
+    fielddisplays_by_name: Dict[str, str] = {}
+    fieldenums_by_name: Dict[str, str] = {}
+    fieldunits_by_name: Dict[str, str] = {"time_us": "us", "peak_decel": "m/s/s", "jerk": "m/s/s/s", "dv": "m/s", "sonar_range": "m", "speed": "m/s"}
+    native_format = bytearray(b"<QIffffffBBB")
+    orders = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    lengths = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    array_lengths = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    crc_extra = 171
+    unpacker = struct.Struct("<QIffffffBBB")
+    instance_field = None
+    instance_offset = -1
+
+    def __init__(self, time_us: int, seq: int, peak_decel: float, jerk: float, dv: float, confidence: float, sonar_range: float, speed: float, direction: int, sonar_state: int, flags: int):
+        MAVLink_message.__init__(self, MAVLink_openmbot_contact_event_message.id, MAVLink_openmbot_contact_event_message.msgname)
+        self._fieldnames = MAVLink_openmbot_contact_event_message.fieldnames
+        self._instance_field = MAVLink_openmbot_contact_event_message.instance_field
+        self._instance_offset = MAVLink_openmbot_contact_event_message.instance_offset
+        self.time_us = time_us
+        self.seq = seq
+        self.peak_decel = peak_decel
+        self.jerk = jerk
+        self.dv = dv
+        self.confidence = confidence
+        self.sonar_range = sonar_range
+        self.speed = speed
+        self.direction = direction
+        self.sonar_state = sonar_state
+        self.flags = flags
+
+    def pack(self, mav: "MAVLink", force_mavlink1: bool = False) -> bytes:
+        return self._pack(mav, self.crc_extra, self.unpacker.pack(self.time_us, self.seq, self.peak_decel, self.jerk, self.dv, self.confidence, self.sonar_range, self.speed, self.direction, self.sonar_state, self.flags), force_mavlink1=force_mavlink1)
+
+
+# Define name on the class for backwards compatibility (it is now msgname).
+# Done with setattr to hide the class variable from mypy.
+setattr(MAVLink_openmbot_contact_event_message, "name", mavlink_msg_deprecated_name_property())
+
+
 mavlink_map: Dict[int, Type[MAVLink_message]] = {
     MAVLINK_MSG_ID_OPENMBOT_STATE: MAVLink_openmbot_state_message,
     MAVLINK_MSG_ID_OPENMBOT_PRESENTATION: MAVLink_openmbot_presentation_message,
@@ -754,6 +811,7 @@ mavlink_map: Dict[int, Type[MAVLink_message]] = {
     MAVLINK_MSG_ID_OPENMBOT_POWER: MAVLink_openmbot_power_message,
     MAVLINK_MSG_ID_OPENMBOT_SLAM_STATE: MAVLink_openmbot_slam_state_message,
     MAVLINK_MSG_ID_OPENMBOT_SLAM_WALL: MAVLink_openmbot_slam_wall_message,
+    MAVLINK_MSG_ID_OPENMBOT_CONTACT_EVENT: MAVLink_openmbot_contact_event_message,
 }
 
 
@@ -1497,3 +1555,57 @@ class MAVLink(object):
 
         """
         self.send(self.openmbot_slam_wall_encode(time_us, last_obs_us, x0, y0, x1, y1, obs, map_generation, cycle, wall_index, wall_count, k, frame_id), force_mavlink1=force_mavlink1)
+
+    def openmbot_contact_event_encode(self, time_us: int, seq: int, peak_decel: float, jerk: float, dv: float, confidence: float, sonar_range: float, speed: float, direction: int, sonar_state: int, flags: int) -> MAVLink_openmbot_contact_event_message:
+        """
+        One contact the opt-in passive IMU detector confirmed (docs/CONTACT.md
+        "Telemetry"): the robot hit something, whatever the sonar
+        reported. Sent once immediately when the event is new, then
+        the latest event is repeated at about 1 Hz for 10 s (same
+        seq); skipped while the link is congested. A client keeps an
+        event once per seq: a seq that jumps by more than 1 means
+        events were lost, a seq that goes back (with an older time_us)
+        means the robot rebooted. Informational: nothing in the motion
+        path reads the detector.
+
+        time_us                   : Device clock (esp_timer) at the onset of the contact pulse, accelerometer sample time. [us] (type:uint64_t)
+        seq                       : Events since boot, 1 for the first. (type:uint32_t)
+        peak_decel                : Peak deceleration opposing the travel direction. [m/s/s] (type:float)
+        jerk                      : Steepest rise of the filtered pulse. [m/s/s/s] (type:float)
+        dv                        : Velocity lost in the pulse up to detection (a lower bound when the clipped flag is set). [m/s] (type:float)
+        confidence                : 0.45 to 1; does not separate hits from false events, do not gate on it. (type:float)
+        sonar_range               : Forward sonar range at the event, 0 when none. [m] (type:float)
+        speed                     : Wheel speed before the pulse, positive forward. [m/s] (type:float)
+        direction                 : 0 none, 1 front, 2 front left, 3 front right, 4 rear, 5 rear left, 6 rear right. (type:uint8_t)
+        sonar_state               : 0 absent (no echo), 1 stale, 2 near (valid, at most 0.30 m: expected), 3 far (valid and farther: the sonar missed it), 4 not applicable (rear contact). (type:uint8_t)
+        flags                     : bit0 clipped samples seen in or before the pulse, bit1 masked by a lift hold that ended less than 1 s before the detection. (type:uint8_t)
+
+        """
+        return MAVLink_openmbot_contact_event_message(time_us, seq, peak_decel, jerk, dv, confidence, sonar_range, speed, direction, sonar_state, flags)
+
+    def openmbot_contact_event_send(self, time_us: int, seq: int, peak_decel: float, jerk: float, dv: float, confidence: float, sonar_range: float, speed: float, direction: int, sonar_state: int, flags: int, force_mavlink1: bool = False) -> None:
+        """
+        One contact the opt-in passive IMU detector confirmed (docs/CONTACT.md
+        "Telemetry"): the robot hit something, whatever the sonar
+        reported. Sent once immediately when the event is new, then
+        the latest event is repeated at about 1 Hz for 10 s (same
+        seq); skipped while the link is congested. A client keeps an
+        event once per seq: a seq that jumps by more than 1 means
+        events were lost, a seq that goes back (with an older time_us)
+        means the robot rebooted. Informational: nothing in the motion
+        path reads the detector.
+
+        time_us                   : Device clock (esp_timer) at the onset of the contact pulse, accelerometer sample time. [us] (type:uint64_t)
+        seq                       : Events since boot, 1 for the first. (type:uint32_t)
+        peak_decel                : Peak deceleration opposing the travel direction. [m/s/s] (type:float)
+        jerk                      : Steepest rise of the filtered pulse. [m/s/s/s] (type:float)
+        dv                        : Velocity lost in the pulse up to detection (a lower bound when the clipped flag is set). [m/s] (type:float)
+        confidence                : 0.45 to 1; does not separate hits from false events, do not gate on it. (type:float)
+        sonar_range               : Forward sonar range at the event, 0 when none. [m] (type:float)
+        speed                     : Wheel speed before the pulse, positive forward. [m/s] (type:float)
+        direction                 : 0 none, 1 front, 2 front left, 3 front right, 4 rear, 5 rear left, 6 rear right. (type:uint8_t)
+        sonar_state               : 0 absent (no echo), 1 stale, 2 near (valid, at most 0.30 m: expected), 3 far (valid and farther: the sonar missed it), 4 not applicable (rear contact). (type:uint8_t)
+        flags                     : bit0 clipped samples seen in or before the pulse, bit1 masked by a lift hold that ended less than 1 s before the detection. (type:uint8_t)
+
+        """
+        self.send(self.openmbot_contact_event_encode(time_us, seq, peak_decel, jerk, dv, confidence, sonar_range, speed, direction, sonar_state, flags), force_mavlink1=force_mavlink1)

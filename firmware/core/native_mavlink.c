@@ -29,6 +29,10 @@
 #include "mavlink/mavlink_msg_openmbot_power.h"
 #include "mavlink/mavlink_msg_openmbot_presentation.h"  // private dialect, mavlink/openmbot.xml
 #include "mavlink/mavlink_msg_openmbot_state.h"
+#if OPENMBOT_CONTACT
+#include "mavlink/mavlink_msg_openmbot_contact_event.h"
+#include "contact_feed.h"
+#endif
 #if OPENMBOT_SLAM
 #include "mavlink/mavlink_msg_openmbot_slam_state.h"
 #include "mavlink/mavlink_msg_openmbot_slam_wall.h"
@@ -910,6 +914,31 @@ static void send_slam(int64_t now_us, int64_t *state_sent_us, int64_t *wall_sent
 }
 #endif
 
+#if OPENMBOT_CONTACT
+// IMU contact detector (docs/CONTACT.md "Telemetry"): OPENMBOT_CONTACT_EVENT, low priority. A new event leaves on the first tick with room in the
+// batch; the latest event is then repeated about once a second for CONTACT_RECENT_US so a client that missed it (a lost datagram) still
+// gets it. Reads only the producer's single-slot snapshot.
+enum { CONTACT_REPEAT_US = 1000000, CONTACT_RECENT_US = 10000000 };
+
+static void send_contact(int64_t now_us, int64_t *sent_us, uint32_t *sent_seq) {
+    if (batch_len > BATCH_MAX_LEN / 2) {
+        return;  // congested: a new event is retried on the next tick, a repeat is skipped
+    }
+    contact_wire_event_t e;
+    if (!contact_feed_event_read(&e)) {
+        return;
+    }
+    if (e.seq == *sent_seq && (now_us - *sent_us < CONTACT_REPEAT_US || now_us - e.detect_us > CONTACT_RECENT_US)) {
+        return;
+    }
+    *sent_seq = e.seq;
+    *sent_us = now_us;
+    mavlink_msg_openmbot_contact_event_pack(SYSTEM_ID, MAV_COMP_ID_AUTOPILOT1, &out_message, (uint64_t)e.time_us, e.seq, e.peak_decel, e.jerk,
+        e.dv, e.confidence, e.sonar_range, e.speed, e.direction, e.sonar_state, e.flags);
+    batch_message();
+}
+#endif
+
 static void serve(void *arg) {
     schedule_t heartbeat = {1000000, 0};
     schedule_t status = {1000000, 100000};
@@ -928,6 +957,10 @@ static void serve(void *arg) {
     unsigned post_tries = 0;
     int64_t power_sent_us = 0;
     uint32_t power_key = 0;
+    #endif
+    #if OPENMBOT_CONTACT
+    int64_t contact_sent_us = 0;
+    uint32_t contact_sent_seq = 0;
     #endif
     #if OPENMBOT_SLAM
     int64_t slam_state_sent_us = 0, slam_wall_sent_us = 0;
@@ -1021,6 +1054,9 @@ static void serve(void *arg) {
         send_hw(now_us, &hw_sent_us, &hw_key, &hw_text_us);
         send_post(now_us, &post_sent_us, &post_key, &post_text_us, &post_tries);
         send_power(now_us, &power_sent_us, &power_key);
+        #endif
+        #if OPENMBOT_CONTACT
+        send_contact(now_us, &contact_sent_us, &contact_sent_seq);
         #endif
         #if OPENMBOT_SLAM
         send_slam(now_us, &slam_state_sent_us, &slam_wall_sent_us, &slam_key);  // last: lowest priority of the tick's packets
