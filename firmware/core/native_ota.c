@@ -257,7 +257,7 @@ static uint8_t handle_capture(const uint8_t *payload, size_t length) {
     if (!contact_capture_export_allowed(motion.owner != 0, motion.driving)) {
         return ST_ARMED;
     }
-    static uint8_t extra[CAP_REPLY_EXTRA > CAP_INFO_BYTES ? CAP_REPLY_EXTRA : CAP_INFO_BYTES];  // the Link task is the only user: not on its stack
+    static uint8_t extra[(int)CAP_REPLY_EXTRA > (int)CAP_INFO_BYTES ? (int)CAP_REPLY_EXTRA : (int)CAP_INFO_BYTES];  // the Link task is the only user: not on its stack
     if (payload[0] == OP_CAP_INFO) {
         if (length != 1) {
             return ST_BAD_REQUEST;
