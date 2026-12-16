@@ -12,6 +12,8 @@ The browser below was connected to the physical robot over MAVLink 2. The robot 
 
 Two floor-referenced webcam turns measured 37.9° and 39.0°. Fused yaw measured 41.1° and 40.1° for those turns. Pose-only full turns later agreed with the calibrated camera within 1.4–2.1°. Sweeps with pauses showed 7.2–8.0° disagreement. The [camera comparison](evidence/2026-12-16/camera-keypoint-results.json) and [calibrated odometry results](evidence/2026-12-16/calibrated-odometry.json) cover one robot and one camera setup.
 
+On the stand, the calibrated image stopped the wheels on an explicit stop, lease expiry, host silence and a closed command socket. Each test ended disarmed and the device refused a drive request before a fresh arm. [Raised-wheel stop evidence](evidence/2026-12-16/README.md#raised-wheel-motion-stops).
+
 ### Sonar and onboard SLAM
 
 These wall segments were exported from actual onboard sweep snapshots. Coordinates are local to the corresponding map generation. The [wall cycles](evidence/2026-12-16/onboard-slam-wall-cycles.json) and [short baseline revisit](evidence/2026-12-16/wall-revisit-summary.json) cover repeat observations without independent surveyed wall positions.
