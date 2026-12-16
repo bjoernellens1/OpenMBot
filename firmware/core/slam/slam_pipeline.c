@@ -12,6 +12,7 @@
 #define HP 1.5707963267948966f
 #define D2R(a) ((a) * 0.017453292519943295f)
 #define HALF D2R(15.0f)
+#define SPARSE_SWEEP_STEP D2R(3.5f)
 #define SENSOR_FORWARD_M 0.1065f
 #define SENSOR_HEIGHT_M 0.0605f
 #define MAX_STARTS 72
@@ -51,6 +52,7 @@ static SLAM_BSS struct {
     int begin_pending;
     // sweep buffer
     int nsw;
+    float sweep_step, previous_sweep_yaw;
     uint32_t sw_t0;
     float sw_yaw0;
     // planner
@@ -313,6 +315,14 @@ static void consume_sonar(const rec_t *r) {
     ATTR_IN(A_PLANNER);
     planner_update();
     ATTR_OUT();
+    if (G.sweeping) {
+        // Sample angular spacing before range rejection, so missed echoes do not inflate it.
+        const float gap = fabsf(wrapf(yaw - G.previous_sweep_yaw));
+        if (gap > 0.0f && gap < D2R(10.0f)) {
+            G.sweep_step = G.sweep_step > 0.0f ? 0.9f * G.sweep_step + 0.1f * gap : gap;
+        }
+        G.previous_sweep_yaw = yaw;
+    }
     if (!(r->range > 0.0f) || isinf(r->range)) return;
     if (r->jolt) { G.st.gated++; return; }
     if (!G.z0_set) { G.z0 = r->z; G.z0_set = 1; }
@@ -355,7 +365,7 @@ static int contiguous(const float *beta, int n, float al, const uint8_t *in, uin
     int c = 0;
     for (int i = 1; i < m; i++) if (fabsf(cg_off[i]) < fabsf(cg_off[c])) c = i;
     int lo = c, hi = c;
-    float gap = D2R(5.0f);
+    const float gap = G.sweep_step > SPARSE_SWEEP_STEP ? minf(D2R(11.0f), 2.2f * G.sweep_step) : D2R(5.0f);
     while (hi + 1 < m && cg_off[hi + 1] - cg_off[hi] <= gap) hi++;
     while (lo > 0 && cg_off[lo] - cg_off[lo - 1] <= gap) lo--;
     for (int i = lo; i <= hi; i++) out[cg_id[i]] = 1;
@@ -745,10 +755,11 @@ static int idle_step(void) {
             ATTR_OUT();
         } else if (r.type == REC_BEGIN) {
             SLAM_LOCK(); G.begin_pending--; SLAM_UNLOCK();
-            G.sweeping = 1; G.nsw = 0; G.sw_t0 = G.t_us; G.sw_yaw0 = G.yaw_rel; G.travelled = 0.0f;
+            G.sweeping = 1; G.nsw = 0; G.sweep_step = 0.0f; G.previous_sweep_yaw = G.yaw;
+            G.sw_t0 = G.t_us; G.sw_yaw0 = G.yaw_rel; G.travelled = 0.0f;
         } else if (G.sweeping) {
             G.sweeping = 0;
-            if (G.nsw >= 60) { G.ph = PH_ASM; G.cur = 0; }
+            if (G.nsw >= (G.sweep_step > SPARSE_SWEEP_STEP ? 45 : 60)) { G.ph = PH_ASM; G.cur = 0; }
             else { G.pl_ok = 1; G.pl_x = G.ox; G.pl_y = G.oy; }
         }
     }

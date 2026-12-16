@@ -145,6 +145,27 @@ def test_real_sweeps_and_corrupted_ranges_under_asan_ubsan(exe, exe_san, name):
         assert res["stats"]["gated"] > 0 and res["stats"]["lines"] >= 6          # corrupt poses are dropped, the map survives
 
 
+def test_sparse_sweep_keeps_a_wall_across_missing_echoes(exe):
+    bearing = math.radians(35)
+    distance = 0.9
+    bearings_per_turn = 96
+    events = [("B",)]
+    for i in range(2 * bearings_per_turn):
+        yaw = i * math.tau / bearings_per_turn
+        offset = math.remainder(yaw - bearing, math.tau)
+        shoulder = max(abs(offset) - math.radians(15), 0.0)
+        echo = None
+        if shoulder < math.radians(38) and i % bearings_per_turn % 9:
+            echo = (distance - Q.SF * math.cos(offset)) / math.cos(shoulder)
+        events.append(Q.odo_sample(1_000_000 + i * 100_000, 0, 0, yaw, echo))
+    events.append(("E",))
+    native = Q.run_c(exe, events)
+    reference = Q.run_py(events)
+    assert len(native["lines"]) == len(reference["lines"]) == 1
+    assert native["lines"][0][0] == pytest.approx(distance, abs=0.002)
+    assert Q.compare(native, reference)["max_dc_m"] < 0.0001
+
+
 def test_sweep_request_follows_the_python_sweep_planner(exe):
     """slam_sweep_request(): due for a fresh robot, cleared by the sweep, due again after the distance / uncertainty rule of
     slam.SweepPlanner (checked at every 3rd sample = the 10 Hz planner tick of the sim)."""
