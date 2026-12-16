@@ -9,10 +9,12 @@ enum { SLOT_EMPTY = 0, SLOT_FILLING = 1, SLOT_READY = 2 };
 typedef struct {
     cap_rec_t *rec;
     uint32_t gen;                  // seqlock: odd while the producer writes it
-    uint32_t seq;                  // trigger sequence of the window
-    uint32_t count;                // records in the window
+    uint32_t seq;                  // identity: the trigger sequence assigned at the freeze, different on every reuse
+    uint32_t count;                // records in the window (valid when READY)
     uint32_t trigger_index;        // ring index of the trigger sample, and the position of it inside the window
     uint32_t trigger_pos;
+    uint32_t pre, pre_done, src_pos;  // pre-trigger records to copy, copied so far, ring position of the next one
+    uint32_t post_n;
     int64_t trigger_us;
     uint8_t state, kind;
 } slot_t;
@@ -23,24 +25,41 @@ static struct {
     uint32_t head;                 // records written; atomic (the reader checks it)
     slot_t slot[CAP_SLOTS];
     uint32_t next_slot, fill_slot, fill_left, trigger_seq;
+    bool copying;
     uint32_t mark_req;
     cap_stats_t st;
-    bool attached;
+    cap_timing_t timing;
+    uint32_t (*tick)(void);
+    uint8_t status;
 } cap;
 
-void contact_capture_attach(cap_rec_t *ring, uint32_t capacity, cap_rec_t *slots) {
+void contact_capture_attach(cap_rec_t *ring, uint32_t capacity, cap_rec_t *slots, uint32_t (*tick)(void), uint32_t tick_hz) {
     memset(&cap, 0, sizeof(cap));
-    cap.ring = ring;
-    cap.capacity = capacity;
-    cap.st.capacity = capacity;
-    for (unsigned i = 0; i < CAP_SLOTS; ++i) {
-        cap.slot[i].rec = slots + (size_t)i * CAP_WIN;
+    cap.tick = tick;
+    cap.timing.tick_hz = tick ? tick_hz : 0;
+    if (ring == 0) {
+        cap.status = CAP_ATTACH_NO_RING;
+    } else if (slots == 0) {
+        cap.status = CAP_ATTACH_NO_WINDOWS;
+    } else if (capacity < 2 * CAP_PRE) {
+        cap.status = CAP_ATTACH_BAD_CAPACITY;
+    } else {
+        cap.ring = ring;
+        cap.capacity = capacity;
+        cap.st.capacity = capacity;
+        for (unsigned i = 0; i < CAP_SLOTS; ++i) {
+            cap.slot[i].rec = slots + (size_t)i * CAP_WIN;
+        }
+        cap.status = CAP_ATTACH_OK;
     }
-    cap.attached = ring != 0 && slots != 0 && capacity > CAP_PRE + 2 * CAP_MARGIN;
 }
 
 bool contact_capture_attached(void) {
-    return cap.attached;
+    return cap.status == CAP_ATTACH_OK;
+}
+
+uint8_t contact_capture_attach_status(void) {
+    return cap.status;
 }
 
 void contact_capture_request_mark(void) {
@@ -53,7 +72,8 @@ cap_stats_t contact_capture_stats(void) {
     return s;
 }
 
-// Trigger: pick the slot (the oldest), copy the last CAP_PRE records ending at the sample just written, then let push() append CAP_POST more.
+// Trigger: bookkeeping only. The pre-trigger part is copied from the ring a few records per later sample (CAP_COPY_PER_SAMPLE), so a trigger never
+// costs the IMU task a bulk copy; the ring keeps those records for far longer than the copy takes.
 static void freeze_begin(uint32_t newest_pos, uint32_t newest_index, int64_t t_us, uint8_t kind) {
     slot_t *s = &cap.slot[cap.next_slot];
     const uint32_t id = cap.next_slot;
@@ -65,15 +85,11 @@ static void freeze_begin(uint32_t newest_pos, uint32_t newest_index, int64_t t_u
     __atomic_thread_fence(__ATOMIC_RELEASE);
     s->state = SLOT_FILLING;
     uint32_t pre = newest_index + 1 < CAP_PRE ? newest_index + 1 : CAP_PRE;
-    if (pre > cap.capacity) {
-        pre = cap.capacity;
-    }
-    uint32_t p = (newest_pos + cap.capacity + 1 - pre) % cap.capacity;
-    for (uint32_t i = 0; i < pre; ++i) {
-        s->rec[i] = cap.ring[p];
-        p = p + 1 == cap.capacity ? 0 : p + 1;
-    }
-    s->count = pre;
+    s->pre = pre;
+    s->pre_done = 0;
+    s->src_pos = (newest_pos + cap.capacity + 1 - pre) % cap.capacity;
+    s->post_n = 0;
+    s->count = 0;
     s->trigger_pos = pre - 1;
     s->trigger_index = newest_index;
     s->trigger_us = t_us;
@@ -81,18 +97,22 @@ static void freeze_begin(uint32_t newest_pos, uint32_t newest_index, int64_t t_u
     s->seq = ++cap.trigger_seq;
     cap.fill_slot = id;
     cap.fill_left = CAP_POST;
+    cap.copying = true;
 }
 
 static void freeze_end(void) {
     slot_t *s = &cap.slot[cap.fill_slot];
+    s->count = s->pre + CAP_POST;
     s->state = SLOT_READY;
     __atomic_store_n(&s->gen, s->gen + 1, __ATOMIC_RELEASE);  // even: stable
 }
 
 void contact_capture_push(const cap_rec_t *proto, int64_t t_us, const int16_t a[3], const int16_t g[3], uint8_t flags, uint8_t trigger) {
-    if (!cap.attached) {
+    if (cap.status != CAP_ATTACH_OK) {
         return;
     }
+    const uint32_t tick0 = cap.tick ? cap.tick() : 0;
+    uint32_t copied = 0;
     if (__atomic_load_n(&cap.mark_req, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&cap.mark_req, 0u, __ATOMIC_RELAXED);
         ++cap.st.marks;
@@ -120,9 +140,21 @@ void contact_capture_push(const cap_rec_t *proto, int64_t t_us, const int16_t a[
     cap.pos = cap.pos + 1 == cap.capacity ? 0 : cap.pos + 1;
     __atomic_store_n(&cap.head, index + 1, __ATOMIC_RELEASE);
 
-    if (cap.fill_left > 0) {  // a window is collecting its post-trigger samples
+    if (cap.copying) {  // the pre-trigger part of the window being frozen, a bounded slice per sample
         slot_t *s = &cap.slot[cap.fill_slot];
-        s->rec[s->count++] = *r;
+        uint32_t n = s->pre - s->pre_done;
+        n = n > CAP_COPY_PER_SAMPLE ? CAP_COPY_PER_SAMPLE : n;
+        for (uint32_t i = 0; i < n; ++i) {
+            s->rec[s->pre_done + i] = cap.ring[s->src_pos];
+            s->src_pos = s->src_pos + 1 == cap.capacity ? 0 : s->src_pos + 1;
+        }
+        s->pre_done += n;
+        copied = n;
+        cap.copying = s->pre_done < s->pre;
+    }
+    if (cap.fill_left > 0) {  // post-trigger samples (the trigger sample itself is the last of the pre part: freeze_begin runs below)
+        slot_t *s = &cap.slot[cap.fill_slot];
+        s->rec[s->pre + s->post_n++] = *r;
         if (--cap.fill_left == 0) {
             freeze_end();
         }
@@ -133,6 +165,16 @@ void contact_capture_push(const cap_rec_t *proto, int64_t t_us, const int16_t a[
             ++cap.st.trigger_dropped;  // a window is still filling: this trigger has no window of its own (the ring still holds it)
         } else {
             freeze_begin(my_pos, index, t_us, trigger);
+        }
+    }
+    if (cap.tick) {
+        const uint32_t dt = cap.tick() - tick0;
+        cap_timing_t *t = &cap.timing;
+        t->push_max_ticks = dt > t->push_max_ticks ? dt : t->push_max_ticks;
+        t->copy_max_records = copied > t->copy_max_records ? copied : t->copy_max_records;
+        if (trigger != 0) {
+            t->trigger_last_ticks = dt;
+            t->trigger_max_ticks = dt > t->trigger_max_ticks ? dt : t->trigger_max_ticks;
         }
     }
 }
@@ -146,13 +188,13 @@ static void put64(uint8_t *p, uint64_t v) {
     put32(p + 4, (uint32_t)(v >> 32));
 }
 
-uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], uint32_t feed_resyncs) {
+uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], const cap_timing_t *ft) {
     const cap_stats_t st = contact_capture_stats();
     uint8_t *p = out;
-    *p++ = 1;                      // version
+    *p++ = 2;                      // version
     *p++ = CAP_REC_BYTES;
     *p++ = CAP_SLOTS;
-    *p++ = cap.attached ? 1 : 0;
+    *p++ = cap.status;
     put32(p, st.capacity); p += 4;
     put32(p, st.records); p += 4;
     put32(p, CAP_PRE); p += 4;
@@ -161,7 +203,7 @@ uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[
     put32(p, st.triggers); p += 4;
     put32(p, st.trigger_dropped); p += 4;
     put32(p, st.slot_overwrites); p += 4;
-    put32(p, feed_resyncs); p += 4;
+    put32(p, ft ? ft->resyncs : 0); p += 4;
     put64(p, (uint64_t)now_us); p += 8;
     memcpy(p, sha16, 16); p += 16;
     for (unsigned i = 0; i < CAP_SLOTS; ++i) {
@@ -189,12 +231,25 @@ uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[
         put32(p, tpos); p += 4;  // position of the trigger sample inside the window
         put32(p, (uint32_t)tus); p += 4;  // low 32 bits of the trigger time: the sample record carries the full stamp
     }
+    cap_timing_t t = cap.timing;           // producer-side counters, then the feed's burst timing
+    if (ft) {
+        t.bursts = ft->bursts; t.burst_dt_min_us = ft->burst_dt_min_us; t.burst_dt_max_us = ft->burst_dt_max_us;
+        t.burst_dt_mean_us = ft->burst_dt_mean_us; t.stamp_err_min_us = ft->stamp_err_min_us; t.stamp_err_max_us = ft->stamp_err_max_us;
+        t.stamp_err_abs_mean_us = ft->stamp_err_abs_mean_us; t.samples = ft->samples; t.resyncs = ft->resyncs;
+    }
+    const uint32_t tv[14] = {t.tick_hz, t.push_max_ticks, t.trigger_last_ticks, t.trigger_max_ticks, t.copy_max_records, t.bursts,
+        t.burst_dt_min_us, t.burst_dt_max_us, t.burst_dt_mean_us, (uint32_t)t.stamp_err_min_us, (uint32_t)t.stamp_err_max_us,
+        t.stamp_err_abs_mean_us, t.samples, t.resyncs};
+    for (unsigned i = 0; i < 14; ++i) {
+        put32(p, tv[i]); p += 4;
+    }
     return (uint32_t)(p - out);
 }
 
-uint32_t contact_capture_read(uint8_t buffer, uint32_t index, uint32_t max_n, uint8_t *out, uint8_t *flags) {
+uint32_t contact_capture_read(uint8_t buffer, uint32_t index, uint32_t max_n, uint32_t expect_seq, uint8_t *out, uint8_t *flags, uint32_t *seq) {
     *flags = 0;
-    if (!cap.attached || max_n == 0) {
+    *seq = 0;
+    if (cap.status != CAP_ATTACH_OK || max_n == 0) {
         *flags = CAP_R_UNAVAILABLE;
         return 0;
     }
@@ -227,8 +282,16 @@ uint32_t contact_capture_read(uint8_t buffer, uint32_t index, uint32_t max_n, ui
     }
     const slot_t *s = &cap.slot[buffer - 1];
     const uint32_t gen = __atomic_load_n(&s->gen, __ATOMIC_ACQUIRE);
-    if ((gen & 1u) || s->state != SLOT_READY || index >= s->count) {
-        *flags = (gen & 1u) || s->state != SLOT_READY ? CAP_R_UNAVAILABLE : 0;
+    if ((gen & 1u) || s->state != SLOT_READY) {
+        *flags = CAP_R_UNAVAILABLE;
+        return 0;
+    }
+    *seq = s->seq;
+    if (s->seq != expect_seq) {
+        *flags = CAP_R_OVERWRITTEN;  // the window was reused since the reader looked: it must discard what it has
+        return 0;
+    }
+    if (index >= s->count) {
         return 0;
     }
     const uint32_t n = s->count - index < max_n ? s->count - index : max_n;

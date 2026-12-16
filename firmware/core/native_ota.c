@@ -47,7 +47,7 @@ enum {
     OP_CAP_INFO = 0x20,   // docs/CONTACT.md "Capture": raw IMU capture export, refused while a motion lease is active
     OP_CAP_READ = 0x21,
     OP_CAP_MARK = 0x22,
-    CAP_REPLY_EXTRA = 6 + CAP_READ_MAX * CAP_REC_BYTES,
+    CAP_REPLY_EXTRA = CAP_READ_HEADER + CAP_READ_MAX * CAP_REC_BYTES,
     CAP_READ_MIN_US = 2000,
     #endif
     ST_OK = 0,
@@ -247,14 +247,17 @@ static uint8_t finish_update(void) {
 static uint8_t handle_capture(const uint8_t *payload, size_t length) {
     static int64_t last_read_us;
     if (payload[0] == OP_CAP_MARK) {
+        if (length != 1) {
+            return ST_BAD_REQUEST;  // validated before the flag is touched
+        }
         contact_capture_request_mark();
-        return length == 1 ? ST_OK : ST_BAD_REQUEST;
+        return ST_OK;
     }
     const openmbot_motion_status_t motion = openmbot_motion_status();
     if (!contact_capture_export_allowed(motion.owner != 0, motion.driving)) {
         return ST_ARMED;
     }
-    static uint8_t extra[CAP_REPLY_EXTRA];  // the Link task is the only user: not on its stack
+    static uint8_t extra[CAP_REPLY_EXTRA > CAP_INFO_BYTES ? CAP_REPLY_EXTRA : CAP_INFO_BYTES];  // the Link task is the only user: not on its stack
     if (payload[0] == OP_CAP_INFO) {
         if (length != 1) {
             return ST_BAD_REQUEST;
@@ -264,10 +267,12 @@ static uint8_t handle_capture(const uint8_t *payload, size_t length) {
         if (desc != NULL) {
             memcpy(sha, desc->app_elf_sha256, sizeof(sha));
         }
-        const uint32_t n = contact_capture_info(extra, esp_timer_get_time(), sha, contact_feed_stats().resyncs);
+        cap_timing_t timing;
+        contact_feed_timing(&timing);
+        const uint32_t n = contact_capture_info(extra, esp_timer_get_time(), sha, &timing);
         return reply(ST_OK, extra, n) ? 0xFF : ST_FLASH;
     }
-    if (length != 7 || payload[6] == 0) {  // buffer, index u32, count
+    if (length != 11 || payload[6] == 0) {  // op, buffer, index u32, count, slot identity u32
         return ST_BAD_REQUEST;
     }
     const int64_t now = esp_timer_get_time();
@@ -276,12 +281,17 @@ static uint8_t handle_capture(const uint8_t *payload, size_t length) {
     }
     last_read_us = esp_timer_get_time();
     const uint32_t index = payload[2] | (uint32_t)payload[3] << 8 | (uint32_t)payload[4] << 16 | (uint32_t)payload[5] << 24;
+    const uint32_t expect = payload[7] | (uint32_t)payload[8] << 8 | (uint32_t)payload[9] << 16 | (uint32_t)payload[10] << 24;
     uint8_t flags;
-    const uint32_t n = contact_capture_read(payload[1], index, payload[6], extra + 6, &flags);
+    uint32_t seq;
+    const uint32_t n = contact_capture_read(payload[1], index, payload[6], expect, extra + CAP_READ_HEADER, &flags, &seq);
     extra[0] = flags;
     extra[1] = (uint8_t)n;
-    memcpy(extra + 2, &index, 4);  // little endian target
-    return reply(ST_OK, extra, 6 + (size_t)n * CAP_REC_BYTES) ? 0xFF : ST_FLASH;
+    for (unsigned i = 0; i < 4; ++i) {  // little endian
+        extra[2 + i] = (uint8_t)(index >> (8 * i));
+        extra[6 + i] = (uint8_t)(seq >> (8 * i));
+    }
+    return reply(ST_OK, extra, CAP_READ_HEADER + (size_t)n * CAP_REC_BYTES) ? 0xFF : ST_FLASH;
 }
 #endif
 

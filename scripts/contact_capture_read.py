@@ -52,7 +52,7 @@ def main(argv=None):
         manifest, buffers = cc.read_capture(session.call)
         save(args.out, manifest, buffers, args.jsonl)
         print(json.dumps({k: manifest[k] for k in ("buffers", "sample_rate_hz", "clipped_samples_in_ring", "gaps", "read_overwritten_chunks",
-                                                   "trigger_dropped", "image_sha16")}, sort_keys=True))
+                                                   "trigger_dropped", "image_sha16", "slots_overwritten_during_export", "timing")}, sort_keys=True))
     finally:
         session.close()
     return 0

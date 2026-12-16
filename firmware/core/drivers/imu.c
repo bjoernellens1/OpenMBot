@@ -28,6 +28,7 @@
 #include "../native_mavlink.h"
 #endif
 #if OPENMBOT_CONTACT
+#include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "../contact_capture.h"
 #include "../contact_feed.h"
@@ -822,12 +823,23 @@ bool openmbot_imu_low_power_active(void) {
     return low_power;
 }
 
+#if OPENMBOT_CONTACT
+static uint32_t cap_ticks(void) {
+    return esp_cpu_get_cycle_count();
+}
+#endif
+
 void openmbot_imu_start(void) {
     #if OPENMBOT_CONTACT
-    // docs/CONTACT.md "Capture": the raw sample ring and the frozen windows live in PSRAM, allocated once here (never in the IMU path).
+    // docs/CONTACT.md "Capture": the raw sample ring and the frozen windows live in PSRAM, allocated once here (never in the IMU path). A failed
+    // allocation leaves the capture detached with a status the export reports; nothing partial is kept.
     cap_rec_t *ring = heap_caps_calloc(CAP_RING_DEFAULT, sizeof(cap_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    cap_rec_t *windows = heap_caps_calloc((size_t)CAP_SLOTS * CAP_WIN, sizeof(cap_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    contact_capture_attach(ring, CAP_RING_DEFAULT, windows);
+    cap_rec_t *windows = ring != NULL ? heap_caps_calloc((size_t)CAP_SLOTS * CAP_WIN, sizeof(cap_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    contact_capture_attach(ring, CAP_RING_DEFAULT, windows, cap_ticks, (uint32_t)(CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1000000u));
+    if (!contact_capture_attached()) {
+        heap_caps_free(ring);
+        heap_caps_free(windows);
+    }
     #endif
     xTaskCreateStaticPinnedToCore(imu_task, "core_imu", sizeof(stack), NULL, 3, stack, &task, 1);
 }

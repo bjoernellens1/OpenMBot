@@ -10,6 +10,8 @@ import pytest
 
 from openmbot import contact_capture as cc
 
+cc.CAP_SLOTS_ = 4
+
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "firmware" / "core"
 
@@ -29,8 +31,10 @@ def lib(tmp_path_factory):
                     str(CORE / "contact_capture.c"), str(CORE / "contact_logic.c"), "-lpthread"], check=True, capture_output=True)
     lib = ctypes.CDLL(str(out))
     lib.h_attach.argtypes = [ctypes.c_int]
+    lib.h_attach_fail.argtypes = [ctypes.c_int]
     lib.h_capture.argtypes = [ctypes.POINTER(Stats)]
-    lib.h_read.argtypes = [ctypes.c_int, ctypes.c_uint32, ctypes.c_int, ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint8)]
+    lib.h_read.argtypes = [ctypes.c_int, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32, ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint8),
+                           ctypes.POINTER(ctypes.c_uint32)]
     lib.h_info.argtypes = [ctypes.c_char_p]
     lib.h_begin.argtypes = [ctypes.c_int64, ctypes.c_int32, ctypes.c_uint32, ctypes.c_float, ctypes.c_float, ctypes.c_uint32]
     lib.h_ctx.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.c_int64, ctypes.c_float, ctypes.c_int64, ctypes.c_float]
@@ -50,10 +54,14 @@ def feed(lib, first, n, *, pulse_at=None, a0=lambda i: 0, t0=1_000_000):
             lib.h_sample(-9000 if hit else a0(j), 0, 16384, j % 7)
 
 
-def read(lib, buffer, index, n):
+def read(lib, buffer, index, n, expect=None):
+    """(flags, records); for a window `expect` defaults to the identity the info reports now."""
+    if expect is None:
+        expect = cc.decode_info(_info(lib))["slots"][buffer - 1]["seq"] if 1 <= buffer <= cc.CAP_SLOTS_ else 0
     buf = ctypes.create_string_buffer(n * cc.REC_BYTES)
     flags = ctypes.c_uint8(0)
-    got = lib.h_read(buffer, index, n, buf, ctypes.byref(flags))
+    seq = ctypes.c_uint32(0)
+    got = lib.h_read(buffer, index, n, expect, buf, ctypes.byref(flags), ctypes.byref(seq))
     return flags.value, np.frombuffer(buf.raw[:got * cc.REC_BYTES], dtype=cc.RECORD).copy()
 
 
@@ -137,6 +145,18 @@ def test_unavailable_buffers_are_reported(lib):
     assert read(lib, 0, 0, 24)[0] == cc.R_UNAVAILABLE
 
 
+def _c_read_reply(lib, payload):
+    """What the firmware's OP_CAP_READ handler returns for `payload` (header: flags, n, index, slot identity)."""
+    import struct
+    op, buffer, index, count, identity = struct.unpack("<BBIBI", payload)
+    assert op == cc.OP_CAP_READ and count <= cc.READ_MAX
+    buf = ctypes.create_string_buffer(count * cc.REC_BYTES)
+    flags = ctypes.c_uint8(0)
+    seq = ctypes.c_uint32(0)
+    n = lib.h_read(buffer, index, count, identity, buf, ctypes.byref(flags), ctypes.byref(seq))
+    return struct.pack("<BBII", flags.value, n, index, seq.value) + buf.raw[:n * cc.REC_BYTES]
+
+
 def _info(lib):
     buf = ctypes.create_string_buffer(cc.INFO_BYTES + 8)
     n = lib.h_info(buf)
@@ -152,17 +172,12 @@ def test_batch_reader_round_trip_against_the_c_ring(lib):
     def call(payload):
         if payload[0] == cc.OP_CAP_INFO:
             return _info(lib)
-        op, buffer, index, count = __import__("struct").unpack("<BBIB", payload)
-        assert op == cc.OP_CAP_READ and count <= cc.READ_MAX
-        buf = ctypes.create_string_buffer(count * cc.REC_BYTES)
-        flags = ctypes.c_uint8(0)
-        n = lib.h_read(buffer, index, count, buf, ctypes.byref(flags))
-        return bytes((flags.value, n)) + index.to_bytes(4, "little") + buf.raw[:n * cc.REC_BYTES]
+        return _c_read_reply(lib, payload)
 
     manifest, buffers = cc.read_capture(call, ring_headroom=0, clock=lambda: 1000.0)
     assert set(buffers) == {"ring", "slot0"} and len(buffers["slot0"]) == 400
     assert manifest["buffers"]["ring"] == len(buffers["ring"]) > 700 and manifest["sample_rate_hz"] == pytest.approx(200.0)
-    assert manifest["image_sha16"] == bytes(range(1, 17)).hex() and manifest["feed_resyncs"] == 7 and manifest["gaps"]["ring"] == 0
+    assert manifest["image_sha16"] == bytes(range(1, 17)).hex() and manifest["feed_resyncs"] == 0 and manifest["gaps"]["ring"] == 0
     assert manifest["boot_epoch_host_s"] == pytest.approx(1000.0 - 123.456789) and manifest["clipped_samples_in_ring"] == 0
     assert manifest["read_overwritten_chunks"] == 0
 
@@ -171,9 +186,9 @@ def test_decoder_rejects_a_malformed_blob():
     with pytest.raises(cc.CaptureError):
         cc.decode_info(b"\x00" * 10)
     with pytest.raises(cc.CaptureError):
-        cc.decode_read(b"\x00\x02\x00\x00\x00\x00" + b"\x00" * 39)
-    flags, first, recs = cc.decode_read(b"\x00\x00\x07\x00\x00\x00")
-    assert (flags, first, len(recs)) == (0, 7, 0)
+        cc.decode_read(b"\x00\x02\x00\x00\x00\x00\x01\x00\x00\x00" + b"\x00" * 39)
+    flags, first, recs, seq = cc.decode_read(b"\x00\x00\x07\x00\x00\x00\x09\x00\x00\x00")
+    assert (flags, first, len(recs), seq) == (0, 7, 0, 9)
 
 
 # -- export gate ---------------------------------------------------------------------------------------------------------------------
@@ -194,6 +209,9 @@ def test_ota_ops_check_the_gate_before_serving_anything():
     for call in ("contact_capture_info(", "contact_capture_read("):
         assert body.index(call) > gate
     assert "return ST_ARMED" in body[gate:gate + 200]
+    mark = body[body.index("OP_CAP_MARK"):gate]
+    assert mark.index("length != 1") < mark.index("contact_capture_request_mark()")      # the length is validated before the flag is set
+    assert "length != 11" in body and "expect" in body                                   # a window read names the identity it expects
     full = (CORE / "native_ota.c").read_text()
     assert re.search(r"case OP_CAP_READ:.*?ota\.phase == PHASE_IDLE \? handle_capture", full, re.S)
     assert "CAP_READ_MIN_US" in body                           # rate limit
@@ -217,6 +235,114 @@ def test_producer_path_has_no_blocking_call_or_allocation():
     freeze = src[src.index("static void freeze_begin"):src.index("void contact_capture_push")]
     forbidden = r"\b(malloc|calloc|free|heap_caps\w*|printf\w*|ESP_LOG\w*|vTask\w*|xQueue\w*|xSemaphore\w*|portENTER\w*|usleep|memcpy|memmove|memset|esp_timer\w*)\s*\("
     assert not re.search(forbidden, push + freeze)
-    assert not re.search(r"\b(while|do)\b", push + freeze) and push.count("for (") == 0         # the one loop is the bounded pre-window copy
-    assert freeze.count("for (") == 1 and "CAP_PRE" in freeze
+    assert not re.search(r"\b(while|do)\b", push + freeze) and freeze.count("for (") == 0     # a trigger copies nothing
+    assert push.count("for (") == 1 and "CAP_COPY_PER_SAMPLE" in push
     assert sorted(re.findall(r'#include\s+[<"]([^>"]+)[>"]', src)) == ["contact_capture.h", "string.h"]
+    assert not re.search(r"\bfor\s*\(", push) or push.count("for (") == 1                          # only the bounded slice copy
+
+
+# -- review fixes ----------------------------------------------------------------------------------------------------------------------
+def test_a_trigger_costs_the_imu_task_a_bounded_slice_not_a_bulk_copy(lib):
+    lib.h_init()
+    lib.h_attach(2000)
+    feed(lib, 0, 300, pulse_at=250)
+    feed(lib, 300, 200)
+    lib.h_mark()
+    feed(lib, 500, 1000)
+    info = cc.decode_info(_info(lib))
+    t = info["timing"]
+    assert 0 < t["copy_max_records"] <= 8                                # CAP_COPY_PER_SAMPLE: 200 pre-trigger records spread over 25 samples
+    assert t["trigger_max_ticks"] > 0 and t["trigger_last_ticks"] > 0 and t["push_max_ticks"] >= t["trigger_max_ticks"]
+    assert t["tick_hz"] == 1_000_000_000 and info["slots"][0]["state"] == "ready" and info["slots"][1]["state"] == "ready"
+    for slot in (1, 2):                                                  # the sliced copy still yields the full, contiguous window
+        win = np.concatenate([read(lib, slot, i, 24)[1] for i in range(0, 400, 24)])
+        assert len(win) == 400 and np.all(np.diff(win["t_us"]) == 5000)
+
+
+def test_burst_timing_evidence_is_published(lib):
+    lib.h_init()
+    lib.h_attach(2000)
+    feed(lib, 0, 800)
+    t = cc.decode_info(_info(lib))["timing"]
+    assert t["bursts"] == 199 and t["burst_dt_min_us"] == t["burst_dt_max_us"] == t["burst_dt_mean_us"] == 20000
+    assert t["stamp_err_min_us"] == t["stamp_err_max_us"] == 0 and t["samples"] == 800 and t["resyncs"] == 0
+
+
+def test_attach_failures_leave_the_capture_cleanly_detached(lib):
+    for which, text in ((1, "ring"), (2, "windows"), (3, "capacity")):
+        status = lib.h_attach_fail(which)
+        assert status == {1: 2, 2: 3, 3: 4}[which]
+        feed(lib, 0, 40)                                                 # the producer path is a no-op, no NULL arithmetic
+        assert read(lib, 0, 0, 24)[0] == cc.R_UNAVAILABLE
+        info = cc.decode_info(_info(lib))
+        assert not info["attached"] and text in info["attach_status"]
+        with pytest.raises(cc.CaptureError, match=text):
+            cc.read_capture(lambda p: _info(lib))
+
+
+def _window_reply(seq, n, t0_us, index, first=0):
+    import struct
+    recs = np.zeros(n, cc.RECORD)
+    recs["t_us"] = t0_us + np.arange(n) * 5000
+    return struct.pack("<BBII", 0, n, first, seq) + recs.tobytes()
+
+
+def _fake_info(seq, count=40):
+    import struct
+    head = struct.pack("<BBBBIIIIIIIIIQ16s", 2, 40, 4, 1, 9000, 5000, 200, 200, 0, 1, 0, 0, 0, 1_000_000, bytes(16))
+    slots = struct.pack("<BBHIIII", 2, 1, count, seq, 100, 19, 0) + struct.pack("<BBHIIII", 0, 0, 0, 0, 0, 0, 0) * 3
+    return head + slots + struct.pack("<IIIIIIIIIiiIII", *([0] * 14))
+
+
+def test_a_recycled_slot_between_chunks_is_discarded_not_spliced():
+    """24 + 16 records: the second chunk comes from a recycled slot (other identity, stamped 10 s later)."""
+    replies = iter([_window_reply(7, 24, 1_000_000, 0), _window_reply(8, 16, 11_000_000, 24, first=24)])
+
+    def call(payload):
+        return _fake_info(7) if payload[0] == cc.OP_CAP_INFO else next(replies)
+    manifest, buffers = cc.read_capture(call, ring=False)
+    assert "slot0" not in buffers and manifest["slots_discarded"] == ["slot0"]
+    assert manifest["slots_overwritten_during_export"] == 1 and manifest["read_overwritten_chunks"] == 0
+
+
+def test_a_window_whose_identity_changed_by_the_end_is_discarded():
+    replies = iter([_window_reply(7, 24, 1_000_000, 0), _window_reply(7, 16, 1_120_000, 24, first=24)])
+    infos = iter([_fake_info(7), _fake_info(9)])                          # the slot was recycled right after the last chunk
+
+    def call(payload):
+        return next(infos) if payload[0] == cc.OP_CAP_INFO else next(replies)
+    manifest, buffers = cc.read_capture(call, ring=False)
+    assert "slot0" not in buffers and manifest["slots_overwritten_during_export"] == 1
+
+
+def test_same_identity_with_a_timestamp_jump_is_kept_and_flagged_as_a_gap():
+    replies = iter([_window_reply(7, 24, 1_000_000, 0), _window_reply(7, 16, 11_000_000, 24, first=24)])
+    infos = iter([_fake_info(7), _fake_info(7)])
+
+    def call(payload):
+        return next(infos) if payload[0] == cc.OP_CAP_INFO else next(replies)
+    manifest, buffers = cc.read_capture(call, ring=False)
+    assert len(buffers["slot0"]) == 40 and manifest["gaps"]["slot0"] == 1 and manifest["slots_overwritten_during_export"] == 0
+
+
+def test_a_slot_recycled_during_a_real_export_is_discarded(lib):
+    lib.h_init()
+    lib.h_attach(2000)
+    feed(lib, 0, 300)
+    lib.h_mark()
+    feed(lib, 300, 500)
+    state = {"reads": 0, "t": 800}
+
+    def call(payload):
+        if payload[0] == cc.OP_CAP_INFO:
+            return _info(lib)
+        reply = _c_read_reply(lib, payload)
+        state["reads"] += 1
+        if state["reads"] == 3:                                          # the robot keeps running: four more marks recycle every window
+            for _ in range(4):
+                lib.h_mark()
+                feed(lib, state["t"], 420)
+                state["t"] += 420
+        return reply
+    manifest, buffers = cc.read_capture(call, ring=False)
+    assert "slot0" not in buffers and manifest["slots_overwritten_during_export"] >= 1

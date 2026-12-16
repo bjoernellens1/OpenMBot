@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "contact_capture.h"
 #include "contact_logic.h"
 
 // What the estimator publishes for the per-sample path (about every estimator pass, 15 ms or faster).
@@ -53,3 +54,5 @@ void contact_feed_sample(const int16_t a[3], const int16_t g[3]);
 // MAVLink task: copy of the latest event; false when none or the producer overwrote it on every try.
 bool contact_feed_event_read(contact_wire_event_t *out);
 contact_feed_stats_t contact_feed_stats(void);
+// Burst timing evidence for the capture info (arrival interval and stamp error against the sample grid, microseconds).
+void contact_feed_timing(cap_timing_t *t);

@@ -180,7 +180,7 @@ FORBIDDEN = (r"\b(malloc|calloc|realloc|free|heap_caps_\w+|printf|fprintf|snprin
 def test_imu_hook_and_the_per_sample_path_call_nothing_forbidden():
     imu = (CORE / "drivers/imu.c").read_text()
     blocks = re.findall(r"#if OPENMBOT_CONTACT\n(.*?)#endif", imu, re.S)
-    assert len(blocks) == 4, "include, begin, sample hooks and the capture storage in openmbot_imu_start"
+    assert len(blocks) == 5, "include, begin, sample hooks, the cycle counter and the capture storage in openmbot_imu_start"
     hook = re.sub(r"//[^\n]*", "", "\n".join(blocks[1:3]))
     calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", hook))
     assert calls == {"contact_feed_begin", "contact_feed_sample", "openmbot_motion_command_word"}, calls
@@ -197,7 +197,7 @@ def test_imu_hook_and_the_per_sample_path_call_nothing_forbidden():
     # the whole file: no allocation, logging, blocking or ESP-IDF include; init is the only memset user
     assert not re.search(FORBIDDEN.replace("|memset", ""), feed.replace("memset(", "MEMSET("))
     assert sorted(re.findall(r'#include\s+[<"]([^>"]+)[>"]', feed)) == ["contact_capture.h", "contact_feed.h", "string.h"]
-    assert feed.count("memset(") == 3 and "contact_feed_init" in feed[:feed.index("memset(") + 200]
+    assert feed.count("memset(") == 4 and "contact_feed_init" in feed[:feed.index("memset(") + 200]
 
 
 def test_default_build_does_not_compile_the_wiring():

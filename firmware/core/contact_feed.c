@@ -36,6 +36,10 @@ typedef struct {
     float range_ms2;
     uint32_t event_seq;
     contact_feed_stats_t stats;
+    int64_t last_newest_us;
+    uint64_t dt_sum, err_abs_sum;
+    uint32_t dt_min, dt_max, dt_n;
+    int32_t err_min, err_max;
 } feed_t;
 
 static ctx_slot_t ctx_slot;
@@ -167,11 +171,25 @@ void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, 
     }
     f->period_us = period;
     const int64_t first = newest_us - (int64_t)(samples - 1) * period;
+    if (f->last_newest_us != 0 && newest_us > f->last_newest_us) {   // timing evidence: arrival interval of the bursts on the device clock
+        const uint32_t dt = (uint32_t)(newest_us - f->last_newest_us);
+        f->dt_min = f->dt_n == 0 || dt < f->dt_min ? dt : f->dt_min;
+        f->dt_max = dt > f->dt_max ? dt : f->dt_max;
+        f->dt_sum += dt;
+        ++f->dt_n;
+    }
+    f->last_newest_us = newest_us;
     if (!f->clock_ok) {
         f->t_next = first;
         f->clock_ok = true;
     } else {
         const int64_t err = first - f->t_next;
+        if (err < 100000 && err > -100000) {
+            const int32_t e32 = (int32_t)err;
+            f->err_min = e32 < f->err_min ? e32 : f->err_min;
+            f->err_max = e32 > f->err_max ? e32 : f->err_max;
+            f->err_abs_sum += (uint64_t)(e32 < 0 ? -e32 : e32);
+        }
         if (err > CLOCK_JUMP_US || err < -CLOCK_JUMP_US) {
             detector_reset(f);
             ++f->stats.resyncs;
@@ -228,6 +246,20 @@ void contact_feed_sample(const int16_t a[3], const int16_t g[3]) {
 
 contact_feed_stats_t contact_feed_stats(void) {
     return feed.stats;
+}
+
+void contact_feed_timing(cap_timing_t *t) {
+    const feed_t *f = &feed;
+    memset(t, 0, sizeof(*t));
+    t->bursts = f->dt_n;
+    t->burst_dt_min_us = f->dt_min;
+    t->burst_dt_max_us = f->dt_max;
+    t->burst_dt_mean_us = f->dt_n ? (uint32_t)(f->dt_sum / f->dt_n) : 0;
+    t->stamp_err_min_us = f->err_min;
+    t->stamp_err_max_us = f->err_max;
+    t->stamp_err_abs_mean_us = f->dt_n ? (uint32_t)(f->err_abs_sum / f->dt_n) : 0;
+    t->samples = f->stats.samples;
+    t->resyncs = f->stats.resyncs;
 }
 
 #ifdef CONTACT_FEED_TEST

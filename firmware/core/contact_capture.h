@@ -19,8 +19,10 @@ enum {
     CAP_WIN = CAP_PRE + CAP_POST,
     CAP_RING_DEFAULT = 9000,       // 45 s at 200 Hz, 360 000 bytes
     CAP_READ_MAX = 24,             // records per read reply (960 bytes)
+    CAP_READ_HEADER = 10,          // reply header: flags u8, n u8, index u32, slot identity (trigger seq) u32
+    CAP_COPY_PER_SAMPLE = 8,       // at most this many records of a frozen window's pre-trigger part are copied per IMU sample
     CAP_MARGIN = 64,               // a ring read must stay this many records behind the writer
-    CAP_INFO_BYTES = 4 + 4 * 4 + 5 * 4 + 8 + 16 + CAP_SLOTS * 20,
+    CAP_INFO_BYTES = 4 + 4 * 4 + 5 * 4 + 8 + 16 + CAP_SLOTS * 20 + 14 * 4,
 };
 
 // cap_rec_t.flags
@@ -29,6 +31,8 @@ enum { CAP_F_UP_VALID = 1, CAP_F_WHEEL_FRESH = 2, CAP_F_CLIPPED = 4, CAP_F_EVENT
 enum { CAP_KIND_EVENT = 1, CAP_KIND_MARK = 2 };
 // read status flags
 enum { CAP_R_OVERWRITTEN = 1, CAP_R_UNAVAILABLE = 2 };
+// attach status (info byte 3): 1 = capturing
+enum { CAP_ATTACH_NONE = 0, CAP_ATTACH_OK = 1, CAP_ATTACH_NO_RING = 2, CAP_ATTACH_NO_WINDOWS = 3, CAP_ATTACH_BAD_CAPACITY = 4 };
 
 typedef struct __attribute__((packed)) {
     int64_t t_us;                  // device clock (esp_timer) of the sample
@@ -50,9 +54,22 @@ typedef struct {
     uint32_t marks;
 } cap_stats_t;
 
-// Platform: hand over the storage once, before the IMU task runs. ring: capacity records, slots: CAP_SLOTS * CAP_WIN records.
-void contact_capture_attach(cap_rec_t *ring, uint32_t capacity, cap_rec_t *slots);
+// Timing evidence published with the capture info (docs/CONTACT.md "Capture"). Cycle counts are in the platform's tick unit (tick_hz).
+typedef struct {
+    uint32_t tick_hz;
+    uint32_t push_max_ticks, trigger_last_ticks, trigger_max_ticks;   // per-sample producer cost, and the cost of a sample that triggers a freeze
+    uint32_t copy_max_records;                                        // most records copied by one push (bounded by CAP_COPY_PER_SAMPLE)
+    uint32_t bursts, burst_dt_min_us, burst_dt_max_us, burst_dt_mean_us;  // FIFO burst arrival interval (device clock of the newest sample)
+    int32_t stamp_err_min_us, stamp_err_max_us;                       // burst stamp against the sample grid before the slew
+    uint32_t stamp_err_abs_mean_us, samples, resyncs;
+} cap_timing_t;
+
+// Platform: hand over the storage once, before the IMU task runs. ring: capacity records, slots: CAP_SLOTS * CAP_WIN records. Either NULL (an allocation
+// failed) or too small a ring leaves the capture detached with a status in the info; the caller then frees what it allocated. tick: monotonic counter
+// read around each push (the CPU cycle counter on the robot), tick_hz its rate; NULL = no timing.
+void contact_capture_attach(cap_rec_t *ring, uint32_t capacity, cap_rec_t *slots, uint32_t (*tick)(void), uint32_t tick_hz);
 bool contact_capture_attached(void);
+uint8_t contact_capture_attach_status(void);
 // IMU task: one sample. trigger = 0 none, else CAP_KIND_*. A pending host mark turns into a trigger on this sample.
 void contact_capture_push(const cap_rec_t *proto, int64_t t_us, const int16_t a[3], const int16_t g[3], uint8_t flags, uint8_t trigger);
 
@@ -61,10 +78,12 @@ void contact_capture_request_mark(void);
 cap_stats_t contact_capture_stats(void);
 
 // Reader (Link task), only while disarmed. Fills CAP_INFO_BYTES, little endian; returns the length.
-uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], uint32_t feed_resyncs);
+uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], const cap_timing_t *feed_timing);
 // buffer 0 = the ring (index = absolute record index), 1..CAP_SLOTS = a frozen window (index within the window).
-// Copies up to max_n records into out (n * CAP_REC_BYTES) and returns the number copied; *flags gets CAP_R_*.
-uint32_t contact_capture_read(uint8_t buffer, uint32_t index, uint32_t max_n, uint8_t *out, uint8_t *flags);
+// Copies up to max_n records into out (n * CAP_REC_BYTES) and returns the number copied; *flags gets CAP_R_*. For a window, expect_seq must be the
+// identity (trigger sequence) the reader saw in the info: a window that was reused since reads as CAP_R_OVERWRITTEN, and *seq returns the identity
+// of the window the records came from (0 for the ring).
+uint32_t contact_capture_read(uint8_t buffer, uint32_t index, uint32_t max_n, uint32_t expect_seq, uint8_t *out, uint8_t *flags, uint32_t *seq);
 
 // Export gate: true when the Link task may serve ring or slot reads (no motion lease, nothing driving).
 bool contact_capture_export_allowed(bool lease_active, bool driving);
