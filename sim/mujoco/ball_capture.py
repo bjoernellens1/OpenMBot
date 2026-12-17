@@ -81,8 +81,8 @@ class PitchRecovery:
         if self.settling_started_s is not None:
             age = time_s - self.settling_started_s
             blend = np.clip(age/.20, 0., 1.) * np.clip((3.-age)/.45, 0., 1.)
-            settling_features = features[[2, 4, 6, 1, 5]]
-            correction += blend*(self.settling_gains @ settling_features)
+            settling_features = np.r_[features[[2, 4, 6, 1, 5, 3, 7]], features[1]*pitch_error]
+            correction += blend*(self.settling_gains @ settling_features[:self.settling_gains.shape[1]])
         return correction
 
 

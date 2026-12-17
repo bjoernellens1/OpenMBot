@@ -354,15 +354,16 @@ In the matched nominal replay the controller keeps support for 60 s with
 after about 1.34 s. The negative-pitch replay holds for 60 s after a
 −5° release. The pitch correction runs during the first 2.8 s. A second
 correction starts when the measured pitch enters the settling band and
-fades out over three seconds. Both stages use the balance controller's
-sensor features and 23% duty cap.
+fades out over three seconds. Settling also uses the measured roll rate,
+wheel speed difference, and the product of roll and pitch error. Both
+stages use the balance controller's sensor features and 23% duty cap.
 
-On matched native replays near −5° pitch with roll offsets up to 0.47°,
-the settling controller kept tire support for 60 s in 18 of 24 cases.
-The preceding controller held for 60 s in 4 of 24. The cases used a
-300 mm sphere, 1.425–1.478 kg mass, 0.66–0.74 tyre friction, and
-1 ms or 0.5 ms physics steps. The shortest refined hold was 12.64 s.
-The chassis can keep rotating during a supported replay.
+On 24 matched native replays near −5° pitch with roll offsets up to 0.51°,
+the controller kept tire support for 60 s in 22 cases, up from 14.
+The cases used a 300 mm sphere, 1.43–1.47 kg mass, 0.67–0.75 tyre friction,
+and 1 ms, 0.5 ms, or 0.25 ms physics steps. On another 15 releases, both
+controllers held for 60 s in 13 cases and the shortest hold rose from
+5.95 s to 11.72 s. The chassis can keep rotating during a supported replay.
 
 [Pitch recovery checkpoint](../../docs/evidence/2026-12-17/stock-ball-pitch-recovery.json)
 
