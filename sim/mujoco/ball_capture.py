@@ -48,27 +48,42 @@ class MovingRelease(Trial):
 
 
 class PitchRecovery:
-    """Apply the learned correction to a sufficiently negative pitch offset."""
+    """Recover negative pitch, then damp the remaining coupled pitch and roll."""
 
     def __init__(self, checkpoint):
         self.knots = np.asarray(checkpoint["pulse_knot_s"])
         self.pulse = np.asarray(checkpoint["common_differential_pulse"])
         self.gains = np.asarray(checkpoint["common_differential_feedback"])
+        settling = checkpoint.get("common_differential_settling")
+        self.settling_gains = None if settling is None else np.asarray(settling)
         self.active = False
+        self.settling_started_s = None
 
     def __call__(self, features, tick):
         pitch_error = features[2]
         if tick == 0:
             self.active = pitch_error < -.60
+            self.settling_started_s = None
         if not self.active:
             return np.zeros(2)
+        time_s = tick*SHIELD_DT
         sample_time = (tick // TICKS_PER_WRITE)*WRITE_DT
         pulse = np.array([np.interp(sample_time, self.knots, channel, right=0.)
                           for channel in self.pulse.T])
         gate = np.clip((abs(pitch_error)-.18)/.48, 0., 1.)
         correction_features = np.array((-pitch_error, features[4], features[6]))
-        fade = np.clip((2.8-tick*SHIELD_DT)/.40, 0., 1.)
-        return fade*(pulse + gate*(self.gains @ correction_features))
+        fade = np.clip((2.8-time_s)/.40, 0., 1.)
+        correction = fade*(pulse + gate*(self.gains @ correction_features))
+        if self.settling_gains is None:
+            return correction
+        if self.settling_started_s is None and abs(pitch_error) < .43:
+            self.settling_started_s = time_s
+        if self.settling_started_s is not None:
+            age = time_s - self.settling_started_s
+            blend = np.clip(age/.20, 0., 1.) * np.clip((3.-age)/.45, 0., 1.)
+            settling_features = features[[2, 4, 6, 1, 5]]
+            correction += blend*(self.settling_gains @ settling_features)
+        return correction
 
 
 def replay_capture(*, angle, duration, controller, inward_roll_rate=0., yaw_rate=0., trace=None):

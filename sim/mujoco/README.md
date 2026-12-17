@@ -342,6 +342,8 @@ then integrates the two unconstrained bodies without any external input.
 /tmp/mbot-mjx/bin/python -m sim.mujoco.ball_capture \
   --controller pitch --pitch -5 --seconds 60 --trace --out /tmp/mbot-pitch-capture
 /tmp/mbot-mjx/bin/python -m sim.mujoco.ball_capture \
+  --controller pitch --roll 0.31 --pitch -5.1 --seconds 60 --out /tmp/mbot-mixed-capture
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_capture \
   --roll 5 --inward-rate 6 --seconds 60 --out /tmp/mbot-moving-roll
 /tmp/mbot-mjx/bin/python -m sim.mujoco.ball_capture \
   --roll 5 --out /tmp/mbot-static-roll
@@ -350,9 +352,17 @@ then integrates the two unconstrained bodies without any external input.
 In the matched nominal replay the controller keeps support for 60 s with
 6°/s of inward motion. The same tilt released at rest loses tire support
 after about 1.34 s. The negative-pitch replay holds for 60 s after a
-−5° release. The pitch correction runs during the first 2.8 s and uses
-the feedback features available to the balance controller. Simultaneous
-roll offsets can still cause tire liftoff.
+−5° release. The pitch correction runs during the first 2.8 s. A second
+correction starts when the measured pitch enters the settling band and
+fades out over three seconds. Both stages use the balance controller's
+sensor features and 23% duty cap.
+
+On matched native replays near −5° pitch with roll offsets up to 0.47°,
+the settling controller kept tire support for 60 s in 18 of 24 cases.
+The preceding controller held for 60 s in 4 of 24. The cases used a
+300 mm sphere, 1.425–1.478 kg mass, 0.66–0.74 tyre friction, and
+1 ms or 0.5 ms physics steps. The shortest refined hold was 12.64 s.
+The chassis can keep rotating during a supported replay.
 
 [Pitch recovery checkpoint](../../docs/evidence/2026-12-17/stock-ball-pitch-recovery.json)
 
