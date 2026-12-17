@@ -311,7 +311,13 @@ times radius squared. Use `0.4` for a uniform solid sphere and
 `policy.json` records the seed, sphere, weights and MJX hold per start after
 each generation. The final candidate replays on native MuJoCo from rest and
 from the four B2 held-out ±5° perturbations. Use `--resume` to seed another
-population with saved weights. To evaluate an existing checkpoint on the
+population with saved weights. Add `--select-native` to also replay the
+initializer and each distinct generation leader on the training starts at
+`--replay-seconds`. Selection prioritizes the worst and mean support times,
+then prefers the smaller heading excursion when both times match. The
+checkpoint preserves both the selected and the best MJX weights.
+
+To evaluate an existing checkpoint on the
 same sphere without training or using a GPU, run:
 
 ```sh
@@ -321,5 +327,5 @@ same sphere without training or using a GPU, run:
 ```
 
 The native replay writes `replay.json` and checks loaded tire contact at
-every millisecond. Use these results to assess whether the hold observed in
-MJX transfers to native MuJoCo.
+every millisecond. It records the heading change through complete revolutions
+so a long balance run also shows whether the robot held its heading.
