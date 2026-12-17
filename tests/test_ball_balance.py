@@ -109,3 +109,17 @@ def test_stationary_trace_reports_loaded_contacts_at_finer_step():
     assert all(load > .01 for load in first["normal_load_n"].values())
     assert len(second["body_gyro_rad_s"]) == 3
     assert len(second["wheel_torque_nm"]) == 2
+
+
+def test_stationary_replay_initializes_inward_roll_at_the_selected_step():
+    pytest.importorskip("jax")
+    from sim.mujoco.ball_stationary import REFINED_CHECKPOINT, ROLL_CHECKPOINT, replay
+
+    checkpoint = json.loads(REFINED_CHECKPOINT.read_text())
+    checkpoint["roll_recovery"] = json.loads(ROLL_CHECKPOINT.read_text())["capture"]
+    trace = StringIO()
+    result = replay(checkpoint, .040, dt=.0005, tilt=(5., 0.), inward_roll_rate=9., trace=trace)
+    first = json.loads(trace.getvalue().splitlines()[0])
+    assert first["support"] == 7
+    assert np.rad2deg(first["body_gyro_rad_s"][0]) == pytest.approx(-9., abs=.3)
+    assert result["initial_inward_roll_rate_deg_s"] == 9.

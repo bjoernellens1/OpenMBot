@@ -384,6 +384,24 @@ By the time both motors first reached positive 23% duty, pitch had risen
 lifted at 1.17–1.20 s. The matched ±2.45° releases held for 12 s.
 [Contact load and timestep results](../../docs/evidence/2026-12-17/stock-inflatable-roll-contact-loss.json)
 
+To start the refined inflatable sphere and chassis in coherent motion, set
+`--inward-rate` for roll toward level and `--yaw-rate` for heading rate.
+These flags set the simulated initial velocities. The controller responds
+to the simulated IMU and encoders throughout the replay.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --profile refined --roll-recovery \
+  --seconds 60 --tilt 5 0 --inward-rate 9 --trace --out /tmp/mbot-gym-ball-moving-roll
+```
+
+The nominal +5° and −5° releases both held for 60 s at 9°/s inward.
+In 16 paired cases with varied ball mass, friction, compliance, sensor
+bias, and initial yaw rate, 12 held from the moving release and finished
+with at least 55.6 s of steady balance. Peak drift in those 12 cases was
+5.2–13.2 cm. None of the matched cases without inward roll held, and the
+5° static release remains outside the demonstrated recovery range.
+[Paired moving release results](../../docs/evidence/2026-12-17/stock-inflatable-moving-roll-capture.json)
+
 ### Two-speed forward course on the inflatable sphere
 
 The course commands 12 mm/s, turns 90° while moving, changes to 9 mm/s, and

@@ -21,10 +21,10 @@ PITCH_CHECKPOINT = (Path(__file__).resolve().parents[2] /
 class MovingRelease(Trial):
     """Match the robot and sphere velocities at a tilted simulation release."""
 
-    def __init__(self, ball, inward_roll_rate, yaw_rate):
+    def __init__(self, ball, inward_roll_rate, yaw_rate, *, dt=.001):
         self.inward_roll_rate = np.deg2rad(inward_roll_rate)
         self.yaw_rate = np.deg2rad(yaw_rate)
-        super().__init__(ball)
+        super().__init__(ball, dt)
 
     def reset(self, *, roll_deg=0., pitch_deg=0.):
         super().reset(roll_deg=roll_deg, pitch_deg=pitch_deg)
