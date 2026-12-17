@@ -116,6 +116,12 @@ After physical Core works, add explicitly enabled F3/mBlock connection and thin 
 
 Keep one deterministic world model and SDK. Fast simulation for daily tests, QEMU for actual firmware/UART2 and recovery, real hardware for physical behavior and timing. QEMU UART2 works; the ESP Emulator UART2 gap remains. Reuse the current witnesses. Defer advanced 3D, browser MCU emulation and rich accessories until needed. After physical Core, add one optional host-side [digital twin dashboard](docs/ARCHITECTURE.md#digital-twin-live-emulated-simulated-and-replayed) using an existing browser viewer, standard ROS message schemas and one URDF. A small optional no-ROS adapter and the existing ROS driver share data conversion, model and layout; comprehensive Gazebo simulation is a research extension. No custom renderer, duplicate frontend, new active milestone or research dependencies for ordinary users.
 
+### Deferred simulation research: unmodified mBot2 on a ball
+
+[Ball Balance feasibility (#151)](https://github.com/bjoernellens1/OpenMBot/issues/151) extends the existing physics/wheelie work, not the physical Core milestone. Use only the original mBot2 tyres, two motors/encoders, passive caster and onboard sensors, with a freely rolling sphere as the only added object. Begin entirely in Gazebo/MuJoCo: reuse the existing Gazebo bench, shared geometry and mass/drive model, including the candidate STEP refinement (#144); reuse the local MuJoCo wheelie harness if available. No separate geometry, runtime, estimator or visualization stack.
+
+First deliver one reproducible contact and motor-pulse experiment at a plausible 200–300 mm sphere diameter (the analytic contact screen in #151 is not a physics result). Check chassis/quad clearance, contact forces, slip, CoM alignment and passive stability; then assess two-input stabilizability and sensor observability. Only if feasible, implement a classical balancing and steering baseline and optionally train an RL policy on the same inputs and motor limits. Stop and record a negative feasibility result if the unmodified contact/actuation configuration cannot support the behavior. No hardware modifications, actuation or physical release claims.
+
 ## OpenMBot Core qualification
 
 [Core architecture](docs/CORE.md) defines the native runtime and detailed data/measurement contracts. Track the physical milestone in #61. Integrate ready work rather than create additional witnesses for its own sake.
