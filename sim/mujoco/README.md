@@ -330,6 +330,32 @@ The native replay writes `replay.json` and checks loaded tire contact at
 every millisecond. It records the heading change through complete revolutions
 so a long balance run also shows whether the robot held its heading.
 
+## Ball capture replays
+
+The capture runner compares the learned balance policy, the learned pitch
+correction, and motors off on the same sphere. Roll and pitch are release
+offsets from the seated pose. `--inward-rate` sets an initial roll velocity
+toward level. The runner matches the initial chassis and sphere velocities,
+then integrates the two unconstrained bodies without any external input.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_capture \
+  --controller pitch --pitch -5 --seconds 60 --trace --out /tmp/mbot-pitch-capture
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_capture \
+  --roll 5 --inward-rate 6 --seconds 60 --out /tmp/mbot-moving-roll
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_capture \
+  --roll 5 --out /tmp/mbot-static-roll
+```
+
+In the matched nominal replay the controller keeps support for 60 s with
+6°/s of inward motion. The same tilt released at rest loses tire support
+after about 1.34 s. The negative-pitch replay holds for 60 s after a
+−5° release. The pitch correction runs during the first 2.8 s and uses
+the feedback features available to the balance controller. Simultaneous
+roll offsets can still cause tire liftoff.
+
+[Pitch recovery checkpoint](../../docs/evidence/2026-12-17/stock-ball-pitch-recovery.json)
+
 ## Ball navigation replays
 
 The navigation demonstrator uses the saved stock sensor-feedback balance
