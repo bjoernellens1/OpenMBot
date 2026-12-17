@@ -346,6 +346,28 @@ retained support. All 3° and 5° releases lost support.
 [Roll checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-refined-roll-policy.json) ·
 [Paired release evidence](../../docs/evidence/2026-12-17/stock-inflatable-refined-roll-holdout.json)
 
+### Two-speed forward course on the inflatable sphere
+
+The course commands 12 mm/s, turns 90° while moving, changes to 9 mm/s, and
+brakes into a 30-second stopped window. A 40-second simulated flat-floor
+calibration estimates the accelerometer offset before the ball run. The
+controller uses stock IMU and encoder signals on the 384-segment simulation
+mesh. The report scores ball translation along the sonar heading and tracks
+drift after braking.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --turn right --trace --out /tmp/mbot-ball-course
+```
+
+In 12 fresh native replays with left and right turns, varied ball properties,
+motor torque and sensor offsets, each ball traveled more than 1 m along the
+sonar heading. Both tyres stayed supported. Each finished within 5° of its
+90° heading target, drifted under 13 mm during the stopped window, and held
+steady for at least 4.5 terminal seconds. The command records the measured
+speed of each plateau and writes a pose trace when requested.
+[Course checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-course-policy.json) ·
+[Course replays](../../docs/evidence/2026-12-17/stock-inflatable-course-replays.json)
+
 ## Batched JAX/MJX rollout pilot
 
 The optional pilot runs the detailed stock model through MJX-JAX with the

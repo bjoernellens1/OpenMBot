@@ -13,6 +13,7 @@ from openmbot.model.mbot2_spec import IMU_XYZ
 from sim.mujoco.ball_balance import Ball, SHIELD_DT, Trial, WRITE_DT
 from sim.mujoco.ball_controls import imu_attitude_at_rest, support_signature
 from sim.mujoco.ball_learning import FEATURE_NAMES, TICKS_PER_WRITE, attitude, observation, write_report
+from sim.mujoco.robot_model import stock_model
 
 
 CHECKPOINT = (Path(__file__).resolve().parents[2] /
@@ -32,6 +33,28 @@ def simulated_imu(data, accel_bias):
              + np.cross(data.qacc[3:6], IMU_OFFSET)
              + np.cross(gyro, np.cross(gyro, IMU_OFFSET)) + accel_bias)
     return attitude(np, data.qpos), gyro, accel
+
+
+def calibrate_rest_imu(accel_bias, dt, tire_segments):
+    """Estimate accelerometer bias while the stock robot rests on the floor."""
+    bias = np.asarray(accel_bias, dtype=float)
+    model = mujoco.MjModel.from_xml_string(*stock_model(dt=dt, tire_segments=tire_segments))
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    steps = round(SHIELD_DT/dt)
+    first_sample = round(6. / SHIELD_DT)
+    samples = []
+    max_gyro = 0.
+    for tick in range(round(40. / SHIELD_DT)):
+        mujoco.mj_step(model, data, steps)
+        if tick >= first_sample and tick % IMU_TICKS == 0:
+            mujoco.mj_forward(model, data)
+            tilt, gyro, accel = simulated_imu(data, bias)
+            roll, pitch = tilt
+            orientation = Rotation.from_euler("ZYX", (0., -pitch, roll))
+            samples.append(accel - orientation.inv().apply(-model.opt.gravity))
+            max_gyro = max(max_gyro, float(np.linalg.norm(gyro)))
+    return np.mean(samples, axis=0), max_gyro
 
 
 class TravelEstimate:

@@ -96,10 +96,13 @@ class StationaryFeedback:
         self.last_accel = world_accel
         self.last_gyro = gyro
 
-    def command(self, encoder_degrees, voltage, command_history, tick):
+    def _measure_wheel_rate(self, encoder_degrees):
         self.encoders.append(np.deg2rad(encoder_degrees))
         span = len(self.encoders) - 1
-        wheel_rate = (self.encoders[-1] - self.encoders[0])/(WRITE_DT*span) if span else np.zeros(2)
+        return (self.encoders[-1] - self.encoders[0])/(WRITE_DT*span) if span else np.zeros(2)
+
+    def command(self, encoder_degrees, voltage, command_history, tick):
+        wheel_rate = self._measure_wheel_rate(encoder_degrees)
         arm = self.rotation.apply(self.arm)
         spin = self.rotation.apply(self.last_gyro + self.wheel_to_spin @ wheel_rate)
         angular_velocity = np.cross(self.rotation.apply(self.last_gyro), arm)
