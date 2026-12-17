@@ -313,6 +313,22 @@ releases still lose a driven tyre within about 1 s.
 [Learned checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-recovery-policy.json)
 and [held-out comparison](../../docs/evidence/2026-12-17/stock-inflatable-recovery-replay.json).
 
+Select `--profile refined` for the calibrated 192-segment tyre mesh. Its
+learned correction uses 55% of the original residual duty gains.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --profile refined --recovery \
+  --seconds 12 --tilt .010 -.014 --push 0 -.12 -.007 0 --out /tmp/mbot-refined-side-push
+```
+
+In the nominal refined-mesh replay, the classical controller held for 60 s
+with less than 1 mm peak drift. In 24 held-out push trials, both controllers
+kept both tyres supported for 30 s. The learned correction settled within
+5 cm of the starting position in 20 trials. The classical controller did
+so in zero trials. Median peak drift fell from 55.7 cm to 3.0 cm.
+[Refined checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-refined-stationary-policy.json) ·
+[Paired push evidence](../../docs/evidence/2026-12-17/stock-inflatable-refined-push-holdout.json)
+
 ## Batched JAX/MJX rollout pilot
 
 The optional pilot runs the detailed stock model through MJX-JAX with the
