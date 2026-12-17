@@ -1,6 +1,6 @@
 # Robot model
 
-One description, every format derived. [`openmbot/model/mbot2_spec.py`](../openmbot/model/mbot2_spec.py) holds the kinematic tree, wheel radius, width and track, masses, every named frame, the materials and the part geometry recipe. Nothing else hand-maintains a dimension or a frame. `python3 scripts/gen_robot_model.py` (deterministic, needs `trimesh`) writes everything below; `--check` fails when a committed file is stale, and `tests/test_robot_model.py` enforces that.
+[`openmbot/model/mbot2_spec.py`](../openmbot/model/mbot2_spec.py) holds the kinematic tree, dimensions, masses, frames, materials and part geometry. Run `python3 scripts/gen_robot_model.py` with `trimesh==4.12.2` to reproduce the committed GLB node layout. The `--check` option and `tests/test_robot_model.py` verify the generated files.
 
 | Output | Consumer |
 |---|---|
