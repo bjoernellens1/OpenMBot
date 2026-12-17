@@ -1,0 +1,242 @@
+{
+  "device": "AMD Radeon 8060S (gfx1151), Ryzen AI Max+ PRO 395",
+  "rocm": "7.14.1",
+  "rocm_pjrt": "0.10.0+rocm7.14.1",
+  "native_eight_worker_reference": {
+    "workers": 8,
+    "worlds": 8,
+    "writes": 9600,
+    "wall_time_s": 2.495657225837931,
+    "policy_transitions_per_s": 3846.682108668487,
+    "physics_steps_per_s": 76933.64217336975
+  },
+  "mjx_initial_50_write_probe": {
+    "backend": "gpu",
+    "devices": [
+      "rocm:0"
+    ],
+    "jax": "0.10.0",
+    "mujoco": "3.14.0",
+    "criteria": {
+      "support_difference_s": 0.05,
+      "peak_pitch_difference_deg": 2.0,
+      "strike_difference_s": 0.01
+    },
+    "results": [
+      {
+        "worlds": 3,
+        "compile_s": 29.51950835902244,
+        "median_rollout_s": 8.478337890002877,
+        "policy_transitions_per_s": 17.69214696867302,
+        "physics_steps_per_s": 353.8429393734604
+      },
+      {
+        "worlds": 32,
+        "compile_s": 35.35238999011926,
+        "median_rollout_s": 10.374164517968893,
+        "policy_transitions_per_s": 154.22928730585198,
+        "physics_steps_per_s": 3084.58574611704
+      },
+      {
+        "worlds": 128,
+        "compile_s": 31.91156254010275,
+        "median_rollout_s": 15.396892453776672,
+        "policy_transitions_per_s": 415.66829275540965,
+        "physics_steps_per_s": 8313.365855108194
+      }
+    ],
+    "replay_comparison": [
+      {
+        "case": "upright_coast",
+        "cpu_longest_support_s": 0.0,
+        "mjx_longest_support_s": 0.0,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 0.0003367567265792626,
+        "final_planar_error_m": 2.1210803300942798e-07,
+        "contact_mask_match_fraction": 1.0,
+        "maximum_torque_difference_nm": 5.4127610012540107e-05,
+        "coarse_check_passed": true
+      },
+      {
+        "case": "upright_feedback",
+        "cpu_longest_support_s": 0.233,
+        "mjx_longest_support_s": 0.232,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 0.03558313352974096,
+        "final_planar_error_m": 0.00031485496434379134,
+        "contact_mask_match_fraction": 0.872,
+        "maximum_torque_difference_nm": 0.017132176564873057,
+        "coarse_check_passed": true
+      },
+      {
+        "case": "capture",
+        "cpu_longest_support_s": 0.165,
+        "mjx_longest_support_s": 0.165,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 1.9623279108316183e-06,
+        "final_planar_error_m": 3.0942719621984536e-05,
+        "contact_mask_match_fraction": 1.0,
+        "maximum_torque_difference_nm": 0.0002951298535741903,
+        "coarse_check_passed": true
+      }
+    ],
+    "coarse_replay_checks_passed": true
+  },
+  "mjx_100_write_contact_and_strike_probe": {
+    "backend": "gpu",
+    "devices": [
+      "rocm:0"
+    ],
+    "jax": "0.10.0",
+    "mujoco": "3.14.0",
+    "criteria": {
+      "support_difference_s": 0.05,
+      "peak_pitch_difference_deg": 2.0,
+      "strike_difference_s": 0.01
+    },
+    "results": [
+      {
+        "worlds": 4,
+        "compile_s": 29.694892349885777,
+        "median_rollout_s": 20.614073649980128,
+        "policy_transitions_per_s": 19.40421902006669,
+        "physics_steps_per_s": 388.0843804013338
+      },
+      {
+        "worlds": 128,
+        "compile_s": 29.493864997988567,
+        "median_rollout_s": 40.12126521754544,
+        "policy_transitions_per_s": 319.03281042100406,
+        "physics_steps_per_s": 6380.656208420081
+      }
+    ],
+    "replay_comparison": [
+      {
+        "case": "upright_coast",
+        "cpu_longest_support_s": 0.0,
+        "mjx_longest_support_s": 0.0,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 7.42355192466515e-05,
+        "final_planar_error_m": 2.4017290745380743e-06,
+        "contact_mask_match_fraction": 1.0,
+        "maximum_torque_difference_nm": 5.962878049131355e-05,
+        "coarse_check_passed": true
+      },
+      {
+        "case": "upright_feedback",
+        "cpu_longest_support_s": 0.233,
+        "mjx_longest_support_s": 0.233,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 0.003961200546342525,
+        "final_planar_error_m": 0.00011826363036815594,
+        "contact_mask_match_fraction": 0.919,
+        "maximum_torque_difference_nm": 0.0010483793619330641,
+        "coarse_check_passed": true
+      },
+      {
+        "case": "capture",
+        "cpu_longest_support_s": 0.165,
+        "mjx_longest_support_s": 0.165,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 1.8523693547933817e-06,
+        "final_planar_error_m": 5.394238159134005e-05,
+        "contact_mask_match_fraction": 1.0,
+        "maximum_torque_difference_nm": 0.0003042166680987805,
+        "coarse_check_passed": true
+      },
+      {
+        "case": "flip_strike",
+        "cpu_longest_support_s": 0.014,
+        "mjx_longest_support_s": 0.013000000000000001,
+        "cpu_first_strike_s": 1.722,
+        "mjx_first_strike_s": 1.719,
+        "peak_pitch_difference_deg": 0.2087631776493737,
+        "final_planar_error_m": 0.006761314653089046,
+        "contact_mask_match_fraction": 0.4945,
+        "maximum_torque_difference_nm": 0.11856249698322305,
+        "coarse_check_passed": true
+      }
+    ],
+    "coarse_replay_checks_passed": true
+  },
+  "mjx_512_world_10_write_throughput_probe": {
+    "backend": "gpu",
+    "devices": [
+      "rocm:0"
+    ],
+    "jax": "0.10.0",
+    "mujoco": "3.14.0",
+    "writes_per_world": 10,
+    "criteria": {
+      "support_difference_s": 0.05,
+      "peak_pitch_difference_deg": 2.0,
+      "strike_difference_s": 0.01
+    },
+    "results": [
+      {
+        "worlds": 512,
+        "compile_s": 33.9269870291464,
+        "median_rollout_s": 7.0247009890154,
+        "policy_transitions_per_s": 728.856645714344,
+        "physics_steps_per_s": 14577.132914286882
+      }
+    ],
+    "replay_comparison": [
+      {
+        "case": "upright_coast",
+        "cpu_longest_support_s": 0.0,
+        "mjx_longest_support_s": 0.0,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 1.0180963628224349e-07,
+        "final_planar_error_m": 1.7407411710790842e-06,
+        "contact_mask_match_fraction": 1.0,
+        "maximum_torque_difference_nm": 4.853460393301229e-06,
+        "coarse_check_passed": true
+      },
+      {
+        "case": "upright_feedback",
+        "cpu_longest_support_s": 0.0,
+        "mjx_longest_support_s": 0.0,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 8.707949746188104e-06,
+        "final_planar_error_m": 9.167603714382991e-08,
+        "contact_mask_match_fraction": 1.0,
+        "maximum_torque_difference_nm": 2.668496411977611e-05,
+        "coarse_check_passed": true
+      },
+      {
+        "case": "capture",
+        "cpu_longest_support_s": 0.165,
+        "mjx_longest_support_s": 0.165,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 1.8523693547933817e-06,
+        "final_planar_error_m": 1.5128998741213236e-07,
+        "contact_mask_match_fraction": 1.0,
+        "maximum_torque_difference_nm": 4.935461751153988e-07,
+        "coarse_check_passed": true
+      },
+      {
+        "case": "flip_strike",
+        "cpu_longest_support_s": 0.0,
+        "mjx_longest_support_s": 0.0,
+        "cpu_first_strike_s": null,
+        "mjx_first_strike_s": null,
+        "peak_pitch_difference_deg": 0.0003210599793585997,
+        "final_planar_error_m": 3.1494501034192983e-06,
+        "contact_mask_match_fraction": 1.0,
+        "maximum_torque_difference_nm": 2.6869525722311716e-05,
+        "coarse_check_passed": true
+      }
+    ],
+    "coarse_replay_checks_passed": true
+  }
+}

@@ -227,3 +227,59 @@ with the caster allowed to lift. The best roll trial held 0.856 s, the best
 pitch trial held 1.475 s and the best periodic probe held 0.720 s. The tested
 control and sensing configuration did not open the classical-control or
 learning stages. [Ball geometry, contact and control evidence](../../docs/evidence/2026-12-17/stock-ball-balance.json)
+
+## Batched JAX/MJX rollout pilot
+
+The optional pilot runs the detailed stock model through MJX-JAX with the
+raw-duty shield state on the same device as physics. It retains the voltage
+lag, 1 ms duty slew and delayed commands. Each 50 Hz write runs 20 physics
+ticks. Replays use identical native starts and commands to compare coast,
+feedback, two-tire capture and chassis strike. These are rollout timings for
+fixed commands. Training would additionally run inference, rewards, reset
+sampling and policy updates.
+
+The recorded Radeon 8060S (gfx1151) run used Python 3.13, MuJoCo/MJX 3.14.0,
+JAX/JAXlib 0.10.0 and ROCm 7.14.1 from an isolated Python environment.
+
+```sh
+uv venv --python 3.13 /tmp/mbot-mjx
+uv pip install --python /tmp/mbot-mjx/bin/python \
+  'jax==0.10.0' 'jaxlib==0.10.0' 'mujoco==3.14.0' 'mujoco-mjx==3.14.0' \
+  'trimesh==4.12.2' 'scipy==1.17.1'
+uv pip install --python /tmp/mbot-mjx/bin/python \
+  --index https://repo.amd.com/rocm/whl-multi-arch/ \
+  'rocm[libraries,device-gfx1151]==7.14.1' \
+  'jax-rocm7-plugin==0.10.0+rocm7.14.1' 'jax-rocm7-pjrt==0.10.0+rocm7.14.1'
+JAX_PLATFORMS=rocm XLA_PYTHON_CLIENT_PREALLOCATE=false /tmp/mbot-mjx/bin/python \
+  -m sim.mujoco.mjx_pilot --require-gpu --batch-sizes 4 128 \
+  --out /tmp/mbot-mjx-results.json
+```
+
+The report separates compile time from warmed throughput and checks support
+duration, peak pitch and first strike time. It also reports exact contact-mask
+agreement and differences in planar position and wheel torque. MJX warns
+about coplanar faces on several stock meshes. Evaluate contact-sensitive
+policies against native MuJoCo before using this path as a training substitute.
+See the [JAX AMD installation guide](https://docs.jax.dev/en/latest/installation.html#amd-gpu-linux)
+and the [ROCm gfx1151 packaging guide](https://rocm.docs.amd.com/en/docs-7.14.1/install/rocm.html).
+
+### Pilot measurements
+
+| Replay workload | Parallel worlds | Controller transitions per second |
+| --- | ---: | ---: |
+| Native MuJoCo, 100 writes per world | 8 | 3,847 |
+| MJX/ROCm, 100 writes per world | 128 | 319 |
+| MJX/ROCm, short 10-write batches | 512 | 729 |
+
+Both implementations retained the 1 kHz physics clock and 50 Hz writes.
+The CPU count covers 9,600 writes in eight processes, with the original
+environment's support scoring and without trace file output. The GPU timings
+exclude compilation and transfer to the host. The short 512-world workload
+ends before the strike and measures batch capacity rather than long-trajectory
+contact behavior.
+
+In the 100-write replays, longest support differed by at most 1 ms, and the
+first chassis strike moved from 1.722 s to 1.719 s. In the strike replay,
+only 49.45% of individual contact masks agreed, despite the close first
+strike and peak pitch. Keep native MuJoCo as the training reference for
+the detailed contact-based reward. [Raw timing and replay evidence](../../docs/evidence/2026-12-17/mjx-stock-locomotion.json)
