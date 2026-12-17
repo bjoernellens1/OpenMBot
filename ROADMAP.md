@@ -140,8 +140,15 @@ tyre–ball, caster–ball and ball–floor friction independently.
 | B0 — Free sphere | Produce one reproducible simulation with a free sphere and unmodified robot. Record contact IDs and normal forces, clearance, relative pose, slip and sphere motion during five seconds with motors off and during common and differential motor pulses. |
 | B1 — Contact and equilibrium | Check chassis and sensor clearance, support forces, slip and passive roll stability. Check contact convergence at smaller timesteps. |
 | B2 — Dynamics and sensing | Test whether two motors can stabilize roll indirectly while steering and whether sampled IMU and encoders provide the necessary state information. Consider dynamic or periodic balance if a static equilibrium cannot be stabilized. |
-| B3 — Classical control | Demonstrate stationary balance, forward and reverse motion, stops and steering with a PID or LQR baseline if B2 supports it. |
-| B4 — Learning | Test disturbance recovery against the classical baseline with identical sensors and motor limits, using held-out sphere parameters and seeds. Start training only after establishing feasibility. |
+| B3 — Classical control | Demonstrate balance in place, trajectory tracking with the sonar facing the direction of forward travel, tracking at multiple commanded speeds, and a stop followed by stable balance in place. Use a PID or LQR baseline if B2 supports it. Keep reverse travel as a separate diagnostic. |
+| B4 — Learning | Explore dynamic balance and recovery in parallel simulated rollouts. Vary sphere diameter, mass, inertia, contact friction, motor response and sensor error. Apply brief pushes and torques to the robot and sphere. Compare against the classical controller with identical sensing and motor limits, using held-out parameter combinations and disturbance sequences. Start training in regimes where earlier stages show feasibility. |
+
+Score floor-relative ball-center position and velocity, sonar heading relative
+to the commanded path, and ball–floor slip. Test launch from rest, steering and
+speed changes, braking, and drift during the stopped hold. For trajectory
+learning, reward signed progress along the commanded path and penalize speed and
+heading errors. During in-place balance and after braking, score position hold
+and low motion.
 
 Start with the existing Gazebo bench or reuse MuJoCo for the contact screen.
 One backend can deliver the first reproducible result. Stop before training
