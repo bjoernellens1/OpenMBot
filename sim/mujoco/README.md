@@ -369,6 +369,21 @@ retained support. All 3° and 5° releases lost support.
 [Roll checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-refined-roll-policy.json) ·
 [Paired release evidence](../../docs/evidence/2026-12-17/stock-inflatable-refined-roll-holdout.json)
 
+Stationary traces record per-tyre and caster normal load, body angular
+rate, and applied wheel torque. Use `--dt` to change the physics timestep
+while keeping the motor and IMU timing fixed.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --profile refined --roll-recovery \
+  --seconds 3 --tilt 5 0 --dt .00025 --trace --out /tmp/mbot-roll-contact-loss
+```
+
+At 1, 0.5 and 0.25 ms, both tyres and the caster started loaded at ±5°.
+By the time both motors first reached positive 23% duty, pitch had risen
+8.3–8.9° above the reference. The caster then unloaded, and the first tyre
+lifted at 1.17–1.20 s. The matched ±2.45° releases held for 12 s.
+[Contact load and timestep results](../../docs/evidence/2026-12-17/stock-inflatable-roll-contact-loss.json)
+
 ### Two-speed forward course on the inflatable sphere
 
 The course commands 12 mm/s, turns 90° while moving, changes to 9 mm/s, and

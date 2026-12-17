@@ -1,6 +1,7 @@
 """Optional solver checks for the free-sphere stock mBot2 bench."""
 
 from dataclasses import replace
+from io import StringIO
 import json
 
 import numpy as np
@@ -87,3 +88,24 @@ def test_course_feedback_reference_loads_driven_tyres_on_smaller_ball():
     trial.data.qpos[:] = controller.rest["eq"]
     mujoco.mj_forward(trial.model, trial.data)
     assert support_signature(trial, np.zeros(6)) == 7
+
+
+def test_stationary_trace_reports_loaded_contacts_at_finer_step():
+    pytest.importorskip("jax")
+    from sim.mujoco.ball_stationary import REFINED_CHECKPOINT, ROLL_CHECKPOINT, replay
+
+    checkpoint = json.loads(REFINED_CHECKPOINT.read_text())
+    checkpoint["roll_recovery"] = json.loads(ROLL_CHECKPOINT.read_text())["capture"]
+    trace = StringIO()
+    options = dict(dt=.00025, tilt=(5., 0.))
+    result = replay(checkpoint, .040, trace=trace, **options)
+    assert result == replay(checkpoint, .040, **options)
+    assert result["physics_step_s"] == .00025
+
+    first, second = map(json.loads, trace.getvalue().splitlines())
+    assert second["time_s"] - first["time_s"] == pytest.approx(.020)
+    assert first["support"] == 7
+    assert first["normal_load_n"].keys() == set(SUPPORTS)
+    assert all(load > .01 for load in first["normal_load_n"].values())
+    assert len(second["body_gyro_rad_s"]) == 3
+    assert len(second["wheel_torque_nm"]) == 2
