@@ -247,8 +247,10 @@ def test_moving_roll_capture_records_the_release_and_raw_duties():
     assert all(max(map(abs, pose["duty"])) <= .23 for pose in poses)
 
 
-def test_rest_calibration_recovers_an_injected_accelerometer_bias():
-    injected = np.array((.0012, -.0009, .0011))
-    mean_bias, max_gyro = calibrate_rest_imu(injected, .0005, 384)
-    np.testing.assert_allclose(mean_bias, injected, atol=.00035)
-    assert max_gyro < .004
+def test_rest_calibration_recovers_injected_accelerometer_and_gyro_biases():
+    accel_bias = np.array((.0012, -.0009, .0011))
+    gyro_bias = np.deg2rad((.025, -.03, .05))
+    result = calibrate_rest_imu(accel_bias, .0005, 384, gyro_bias=gyro_bias)
+    np.testing.assert_allclose(result.accel_bias, accel_bias, atol=.00035)
+    np.testing.assert_allclose(result.gyro_bias, gyro_bias, atol=.000005)
+    assert result.peak_gyro < .004

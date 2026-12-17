@@ -16,7 +16,7 @@ from sim.mujoco.ball_balance import SHIELD_DT, WRITE_DT, Trial
 from sim.mujoco.ball_compliance import INFLATABLE
 from sim.mujoco.ball_controls import loaded_equilibrium, support_signature
 from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
-from sim.mujoco.ball_navigation import IMU_TICKS, calibrate_rest_imu, simulated_imu
+from sim.mujoco.ball_navigation import IMU_TICKS, RestImuCalibration, calibrate_rest_imu, simulated_imu
 from sim.mujoco.ball_stationary import (
     CHECKPOINT, LARGE_CHECKPOINT, RECOVERY_CHECKPOINT, ROLL_CHECKPOINT, RollRecovery, StationaryFeedback,
 )
@@ -341,7 +341,8 @@ class CourseRecovery(CourseFeedback):
 
 def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(0., 0., 0.),
            calibrate=True, ball_properties=None, tilt=(0., 0.), motor_scale=1., trace=None,
-           stop_window_s=STOP_WINDOW, recover_turns=False, sphere_pushes=()):
+           stop_window_s=STOP_WINDOW, recover_turns=False, sphere_pushes=(),
+           gyro_bias=(0., 0., 0.), calibrate_gyro=True):
     """Replay the course, using the true pose only to score and log the run."""
     properties = dict(ball_properties or {}, tire_segments=checkpoint["tire_segments"])
     ball = replace(INFLATABLE, **properties)
@@ -354,9 +355,11 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
         trial.drive = ShieldDrive(trial.plant)
     trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1])
     d, m, drive = trial.data, trial.model, trial.drive
-    measured_bias, calibration_gyro = (calibrate_rest_imu(accel_bias, dt, ball.tire_segments)
-                                       if calibrate else (np.zeros(3), None))
-    residual_bias = (np.asarray(accel_bias)-measured_bias)+np.asarray(bias_drift)
+    calibration = (calibrate_rest_imu(accel_bias, dt, ball.tire_segments, gyro_bias=gyro_bias)
+                   if calibrate else RestImuCalibration(np.zeros(3), np.zeros(3), None))
+    residual_bias = (np.asarray(accel_bias)-calibration.accel_bias)+np.asarray(bias_drift)
+    measured_gyro_bias = calibration.gyro_bias if calibrate_gyro else np.zeros(3)
+    residual_gyro_bias = np.asarray(gyro_bias)-measured_gyro_bias
     controller_type = CourseRecovery if recover_turns else CourseFeedback
     controller = controller_type(trial, checkpoint, course)
     pulses = [(start, width, np.asarray((fx, fy))) for start, width, fx, fy in sphere_pushes]
@@ -382,7 +385,8 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
                 if 0. < phase < 1.:
                     applied += force_xy*np.sin(np.pi*phase)**2
         if tick % IMU_TICKS == 0:
-            controller.sample(*simulated_imu(d, residual_bias))
+            measured_tilt, gyro, accel = simulated_imu(d, residual_bias)
+            controller.sample(measured_tilt, gyro+residual_gyro_bias, accel)
         ang = d.qpos[trial.wheel_angles]
         write_tick = tick % TICKS_PER_WRITE == 0
         if write_tick:
@@ -441,8 +445,12 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
         "floor_slip_rms_mps": math.sqrt(slip_squared/max(1, slip_count)),
         "commanded_speeds_mps": list(plateau_samples),
         "measured_median_speeds_mps": [float(np.median(v)) if v else None for v in plateau_samples.values()],
-        "injected_accel_bias_mps2": list(accel_bias), "estimated_accel_bias_mps2": measured_bias.tolist(),
-        "post_calibration_drift_mps2": list(bias_drift), "calibration_peak_gyro_rad_s": calibration_gyro,
+        "injected_accel_bias_mps2": list(accel_bias),
+        "estimated_accel_bias_mps2": calibration.accel_bias.tolist(),
+        "post_calibration_drift_mps2": list(bias_drift),
+        "injected_gyro_bias_rad_s": list(gyro_bias),
+        "estimated_gyro_bias_rad_s": measured_gyro_bias.tolist(),
+        "calibration_peak_gyro_rad_s": calibration.peak_gyro,
     }
     if recover_turns:
         report["turn_recovery_starts_s"] = controller.recovery_starts
@@ -467,7 +475,10 @@ def main():
     parser.add_argument("--contact-time-s", type=float, default=INFLATABLE.contact_time_s)
     parser.add_argument("--contact-damping-ratio", type=float, default=INFLATABLE.contact_damping_ratio)
     parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
+    parser.add_argument("--gyro-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"),
+                        help="simulate constant body-frame gyroscope offsets in rad/s")
     parser.add_argument("--no-calibration", action="store_true", help="skip the simulated flat-floor IMU calibration")
+    parser.add_argument("--no-gyro-calibration", action="store_true", help="retain the accelerometer calibration only")
     parser.add_argument("--recover-turns", action="store_true", help="enable recovery turns on the 600 mm sphere")
     parser.add_argument("--sphere-push", type=float, nargs=4, action="append", default=[],
                         metavar=("START", "DURATION", "FX", "FY"),
@@ -478,8 +489,8 @@ def main():
         parser.error("use at least one turn")
     if not math.isfinite(args.hold_seconds) or args.hold_seconds <= 0.:
         parser.error("use a finite, positive stopped duration")
-    if not all(map(math.isfinite, args.accel_bias)):
-        parser.error("use finite accelerometer bias values")
+    if not all(map(math.isfinite, (*args.accel_bias, *args.gyro_bias))):
+        parser.error("use finite IMU bias values")
     if args.diameter <= 0 or not math.isfinite(args.mass) or args.mass <= 0.:
         parser.error("use a positive diameter and finite, positive mass")
     if args.recover_turns and args.diameter != 600:
@@ -499,7 +510,8 @@ def main():
         result = replay(course, checkpoint, dt=args.dt, accel_bias=args.accel_bias,
                         calibrate=not args.no_calibration, ball_properties=ball_properties, trace=trace,
                         stop_window_s=args.hold_seconds, recover_turns=args.recover_turns,
-                        sphere_pushes=args.sphere_push)
+                        sphere_pushes=args.sphere_push, gyro_bias=args.gyro_bias,
+                        calibrate_gyro=not args.no_gyro_calibration)
     write_report(args.out/"course.json", result)
     print(json.dumps(result, indent=2))
 
