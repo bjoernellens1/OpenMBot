@@ -28,6 +28,17 @@ def test_inflatable_stationary_feedback_holds_the_level_release():
     assert 0. < closed_loop["max_applied_duty"] <= checkpoint["duty_cap"]
 
 
+def test_learned_ball_feedback_settles_after_a_lateral_push():
+    checkpoint = json.loads(ball_stationary.CHECKPOINT.read_text())
+    checkpoint["recovery"] = json.loads(ball_stationary.RECOVERY_CHECKPOINT.read_text())
+    result = ball_stationary.replay(checkpoint, 20., tilt=(.01, -.02), push=(0., -.19, -.013, 0.))
+    assert result["controller"] == "learned_recovery"
+    assert result["reason"] == "window_complete"
+    assert result["terminal_quiet_s"] > 10.
+    assert result["max_drift_m"] < .01
+    assert result["max_applied_duty"] <= checkpoint["duty_cap"]
+
+
 def test_raw_tick_preserves_delay_slew_and_braking():
     drive = ShieldDrive(MotorPlant(duty_limit=.23))
     state = snapshot(drive)

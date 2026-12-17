@@ -20,6 +20,7 @@ from sim.mujoco.ball_navigation import IMU_DT, IMU_OFFSET, IMU_TICKS, simulated_
 
 CHECKPOINT = (Path(__file__).resolve().parents[2] /
               "docs/evidence/2026-12-17/stock-inflatable-stationary-policy.json")
+RECOVERY_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-recovery-policy.json")
 UP = np.array((0., 0., 1.))
 PUSH_START_S = 1.6
 PUSH_DURATION_S = .1
@@ -61,6 +62,15 @@ class StationaryFeedback:
         self.delay = max(trial.drive.delay)
         self.yaw_gain = checkpoint["yaw_gain"]
         self.alpha = np.exp(-TICKS_PER_WRITE*SHIELD_DT/checkpoint["velocity_filter_s"])
+        self.residual_gain = None
+        if "recovery" in checkpoint:
+            recovery = checkpoint["recovery"]
+            self.alpha = np.exp(-WRITE_DT/recovery["velocity_filter_s"])
+            self.yaw_gain = recovery["yaw_gain"]
+            self.velocity_gain = recovery["velocity_gain"]
+            self.position_gain = recovery["position_gain"]
+            self.residual_gain = np.asarray(recovery["duty_gain"])
+            _, self.reference_pitch = attitude(np, reference.qpos)
         self.encoders = deque(maxlen=checkpoint["encoder_window_writes"] + 1)
         self.state = np.zeros(2*self.nv + 2 + 2*self.delay)
         self.heading = 0.
@@ -71,6 +81,7 @@ class StationaryFeedback:
         self.last_ball_velocity = None
 
     def sample(self, tilt, gyro, accel):
+        self.last_tilt = tilt
         roll, pitch = tilt
         _, gy, gz = gyro
         self.heading += IMU_DT*(gy*np.sin(roll) + gz*np.cos(roll))/np.cos(pitch)
@@ -109,6 +120,14 @@ class StationaryFeedback:
         self.state[2*n:2*n+2] = voltage
         self.state[2*n+2:] = command_history[(tick + np.arange(-self.delay, 0)) % len(command_history)].ravel()
         self.state[[5, n+5]] *= self.yaw_gain
+        if self.residual_gain is not None:
+            self.state[:3] += (self.position_gain-1.)*self.position
+            self.state[s:s+3] = self.position_gain*self.position
+            self.state[n:n+3] *= self.velocity_gain
+            self.state[n+s:n+s+3] *= self.velocity_gain
+            roll, pitch = self.last_tilt
+            features = np.r_[10.*roll, 10.*(pitch-self.reference_pitch), self.last_gyro, self.heading]
+            return -(self.gain @ self.state) + self.residual_gain @ features
         return -(self.gain @ self.state)
 
 
@@ -160,10 +179,16 @@ def replay(checkpoint, duration, *, motor_off=False, tilt=(0., 0.), bias=(0., 0.
         peak_tilt = max(peak_tilt, lean)
         peak_yaw = max(peak_yaw, yaw)
         quiet = quiet+SHIELD_DT if speed < .010 and yaw < 5. and lean < .6 else 0.
+    if motor_off:
+        controller_name = "off"
+    elif "recovery" in checkpoint:
+        controller_name = "learned_recovery"
+    else:
+        controller_name = "complementary_imu_encoder"
     return {
         "mujoco": mujoco.__version__,
         "ball": asdict(trial.ball),
-        "controller": "off" if motor_off else "complementary_imu_encoder",
+        "controller": controller_name,
         "duration_s": duration,
         "start_tilt_deg": tilt,
         "accelerometer_bias_mps2": np.asarray(bias).tolist(),
@@ -185,7 +210,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=60.)
-    parser.add_argument("--motor-off", action="store_true")
+    controllers = parser.add_mutually_exclusive_group()
+    controllers.add_argument("--motor-off", action="store_true")
+    controllers.add_argument("--recovery", action="store_true", help="use the learned small-push correction")
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("--tilt", type=float, nargs=2, default=(0., 0.), metavar=("ROLL", "PITCH"))
     parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
@@ -196,6 +223,8 @@ def main():
         parser.error("use finite inputs and a duration of at least one physics tick")
     args.out.mkdir(parents=True, exist_ok=False)
     checkpoint = json.loads(CHECKPOINT.read_text())
+    if args.recovery:
+        checkpoint["recovery"] = json.loads(RECOVERY_CHECKPOINT.read_text())
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
         result = replay(checkpoint, args.seconds, motor_off=args.motor_off, tilt=args.tilt,
                         bias=args.accel_bias, push=args.push, trace=trace)
