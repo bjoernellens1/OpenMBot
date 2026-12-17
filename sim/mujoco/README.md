@@ -568,6 +568,25 @@ The calibration was performed once before the run and corrects simulated
 offsets that stay constant after calibration.
 [Matched gyro-calibration replays](../../docs/evidence/2026-12-17/stock-inflatable-gyro-calibration.json)
 
+### Seeded sensor noise on the course
+
+`--imu-noise` takes tilt, gyro and accelerometer standard deviations in
+degrees, rad/s and m/s². `--noise-seed` repeats the same independent errors
+at the 200 Hz IMU cadence during the ball run. The same noise model is used
+by the stationary push bench.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 \
+  --turn left --turns 6 --recover-turns --imu-noise .03 .003 .012 \
+  --noise-seed 576529 --out /tmp/mbot-ball-noisy-course
+```
+
+The recorded six-turn run completed 9 min 49 s with both tyres supported.
+It rolled 5.67 m along the sonar heading, with 12.5 cm peak timed route error
+and 4.4 mm of drift after braking. The two shorter left and right courses
+also completed. None of the three held the required continuous quiet window.
+[Seeded course results](../../docs/evidence/2026-12-17/stock-inflatable-course-imu-noise.json)
+
 ### Recover from a lateral push while steering
 
 On the 600 mm sphere, `--recover-turns` enables a brief corrective turn when

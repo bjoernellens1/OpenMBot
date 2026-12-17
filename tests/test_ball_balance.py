@@ -132,6 +132,25 @@ def test_course_recovers_after_a_lateral_push_and_finishes_at_rest(tmp_path, mon
     assert report["stop_drift_m"] < .02
 
 
+def test_course_imu_noise_is_repeatable_and_affects_physics():
+    pytest.importorskip("jax")
+    from sim.mujoco.ball_course import COURSE_CHECKPOINT, Course, replay
+
+    checkpoint = json.loads(COURSE_CHECKPOINT.read_text())
+    course = Course(1.18, 90.)
+    course.stop_s = .12
+    options = dict(calibrate=False, stop_window_s=.08,
+                   ball_properties={"diameter_mm": 600, "mass_kg": 1.45},
+                   imu_noise=(.03, .003, .012))
+    first = replay(course, checkpoint, noise_seed=25, **options)
+    assert first == replay(course, checkpoint, noise_seed=25, **options)
+    alternate = replay(course, checkpoint, noise_seed=29, **options)
+    assert first["reason"] == alternate["reason"] == "window_complete"
+    assert first["distance_m"] != alternate["distance_m"]
+    assert first["imu_noise"] == {"tilt_sd_deg": .03, "gyro_sd_rad_s": .003,
+                                  "accel_sd_mps2": .012, "seed": 25}
+
+
 def test_stationary_trace_reports_loaded_contacts_at_finer_step():
     pytest.importorskip("jax")
     from sim.mujoco.ball_stationary import REFINED_CHECKPOINT, ROLL_CHECKPOINT, replay
