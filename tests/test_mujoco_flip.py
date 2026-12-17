@@ -38,3 +38,20 @@ def test_inversion_without_ground_contact_does_not_count_as_roof_landing():
     assert info["inverted"] is True
     assert info["roof_landed"] is False
     assert not terminated
+
+
+def test_balance_search_records_every_episode_and_replays_its_policy(tmp_path):
+    import csv
+    import gzip
+
+    from sim.mujoco.balance_search import search
+
+    result = search(tmp_path, seed=7, generations=1, population=8, horizon=12, duty_limit=.25)
+    with gzip.open(tmp_path / "trace.csv.gz", "rt") as trace:
+        rows = list(csv.DictReader(trace))
+    assert {int(row["episode"]) for row in rows} == set(range(14))
+    assert all(abs(float(row["requested_duty"])) <= .25 for row in rows)
+    assert result["training_episodes"] == 8
+    assert len(result["held_out"]) == 6
+    with (tmp_path / "best-replay.csv").open() as trace:
+        assert len(list(csv.DictReader(trace))) == 12
