@@ -726,6 +726,7 @@ def build_frames_json():
                    "quad_spots": names("color_spot"), "wheels": names("wheel")},
         "screen": {"frame": "cyberpi_screen", **spec.FRAME["cyberpi_screen"].meta},
         "frames": frames,
+        "contact_bounds_m": spec.CONTACT_BOUNDS_M,
     }
     return (json.dumps(doc, indent=1) + "\n").encode()
 
@@ -767,3 +768,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
