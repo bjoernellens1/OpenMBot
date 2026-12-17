@@ -313,9 +313,10 @@ each generation. The final candidate replays on native MuJoCo from rest and
 from the four B2 held-out ±5° perturbations. Use `--resume` to seed another
 population with saved weights. Add `--select-native` to also replay the
 initializer and each distinct generation leader on the training starts at
-`--replay-seconds`. Selection prioritizes the worst and mean support times,
-then prefers the smaller heading excursion when both times match. The
-checkpoint preserves both the selected and the best MJX weights.
+`--replay-seconds`. Selection prioritizes how many starts complete the
+requested replay, then the worst and mean support times, then the smaller
+heading excursion. The checkpoint preserves both the selected and the
+best MJX weights.
 
 To evaluate an existing checkpoint on the
 same sphere without training or using a GPU, run:
