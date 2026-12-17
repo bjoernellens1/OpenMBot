@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import asdict
 import json
+from math import isfinite
 from pathlib import Path
 from time import perf_counter
 
@@ -89,7 +90,7 @@ def make_rollout(trial, model, writes):
         encoder = jnp.rint(jnp.rad2deg(data.qpos[addresses]))
         initial = (data, motor, encoder, jnp.bool_(True), jnp.int32(0), jnp.float32(0.))
 
-        def write(carry, _):
+        def write(carry):
             data, motor, encoder, live, ticks, reward = carry
             features, encoder = observation(jnp, data.qpos, data.qvel, addresses, encoder, pitch_target)
             command = duty_command(jnp, weights, features, cap)
@@ -106,9 +107,18 @@ def make_rollout(trial, model, writes):
                 tick, (data, motor, live, ticks), None, length=TICKS_PER_WRITE)
             cost = .2*features[1]**2 + .07*features[2]**2 + .02*jnp.sum(features[3:6]**2)
             reward += jnp.where(live, .2*jnp.exp(-cost) - .01*jnp.sum(command**2), 0.)
-            return (data, motor, encoder, live, ticks, reward), None
+            return data, motor, encoder, live, ticks, reward
 
-        (data, _, _, live, ticks, reward), _ = jax.lax.scan(write, initial, None, length=writes)
+        def pending(state):
+            index, carry = state
+            return (index < writes) & carry[3]
+
+        def advance_write(state):
+            index, carry = state
+            return index + 1, write(carry)
+
+        _, (data, _, _, live, ticks, reward) = jax.lax.while_loop(
+            pending, advance_write, (jnp.int32(0), initial))
         # Account for the final post-integration pose in the hold duration.
         valid_end = support(mjx.forward(model, data))
         ticks = jnp.maximum(0, ticks - (live & ~valid_end))
@@ -163,8 +173,42 @@ def write_report(path, report):
     temporary.replace(path)
 
 
+def checkpoint_weights(checkpoint):
+    if checkpoint["features"] != list(FEATURE_NAMES):
+        raise ValueError("checkpoint features do not match this policy")
+    weights = np.asarray(checkpoint["weights"], dtype=np.float32)
+    if weights.shape != (2, len(FEATURE_NAMES)) or not np.isfinite(weights).all():
+        raise ValueError("checkpoint must contain two finite policy weight rows")
+    return weights
+
+
+def replay_suite(trial, weights, duration):
+    return [native_replay(trial, weights, angle, duration)
+            for angle in [(0., 0.), *HELD_OUT]]
+
+
+def replay_checkpoint(path, out, duration):
+    checkpoint = json.loads(path.read_text())
+    weights = checkpoint_weights(checkpoint)
+    trial = Trial(Ball(**checkpoint["ball"]))
+    if checkpoint["duty_cap"] != trial.plant.duty_limit:
+        raise ValueError("checkpoint duty cap does not match the stock replay model")
+    out.mkdir(parents=True, exist_ok=False)
+    report = {
+        "checkpoint": str(path),
+        "mujoco": mujoco.__version__,
+        "ball": asdict(trial.ball),
+        "duty_cap": trial.plant.duty_limit,
+        "native_replay_s": duration,
+        "native_replay": replay_suite(trial, weights, duration),
+    }
+    write_report(out / "replay.json", report)
+    print(json.dumps(report), flush=True)
+
+
 def train(args):
-    trial = Trial(Ball(diameter_mm=args.diameter))
+    trial = Trial(Ball(diameter_mm=args.diameter, mass_kg=args.mass,
+                       inertia_factor=args.inertia_factor))
     if not trial.geometry()["valid"]:
         raise ValueError("the sphere does not have a collision-clear three-contact start")
     model = mjx.put_model(trial.model, impl="jax")
@@ -175,10 +219,7 @@ def train(args):
     rng = np.random.default_rng(args.seed)
     mean = seeded_weights(args.diameter)
     if args.resume:
-        previous = json.loads(args.resume.read_text())
-        if previous["features"] != list(FEATURE_NAMES):
-            raise ValueError("checkpoint features do not match this policy")
-        mean = np.asarray(previous["weights"], dtype=np.float32)
+        mean = checkpoint_weights(json.loads(args.resume.read_text()))
 
     spread = np.full_like(mean, args.spread)
     best = mean.copy()
@@ -213,9 +254,8 @@ def train(args):
         print(json.dumps(result), flush=True)
 
     duration = args.replay_seconds
-    held_out = [(0., 0.), *HELD_OUT]
     report["native_replay_s"] = duration
-    report["native_replay"] = [native_replay(trial, best, angle, duration) for angle in held_out]
+    report["native_replay"] = replay_suite(trial, best, duration)
     write_report(target, report)
     print(json.dumps({"native_replay": report["native_replay"]}), flush=True)
 
@@ -223,7 +263,9 @@ def train(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--diameter", type=int, default=300)
+    parser.add_argument("--diameter", type=int, default=300, help="sphere diameter in mm")
+    parser.add_argument("--mass", type=float, default=.35, help="sphere mass in kg")
+    parser.add_argument("--inertia-factor", type=float, default=.4, help="I / (mass * radius**2)")
     parser.add_argument("--writes", type=int, default=75)
     parser.add_argument("--population", type=int, default=24)
     parser.add_argument("--generations", type=int, default=10)
@@ -231,11 +273,21 @@ def main():
     parser.add_argument("--perturb", type=float, default=.6, help="training perturbation magnitude in degrees")
     parser.add_argument("--spread", type=float, default=.065)
     parser.add_argument("--replay-seconds", type=float, default=3.)
-    parser.add_argument("--resume", type=Path)
+    checkpoint = parser.add_mutually_exclusive_group()
+    checkpoint.add_argument("--resume", type=Path)
+    checkpoint.add_argument("--replay-only", type=Path, metavar="POLICY",
+                            help="replay an MJX checkpoint on its saved sphere using native MuJoCo")
     parser.add_argument("--require-gpu", action="store_true")
     args = parser.parse_args()
-    if args.population < 4 or min(args.writes, args.generations, args.replay_seconds, args.spread) <= 0:
-        parser.error("use at least four candidates and positive write, generation, replay and spread settings")
+    if not isfinite(args.replay_seconds) or args.replay_seconds <= 0:
+        parser.error("use a finite, positive replay duration")
+    if args.replay_only:
+        replay_checkpoint(args.replay_only, args.out, args.replay_seconds)
+        return
+    if args.population < 4 or min(args.writes, args.generations) <= 0 or not 0 < args.spread < float("inf"):
+        parser.error("use at least four candidates and positive write, generation and spread settings")
+    if args.diameter <= 0 or not isfinite(args.mass) or args.mass <= 0 or not 0 < args.inertia_factor <= 2/3:
+        parser.error("use positive sphere dimensions and an inertia factor in (0, 2/3]")
     if args.require_gpu and jax.default_backend() not in ("gpu", "rocm", "cuda"):
         parser.error("a GPU backend is required")
     train(args)

@@ -304,9 +304,22 @@ JAX_PLATFORMS=rocm XLA_PYTHON_CLIENT_PREALLOCATE=false /tmp/mbot-mjx/bin/python 
 ```
 
 For a longer search, increase the population, generations and writes.
+Use `--diameter` (mm), `--mass` (kg) and `--inertia-factor` to choose
+the sphere. The inertia factor is the moment of inertia divided by mass
+times radius squared. Use `0.4` for a uniform solid sphere and
+`0.6666666666666666` for a thin spherical shell. The default mass is 0.35 kg.
 `policy.json` records the seed, sphere, weights and MJX hold per start after
 each generation. The final candidate replays on native MuJoCo from rest and
 from the four B2 held-out ±5° perturbations. Use `--resume` to seed another
-population with saved weights and `--replay-seconds` to lengthen the native
-evaluation. A short hold or an MJX score alone does not establish stable
-balance. The native replay checks loaded tire contact at every millisecond.
+population with saved weights. To evaluate an existing checkpoint on the
+same sphere without training or using a GPU, run:
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_learning \
+  --replay-only /tmp/mbot-ball-smoke/policy.json --replay-seconds 30 \
+  --out /tmp/mbot-ball-replay
+```
+
+The native replay writes `replay.json` and checks loaded tire contact at
+every millisecond. Use these results to assess whether the hold observed in
+MJX transfers to native MuJoCo.
