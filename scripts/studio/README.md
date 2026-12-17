@@ -28,11 +28,15 @@ no CDN is required at runtime.
 - Drag blocks from the dark, categorized toolbox. Python updates live until
   manually edited; the generated code remains separately visible and the draft
   is preserved. Use **Use blocks as Python** to explicitly restore the preview.
-- **Run Python** executes in a fresh browser MicroPython VM, not the robot.
+- **Run Blocks** executes current generated code without replacing the Python
+  draft; **Run Python** executes the editor contents. Both use a fresh browser
+  MicroPython VM, not the robot. The output console identifies the run source.
   **Stop** terminates the worker and stops its simulator motion. The existing
   controller lease and deadman remain in force.
 - The **Simulator view** is the existing Drive 3D renderer without the Drive
-  control script; resize it vertically. Use `--sim-only` for motion: this
+  control script. Drag the dividers (or focus them and use arrow keys) to resize
+  the Blocks, Python, Simulator and Output panes. Collapse or expand the panes
+  using their heading buttons; a run automatically expands Output. Use `--sim-only` for motion: this
   starts just the simulation backend, with no configured real robot or address
   switching. Ordinary Drive servers still support read-only Python preview.
 - Workspace and Python draft are saved locally; **Download .py** exports code.

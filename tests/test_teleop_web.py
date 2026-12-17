@@ -334,7 +334,10 @@ def test_studio_shell_uses_existing_static_server():
     robot, teleop, worker, server, base = _serve(token="studio-test")
     try:
         with urllib.request.urlopen(base + "/static/studio/index.html?token=studio-test") as response:
-            assert b"OpenMBot Studio" in response.read()
+            html = response.read()
+            assert b"OpenMBot Studio" in html
+            assert b'id="run-blocks"' in html and b'id="run"' in html
+            assert b'id="output" role="log"' in html
         with urllib.request.urlopen(base + "/static/studio/worker.js") as response:
             assert response.headers["Content-Type"].startswith("text/javascript")
         assert teleop_web.MIME[".wasm"] == "application/wasm"
@@ -385,5 +388,49 @@ def test_studio_isolated_sim_and_read_only_viewer():
         state = json.loads(urllib.request.urlopen(urllib.request.Request(
             base + "/stop", b'{"studio_sim":true,"token":"studio-test"}')).read())
         assert state["linear"] == 0 and teleop.analog is None
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_studio_run_sources_and_visible_console():
+    """Optional browser regression; the normal host CI does not build Studio."""
+    import shutil
+
+    if not (teleop_web.STATIC / "studio/assets/studio.js").is_file():
+        pytest.skip("build Studio first")
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = shutil.which("google-chrome")
+    if chrome is None:
+        pytest.skip("google-chrome is needed for the Studio browser regression")
+    robot, teleop, worker, server, base = _serve(token="studio-test")
+    try:
+        with playwright.sync_playwright() as runtime:
+            browser = runtime.chromium.launch(executable_path=chrome, args=[
+                "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+            ])
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            page.add_init_script("""
+                if (location.pathname.endsWith('/studio/index.html')) {
+                    localStorage.setItem('openmbot-studio-v1', JSON.stringify({
+                        blocks: {blocks: {languageVersion: 0, blocks: [{
+                            type: 'text_print', x: 30, y: 30,
+                            inputs: {TEXT: {block: {type: 'text', fields: {TEXT: '2'}}}}
+                        }]}}, code: 'print("PYTHON_DRAFT")', manual: true
+                    }));
+                }
+            """)
+            page.goto(base + "/static/studio/index.html?token=studio-test")
+            playwright.expect(page.locator("#run-blocks")).to_be_enabled(timeout=10000)
+            output = page.locator("#output")
+            assert output.bounding_box()["y"] + output.bounding_box()["height"] <= 721
+            page.get_by_role("button", name="Collapse Output").click()
+            page.locator("#run-blocks").click()
+            playwright.expect(page.locator("#run-blocks")).to_be_enabled(timeout=15000)
+            assert output.is_visible() and output.inner_text().splitlines()[0] == "2"
+            assert "PYTHON_DRAFT" in page.locator(".cm-content").inner_text()
+            page.locator("#run").click()
+            playwright.expect(page.locator("#run")).to_be_enabled(timeout=15000)
+            assert output.inner_text().splitlines()[0] == "PYTHON_DRAFT"
+            browser.close()
     finally:
         teleop_web.shutdown(robot, teleop, worker, server)

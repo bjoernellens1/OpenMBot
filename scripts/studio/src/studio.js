@@ -2,6 +2,7 @@ import * as Blockly from 'blockly';
 import { pythonGenerator } from 'blockly/python';
 import { toolbox, theme } from './blocks.js';
 import { createNewEditor } from './editor.js';
+import { setCollapsed } from './layout.js';
 import { q, $, postJson } from '../../web_static/lib/tele.js';
 
 $('drive').href = '/' + q;
@@ -51,7 +52,7 @@ workspace.addChangeListener(event => {
     $('preview').textContent = generated;
     save();
 });
-new ResizeObserver(() => Blockly.svgResize(workspace)).observe($('blocks'));
+new ResizeObserver(() => { if ($('blocks').clientWidth && $('blocks').clientHeight) Blockly.svgResize(workspace); }).observe($('blocks'));
 $('generate').onclick = () => {
     if (manual && !confirm('Replace the Python draft with generated blocks?')) return;
     manual = false; updateEditor(); save();
@@ -120,17 +121,27 @@ async function finish(r, message) {
     if (r.acquired) {
         try { await postJson('/stop', { studio_sim: true }, AbortSignal.timeout(1000)); } catch {}
     }
-    $('run').disabled = false;
-    if (message) $('output').textContent += '\n' + message;
+    for (const id of ['run', 'run-blocks']) $(id).disabled = false;
+    $('run-status').textContent = r.source + ' · ' + (message || 'Finished.');
+    appendOutput(message ? '\n' + message : '');
 }
-$('run').onclick = () => {
+function appendOutput(text) {
+    const output = $('output');
+    const follow = output.scrollHeight - output.scrollTop - output.clientHeight < 24;
+    output.textContent = (output.textContent + text).slice(-20000);
+    if (follow) output.scrollTop = output.scrollHeight;
+}
+function start(source, program) {
+    setCollapsed($('console'), false);
     $('output').textContent = '';
-    $('run').disabled = true; $('stop').disabled = false;
-    const r = run = { worker: new Worker('/static/studio/worker.js', { type: 'module' }) };
+    $('run-status').textContent = 'Running ' + source + '…';
+    for (const id of ['run', 'run-blocks']) $(id).disabled = true;
+    $('stop').disabled = false;
+    const r = run = { source, worker: new Worker('/static/studio/worker.js', { type: 'module' }) };
     r.worker.onmessage = async ({ data }) => {
         if (run !== r) return;
         if (typeof data.output === 'string')
-            $('output').textContent = ($('output').textContent + data.output + '\n').slice(-20000);
+            appendOutput(data.output + '\n');
         if (data.rpc) {
             try {
                 let value;
@@ -149,8 +160,10 @@ $('run').onclick = () => {
         if (data.done) finish(r, data.error ?? 'Finished.');
     };
     r.worker.onerror = event => finish(r, event.message || 'MicroPython worker failed');
-    r.worker.postMessage({ code, range: freshRange() });
-};
+    r.worker.postMessage({ code: program, range: freshRange() });
+}
+$('run').onclick = () => start('Python', code);
+$('run-blocks').onclick = () => start('Blocks', pythonGenerator.workspaceToCode(workspace));
 $('stop').onclick = () => { if (run) finish(run, 'Stopped.'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && run) finish(run, 'Stopped (page hidden).'); });
 $('download').onclick = () => {
@@ -158,5 +171,5 @@ $('download').onclick = () => {
     const anchor = Object.assign(document.createElement('a'), { href: url, download: 'program.py' });
     anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-for (const id of ['run', 'download']) $(id).disabled = false;
+for (const id of ['run', 'run-blocks', 'download']) $(id).disabled = false;
 $('output').textContent = 'Ready.';
