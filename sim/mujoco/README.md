@@ -391,6 +391,24 @@ speed of each plateau and writes a pose trace when requested.
 [Course checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-course-policy.json) ·
 [Course replays](../../docs/evidence/2026-12-17/stock-inflatable-course-replays.json)
 
+Set `--diameter` in millimetres and `--mass` in kilograms to replay a
+different ball. For a different diameter, setup fits the loaded tyre and
+caster contacts and transfers the reference poses to that geometry. The
+feedback gains come from the same checkpoint and live feedback uses the
+simulated IMU and encoders.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --turn right \
+  --diameter 430 --mass .84 --dt .0005 --out /tmp/mbot-ball-430
+```
+
+The transferred controller passed all 18 courses across 430, 450 and
+470 mm diameters and masses from 0.84 to 1.26 kg. It also passed 12 fresh
+courses from 424 to 478 mm, including eight with a push during a turn or
+after braking. Each of those 12 stayed supported, traveled 1.09–1.25 m
+along the sonar heading, and drifted under 16 mm after braking.
+[Size and push replays](../../docs/evidence/2026-12-17/stock-inflatable-course-size-replays.json)
+
 ## Batched JAX/MJX rollout pilot
 
 The optional pilot runs the detailed stock model through MJX-JAX with the
