@@ -116,11 +116,36 @@ After physical Core works, add explicitly enabled F3/mBlock connection and thin 
 
 Keep one deterministic world model and SDK. Fast simulation for daily tests, QEMU for actual firmware/UART2 and recovery, real hardware for physical behavior and timing. QEMU UART2 works; the ESP Emulator UART2 gap remains. Reuse the current witnesses. Defer advanced 3D, browser MCU emulation and rich accessories until needed. After physical Core, add one optional host-side [digital twin dashboard](docs/ARCHITECTURE.md#digital-twin-live-emulated-simulated-and-replayed) using an existing browser viewer, standard ROS message schemas and one URDF. A small optional no-ROS adapter and the existing ROS driver share data conversion, model and layout; comprehensive Gazebo simulation is a research extension. No custom renderer, duplicate frontend, new active milestone or research dependencies for ordinary users.
 
-### Deferred simulation research: unmodified mBot2 on a ball
+### Deferred simulation research — OpenMBot Ball Balance
 
-[Ball Balance feasibility (#151)](https://github.com/bjoernellens1/OpenMBot/issues/151) extends the existing physics/wheelie work, not the physical Core milestone. Use only the original mBot2 tyres, two motors/encoders, passive caster and onboard sensors, with a freely rolling sphere as the only added object. Begin entirely in Gazebo/MuJoCo: reuse the existing Gazebo bench, shared geometry and mass/drive model, including the candidate STEP refinement (#144); reuse the local MuJoCo wheelie harness if available. No separate geometry, runtime, estimator or visualization stack.
+[Ball Balance feasibility (#151)](https://github.com/bjoernellens1/OpenMBot/issues/151)
+asks whether the stock mBot2 can balance and steer on a freely rolling sphere
+using its two drive wheels, encoders, passive front caster and onboard IMU.
+The sphere is the only added object. Reuse the Gazebo bench, shared geometry,
+[502.123 g mass reconstruction](docs/ROBOT-MODEL.md#stock-mass-and-inertia-estimates),
+motor dynamics and MuJoCo locomotion code from
+[#144](https://github.com/bjoernellens1/OpenMBot/pull/144). This is a
+simulation-only experiment outside the physical Core milestone.
 
-First deliver one reproducible contact and motor-pulse experiment at a plausible 200–300 mm sphere diameter (the analytic contact screen in #151 is not a physics result). Check chassis/quad clearance, contact forces, slip, CoM alignment and passive stability; then assess two-input stabilizability and sensor observability. Only if feasible, implement a classical balancing and steering baseline and optionally train an RL policy on the same inputs and motor limits. Stop and record a negative feasibility result if the unmodified contact/actuation configuration cannot support the behavior. No hardware modifications, actuation or physical release claims.
+The preliminary rigid-cylinder geometry predicts tyre inner-shoulder contact
+and possible caster support. The STEP-refined estimates gave about 3.9 mm
+deck clearance at 200 mm diameter and 6.7 mm at 250 mm. Those estimates used
+the earlier collision proxies and require a solver check with the rounded
+tyres and corrected chassis. Start with diameters of 200, 250 and 300 mm,
+masses of 150, 350 and 700 g, and solid and hollow inertia models. Vary
+tyre–ball, caster–ball and ball–floor friction independently.
+
+| Stage | Acceptance |
+| --- | --- |
+| B0 — Free sphere | Produce one reproducible simulation with a free sphere and unmodified robot. Record contact IDs and normal forces, clearance, relative pose, slip and sphere motion during five seconds with motors off and during common and differential motor pulses. |
+| B1 — Contact and equilibrium | Check chassis and sensor clearance, support forces, slip and passive roll stability. Check contact convergence at smaller timesteps. |
+| B2 — Dynamics and sensing | Test whether two motors can stabilize roll indirectly while steering and whether sampled IMU and encoders provide the necessary state information. Consider dynamic or periodic balance if a static equilibrium cannot be stabilized. |
+| B3 — Classical control | Demonstrate stationary balance, forward and reverse motion, stops and steering with a PID or LQR baseline if B2 supports it. |
+| B4 — Learning | Test disturbance recovery against the classical baseline with identical sensors and motor limits, using held-out sphere parameters and seeds. Start training only after establishing feasibility. |
+
+Start with the existing Gazebo bench or reuse MuJoCo for the contact screen.
+One backend can deliver the first reproducible result. Stop before training
+if the tested contact modes lack sufficient support, control or observability.
 
 ## OpenMBot Core qualification
 
