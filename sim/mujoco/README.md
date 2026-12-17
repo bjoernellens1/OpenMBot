@@ -541,6 +541,33 @@ and rolled 11.52 m along the sonar heading. Peak timed path error was
 The runs used simulated sensor readings with a fixed calibration offset.
 [Continuous-course results](../../docs/evidence/2026-12-17/stock-inflatable-endurance-course.json)
 
+### Recover from a lateral push while steering
+
+On the 600 mm sphere, `--recover-turns` enables a brief corrective turn when
+the simulated IMU detects a growing sideways lean. Steering returns gradually
+to the original heading as balance recovers. The stock motor duty cap stays at
+23%. Repeat `--sphere-push` to apply horizontal pulses at specified times.
+Each pulse takes a start time and duration in seconds, then its two world-frame
+force components in newtons. The replay logs when the recovery controller takes over.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 \
+  --turn left --recover-turns --sphere-push 32.816 .12 -.675 .913 \
+  --out /tmp/mbot-ball-recovery
+```
+
+With recovery enabled, all 16 single-turn trials kept both tyres supported,
+rolled more than 1 m along the sonar heading, stayed within 10 cm of the timed
+route, finished within 5° of the target, and drifted under 2 cm after stopping.
+Two matched baseline trials met those limits. Both six-turn trials
+with one push per turn completed 9 min 49 s, rolled 5.73–5.77 m along the
+sonar heading, and held steady for 29.8 s after braking. Peak timed path error
+was 9.4–11.8 cm. Both matched baseline trials lost a tyre in the first turn.
+The disturbances and sensor measurements were simulated.
+[Lateral-push results](../../docs/evidence/2026-12-17/stock-inflatable-turn-recovery.json)
+
+### Steering on other sphere sizes
+
 Set `--diameter` in millimetres and `--mass` in kilograms to replay a
 different ball. For a different diameter, setup fits the loaded tyre and
 caster contacts and transfers the reference poses to that geometry. The

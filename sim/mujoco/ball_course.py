@@ -17,7 +17,9 @@ from sim.mujoco.ball_compliance import INFLATABLE
 from sim.mujoco.ball_controls import loaded_equilibrium, support_signature
 from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
 from sim.mujoco.ball_navigation import IMU_TICKS, calibrate_rest_imu, simulated_imu
-from sim.mujoco.ball_stationary import CHECKPOINT, RECOVERY_CHECKPOINT, StationaryFeedback
+from sim.mujoco.ball_stationary import (
+    CHECKPOINT, LARGE_CHECKPOINT, RECOVERY_CHECKPOINT, ROLL_CHECKPOINT, RollRecovery, StationaryFeedback,
+)
 from sim.mujoco.drive import ShieldDrive
 
 COURSE_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-course-policy.json")
@@ -270,9 +272,76 @@ class CourseFeedback(StationaryFeedback):
         return np.mean(output)+differential*np.array((1., -1.))
 
 
+class CourseRecovery(CourseFeedback):
+    """Catch a sideways lean and rejoin the moving course without a heading step."""
+
+    def __init__(self, trial, checkpoint, course):
+        if trial.ball.diameter_mm != 600:
+            raise ValueError("The course recovery calibration uses a 600 mm sphere")
+        super().__init__(trial, checkpoint, course)
+        catch = json.loads(LARGE_CHECKPOINT.read_text())
+        catch["roll_recovery"] = json.loads(ROLL_CHECKPOINT.read_text())["capture"]
+        self.capture = RollRecovery(trial, catch)
+        self.elapsed = 0.
+        self.recovery_s = None
+        self.handoff_s = None
+        self.rejoin_s = None
+        self.heading_offset = 0.
+        self.recovery_starts = []
+
+    def sample(self, tilt, gyro, accel):
+        super().sample(tilt, gyro, accel)
+        self.capture.sample(tilt, gyro, accel)
+
+    def command_on_course(self, encoder, drive, elapsed):
+        self.elapsed = elapsed
+        tracking = super().command_on_course(encoder, drive, elapsed)
+        roll, pitch = self.last_tilt
+        gx, gy, gz = self.last_gyro
+        roll_rate = gx-(gy*np.sin(roll)+gz*np.cos(roll))*np.tan(pitch)
+        ready = not self.recovery_starts or elapsed-self.recovery_starts[-1] >= 3.5
+        if (self.recovery_s is None and ready and elapsed < self.course.stop_s and
+                abs(roll) >= np.deg2rad(.60) and roll*roll_rate > 0. and
+                abs(roll+.18*roll_rate) >= np.deg2rad(1.5)):
+            self.recovery_s = elapsed
+            self.recovery_starts.append(elapsed)
+            self.capture.reference_heading = self.heading
+            self.capture.position[:] = 0.
+            self.capture.release_roll = np.copysign(max(abs(roll), np.deg2rad(1.76)), roll)
+            self.capture.turning = True
+            self.capture.capture["turn_limit_s"] = elapsed+.58
+
+        # Advance the recovery estimator even when its duty request is idle.
+        caught = self.capture.command(encoder, drive.voltage, drive.commands, drive.tick_ms)
+        if self.recovery_s is None:
+            return tracking
+        if (self.handoff_s is None and not self.capture.turning and elapsed-self.recovery_s >= .60 and
+                abs(roll) < np.deg2rad(.85) and abs(pitch-self.capture.pitch_target) < np.deg2rad(2.6) and
+                np.linalg.norm(self.last_gyro) < .42 and np.linalg.norm(self.velocity) < .055):
+            self.handoff_s = self.rejoin_s = elapsed
+            self.heading_offset = self.heading-self.path_heading
+        if self.handoff_s is None:
+            return caught
+        blend = np.clip(elapsed-self.handoff_s, 0., 1.)
+        if blend >= 1.:
+            self.recovery_s = self.handoff_s = None
+        return (1.-blend)*caught+blend*tracking
+
+    def _tracking_command(self, reference):
+        if self.rejoin_s is None:
+            return super()._tracking_command(reference)
+        # Keep integrating the original course while restoring its heading gradually.
+        planned = self.path_heading
+        self.path_heading += self.heading_offset*np.exp(-(self.elapsed-self.rejoin_s)/2.)
+        try:
+            return super()._tracking_command(reference)
+        finally:
+            self.path_heading = planned
+
+
 def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(0., 0., 0.),
            calibrate=True, ball_properties=None, tilt=(0., 0.), motor_scale=1., trace=None,
-           stop_window_s=STOP_WINDOW):
+           stop_window_s=STOP_WINDOW, recover_turns=False, sphere_pushes=()):
     """Replay the course, using the true pose only to score and log the run."""
     properties = dict(ball_properties or {}, tire_segments=checkpoint["tire_segments"])
     ball = replace(INFLATABLE, **properties)
@@ -288,7 +357,9 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
     measured_bias, calibration_gyro = (calibrate_rest_imu(accel_bias, dt, ball.tire_segments)
                                        if calibrate else (np.zeros(3), None))
     residual_bias = (np.asarray(accel_bias)-measured_bias)+np.asarray(bias_drift)
-    controller = CourseFeedback(trial, checkpoint, course)
+    controller_type = CourseRecovery if recover_turns else CourseFeedback
+    controller = controller_type(trial, checkpoint, course)
+    pulses = [(start, width, np.asarray((fx, fy))) for start, width, fx, fy in sphere_pushes]
     b, s = trial.ball_qpos, controller.sphere_rate
     xy_start = d.qpos[b:b+2].copy()
     old_xy = xy_start.copy()
@@ -303,6 +374,13 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
     reason = "window_complete"
     for tick in range(round(duration/SHIELD_DT)):
         elapsed = tick*SHIELD_DT
+        if pulses:
+            applied = d.xfrc_applied[trial.sphere, :2]
+            applied[:] = 0.
+            for start, width, force_xy in pulses:
+                phase = (elapsed-start)/width
+                if 0. < phase < 1.:
+                    applied += force_xy*np.sin(np.pi*phase)**2
         if tick % IMU_TICKS == 0:
             controller.sample(*simulated_imu(d, residual_bias))
         ang = d.qpos[trial.wheel_angles]
@@ -352,7 +430,7 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
             calm = (np.linalg.norm(d.qvel[s:s+2]) < .02 and abs(heading-course.turn_deg) < 5. and
                     abs(np.rad2deg(d.qvel[5])) < 4.)
             quiet = quiet+SHIELD_DT if calm else 0.
-    return {
+    report = {
         "mujoco": mujoco.__version__, "ball": asdict(ball), "physics_step_s": dt,
         "duration_s": duration, "hold_s": count*SHIELD_DT, "reason": reason,
         "course_path_m": course.path_m, "turn_count": course.turn_count,
@@ -366,6 +444,14 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
         "injected_accel_bias_mps2": list(accel_bias), "estimated_accel_bias_mps2": measured_bias.tolist(),
         "post_calibration_drift_mps2": list(bias_drift), "calibration_peak_gyro_rad_s": calibration_gyro,
     }
+    if recover_turns:
+        report["turn_recovery_starts_s"] = controller.recovery_starts
+    if pulses:
+        report["sphere_pushes"] = [
+            {"start_s": start, "duration_s": width, "force_xy_n": force_xy.tolist()}
+            for start, width, force_xy in pulses
+        ]
+    return report
 
 
 def main():
@@ -382,6 +468,10 @@ def main():
     parser.add_argument("--contact-damping-ratio", type=float, default=INFLATABLE.contact_damping_ratio)
     parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
     parser.add_argument("--no-calibration", action="store_true", help="skip the simulated flat-floor IMU calibration")
+    parser.add_argument("--recover-turns", action="store_true", help="enable recovery turns on the 600 mm sphere")
+    parser.add_argument("--sphere-push", type=float, nargs=4, action="append", default=[],
+                        metavar=("START", "DURATION", "FX", "FY"),
+                        help="simulate a horizontal force pulse on the sphere")
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     if args.turns < 1:
@@ -392,6 +482,11 @@ def main():
         parser.error("use finite accelerometer bias values")
     if args.diameter <= 0 or not math.isfinite(args.mass) or args.mass <= 0.:
         parser.error("use a positive diameter and finite, positive mass")
+    if args.recover_turns and args.diameter != 600:
+        parser.error("--recover-turns uses the 600 mm calibration")
+    for start, width, fx, fy in args.sphere_push:
+        if not all(map(math.isfinite, (start, width, fx, fy))) or start < 0. or width <= 0.:
+            parser.error("each sphere push needs finite values, a nonnegative start and positive duration")
     contact = dict(contact_time_s=args.contact_time_s, contact_damping_ratio=args.contact_damping_ratio)
     if not all(math.isfinite(value) and value > 0. for value in contact.values()):
         parser.error("use a finite, positive contact time and damping ratio")
@@ -403,7 +498,8 @@ def main():
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
         result = replay(course, checkpoint, dt=args.dt, accel_bias=args.accel_bias,
                         calibrate=not args.no_calibration, ball_properties=ball_properties, trace=trace,
-                        stop_window_s=args.hold_seconds)
+                        stop_window_s=args.hold_seconds, recover_turns=args.recover_turns,
+                        sphere_pushes=args.sphere_push)
     write_report(args.out/"course.json", result)
     print(json.dumps(result, indent=2))
 
