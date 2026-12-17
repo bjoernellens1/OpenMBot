@@ -136,7 +136,7 @@ def starts(trial, angles):
     return tuple(jax.tree.map(lambda *arrays: jnp.stack(arrays), *rows) for rows in (data, motors))
 
 
-def native_replay(trial, weights, angle, duration):
+def native_replay(trial, weights, angle, duration, *, feedback_offset=None, trace=None):
     trial.reset(roll_deg=angle[0], pitch_deg=angle[1])
     data, model, drive = trial.data, trial.model, trial.drive
     pitch_target = float(imu_attitude_at_rest(trial)[1])
@@ -153,7 +153,12 @@ def native_replay(trial, weights, angle, duration):
         if tick % TICKS_PER_WRITE == 0:
             features, last_encoder = observation(
                 np, data.qpos, data.qvel, trial.wheel_angles, last_encoder, pitch_target)
-            command = duty_command(np, weights, features, drive.duty_limit)
+            if feedback_offset is None:
+                command = duty_command(np, weights, features, drive.duty_limit)
+            else:
+                common, differential = weights @ features + feedback_offset(features, tick)
+                command = np.clip((common-differential, common+differential),
+                                  -drive.duty_limit, drive.duty_limit)
             drive.command(command, data.qpos[trial.wheel_angles])
         data.ctrl[:] = drive.advance(data.qvel[trial.wheel_rates])
         mujoco.mj_step(model, data, trial.physics_per_tick)
@@ -161,7 +166,11 @@ def native_replay(trial, weights, angle, duration):
         mask = support_signature(trial, force)
         roll, _ = attitude(np, data.qpos)
         peak = max(peak, abs(float(roll)))
-        if mask < 0 or mask & 3 != 3:
+        supported = mask >= 0 and mask & 3 == 3
+        if trace is not None and (tick % TICKS_PER_WRITE == 0 or not supported):
+            trace.write(json.dumps({"time_s": (tick+1)*SHIELD_DT, "qpos": data.qpos.tolist(),
+                                    "duty": drive.duty.tolist(), "support": mask}) + "\n")
+        if not supported:
             reason = "chassis_contact" if mask < 0 else "driven_tire_liftoff"
             break
         yaw = atan2(chassis_frame[3], chassis_frame[0])

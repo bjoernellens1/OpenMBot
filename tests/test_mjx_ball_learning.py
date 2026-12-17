@@ -10,6 +10,7 @@ jax = pytest.importorskip("jax")
 pytest.importorskip("mujoco.mjx")
 
 from sim.mujoco import ball_learning
+from sim.mujoco.ball_capture import PITCH_CHECKPOINT, PitchRecovery, replay_capture
 from sim.mujoco.ball_learning import observation
 from sim.mujoco.ball_navigation import CHECKPOINT, replay
 from sim.mujoco.drive import MotorPlant, ShieldDrive
@@ -73,3 +74,26 @@ def test_navigation_checkpoint_replays_sensor_control_and_records_support():
     assert report["turn_s"] is None
     assert len(poses) == 5
     assert all(pose["support"] & 3 == 3 for pose in poses)
+
+
+def test_pitch_recovery_gates_on_the_initial_observation_and_then_expires():
+    checkpoint = json.loads(PITCH_CHECKPOINT.read_text())
+    features = np.zeros(len(ball_learning.FEATURE_NAMES))
+    recovery = PitchRecovery(checkpoint)
+    np.testing.assert_array_equal(recovery(features, 0), np.zeros(2))
+    features[2] = -.85
+    np.testing.assert_array_equal(recovery(features, 20), np.zeros(2))
+    assert np.linalg.norm(recovery(features, 0)) > 0.
+    np.testing.assert_array_equal(recovery(features, 3000), np.zeros(2))
+
+
+def test_moving_roll_capture_records_the_release_and_raw_duties():
+    with io.StringIO() as trace:
+        report = replay_capture(angle=(5., 0.), inward_roll_rate=6., duration=.1,
+                                controller="balance", trace=trace)
+        poses = [json.loads(line) for line in trace.getvalue().splitlines()]
+    assert report["start_deg"] == [5., 0.]
+    assert report["inward_roll_rate_deg_s"] == 6.
+    assert report["hold_s"] == pytest.approx(.1)
+    assert len(poses) == 5
+    assert all(max(map(abs, pose["duty"])) <= .23 for pose in poses)
