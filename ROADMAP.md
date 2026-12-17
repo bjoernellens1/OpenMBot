@@ -141,7 +141,7 @@ tyre–ball, caster–ball and ball–floor friction independently.
 | B1 — Contact and equilibrium | Check chassis and sensor clearance, support forces, slip and passive roll stability. Check contact convergence at smaller timesteps. |
 | B2 — Dynamics and sensing | Test whether two motors can stabilize roll indirectly while steering and whether sampled IMU and encoders provide the necessary state information. Consider dynamic or periodic balance if a static equilibrium cannot be stabilized. |
 | B3 — Classical control | Demonstrate balance in place, trajectory tracking with the sonar facing the direction of forward travel, tracking at multiple commanded speeds, and a stop followed by stable balance in place. Use a PID or LQR baseline if B2 supports it. Keep reverse travel as a separate diagnostic. |
-| B4 — Learning | Test disturbance recovery against the classical baseline with identical sensors and motor limits, using held-out sphere parameters and seeds. Start training only after establishing feasibility. |
+| B4 — Learning | Explore dynamic balance and recovery in parallel simulated rollouts. Vary sphere diameter, mass, inertia, contact friction, motor response and sensor error. Apply brief pushes and torques to the robot and sphere. Compare against the classical controller with identical sensing and motor limits, using held-out parameter combinations and disturbance sequences. Start training in regimes where earlier stages show feasibility. |
 
 Score floor-relative ball-center position and velocity, sonar heading relative
 to the commanded path, and ball–floor slip. Test launch from rest, steering and

@@ -400,3 +400,35 @@ liftoff at 36.347 s. Seven of eight stop replays with varied release tilt or
 simulated accelerometer bias ended in tire liftoff.
 
 [Navigation checkpoint](../../docs/evidence/2026-12-17/stock-ball-navigation-policy.json)
+
+### Forward-facing ball course
+
+A native MuJoCo experiment drives the free sphere with the mBot2 sonar
+facing the direction of commanded travel. Its gain-scheduled controller uses
+simulated IMU and quantized encoder measurements, with an ideal fused tilt
+estimate and a 23% raw motor-duty cap. The simulator scores ball-center
+translation, heading, support, and slip.
+
+| Nominal 300 mm, 1.45 kg sphere replay | Measured result |
+| --- | --- |
+| In-place balance from level | 60 s of support with 1.7 mm maximum sphere drift. |
+| Straight forward at 8 and 12.5 mm/s | Median cruise speeds of 7.9 and 12.5 mm/s in separate replays. Both replays finished with more than 4 s below the stop thresholds. |
+| Forward turn and stop at 8 mm/s | 0.264 m of floor travel, an 88.5° heading change, and 4.1 s below the stop thresholds. Both drive tyres remained supported for 47.1 s. |
+| Speed changes during a forward turn | All 20 attempted routes ended early due to tyre liftoff or chassis contact. |
+| Reverse translation check | The ball center moved 1.59 m along the arc and finished 1.33 m from its start. The chassis moved 1.33 m net. Ball rotation accounted for 1.59 m of rolling distance. |
+
+During a turn, the stop window requires the ball to stay below 20 mm/s and
+the yaw rate below 4°/s, with heading within 5° of target. The measured
+terminal ball speed was 0.25 mm/s in the forward render. The ball center
+drifted by at most 0.26 mm in the sampled stop window.
+
+The first speed-conditioned JAX/MJX search ran 144 worlds per generation on
+one ROCm GPU. The first generation, including compilation, took 134 s. The
+next took 39.7 s. Eight CPU workers running the initial candidates in native
+MuJoCo took 10.3 s for the same batch size and horizon. The two solvers and
+the actual supported durations differ. The early GPU leaders exceeded the
+commanded straight heading by more than 100°.
+
+[Forward turn-and-stop video](../../docs/evidence/2026-12-17/stock-ball-forward-course.mp4)
+and [measurements](../../docs/evidence/2026-12-17/stock-ball-forward-course.json)
+record this simulation increment.
