@@ -318,6 +318,12 @@ requested replay, then the worst and mean support times, then the smaller
 heading excursion. The checkpoint preserves both the selected and the
 best MJX weights.
 
+Use `--fast-solver` to cap each MJX solve at five iterations and twelve
+line-search iterations while keeping the full collision model. This
+option selects among the initializer and generation leaders using the
+standard native MuJoCo solver. The checkpoint records the MJX budget
+alongside the native replay results.
+
 To evaluate an existing checkpoint on the
 same sphere without training or using a GPU, run:
 
