@@ -472,6 +472,25 @@ controller met all three criteria in eight trials. The repeat controller
 also passed all 16 cases from the original one-push screen.
 [Repeated-push and one-push replays](../../docs/evidence/2026-12-17/stock-inflatable-repeat-push-recovery.json)
 
+To stress the stopped controller with synthetic IMU noise, set the three
+standard deviations in degrees, rad/s and m/s². The seed reproduces the
+same independent Gaussian samples at the 200 Hz IMU cadence.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_push_recovery --force 1.2 \
+  --push-at 2.8 --push-again 15 .15 0 1.24 --seconds 40 --dt .0005 \
+  --imu-noise .03 .003 .012 --noise-seed 576451 --trace --out /tmp/mbot-large-ball-noisy-stop
+```
+
+In eight matched native replays, six runs without injected noise met the
+support, drift and steady-stop criteria. With the three noise sources
+applied together, seven held tyre support for 40 s and none finished
+with two seconds of steady balance. Applying each noise source in isolation
+preserved tyre support in all eight runs. Yaw-rate excursions were the
+main reason the steady-stop window reset. The noise values are synthetic
+stress settings. Calibration against physical IMU data remains open.
+[Seeded IMU-noise replay results](../../docs/evidence/2026-12-17/stock-inflatable-repeat-imu-noise.json)
+
 ### Two-speed forward course on the inflatable sphere
 
 The course commands 12 mm/s, turns 90° while moving, changes to 9 mm/s, and
