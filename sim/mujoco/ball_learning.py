@@ -206,18 +206,19 @@ def replay_suite(trial, weights, duration):
 
 
 def select_by_native_replay(trial, candidates, angles, duration):
-    """Keep the strongest native policy, including the initial checkpoint."""
+    """Prefer complete native runs before scoring shorter support intervals."""
     results = []
     for source, weights in candidates:
         rows = [native_replay(trial, weights, angle, duration) for angle in angles]
         holds = [row["hold_s"] for row in rows]
+        completed = sum(row["reason"] == "window_complete" for row in rows)
         peak_heading = max(row["peak_abs_heading_change_deg"] for row in rows)
-        results.append({"source": source, "min_hold_s": min(holds),
+        results.append({"source": source, "completed_starts": completed, "min_hold_s": min(holds),
                         "mean_hold_s": float(np.mean(holds)),
                         "peak_abs_heading_change_deg": peak_heading,
                         "replays": rows})
     winner = max(range(len(results)), key=lambda index: (
-        results[index]["min_hold_s"], results[index]["mean_hold_s"],
+        results[index]["completed_starts"], results[index]["min_hold_s"], results[index]["mean_hold_s"],
         -results[index]["peak_abs_heading_change_deg"],
     ))
     return candidates[winner][1], {

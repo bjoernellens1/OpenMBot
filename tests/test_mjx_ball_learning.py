@@ -54,7 +54,9 @@ def test_native_selection_retains_the_initializer_if_mjx_leaders_degrade(monkeyp
 
     def replay(trial, weights, angle, duration):
         index = int(weights[0])
-        return {"hold_s": duration - (2 if index == 1 and angle == angles[1] else 0),
+        early_loss = index == 1 and angle == angles[1]
+        return {"hold_s": duration - (2 if early_loss else 0),
+                "reason": "driven_tire_liftoff" if early_loss else "window_complete",
                 "peak_abs_heading_change_deg": [8., 2., 35.][index]}
 
     monkeypatch.setattr(ball_learning, "native_replay", replay)
@@ -62,6 +64,22 @@ def test_native_selection_retains_the_initializer_if_mjx_leaders_degrade(monkeyp
     np.testing.assert_array_equal(weights, candidates[0][1])
     assert report["source"] == "initial"
     assert [row["min_hold_s"] for row in report["candidates"]] == [5., 3., 5.]
+
+
+def test_native_selection_prioritizes_complete_starts_over_worst_hold(monkeypatch):
+    candidates = [("initial", np.array([0.])), ("generation 0", np.array([1.]))]
+    angles = [(0., 0.), (-5., 0.), (5., 0.), (0., -5.), (0., 5.)]
+    holds = [[45., 1.318, 1.339, 2.709, 45.], [6.088, 1.346, 1.353, 3.974, 4.429]]
+
+    def replay(trial, weights, angle, duration):
+        hold = holds[int(weights[0])][angles.index(angle)]
+        return {"hold_s": hold, "reason": "window_complete" if hold == duration else "driven_tire_liftoff",
+                "peak_abs_heading_change_deg": 0.}
+
+    monkeypatch.setattr(ball_learning, "native_replay", replay)
+    weights, report = ball_learning.select_by_native_replay(None, candidates, angles, 45.)
+    np.testing.assert_array_equal(weights, candidates[0][1])
+    assert [row["completed_starts"] for row in report["candidates"]] == [2, 0]
 
 
 def test_navigation_checkpoint_replays_sensor_control_and_records_support():
