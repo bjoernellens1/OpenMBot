@@ -173,7 +173,10 @@ def test_hot_path_has_no_allocation_or_gpu_sync(file, name):
 
 def test_first_load_stays_under_budget():
     """Everything the page can load on first visit, excluding the GLBs, stays under 1.5 MB."""
-    total = sum(f.stat().st_size for f in WEB.rglob("*") if f.is_file() and "icons" not in f.parts)
+    # Studio is a separate, explicitly navigated page; its optional build is not loaded by Drive.
+    assert "/static/studio/assets/" not in (WEB / "index.html").read_text()
+    total = sum(f.stat().st_size for f in WEB.rglob("*")
+                if f.is_file() and "icons" not in f.parts and "studio" not in f.relative_to(WEB).parts)
     total += (WEB / "icons/icon-192.png").stat().st_size
     assert total <= 1_500_000, total
 

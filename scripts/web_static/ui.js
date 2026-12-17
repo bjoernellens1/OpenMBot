@@ -1,7 +1,7 @@
 
 // Controls and panels: keys, joystick, gamepad, STOP, the 50 ms /cmd loop (deadman), status, chart, drawer,
 // backend switch, PWA install and wake lock. The 3D scene (scene.js) only reads TELE.
-import { TELE, TOKEN, CLIENT_ID, $, postJson } from './lib/tele.js';
+import { TELE, TOKEN, CLIENT_ID, $, postJson, q } from './lib/tele.js';
 import { powerPill } from './lib/power.js';
 
 const keys=new Set(), K={ArrowUp:[1,0],w:[1,0],ArrowDown:[-1,0],s:[-1,0],ArrowLeft:[0,1],a:[0,1],ArrowRight:[0,-1],d:[0,-1]};
@@ -311,8 +311,8 @@ $('addrform')?.addEventListener('submit',async e=>{
 TELE.sendStop=()=>{clear();genHold=true;postJson('/stop',{}).catch(()=>{})};
 
 
-// manifest keeps the token so the installed app opens authorised
-if(TOKEN)$('mf').href='/manifest.webmanifest?token='+encodeURIComponent(TOKEN);
+// Keep authorised navigation to the installed app and Studio.
+if(q)for(const id of ['mf','studio'])$(id).href+=q;
 // perf overlay (?perf=1 or key P): fps, frame ms, JS ms per frame, draw calls, triangles, quality level
 const perfEl=$('perf');
 function perfShow(on){perfEl.hidden=!on}
