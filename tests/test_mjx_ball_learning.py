@@ -56,6 +56,22 @@ def test_refined_stationary_cli_recovers_from_a_side_push(tmp_path, monkeypatch)
     assert report["terminal_quiet_s"] > 8.
 
 
+def test_refined_stationary_cli_roll_recovery_holds_through_a_2_45_degree_tilt(tmp_path, monkeypatch):
+    out = tmp_path/"refined-roll-recovery"
+    monkeypatch.setattr(sys, "argv", ["ball_stationary", "--out", str(out),
+                                      "--profile", "refined", "--roll-recovery",
+                                      "--seconds", "12", "--tilt", "2.45", "0"])
+    ball_stationary.main()
+    report = json.loads((out/"replay.json").read_text())
+    assert report["ball"]["tire_segments"] == 192
+    assert report["controller"] == "learned_roll_recovery"
+    assert report["reason"] == "window_complete"
+    assert report["hold_s"] == pytest.approx(12.)
+    assert report["terminal_quiet_s"] > 6.
+    assert report["max_drift_m"] < .12
+    assert report["max_applied_duty"] <= .23
+
+
 def test_raw_tick_preserves_delay_slew_and_braking():
     drive = ShieldDrive(MotorPlant(duty_limit=.23))
     state = snapshot(drive)

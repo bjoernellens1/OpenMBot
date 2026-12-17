@@ -22,6 +22,7 @@ CHECKPOINT = (Path(__file__).resolve().parents[2] /
               "docs/evidence/2026-12-17/stock-inflatable-stationary-policy.json")
 RECOVERY_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-recovery-policy.json")
 REFINED_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-refined-stationary-policy.json")
+ROLL_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-refined-roll-policy.json")
 UP = np.array((0., 0., 1.))
 PUSH_START_S = 1.6
 PUSH_DURATION_S = .1
@@ -132,13 +133,73 @@ class StationaryFeedback:
         return -(self.gain @ self.state)
 
 
+class RollRecovery(StationaryFeedback):
+    """Turn a tilted release into pitch motion, then restore balance and heading."""
+
+    def __init__(self, trial, checkpoint):
+        recovery = checkpoint["recovery"]
+        calibration = dict(checkpoint)
+        calibration.pop("recovery")
+        calibration["yaw_gain"] = 1.
+        self.capture = checkpoint["roll_recovery"]
+        calibration["velocity_filter_s"] = self.capture["velocity_filter_s"]
+        super().__init__(trial, calibration)
+        self.correction = np.asarray(recovery["duty_gain"])
+        self.pitch_target = attitude(np, checkpoint["equilibrium_qpos"])[1]
+        self.release_roll = None
+        self.turning = False
+        self.reference_heading = 0.
+
+    def command(self, encoder_degrees, voltage, command_history, tick):
+        roll, pitch = self.last_tilt
+        if self.release_roll is None:
+            self.release_roll = roll
+            self.turning = abs(roll) > np.deg2rad(1.75)
+        direction = np.sign(self.release_roll)
+        self.turning = (self.turning and tick*SHIELD_DT < self.capture["turn_limit_s"] and
+                        roll*direction > np.deg2rad(self.capture["turn_exit_roll_deg"]))
+
+        upright = abs(roll) < np.deg2rad(1.2) and abs(pitch-self.pitch_target) < np.deg2rad(5.)
+        if abs(self.release_roll) > np.deg2rad(1.75) and (self.turning or not upright):
+            self.reference_heading += .55*(self.heading-self.reference_heading)
+        else:
+            self.reference_heading -= np.clip(self.reference_heading, -.40*WRITE_DT, .40*WRITE_DT)
+
+        super().command(encoder_degrees, voltage, command_history, tick)
+        frame = Rotation.from_euler("z", -self.reference_heading)
+        orientation = frame*self.rotation
+        position = self.capture["position_gain"]*frame.apply(self.position)
+        velocity_gain = self.capture["velocity_gain"]
+        n, s = self.nv, self.sphere_rate
+        state = self.state
+        state[:3] = orientation.apply(self.arm)-self.reference_arm+position
+        state[3:6] = (self.orientation.inv()*orientation).as_rotvec()
+        state[4] *= self.capture["pitch_gain"]
+        state[5] *= self.capture["yaw_gain"]
+        state[s:s+3] = position
+        state[n:n+3] = velocity_gain*frame.apply(self.velocity)
+        state[n+4] *= self.capture["pitch_rate_gain"]
+        state[n+5] *= self.capture["yaw_rate_gain"]
+        state[n+s:n+s+3] = velocity_gain*frame.apply(self.last_ball_velocity)
+        state[n+s+3:n+s+6] = frame.apply(state[n+s+3:n+s+6])
+
+        features = np.r_[10.*roll, 10.*(pitch-self.pitch_target), self.last_gyro,
+                         self.heading-self.reference_heading]
+        balance = -(self.gain @ state) + self.correction @ features
+        if self.turning:
+            return (self.capture["turn_common_mix"]*np.mean(balance) +
+                    self.capture["turn_duty"]*direction*np.array((-1., 1.)))
+        return balance
+
+
 def replay(checkpoint, duration, *, motor_off=False, tilt=(0., 0.), bias=(0., 0., 0.),
            push=(0., 0., 0., 0.), trace=None):
     """Replay the fixed calibration. Simulator truth is used to measure the result."""
     trial = Trial(Ball(**checkpoint["ball"]))
     data, model, drive = trial.data, trial.model, trial.drive
     trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1])
-    controller = None if motor_off else StationaryFeedback(trial, checkpoint)
+    controller_type = RollRecovery if "roll_recovery" in checkpoint else StationaryFeedback
+    controller = None if motor_off else controller_type(trial, checkpoint)
     if checkpoint["duty_cap"] != drive.duty_limit:
         raise ValueError("checkpoint duty cap differs from the stock replay model")
     bias = np.asarray(bias)
@@ -182,6 +243,8 @@ def replay(checkpoint, duration, *, motor_off=False, tilt=(0., 0.), bias=(0., 0.
         quiet = quiet+SHIELD_DT if speed < .010 and yaw < 5. and lean < .6 else 0.
     if motor_off:
         controller_name = "off"
+    elif "roll_recovery" in checkpoint:
+        controller_name = "learned_roll_recovery"
     elif "recovery" in checkpoint:
         controller_name = "learned_recovery"
     else:
@@ -216,6 +279,8 @@ def main():
     controllers = parser.add_mutually_exclusive_group()
     controllers.add_argument("--motor-off", action="store_true")
     controllers.add_argument("--recovery", action="store_true", help="use the learned small-push correction")
+    controllers.add_argument("--roll-recovery", action="store_true",
+                             help="use the learned turning recovery from a tilted release")
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("--tilt", type=float, nargs=2, default=(0., 0.), metavar=("ROLL", "PITCH"))
     parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
@@ -224,10 +289,14 @@ def main():
     args = parser.parse_args()
     if not all(math.isfinite(x) for x in (args.seconds, *args.tilt, *args.accel_bias, *args.push)) or args.seconds < SHIELD_DT:
         parser.error("use finite inputs and a duration of at least one physics tick")
+    if args.roll_recovery and args.profile != "refined":
+        parser.error("--roll-recovery requires --profile refined")
     args.out.mkdir(parents=True, exist_ok=False)
     source = REFINED_CHECKPOINT if args.profile == "refined" else CHECKPOINT
     checkpoint = json.loads(source.read_text())
-    if not args.recovery:
+    if args.roll_recovery:
+        checkpoint["roll_recovery"] = json.loads(ROLL_CHECKPOINT.read_text())["capture"]
+    elif not args.recovery:
         checkpoint.pop("recovery", None)
     elif args.profile == "standard":
         checkpoint["recovery"] = json.loads(RECOVERY_CHECKPOINT.read_text())
