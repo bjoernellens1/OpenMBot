@@ -513,6 +513,34 @@ speed of each plateau and writes a pose trace when requested.
 [Course checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-course-policy.json) ·
 [Course replays](../../docs/evidence/2026-12-17/stock-inflatable-course-replays.json)
 
+### Continuous steering with alternating turns
+
+Set `--turns` for repeated 90° turns during a single run. The controller
+calibrates once and keeps its IMU, encoder, and motor history through every
+turn and speed change. It alternates between 12 and 9 mm/s and brakes after
+the last turn. The default 30 s stop window can be extended with
+`--hold-seconds`. The trace records the measured ball position together
+with the commanded route and heading.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 \
+  --turn left --turns 6 --dt .001 --trace --out /tmp/mbot-ball-endurance
+```
+
+In four native MuJoCo replays on the 600 mm ball, left-first and right-first
+courses completed six turns and the final hold in 9 min 49 s. Both driven
+tyres stayed supported. The ball rolled 5.80–5.97 m along the sonar heading,
+and stayed within 12 cm of the timed reference throughout the run. The
+final drift was at most 8.1 mm, with at least 29.8 s of steady balance.
+The runs included changes to ball mass, friction, compliance, physics
+timestep and the residual accelerometer offset.
+
+With `--turns 12 --hold-seconds 120`, a nominal run completed 20 min 19 s
+and rolled 11.52 m along the sonar heading. Peak timed path error was
+3.6 cm and final-hold drift was 5.2 mm, with 119.9 s of steady balance.
+The runs used simulated sensor readings with a fixed calibration offset.
+[Continuous-course results](../../docs/evidence/2026-12-17/stock-inflatable-endurance-course.json)
+
 Set `--diameter` in millimetres and `--mass` in kilograms to replay a
 different ball. For a different diameter, setup fits the loaded tyre and
 caster contacts and transfers the reference poses to that geometry. The

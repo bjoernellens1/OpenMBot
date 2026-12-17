@@ -1,4 +1,4 @@
-"""Replay a two-speed forward turn and stop on the inflatable sphere."""
+"""Replay a forward course with steering and a final stop on the inflatable sphere."""
 
 import argparse
 from contextlib import nullcontext
@@ -33,6 +33,8 @@ def cosine_window(fraction):
 class Course:
     """Two forward speeds joined by a ninety-degree turn and a smooth brake."""
 
+    turn_count = 1
+
     def __init__(self, path_m, turn_deg):
         self.path_m = path_m
         self.turn_deg = turn_deg
@@ -50,6 +52,44 @@ class Course:
         yaw_rate = (self.turn_rate*cosine_window((elapsed-self.turn_start_s)/turn_ramp_s)*
                     cosine_window((self.turn_end_s-elapsed)/turn_ramp_s))
         speed = FIRST_SPEED+(SECOND_SPEED-FIRST_SPEED)*cosine_window((elapsed-self.shift_s)/7.)
+        speed *= (cosine_window((elapsed-1.5)/self.ramp_s)*
+                  (1.-cosine_window((elapsed-self.brake_s)/self.ramp_s)))
+        return speed, yaw_rate
+
+
+class AlternatingCourse(Course):
+    """Keep driving through alternating turns before braking once at the end."""
+
+    def __init__(self, turns, first_turn_deg):
+        super().__init__(1.18, first_turn_deg)
+        self.turn_count = turns
+        self.turn_period_s = 90.
+        self.turn_start_s = 18.5
+        self.turn_span_s = abs(first_turn_deg)/abs(self.turn_rate)+3.
+        self.turn_end_s = self.turn_start_s+(turns-1)*self.turn_period_s+self.turn_span_s
+        self.brake_s = self.turn_end_s+25.
+        self.stop_s = self.brake_s+self.ramp_s
+        self.turn_deg = first_turn_deg if turns % 2 else 0.
+        self._speed_shift_s = 30.
+        self._shift_ramp_s = 7.
+        speed_changes_m = sum(
+            (SECOND_SPEED-FIRST_SPEED)*(-1)**i *
+            (self.stop_s-self.turn_start_s-i*self.turn_period_s-self._speed_shift_s-self._shift_ramp_s/2.)
+            for i in range(turns)
+        )
+        final_speed = SECOND_SPEED if turns % 2 else FIRST_SPEED
+        # Each cosine ramp contributes half its duration at the plateau speed.
+        self.path_m = (FIRST_SPEED*(self.stop_s-1.5-self.ramp_s/2.)
+                       +speed_changes_m-final_speed*self.ramp_s/2.)
+
+    def reference(self, elapsed):
+        from_first_turn = elapsed-self.turn_start_s
+        turn = min(self.turn_count-1, max(0, int(from_first_turn/self.turn_period_s)))
+        local = from_first_turn-turn*self.turn_period_s
+        yaw_rate = ((-1)**turn*self.turn_rate*cosine_window(local/3.)*
+                    cosine_window((self.turn_span_s-local)/3.))
+        initial, shifted = (SECOND_SPEED, FIRST_SPEED) if turn % 2 else (FIRST_SPEED, SECOND_SPEED)
+        speed = initial+(shifted-initial)*cosine_window((local-self._speed_shift_s)/self._shift_ramp_s)
         speed *= (cosine_window((elapsed-1.5)/self.ramp_s)*
                   (1.-cosine_window((elapsed-self.brake_s)/self.ramp_s)))
         return speed, yaw_rate
@@ -231,7 +271,8 @@ class CourseFeedback(StationaryFeedback):
 
 
 def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(0., 0., 0.),
-           calibrate=True, ball_properties=None, tilt=(0., 0.), motor_scale=1., trace=None):
+           calibrate=True, ball_properties=None, tilt=(0., 0.), motor_scale=1., trace=None,
+           stop_window_s=STOP_WINDOW):
     """Replay the course, using the true pose only to score and log the run."""
     properties = dict(ball_properties or {}, tire_segments=checkpoint["tire_segments"])
     ball = replace(INFLATABLE, **properties)
@@ -258,7 +299,7 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
     slip_count = 0
     stop_origin = None
     plateau_samples = {FIRST_SPEED: [], SECOND_SPEED: []}
-    duration = course.stop_s+STOP_WINDOW
+    duration = course.stop_s+stop_window_s
     reason = "window_complete"
     for tick in range(round(duration/SHIELD_DT)):
         elapsed = tick*SHIELD_DT
@@ -280,6 +321,8 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
             speed, _ = course.reference(elapsed)
             trace.write(json.dumps({"time_s": (tick+1)*SHIELD_DT, "qpos": d.qpos.tolist(),
                                     "sphere_xy_m": (xy-xy_start).tolist(), "speed_mps": speed,
+                                    "target_xy_m": controller.path_position[:2].tolist(),
+                                    "target_heading_deg": math.degrees(controller.path_heading),
                                     "support": support})+"\n")
         if not supported:
             reason = "chassis_contact" if support < 0 else "driven_tire_liftoff"
@@ -312,7 +355,8 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
     return {
         "mujoco": mujoco.__version__, "ball": asdict(ball), "physics_step_s": dt,
         "duration_s": duration, "hold_s": count*SHIELD_DT, "reason": reason,
-        "course_path_m": course.path_m, "target_heading_deg": course.turn_deg,
+        "course_path_m": course.path_m, "turn_count": course.turn_count,
+        "target_heading_deg": course.turn_deg,
         "heading_deg": heading, "distance_m": traveled, "signed_forward_m": along,
         "peak_path_error_m": tracking_error, "brake_s": course.brake_s, "stop_s": course.stop_s,
         "terminal_quiet_s": quiet, "stop_drift_m": stop_drift, "max_applied_duty": duty,
@@ -328,6 +372,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--turn", choices=("left", "right"), default="left")
+    parser.add_argument("--turns", type=int, default=1, help="number of alternating 90 degree turns")
+    parser.add_argument("--hold-seconds", type=float, default=STOP_WINDOW,
+                        help="balance time after the last brake")
     parser.add_argument("--dt", type=float, choices=(.001, .0005), default=.001)
     parser.add_argument("--diameter", type=int, default=INFLATABLE.diameter_mm, help="ball diameter in mm")
     parser.add_argument("--mass", type=float, default=INFLATABLE.mass_kg, help="ball mass in kg")
@@ -337,6 +384,10 @@ def main():
     parser.add_argument("--no-calibration", action="store_true", help="skip the simulated flat-floor IMU calibration")
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
+    if args.turns < 1:
+        parser.error("use at least one turn")
+    if not math.isfinite(args.hold_seconds) or args.hold_seconds <= 0.:
+        parser.error("use a finite, positive stopped duration")
     if not all(map(math.isfinite, args.accel_bias)):
         parser.error("use finite accelerometer bias values")
     if args.diameter <= 0 or not math.isfinite(args.mass) or args.mass <= 0.:
@@ -346,11 +397,13 @@ def main():
         parser.error("use a finite, positive contact time and damping ratio")
     ball_properties = dict(contact, diameter_mm=args.diameter, mass_kg=args.mass)
     checkpoint = json.loads(COURSE_CHECKPOINT.read_text())
-    course = Course(1.18, 90. if args.turn == "left" else -90.)
+    turn_deg = 90. if args.turn == "left" else -90.
+    course = AlternatingCourse(args.turns, turn_deg) if args.turns > 1 else Course(1.18, turn_deg)
     args.out.mkdir(parents=True, exist_ok=False)
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
         result = replay(course, checkpoint, dt=args.dt, accel_bias=args.accel_bias,
-                        calibrate=not args.no_calibration, ball_properties=ball_properties, trace=trace)
+                        calibrate=not args.no_calibration, ball_properties=ball_properties, trace=trace,
+                        stop_window_s=args.hold_seconds)
     write_report(args.out/"course.json", result)
     print(json.dumps(result, indent=2))
 
