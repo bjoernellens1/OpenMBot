@@ -104,6 +104,17 @@ def test_large_ball_recovery_can_rearm_for_a_second_shove():
     assert repeat["max_applied_duty"] <= .23
 
 
+def test_large_ball_replay_reproduces_seeded_imu_noise():
+    pulse = dict(force_xy=(0., 1.2), duration=2., push_at=.8, dt=.0005)
+    noise = (.03, .003, .012)
+    first = replay_push(**pulse, imu_noise=noise, noise_seed=42)
+    same = replay_push(**pulse, imu_noise=noise, noise_seed=42)
+    other = replay_push(**pulse, imu_noise=noise, noise_seed=43)
+    assert first == same
+    assert first["imu_noise"] == dict(tilt_sd_deg=.03, gyro_sd_rad_s=.003, accel_sd_mps2=.012, seed=42)
+    assert first["max_drift_m"] != other["max_drift_m"]
+
+
 def test_raw_tick_preserves_delay_slew_and_braking():
     drive = ShieldDrive(MotorPlant(duty_limit=.23))
     state = snapshot(drive)
