@@ -495,7 +495,7 @@ stress settings. Calibration against physical IMU data remains open.
 
 The course commands 12 mm/s, turns 90° while moving, changes to 9 mm/s, and
 brakes into a 30-second stopped window. A 40-second simulated flat-floor
-calibration estimates the accelerometer offset before the ball run. The
+calibration estimates the accelerometer and gyro offsets before the ball run. The
 controller uses stock IMU and encoder signals on the 384-segment simulation
 mesh. The report scores ball translation along the sonar heading and tracks
 drift after braking.
@@ -540,6 +540,33 @@ and rolled 11.52 m along the sonar heading. Peak timed path error was
 3.6 cm and final-hold drift was 5.2 mm, with 119.9 s of steady balance.
 The runs used simulated sensor readings with a fixed calibration offset.
 [Continuous-course results](../../docs/evidence/2026-12-17/stock-inflatable-endurance-course.json)
+
+### Gyro bias during long runs
+
+Before driving on the sphere, the controller subtracts the mean gyro reading
+measured during the stationary flat-floor calibration. `--gyro-bias` injects
+a constant body-frame offset in radians per second. Add
+`--no-gyro-calibration` for the matched comparison with only the accelerometer
+calibrated. A constant yaw offset accumulates in the heading estimate as the
+robot moves, so its effect increases with the length of the course.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 \
+  --turn left --gyro-bias 0 0 .0008726646 --out /tmp/mbot-ball-gyro-bias
+```
+
+With a simulated 0.05°/s yaw offset, both single-turn runs finished within
+0.3° of their target and held steady for at least 29.8 s after braking.
+With the same offset and accelerometer-only calibration, both finished
+roughly 8° off target. On a varied six-turn course with 0.075°/s yaw bias,
+gyro calibration cut final heading error from 45.2° to 0.43° and peak timed
+path error from 1.80 m to 5.5 cm. On the 20-minute, 12-turn course with the
+0.05°/s offset, gyro calibration cut final heading error from 60.8° to 0.16°
+and peak path error from 4.45 m to 3.6 cm. The ball drifted 1.3 mm during
+the 120-second stop window and met the quiet criteria for the last 45.6 s.
+The calibration was performed once before the run and corrects simulated
+offsets that stay constant after calibration.
+[Matched gyro-calibration replays](../../docs/evidence/2026-12-17/stock-inflatable-gyro-calibration.json)
 
 ### Recover from a lateral push while steering
 

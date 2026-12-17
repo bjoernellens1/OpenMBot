@@ -1,6 +1,7 @@
 """Replay learned transport and braking on the stock, freely rolling sphere."""
 
 import argparse
+from dataclasses import dataclass
 import json
 from math import isfinite
 from pathlib import Path
@@ -35,26 +36,37 @@ def simulated_imu(data, accel_bias):
     return attitude(np, data.qpos), gyro, accel
 
 
-def calibrate_rest_imu(accel_bias, dt, tire_segments):
-    """Estimate accelerometer bias while the stock robot rests on the floor."""
-    bias = np.asarray(accel_bias, dtype=float)
+@dataclass(frozen=True)
+class RestImuCalibration:
+    accel_bias: np.ndarray
+    gyro_bias: np.ndarray
+    peak_gyro: float | None
+
+
+def calibrate_rest_imu(accel_bias, dt, tire_segments, *, gyro_bias=(0., 0., 0.)):
+    """Estimate sensor offsets while the stock robot rests on the floor."""
+    accel_bias = np.asarray(accel_bias, dtype=float)
+    gyro_bias = np.asarray(gyro_bias, dtype=float)
     model = mujoco.MjModel.from_xml_string(*stock_model(dt=dt, tire_segments=tire_segments))
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     steps = round(SHIELD_DT/dt)
     first_sample = round(6. / SHIELD_DT)
-    samples = []
+    accel_samples = []
+    gyro_samples = []
     max_gyro = 0.
     for tick in range(round(40. / SHIELD_DT)):
         mujoco.mj_step(model, data, steps)
         if tick >= first_sample and tick % IMU_TICKS == 0:
             mujoco.mj_forward(model, data)
-            tilt, gyro, accel = simulated_imu(data, bias)
+            tilt, gyro, accel = simulated_imu(data, accel_bias)
+            gyro += gyro_bias
             roll, pitch = tilt
             orientation = Rotation.from_euler("ZYX", (0., -pitch, roll))
-            samples.append(accel - orientation.inv().apply(-model.opt.gravity))
+            accel_samples.append(accel - orientation.inv().apply(-model.opt.gravity))
+            gyro_samples.append(gyro)
             max_gyro = max(max_gyro, float(np.linalg.norm(gyro)))
-    return np.mean(samples, axis=0), max_gyro
+    return RestImuCalibration(np.mean(accel_samples, axis=0), np.mean(gyro_samples, axis=0), max_gyro)
 
 
 class TravelEstimate:

@@ -117,10 +117,12 @@ def test_course_recovers_after_a_lateral_push_and_finishes_at_rest(tmp_path, mon
     output = tmp_path / "course"
     monkeypatch.setattr(sys, "argv", ["ball_course", "--diameter", "600", "--mass", "1.45",
                                     "--turn", "left", "--recover-turns", "--hold-seconds", "3",
+                                    "--gyro-bias", "0", "0", ".000873",
                                     "--sphere-push", "32.816", ".12", "-.675", ".913",
                                     "--out", str(output)])
     main()
     report = json.loads((output / "course.json").read_text())
+    assert report["estimated_gyro_bias_rad_s"] == pytest.approx((0., 0., .000873), abs=.000005)
     assert report["turn_recovery_starts_s"] == pytest.approx([33.2], abs=.2)
     assert report["reason"] == "window_complete"
     assert report["signed_forward_m"] > 1.
