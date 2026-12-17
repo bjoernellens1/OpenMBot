@@ -191,3 +191,39 @@ without a reset. [Checkpoint and periodic evidence](../../docs/evidence/2026-12-
 
 Follow the [passive physical qualification worksheet](PHYSICAL.md) after the
 simulation screen.
+
+## Free-sphere ball-balance screen
+
+The [simulation-first roadmap](../../ROADMAP.md#deferred-simulation-research--openmbot-ball-balance)
+starts with the stock robot and one freely moving sphere. The MuJoCo experiment
+uses the shared tire profiles, caster, chassis, link masses and motor plant.
+The robot and sphere each have a free joint. Pose initialization matches the
+three support surfaces and aligns the gravity line. It uses no fixture
+constraints during replay.
+
+```sh
+python -m sim.mujoco.ball_balance --out /tmp/mbot-ball-geometry
+python -m sim.mujoco.ball_controls --out /tmp/mbot-ball-controls
+```
+
+| Diameter | Minimum chassis gap at start | First support loss, motors off |
+| ---: | ---: | ---: |
+| 200 mm | 4.209 mm | 1.101 s |
+| 250 mm | 7.224 mm | 1.205 s |
+| 300 mm | 9.209 mm | 1.317 s |
+
+The 160 mm sphere was nearly tangent to the deck, with only 0.007 mm clearance
+in the initialized pose. On the 200 mm sphere the motors-off support loss was
+1.100 s at both 0.5 and 0.25 ms physics steps. Both common and differential
+motor pulses moved the ball or turned the robot during contact. A ±5° passive
+roll disturbance caused support loss by 0.661 s across the three diameters.
+
+Frozen-contact linearization found roll modes growing at 3.12–3.81 s⁻¹ at
+the initialized poses, with weak direct motor projection. The poses have
+nonzero acceleration residuals. The nonlinear screen compared 80 feedback
+gain sets per diameter and 36 periodic probes. Feedback improved transient
+recovery. Every held-out feedback trial lost a driven tire before 2 s, even
+with the caster allowed to lift. The best roll trial held 0.856 s, the best
+pitch trial held 1.475 s and the best periodic probe held 0.720 s. The tested
+control and sensing configuration did not open the classical-control or
+learning stages. [Ball geometry, contact and control evidence](../../docs/evidence/2026-12-17/stock-ball-balance.json)
