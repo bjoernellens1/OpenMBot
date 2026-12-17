@@ -2,6 +2,7 @@
 
 import io
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -37,6 +38,22 @@ def test_learned_ball_feedback_settles_after_a_lateral_push():
     assert result["terminal_quiet_s"] > 10.
     assert result["max_drift_m"] < .01
     assert result["max_applied_duty"] <= checkpoint["duty_cap"]
+
+
+def test_refined_stationary_cli_recovers_from_a_side_push(tmp_path, monkeypatch):
+    out = tmp_path/"refined-recovery"
+    monkeypatch.setattr(sys, "argv", ["ball_stationary", "--out", str(out),
+                                      "--profile", "refined", "--recovery", "--seconds", "12",
+                                      "--tilt", ".010", "-.014",
+                                      "--push", "0", "-.12", "-.007", "0"])
+    ball_stationary.main()
+    report = json.loads((out/"replay.json").read_text())
+    assert report["ball"]["tire_segments"] == 192
+    assert report["controller"] == "learned_recovery"
+    assert report["reason"] == "window_complete"
+    assert report["hold_s"] == pytest.approx(12.)
+    assert report["max_drift_m"] < .015
+    assert report["terminal_quiet_s"] > 8.
 
 
 def test_raw_tick_preserves_delay_slew_and_braking():

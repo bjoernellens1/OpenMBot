@@ -21,6 +21,7 @@ from sim.mujoco.ball_navigation import IMU_DT, IMU_OFFSET, IMU_TICKS, simulated_
 CHECKPOINT = (Path(__file__).resolve().parents[2] /
               "docs/evidence/2026-12-17/stock-inflatable-stationary-policy.json")
 RECOVERY_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-recovery-policy.json")
+REFINED_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-refined-stationary-policy.json")
 UP = np.array((0., 0., 1.))
 PUSH_START_S = 1.6
 PUSH_DURATION_S = .1
@@ -210,6 +211,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=60.)
+    parser.add_argument("--profile", choices=("standard", "refined"), default="standard",
+                        help="select the standard or refined MuJoCo calibration")
     controllers = parser.add_mutually_exclusive_group()
     controllers.add_argument("--motor-off", action="store_true")
     controllers.add_argument("--recovery", action="store_true", help="use the learned small-push correction")
@@ -222,8 +225,11 @@ def main():
     if not all(math.isfinite(x) for x in (args.seconds, *args.tilt, *args.accel_bias, *args.push)) or args.seconds < SHIELD_DT:
         parser.error("use finite inputs and a duration of at least one physics tick")
     args.out.mkdir(parents=True, exist_ok=False)
-    checkpoint = json.loads(CHECKPOINT.read_text())
-    if args.recovery:
+    source = REFINED_CHECKPOINT if args.profile == "refined" else CHECKPOINT
+    checkpoint = json.loads(source.read_text())
+    if not args.recovery:
+        checkpoint.pop("recovery", None)
+    elif args.profile == "standard":
         checkpoint["recovery"] = json.loads(RECOVERY_CHECKPOINT.read_text())
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
         result = replay(checkpoint, args.seconds, motor_off=args.motor_off, tilt=args.tilt,
