@@ -152,7 +152,26 @@ Measure only a demonstrated bottleneck or a requirement: fresh sample age/rate, 
 
 ## Not in this release
 
-Full Blockly/browser IDE, micro-ROS, advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+[#145 OpenMBot Studio](https://github.com/bjoernellens1/OpenMBot/issues/145), micro-ROS, advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+
+### OpenMBot Studio — web programming (planned follow-up)
+
+Deliver a self-contained, original, offline-first web IDE after the relevant physical Core and Connected integration. Reuse the web teleop/PWA and its connection, map and model from #134 as they land, plus the same SDK/Core, native authority, LittleFS and simulator. No separate IDE repository, renderer, mandatory host installation, cloud compiler or new active release gate.
+
+- **Visual and text:** upstream Google Blockly, independent direct generators for Python and C/C++; editable Python and C/C++ projects, generated code previews and explicit conversion to text. No Python-to-C transpiler or mandatory reverse conversion. One lightweight editor and browser REPL.
+- **Runtime:** retain MicroPython for applications and maintenance/REPL; measure its actual memory and timing overhead and keep native acquisition, estimation and control independent. Use thin bindings to the canonical robot API. Native/Viper optimization is optional.
+- **Native build target:** browser-side WASM-hosted original-ESP32 Xtensa compiler/linker, lazy cached assets and a versioned minimal SDK; compile user code, not the firmware, without a compilation server. Prove compatible module execution and recovery before committing to a loader/toolchain. Browser connectivity on desktop and mobile must be demonstrated; Wi-Fi first, USB optional.
+- **Program lifecycle:** upload, list, rename, delete, run and stop persistent programs using the existing management path; select and play them locally with CyberPi controls even without the IDE. Reuse the native command authority and qualified stop/expiry, maintenance ownership, LittleFS persistence and existing recovery.
+
+| Order | Useful outcome |
+| --- | --- |
+| S1 | Blockly → MicroPython, Python editor and browser REPL; real non-actuating run/stop and physical VM overhead check. |
+| S2 | Persistent programs, CyberPi selector and offline execution; reuse existing board/storage/recovery work. |
+| S3 | Bounded early WASM-to-Xtensa and native module feasibility probe on physical CyberPi; no firmware replacement. Does not block S1/S2. |
+| S4 | C/C++ editor, direct Blockly C/C++ generation, browser Compile & Run, save native programs, if S3 passes. |
+| S5 | Shared simulation, telemetry and examples; capability-gated localization/mapping/navigation blocks. |
+
+[#145](https://github.com/bjoernellens1/OpenMBot/issues/145) is the single Studio execution backlog, linked to #61, #126, #132 and #134. The [architecture](docs/ARCHITECTURE.md) retains the native firmware and shared viewer contracts; the initial IDE does not require full mBlock compatibility.
 
 ### Deferred educational companion: OpenMBot Arena
 
