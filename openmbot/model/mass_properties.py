@@ -104,8 +104,8 @@ def combine(parts):
 
 
 ASSEMBLED = combine(COMPONENTS.values())
-_WHEELS = {"left_wheel": COMPONENTS["left_rim_tire_hub_screw"],
-           "right_wheel": COMPONENTS["right_rim_tire_hub_screw"]}
+_WHEEL_COMPONENTS = {"left_wheel": "left_rim_tire_hub_screw",
+                     "right_wheel": "right_rim_tire_hub_screw"}
 CASTER_ORIGIN = (spec.CASTER_X_M, 0.0, spec.CASTER_RADIUS_M - spec.WHEEL_RADIUS_M)
 _CASTER_MASS_KG = COMPONENTS["cad_caster_roller"].mass_kg
 _CASTER_MOMENT = .4 * _CASTER_MASS_KG * spec.CASTER_RADIUS_M**2
@@ -116,11 +116,12 @@ _removed_caster = MassProperties(-_caster.mass_kg, _caster.centroid_m,
 # Transfer the spherical proxy to the spinning link at its ground-tangent origin.
 # The difference in first and second moments between the original CAD roller
 # and this proxy stays in the fixed assembly, along with the physical mount.
-_base = combine((*[part for part in COMPONENTS.values() if part not in _WHEELS.values()],
-                 _removed_caster))
+_fixed_components = tuple(part for name, part in COMPONENTS.items()
+                          if name not in _WHEEL_COMPONENTS.values())
+_base = combine((*_fixed_components, _removed_caster))
 LINKS = {
     "base_link": _base,
-    "left_wheel": _WHEELS["left_wheel"].in_link_frame((0, spec.HALF_TRACK_M, 0)),
-    "right_wheel": _WHEELS["right_wheel"].in_link_frame((0, -spec.HALF_TRACK_M, 0)),
+    "left_wheel": COMPONENTS[_WHEEL_COMPONENTS["left_wheel"]].in_link_frame((0, spec.HALF_TRACK_M, 0)),
+    "right_wheel": COMPONENTS[_WHEEL_COMPONENTS["right_wheel"]].in_link_frame((0, -spec.HALF_TRACK_M, 0)),
     "caster_link": _caster.in_link_frame(CASTER_ORIGIN),
 }

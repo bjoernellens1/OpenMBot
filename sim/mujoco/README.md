@@ -164,5 +164,30 @@ through each boundary. Its report stores per-cycle closure errors and the
 first support interruption. The compressed physics trace is keyed by
 candidate, stage and cycle.
 
+### Bounded screen results
+
+Each PPO seed completed 200,000 transitions. Ten held-out upright starts and
+ten capture starts were evaluated at each checkpoint. The final full-duty
+results rank trials by uninterrupted support.
+
+| Full-duty control | Upright median (s) | Upright best (s) | Capture median (s) | Capture best (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Prior feedback | 0.232 | 0.237 | 0.085 | 0.206 |
+| PPO seed 261 | 0.125 | 0.153 | 0.0665 | 0.119 |
+| PPO seed 262 | 0.058 | 0.087 | 0.0565 | 0.087 |
+| PPO seed 263 | 0.0475 | 0.07 | 0.055 | 0.092 |
+
+The largest capture hold across checkpoints was 0.261 s at 150,000 steps
+for seed 263. Zero trials reached 5 s upright and zero seeds reached a
+1 s capture median. The screen ended at the registered 200,000-step budget.
+The 23% direct-duty and ±45 RPM / 25% velocity replays at the final checkpoint
+both produced zero upright support across the three seeds. Capture medians
+were 0.085–0.086 s and 0.077–0.079 s, respectively.
+
+The periodic screen tested 720 candidates. Its best uninterrupted hold was
+0.283 s for a 0.64 s period. Caster touchdown and loss of left-tire support
+ended that interval. None of the five finalists qualified across ten cycles
+without a reset. [Checkpoint and periodic evidence](../../docs/evidence/2026-12-17/stock-locomotion-screen.json)
+
 Follow the [passive physical qualification worksheet](PHYSICAL.md) after the
 simulation screen.
