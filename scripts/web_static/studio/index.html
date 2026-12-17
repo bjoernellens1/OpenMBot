@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenMBot Studio</title>
+<style>
+:root{color-scheme:dark;--bg-color-edit:#172127;font:15px system-ui;color:#e3e9ee;background:#10181d}*{box-sizing:border-box}
+body{margin:0}header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #33434c}
+header strong{font-size:20px;color:#95d8cb}a{color:#95d8cb}button{background:#263a42;color:inherit;border:1px solid #56717a;border-radius:6px;padding:8px 13px;cursor:pointer}button:disabled{opacity:.5}
+#run{background:#285e53}#status{margin-left:auto;color:#a8b8bf}main{display:grid;grid-template-columns:1fr 1fr;min-height:62vh}section{min-width:0;padding:12px}section+section{border-left:1px solid #33434c}
+h2{font-size:14px;font-weight:600;margin:0 0 8px}#blocks,#editor{height:56vh;min-height:300px}#editor .cm-editor{height:100%}#output{white-space:pre-wrap;overflow:auto;min-height:80px;max-height:24vh;background:#172127;padding:12px;margin:0}small{color:#a8b8bf}
+@media(max-width:720px){main{grid-template-columns:1fr}section+section{border-left:0;border-top:1px solid #33434c}}
+</style></head>
+<body><header><a id="drive" href="/">← Drive</a><strong>OpenMBot Studio</strong><small>Browser preview · no robot actuation</small><span id="status">Connecting telemetry…</span></header>
+<nav><button id="generate" disabled>Blocks → Python</button><button id="run" disabled>Run Python</button><button id="stop" disabled>Stop</button><button id="download" disabled>Download .py</button><small id="range">Range: —</small></nav>
+<main><section><h2>Blocks</h2><div id="blocks"></div></section><section><h2>Python</h2><div id="editor"></div></section></main>
+<section><h2>Output</h2><pre id="output" role="log">Loading Studio… If this persists, build Studio with npm ci &amp;&amp; npm run build in scripts/studio.</pre></section>
+<script type="module" src="./assets/studio.js"></script></body></html>
