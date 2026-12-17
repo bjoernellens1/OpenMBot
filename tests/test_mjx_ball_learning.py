@@ -6,6 +6,7 @@ import pytest
 jax = pytest.importorskip("jax")
 pytest.importorskip("mujoco.mjx")
 
+from sim.mujoco import ball_learning
 from sim.mujoco.ball_learning import observation
 from sim.mujoco.drive import MotorPlant, ShieldDrive
 from sim.mujoco.mjx_drive import raw_tick, snapshot
@@ -39,3 +40,20 @@ def test_policy_observation_ignores_ball_and_world_translation():
     qvel[11:] = 10.
     changed, _ = observation(np, qpos, qvel, wheel_angles, np.zeros(2), .1)
     np.testing.assert_array_equal(changed, baseline)
+
+
+def test_native_selection_retains_the_initializer_if_mjx_leaders_degrade(monkeypatch):
+    candidates = [("initial", np.array([0.])), ("generation 0", np.array([1.])),
+                  ("generation 1", np.array([2.]))]
+    angles = [(0., 0.), (3., 0.)]
+
+    def replay(trial, weights, angle, duration):
+        index = int(weights[0])
+        return {"hold_s": duration - (2 if index == 1 and angle == angles[1] else 0),
+                "peak_abs_heading_change_deg": [8., 2., 35.][index]}
+
+    monkeypatch.setattr(ball_learning, "native_replay", replay)
+    weights, report = ball_learning.select_by_native_replay(None, candidates, angles, 5.)
+    np.testing.assert_array_equal(weights, candidates[0][1])
+    assert report["source"] == "initial"
+    assert [row["min_hold_s"] for row in report["candidates"]] == [5., 3., 5.]

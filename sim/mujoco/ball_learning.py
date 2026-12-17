@@ -3,7 +3,7 @@
 import argparse
 from dataclasses import asdict
 import json
-from math import isfinite
+from math import atan2, degrees, isfinite, remainder, tau
 from pathlib import Path
 from time import perf_counter
 
@@ -146,6 +146,9 @@ def native_replay(trial, weights, angle, duration):
     peak = 0.
     reason = "window_complete"
     ball_start = data.xpos[trial.sphere, :2].copy()
+    chassis_frame = data.xmat[trial.chassis]
+    previous_yaw = atan2(chassis_frame[3], chassis_frame[0])
+    heading = peak_heading = 0.
     for tick in range(round(duration / SHIELD_DT)):
         if tick % TICKS_PER_WRITE == 0:
             features, last_encoder = observation(
@@ -161,9 +164,15 @@ def native_replay(trial, weights, angle, duration):
         if mask < 0 or mask & 3 != 3:
             reason = "chassis_contact" if mask < 0 else "driven_tire_liftoff"
             break
+        yaw = atan2(chassis_frame[3], chassis_frame[0])
+        heading += remainder(yaw - previous_yaw, tau)
+        previous_yaw = yaw
+        peak_heading = max(peak_heading, abs(heading))
         count += 1
     return {"start_deg": list(angle), "hold_s": count * SHIELD_DT, "reason": reason,
             "peak_abs_roll_deg": np.rad2deg(peak),
+            "heading_change_deg": degrees(heading),
+            "peak_abs_heading_change_deg": degrees(peak_heading),
             "sphere_displacement_m": float(np.linalg.norm(data.xpos[trial.sphere, :2] - ball_start))}
 
 
@@ -185,6 +194,26 @@ def checkpoint_weights(checkpoint):
 def replay_suite(trial, weights, duration):
     return [native_replay(trial, weights, angle, duration)
             for angle in [(0., 0.), *HELD_OUT]]
+
+
+def select_by_native_replay(trial, candidates, angles, duration):
+    """Keep the strongest native policy, including the initial checkpoint."""
+    results = []
+    for source, weights in candidates:
+        rows = [native_replay(trial, weights, angle, duration) for angle in angles]
+        holds = [row["hold_s"] for row in rows]
+        peak_heading = max(row["peak_abs_heading_change_deg"] for row in rows)
+        results.append({"source": source, "min_hold_s": min(holds),
+                        "mean_hold_s": float(np.mean(holds)),
+                        "peak_abs_heading_change_deg": peak_heading,
+                        "replays": rows})
+    winner = max(range(len(results)), key=lambda index: (
+        results[index]["min_hold_s"], results[index]["mean_hold_s"],
+        -results[index]["peak_abs_heading_change_deg"],
+    ))
+    return candidates[winner][1], {
+        "source": results[winner]["source"], "duration_s": duration, "candidates": results,
+    }
 
 
 def replay_checkpoint(path, out, duration):
@@ -224,6 +253,7 @@ def train(args):
     spread = np.full_like(mean, args.spread)
     best = mean.copy()
     best_score = -np.inf
+    candidates = {best.tobytes(): ("initial", best)} if args.select_native else None
     args.out.mkdir(parents=True, exist_ok=False)
     report = {"backend": jax.default_backend(), "devices": [str(d) for d in jax.devices()],
               "mujoco": mujoco.__version__, "jax": jax.__version__,
@@ -243,6 +273,9 @@ def train(args):
         leader = ranking[0]
         if score[leader] > best_score:
             best, best_score = proposals[leader].copy(), score[leader]
+        if candidates is not None:
+            proposal = proposals[leader]
+            candidates.setdefault(proposal.tobytes(), (f"generation {generation}", proposal.copy()))
         elite = proposals[ranking[:max(2, args.population // 5)]]
         mean = .25*mean + .75*np.mean(elite, axis=0)
         spread = np.maximum(.006, .25*spread + .75*np.std(elite, axis=0))
@@ -254,6 +287,11 @@ def train(args):
         print(json.dumps(result), flush=True)
 
     duration = args.replay_seconds
+    if candidates is not None:
+        best, report["native_selection"] = select_by_native_replay(
+            trial, list(candidates.values()), angles, duration)
+        report["mjx_best_weights"] = report["weights"]
+        report["weights"] = best.tolist()
     report["native_replay_s"] = duration
     report["native_replay"] = replay_suite(trial, best, duration)
     write_report(target, report)
@@ -273,6 +311,8 @@ def main():
     parser.add_argument("--perturb", type=float, default=.6, help="training perturbation magnitude in degrees")
     parser.add_argument("--spread", type=float, default=.065)
     parser.add_argument("--replay-seconds", type=float, default=3.)
+    parser.add_argument("--select-native", action="store_true",
+                        help="select among the initializer and MJX generation leaders in native MuJoCo")
     checkpoint = parser.add_mutually_exclusive_group()
     checkpoint.add_argument("--resume", type=Path)
     checkpoint.add_argument("--replay-only", type=Path, metavar="POLICY",
