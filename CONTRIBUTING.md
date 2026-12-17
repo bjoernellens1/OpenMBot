@@ -13,7 +13,7 @@ OpenMBot welcomes contributors, educators, hardware testers and upstream collabo
 ## Fast delivery workflow
 
 1. Pick a useful outcome with a short acceptance criterion. Inspect relevant code/tests and existing evidence. Implement the smallest complete slice.
-2. Run the affected tests and example locally. The required Host tests CI is the common regression gate; do not manually repeat its entire platform matrix without a reason.
+2. Run the affected tests and example locally. The required Linux Host tests CI is the common regression gate on every PR and main push. The full Linux/macOS/Windows matrix runs weekly and on demand via Actions → CI → Run workflow; run it before a supported release or when changing platform-specific code. Do not manually repeat the entire matrix without a reason.
 3. Open or update one PR for the coherent increment. Review the diff and link evidence once. Keep PRs reviewable; split by independently landable feature, not by arbitrary line count, one assertion or every test variant.
 4. Integrate promptly once the affected behavior and required CI pass and review is complete. Do not stack new work on unmerged changes when it can land independently. Keep main runnable; squash merge, preserve history on existing branches, and avoid force-pushing shared work.
 5. Stop at acceptance. A discovered bug becomes a focused fix; a speculative edge case or optimization goes to the backlog unless it blocks a demonstrated goal.
