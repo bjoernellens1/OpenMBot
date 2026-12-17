@@ -2,12 +2,15 @@
 
 import argparse
 import gzip
+from itertools import product
 import json
 from pathlib import Path
 
 import mujoco
 import numpy as np
 from scipy.linalg import eig
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
 
 from sim.mujoco.ball_balance import Ball, SHIELD_DT, Trial, WRITE_DT
 
@@ -81,6 +84,44 @@ def support_signature(trial, force):
         elif trial.floor in geoms:
             return -1
     return loaded
+
+
+def loaded_equilibrium(trial):
+    """Fit a resting pose with both tyres and the caster supporting the chassis."""
+    trial.reset()
+    model, data = trial.model, trial.data
+    nominal = data.qpos.copy()
+    orientation = Rotation.from_quat(nominal[3:7], scalar_first=True)
+    sphere_rate = int(model.joint("sphere_free").dofadr[0])
+    weights = np.full(model.nv, .05)
+    weights[:3] = 1.
+    weights[sphere_rate:sphere_rate+3] = 1.
+    scale = np.array((.002, .002, .001, .012, .012, .001, .035, .035))
+    force = np.zeros(6)
+
+    def residual(parameters):
+        delta = scale * parameters
+        data.qpos[:] = nominal
+        data.qpos[:3] += delta[:3]
+        rotation = Rotation.from_rotvec((delta[3], delta[4], 0.)) * orientation
+        data.qpos[3:7] = rotation.as_quat(scalar_first=True)
+        data.qpos[trial.ball_qpos+2] += delta[5]
+        data.qpos[trial.wheel_angles] += delta[6:]
+        mujoco.mj_forward(model, data)
+        return data.qacc * weights
+
+    candidates = []
+    for depth, phase in product((-.6, -1.3, -2.5), (-.5, 0., .5)):
+        start = (0., 0., depth, 0., 0., .5*depth, phase, phase)
+        fit = least_squares(residual, start, bounds=(-5., 5.), jac="3-point",
+                            xtol=2e-9, ftol=2e-9, max_nfev=170)
+        error = np.linalg.norm(residual(fit.x))
+        if support_signature(trial, force) == 7:
+            candidates.append((error, data.qpos.copy()))
+    trial.reset()
+    if not candidates:
+        raise ValueError(f"No loaded tyre and caster equilibrium for the {trial.ball.diameter_mm} mm sphere")
+    return min(candidates, key=lambda candidate: candidate[0])[1]
 
 
 def imu_attitude(trial):

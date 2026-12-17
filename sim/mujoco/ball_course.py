@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 
 from sim.mujoco.ball_balance import SHIELD_DT, WRITE_DT, Trial
 from sim.mujoco.ball_compliance import INFLATABLE
-from sim.mujoco.ball_controls import support_signature
+from sim.mujoco.ball_controls import loaded_equilibrium, support_signature
 from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
 from sim.mujoco.ball_navigation import IMU_TICKS, calibrate_rest_imu, simulated_imu
 from sim.mujoco.ball_stationary import CHECKPOINT, RECOVERY_CHECKPOINT, StationaryFeedback
@@ -55,6 +55,40 @@ class Course:
         return speed, yaw_rate
 
 
+def _transfer_geometry(trial, stationary, references):
+    """Rebase precomputed poses using the size and mass specified at setup."""
+    ball = trial.ball
+    if ball.diameter_mm == INFLATABLE.diameter_mm:
+        return stationary, references
+
+    calibration_ball = replace(INFLATABLE, diameter_mm=ball.diameter_mm,
+                               mass_kg=ball.mass_kg, tire_segments=ball.tire_segments)
+    original_pose = np.asarray(stationary["equilibrium_qpos"])
+    fitted_pose = loaded_equilibrium(Trial(calibration_ball))
+    center = slice(trial.ball_qpos, trial.ball_qpos+3)
+    nominal = Rotation.from_quat(original_pose[3:7], scalar_first=True)
+    fitted = Rotation.from_quat(fitted_pose[3:7], scalar_first=True)
+    arm_delta = (fitted.inv().apply(fitted_pose[:3]-fitted_pose[center])-
+                 nominal.inv().apply(original_pose[:3]-original_pose[center]))
+    height_delta = fitted_pose[trial.ball_qpos+2]-original_pose[trial.ball_qpos+2]
+    linear_rate = int(trial.model.joint("sphere_free").dofadr[0])
+    horizontal_spin = slice(linear_rate+3, linear_rate+5)
+
+    transferred = []
+    for reference in references:
+        pose = np.asarray(reference["eq"]).copy()
+        orientation = Rotation.from_quat(pose[3:7], scalar_first=True)
+        updated_orientation = fitted * nominal.inv() * orientation
+        arm = orientation.inv().apply(pose[:3]-pose[center]) + arm_delta
+        pose[trial.ball_qpos+2] += height_delta
+        pose[:3] = pose[center] + updated_orientation.apply(arm)
+        pose[3:7] = updated_orientation.as_quat(scalar_first=True)
+        velocity = np.asarray(reference["v"]).copy()
+        velocity[horizontal_spin] *= INFLATABLE.radius / ball.radius
+        transferred.append(dict(reference, eq=pose, v=velocity))
+    return dict(stationary, equilibrium_qpos=fitted_pose), transferred
+
+
 class CourseFeedback(StationaryFeedback):
     """Use the stock-sensor estimator with rolling and stopped references."""
 
@@ -62,7 +96,7 @@ class CourseFeedback(StationaryFeedback):
         self.course = course
         self.course_gains = checkpoint["tracking"]
         self.brake_gains = checkpoint["stopping"]
-        stationary = json.loads(CHECKPOINT.read_text())
+        stationary, rows = _transfer_geometry(trial, json.loads(CHECKPOINT.read_text()), checkpoint["references"])
         self.residual = np.asarray(json.loads(RECOVERY_CHECKPOINT.read_text())["duty_gain"])
         super().__init__(trial, dict(stationary, velocity_filter_s=self.course_gains["velocity_filter_s"],
                                      yaw_gain=self.course_gains["yaw_gain"]))
@@ -73,7 +107,6 @@ class CourseFeedback(StationaryFeedback):
 
         speeds, rates = checkpoint["speed_grid_mps"], checkpoint["yaw_grid_deg_s"]
         grid_shape = len(speeds), len(rates)
-        rows = checkpoint["references"]
         quantities = ("eq", "v", "duty", "volt", "k")
         arrays = {}
         for name in quantities:
@@ -282,6 +315,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--turn", choices=("left", "right"), default="left")
     parser.add_argument("--dt", type=float, choices=(.001, .0005), default=.001)
+    parser.add_argument("--diameter", type=int, default=INFLATABLE.diameter_mm, help="ball diameter in mm")
+    parser.add_argument("--mass", type=float, default=INFLATABLE.mass_kg, help="ball mass in kg")
     parser.add_argument("--contact-time-s", type=float, default=INFLATABLE.contact_time_s)
     parser.add_argument("--contact-damping-ratio", type=float, default=INFLATABLE.contact_damping_ratio)
     parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
@@ -290,15 +325,18 @@ def main():
     args = parser.parse_args()
     if not all(map(math.isfinite, args.accel_bias)):
         parser.error("use finite accelerometer bias values")
+    if args.diameter <= 0 or not math.isfinite(args.mass) or args.mass <= 0.:
+        parser.error("use a positive diameter and finite, positive mass")
     contact = dict(contact_time_s=args.contact_time_s, contact_damping_ratio=args.contact_damping_ratio)
     if not all(math.isfinite(value) and value > 0. for value in contact.values()):
         parser.error("use a finite, positive contact time and damping ratio")
+    ball_properties = dict(contact, diameter_mm=args.diameter, mass_kg=args.mass)
     checkpoint = json.loads(COURSE_CHECKPOINT.read_text())
     course = Course(1.18, 90. if args.turn == "left" else -90.)
     args.out.mkdir(parents=True, exist_ok=False)
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
         result = replay(course, checkpoint, dt=args.dt, accel_bias=args.accel_bias,
-                        calibrate=not args.no_calibration, ball_properties=contact, trace=trace)
+                        calibrate=not args.no_calibration, ball_properties=ball_properties, trace=trace)
     write_report(args.out/"course.json", result)
     print(json.dumps(result, indent=2))
 

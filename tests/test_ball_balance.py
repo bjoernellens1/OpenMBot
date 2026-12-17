@@ -1,6 +1,7 @@
 """Optional solver checks for the free-sphere stock mBot2 bench."""
 
 from dataclasses import replace
+import json
 
 import numpy as np
 import pytest
@@ -72,3 +73,17 @@ def test_tire_collision_resolution_preserves_dimensions_and_support():
     np.testing.assert_array_equal(refined.model.body_mass, coarse.model.body_mass)
     assert refined.geometry()["valid"]
     assert refined.trace(np.zeros(2))["support"] == sorted(SUPPORTS)
+
+
+def test_course_feedback_reference_loads_driven_tyres_on_smaller_ball():
+    pytest.importorskip("jax")
+    from sim.mujoco.ball_controls import support_signature
+    from sim.mujoco.ball_course import COURSE_CHECKPOINT, Course, CourseFeedback
+
+    checkpoint = json.loads(COURSE_CHECKPOINT.read_text())
+    trial = Trial(replace(INFLATABLE, diameter_mm=430, tire_segments=checkpoint["tire_segments"]))
+    controller = CourseFeedback(trial, checkpoint, Course(1.18, 90.))
+
+    trial.data.qpos[:] = controller.rest["eq"]
+    mujoco.mj_forward(trial.model, trial.data)
+    assert support_signature(trial, np.zeros(6)) == 7
