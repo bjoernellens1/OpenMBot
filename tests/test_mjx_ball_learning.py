@@ -13,7 +13,7 @@ pytest.importorskip("mujoco.mjx")
 from sim.mujoco import ball_learning, ball_stationary
 from sim.mujoco.ball_capture import PITCH_CHECKPOINT, PitchRecovery, replay_capture
 from sim.mujoco.ball_learning import observation
-from sim.mujoco.ball_navigation import CHECKPOINT, replay
+from sim.mujoco.ball_navigation import CHECKPOINT, calibrate_rest_imu, replay
 from sim.mujoco.drive import MotorPlant, ShieldDrive
 from sim.mujoco.mjx_drive import raw_tick, snapshot
 
@@ -202,3 +202,10 @@ def test_moving_roll_capture_records_the_release_and_raw_duties():
     assert report["hold_s"] == pytest.approx(.1)
     assert len(poses) == 5
     assert all(max(map(abs, pose["duty"])) <= .23 for pose in poses)
+
+
+def test_rest_calibration_recovers_an_injected_accelerometer_bias():
+    injected = np.array((.0012, -.0009, .0011))
+    mean_bias, max_gyro = calibrate_rest_imu(injected, .0005, 384)
+    np.testing.assert_allclose(mean_bias, injected, atol=.00035)
+    assert max_gyro < .004
