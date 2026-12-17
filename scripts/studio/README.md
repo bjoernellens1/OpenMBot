@@ -17,7 +17,7 @@ cd scripts/studio
 npm ci
 npm run build
 cd ../..
-python scripts/teleop_web.py --sim
+python scripts/teleop_web.py --sim-only
 ```
 
 Open the normal Drive address printed by the server, then select **Studio**.
@@ -25,15 +25,43 @@ The build output is local and ignored by git; ordinary Drive does not require
 Node.js or Studio assets. All Studio assets are served by the existing server;
 no CDN is required at runtime.
 
-- Drag blocks, then select **Blocks → Python** to replace the editor contents.
-  The editor is independently editable; there is no Python-to-block roundtrip.
+- Drag blocks from the dark, categorized toolbox. Python updates live until
+  manually edited; the generated code remains separately visible and the draft
+  is preserved. Use **Use blocks as Python** to explicitly restore the preview.
 - **Run Python** executes in a fresh browser MicroPython VM, not the robot.
-  **Stop** terminates the worker, including a busy loop.
-- The example prints the latest dashboard range snapshot (metres, or `None`
-  when no recent sample is available). It reuses the authenticated
-  `/telemetry` SSE stream and the dashboard's token query helper. No robot
-  commands, new endpoint, or additional connection are introduced.
+  **Stop** terminates the worker and stops its simulator motion. The existing
+  controller lease and deadman remain in force.
+- The **Simulator view** is the existing Drive 3D renderer without the Drive
+  control script; resize it vertically. Use `--sim-only` for motion: this
+  starts just the simulation backend, with no configured real robot or address
+  switching. Ordinary Drive servers still support read-only Python preview.
 - Workspace and Python draft are saved locally; **Download .py** exports code.
+
+## Simulator API
+
+Use SI units and explicit top-level `await` in the browser VM:
+
+```python
+import robot
+
+for _ in range(10):
+    distance = await robot.range_m()
+    print(distance)
+    if distance is None:
+        break
+    if distance < 0.30:
+        await robot.move(0, 0.8, 0.8)
+    else:
+        await robot.move(0.15, 0, 0.5)
+```
+
+`robot.range_m()` reads the latest valid dashboard snapshot (metres, or
+`None` if no echo/stale); `robot.move(linear_m_s, angular_rad_s, seconds)`
+uses the existing Drive velocity limits, controller lease and finite command
+expiry. A motion segment lasts at most 30 seconds; Stop and page hide end the
+program. Motion is refused on servers that have a switchable/real backend.
+The async browser API is an experimental simulator adapter, not yet the
+on-robot Python API or a promise of source compatibility with CyberPi.
 
 Run only trusted code. The worker isolates responsiveness, not hostile code
 or the browser origin. No physical deployment, on-robot program selection,
