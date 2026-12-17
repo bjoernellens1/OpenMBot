@@ -72,7 +72,7 @@ ROOF_GEOMS = ("electronics", "shield_shell", "joystick")
 
 @lru_cache(maxsize=16)
 def stock_model(dt=.001, visuals=False, stand=False, *,
-                tire_radius=spec.WHEEL_RADIUS_M, mass_profile="stock"):
+                tire_radius=spec.WHEEL_RADIUS_M, mass_profile="stock", tire_segments=48):
     """Return MJCF and mesh assets. The stand profile fixes the base for motor identification."""
     links = {"stock": LINKS, "legacy": _LEGACY_LINKS}[mass_profile]
     root = ET.Element("mujoco", model="OpenMBot STEP-refined mBot2")
@@ -108,7 +108,8 @@ def stock_model(dt=.001, visuals=False, stand=False, *,
             _visual_geom(body, name, "chassis")
 
     wheel_scene = meshgen.build_wheel()
-    tread = wheel_scene.geometry["rubber"].convex_hull
+    tread_shape = wheel_scene.geometry["rubber"] if tire_segments == 48 else meshgen.wheel_tread(tire_segments)
+    tread = tread_shape.convex_hull
     if radius != spec.WHEEL_RADIUS_M:
         scale = radius / spec.WHEEL_RADIUS_M
         tread.apply_scale((scale, 1, scale))

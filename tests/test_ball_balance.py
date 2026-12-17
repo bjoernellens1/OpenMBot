@@ -53,3 +53,22 @@ def test_inflatable_contact_increases_compression_and_rebound():
         "loaded_floor_contact_compression_m"] + .0003
     assert inflatable_result["loaded_two_tyre_support_s"] == pytest.approx(.7)
     assert not inflatable_result["loaded_chassis_contact"]
+
+
+def test_tire_collision_resolution_preserves_dimensions_and_support():
+    coarse = Trial(INFLATABLE)
+    refined = Trial(replace(INFLATABLE, tire_segments=192))
+
+    def tire_vertices(trial):
+        mesh_id = trial.model.mesh("crowned_tyre").id
+        start = trial.model.mesh_vertadr[mesh_id]
+        count = trial.model.mesh_vertnum[mesh_id]
+        return trial.model.mesh_vert[start:start + count]
+
+    coarse_vertices, refined_vertices = map(tire_vertices, (coarse, refined))
+    assert len(refined_vertices) == 4 * len(coarse_vertices)
+    np.testing.assert_allclose(np.sort(np.ptp(refined_vertices, axis=0)),
+                               np.sort(np.ptp(coarse_vertices, axis=0)), atol=1e-6)
+    np.testing.assert_array_equal(refined.model.body_mass, coarse.model.body_mass)
+    assert refined.geometry()["valid"]
+    assert refined.trace(np.zeros(2))["support"] == sorted(SUPPORTS)

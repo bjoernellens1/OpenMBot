@@ -256,7 +256,7 @@ def make_training_model(native_model, fast_solver):
 def train(args):
     trial = Trial(Ball(diameter_mm=args.diameter, mass_kg=args.mass,
                        inertia_factor=args.inertia_factor, contact_time_s=args.contact_time_s,
-                       contact_damping_ratio=args.contact_damping_ratio))
+                       contact_damping_ratio=args.contact_damping_ratio, tire_segments=args.tire_segments))
     if not trial.geometry()["valid"]:
         raise ValueError("the sphere does not have a collision-clear three-contact start")
     model = make_training_model(trial.model, args.fast_solver)
@@ -330,6 +330,8 @@ def main():
                         help="MuJoCo sphere contact time constant in seconds")
     parser.add_argument("--contact-damping-ratio", type=float, default=Ball.contact_damping_ratio,
                         help="MuJoCo sphere contact damping ratio")
+    parser.add_argument("--tire-segments", type=int, default=Ball.tire_segments,
+                        help="circumferential segments of the tyre collision mesh")
     parser.add_argument("--writes", type=int, default=75)
     parser.add_argument("--population", type=int, default=24)
     parser.add_argument("--generations", type=int, default=10)
@@ -358,6 +360,8 @@ def main():
         parser.error("use positive sphere dimensions and an inertia factor in (0, 2/3]")
     if not all(isfinite(value) and value > 0. for value in (args.contact_time_s, args.contact_damping_ratio)):
         parser.error("use a finite, positive sphere contact time and damping ratio")
+    if args.tire_segments < Ball.tire_segments:
+        parser.error(f"use at least {Ball.tire_segments} tyre collision segments")
     if args.require_gpu and jax.default_backend() not in ("gpu", "rocm", "cuda"):
         parser.error("a GPU backend is required")
     train(args)
