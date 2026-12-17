@@ -30,12 +30,12 @@ jobs:
           python -m pip install 'build==1.6.1'
           python -m build
           wheels=(dist/openmbot-*.whl)
-          python -m pip install "${wheels[0]}[stock-usb]"
+          python -m pip install "${wheels[0]}[stock-usb,test]"
       - name: Extract host test files
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
-          git -C "$GITHUB_WORKSPACE" archive --format=zip HEAD tests scripts firmware/usb_link firmware/core > openmbot-host.zip
+          git -C "$GITHUB_WORKSPACE" archive --format=zip HEAD tests scripts firmware ros docs sim/gazebo > openmbot-host.zip
           python -m zipfile -e openmbot-host.zip openmbot-host
       - name: Test the installed package
         shell: bash
@@ -53,7 +53,7 @@ jobs:
           assert module.is_relative_to(installed), module
           print(f"Testing installed SDK at {module}")
           PY
-          python -m unittest discover -s tests -v
+          python -m pytest -q -ra tests
           python -m openmbot
       - if: runner.os == 'Linux'
         run: bash -n scripts/setup-github.sh && bash -n scripts/setup-wiki.sh

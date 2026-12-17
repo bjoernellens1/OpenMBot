@@ -30,7 +30,8 @@ Freeze new features while draining the stacked PRs. Use fresh branches from curr
 | Native acquisition, Link, maintenance and LittleFS A/B (#94, #100, #122) | One primary build and one combined acquisition, Link and maintenance demonstration. Reuse A/B evidence for equivalent code. |
 | Managed motion and local safety (#69 and later fixes) | One authority for SDK and on-device commands. Demonstrate expiry, host-stall and disconnect stop, stale-command rejection and disarmed reconnect on raised wheels. Measure stopping before floor trials. |
 | Native odometry, telemetry and RAM recording | Carry over wheel-age, rollover and rejected-sample fixes. Demonstrate fresh odometry and telemetry alongside sensing, bounded drive and stop, then export and replay the recorded run. |
-| Connected and board services | Migrate native messaging to MAVLink 2 in a bounded follow-up after the current physical bring-up; defer Wi-Fi, ESP-NOW, optional mBlock and board services to v0.3 or later. Each earns its own demonstration after physical USB Core. |
+| Wi-Fi Link and MAVLink (standard build) | Demonstrate the connected hardware image with physical motion, MAVLink telemetry and teleop, and [Link TCP](docs/LINK-TCP.md). Retain the USB-only build as the fallback. |
+| Board services | Qualify services such as ESP-NOW, audio and optional mBlock in their own demonstrations. |
 
 Afterward keep at most two substantive implementation PRs/workstreams: the current delivery goal and one bounded independent task. Avoid long stacks or test-only PRs for every added case. A passing acceptance criterion ends the task.
 
@@ -48,7 +49,7 @@ Timebox investigation of blockers. If a nonessential feature fails, isolate or d
 
 ## USB communication and native protocol
 
-Keep stock F3 for unmodified robots. OpenMBot Link is the current native protocol; MAVLink 2 is the selected replacement. Use scheduled acquisition and cached snapshots, explicit validity, bounded requests and native operation independent of MicroPython. See [stock contract](docs/STOCK-F3-CONTRACT.md), [Link protocol](docs/USB-LINK-SPIKE.md) and [Core](docs/CORE.md).
+Keep stock F3 for unmodified robots. MAVLink 2 is the primary protocol for the Wi-Fi dashboard. OpenMBot Link remains available for maintenance, recovery and migration. Use scheduled acquisition and cached snapshots, explicit validity, bounded requests and native operation independent of MicroPython. See [stock contract](docs/STOCK-F3-CONTRACT.md), [Link protocol](docs/USB-LINK-SPIKE.md) and [Core](docs/CORE.md).
 
 ### Order of work
 
@@ -66,6 +67,16 @@ Use MAVLink 2 for native robot messaging, telemetry and management. Keep the exi
 - Later, optional micro-ROS or direct Micro XRCE-DDS may expose ROS 2 topics from the same native state over a separate transport. No mandatory ROS agent, second estimator or parallel command authority. The host ROS bridge remains sufficient for the first physical release.
 
 See [communication architecture](docs/ARCHITECTURE.md#mavlink-2-communication-target). The prior [Link protocol and witnesses](docs/USB-LINK-SPIKE.md) remain historical evidence. One focused build/demo and affected regression tests per increment; no new multi-protocol research matrix.
+
+### Visualization: browser dashboard first, ROS digital twin for research (decided 2026-12-14)
+
+Per [PR #133](https://github.com/bjoernellens1/OpenMBot/pull/133): reuse existing viewers instead of a custom frontend. Ordinary users get a browser dashboard (Lichtblick, open fork of Foxglove Studio) fed by a small Python adapter (Foxglove SDK WebSocket, standard schemas, MCAP recording) with no ROS install; researchers use the ROS 2 twin (`ros/`, URDF, RViz/Foxglove, Gazebo optional). One URDF, one coordinate convention, standard message types (JointState, Odometry, Imu, Range, BatteryState, OccupancyGrid, Path, DiagnosticArray). We build only the robot description, one SDK-to-standard-message adapter, one saved layout and the integration with simulator, robot and recordings.
+
+### Communication protocol: MAVLink 2 (decided 2026-12-14, supersedes "Link stays primary")
+
+MAVLink 2 becomes the primary protocol ([PR #132](https://github.com/bjoernellens1/OpenMBot/pull/132)): upstream generated C library on the robot, `pymavlink` on the host, common dialect plus a small OpenMBot dialect only where needed, async telemetry, parameter protocol, MAVLink FTP, TIMESYNC, MAVLink over ESP-NOW; A/B updates and ROM recovery unchanged; ROS 2 through the host bridge, optional micro-ROS later. Stages: M1 heartbeat + read-only telemetry, M2 sensors/odometry/diagnostics, M3 managed motion + acks, M4 parameters/FTP/maintenance, M5 Wi-Fi/ESP-NOW, M6 optional micro-ROS. OpenMBot Link stays operational until MAVLink reaches parity, then retires as the production protocol. One native state, one acquisition pipeline and one motor authority; protocols and transports are adapters. Because USB UART0 carries Link until parity, M1 runs first over Wi-Fi UDP (14550) next to Link TCP, then moves to USB when Link hands over.
+
+**Stage status (2026-12-15):** M1 and M2 telemetry run over Wi-Fi UDP. M3 (signed managed motion with acks, `MavlinkRobot`, `connect_robot` factory; [docs/MAVLINK.md](docs/MAVLINK.md#stage-m3-managed-motion-acknowledgements-and-signing)) is implemented and passes the host tests with the real command logic; hardware qualification (supervised raised-wheel run) is pending. The host apps (terminal teleop, dashboard, ROS twin bridge) now default to MAVLink (`--protocol link` is the explicit fallback); the web teleop switches separately. QEMU scripts and USB recovery/maintenance tools stay on the Link, which remains the fallback and USB maintenance path until M4.
 
 ## Native firmware size
 
@@ -113,9 +124,9 @@ Keep one deterministic world model and SDK. Fast simulation for daily tests, QEM
 | --- | --- |
 | C1–C3 | Native execution, scheduled acquisition, normalized snapshots, Link and maintenance |
 | C4 | Managed motion and local safety |
-| C5 | Calibrated wheel/gyro estimator; promote additional sensors only when useful |
+| C5 | Calibrated wheel/gyro baseline and staged [adaptive ground-constrained 3D estimation](docs/ARCHITECTURE.md#adaptive-ground-constrained-3d-estimation) |
 | C6 | Bounded RAM recorder, telemetry and export |
-| C7 | MAVLink 2 migration and optional Connected Wi-Fi/ESP-NOW |
+| C7 | MAVLink 2 migration on the standard Wi-Fi build, with Link fallback and optional ESP-NOW |
 | C8 | Onboard display, inputs, audio and power features |
 | P/F/O | Profiling and estimator/numerical investigations support these increments, not separate release gates |
 
@@ -152,7 +163,17 @@ Measure only a demonstrated bottleneck or a requirement: fresh sample age/rate, 
 
 ## Not in this release
 
-Full Blockly/browser IDE, micro-ROS, advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+Full Blockly/browser IDE, mandatory micro-ROS (optional adapter is MAVLink stage M6), advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+
+### Deferred follow-up: sparse-sensing SLAM (noted 2026-12-15)
+
+When picked up, prototype in the simulator arena first (known ground truth, measured error):
+- backbone: the on-device fused odometry (wheels + gyro);
+- a sweep behaviour that turns in place every ~1 m or when uncertain, to build a 360° sonar "multi-scan" (in the spirit of Beevers & Huang, *SLAM with sparse sensing*, ICRA 2006);
+- a host-side Rao-Blackwellised grid particle filter (50–100 particles) on the device-stamped samples, with the existing `openmbot/mapping.py` / `openmbot/sparse_map.py` grids as maps;
+- optional exact loop closures from coloured floor marks read by the quad colour sensor, and Wi-Fi RSSI as a weak prior later.
+
+Expected: room-scale maps, walls to ~5–10 cm. Long featureless corridors and clutter stay weak. Show the result in the 3D web teleop map view.
 
 ### Deferred educational companion: OpenMBot Arena
 

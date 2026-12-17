@@ -112,6 +112,35 @@ On Linux, build the public USB-only image and use an isolated ROS domain with th
 
 The witness checks signed wheel angles, valid and missing sonar, partial encoder replies, shared DDS timestamps, and read-only Link traffic. It detaches the virtual serial port during an outstanding request and checks that the reader exits without publishing another sample.
 
+## Digital twin
+
+For a physical robot already connected to the web dashboard, use the [MAVLink mirror](../docs/MAVLINK.md#host-mirror-recipe) to run RViz without taking ownership of the robot stream.
+
+`launch/twin.launch.py` shows the mBot2 URDF (`urdf/mbot2.urdf.xacro`, `base_footprint` → `base_link` → wheels, caster, `sonar_link`, `imu_link`) animated by `/joint_states` and `odom` → `base_footprint` TF. Arguments: `backend:=sim|robot`, `host`, `protocol:=mavlink|link` (default `mavlink`; ROS parameter `protocol`, `port` 0 = protocol default), `key` (default `~/.config/openmbot/link.key`), `allow_motion:=false`, `rviz:=true`, `foxglove:=false` (foxglove_bridge on port 8765). The `sim` backend is the bridge above with wheel joints added. The `robot` backend (`robot_bridge`) reads encoders and sonar over Wi-Fi via `connect_robot` (MAVLink 2 by default, Link TCP with `protocol:=link`), publishes `/joint_states`, `/odom`, TF and `/sonar/front` at 20 Hz (with MAVLink also `imu/data`, orientation only, from `ATTITUDE`, and `battery` voltage) and integrates diff-drive odometry from wheel deltas. It moves the robot only with `allow_motion:=true`: it arms on the first nonzero `/cmd_vel` (TwistStamped) or `/cmd_vel_unstamped` (Twist), renews a 0.3 s command on each message, clamps to the Link limits, and stops on a zero command, after 0.3 s without commands, or through `/openmbot_bridge/stop`. A refusal re-arms on the next command.
+
+`scripts/twin.sh` runs everything in a throwaway `docker.io/osrf/ros:jazzy-desktop` podman container (`--net=host`, repo and `~/.config/openmbot` mounted read-only). It apt-installs `ros-jazzy-xacro` and `ros-jazzy-foxglove-bridge` at start, so the first run needs network. It defaults to `rviz:=false foxglove:=true`; open Foxglove at `ws://localhost:8765`. Wayland or X11 sockets are passed through for `rviz:=true`.
+
+```bash
+scripts/twin.sh backend:=sim
+scripts/twin.sh backend:=robot host:=<robot-ip> allow_motion:=false
+```
+
+Drive with `teleop_twist_keyboard` from a second container sharing the network and domain:
+
+```bash
+podman run --rm -it --net=host -e ROS_DOMAIN_ID=63 -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+  docker.io/osrf/ros:jazzy-desktop bash -c 'source /opt/ros/jazzy/setup.bash && \
+  ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel_unstamped'
+```
+
+Verified in the Jazzy container: colcon build, `check_urdf`, sim backend topics (`/joint_states`, `/odom`, `/tf`, `/robot_description`) and wheel angles advancing under `/cmd_vel_unstamped`, `test/smoke.py`, and the foxglove port. The robot backend logic is unit-tested with a fake robot (`python -m pytest ros/openmbot_ros/test/test_twin_core.py`); it has not been run against hardware.
+
+## Gazebo physics bench
+
+The optional [Gazebo Harmonic bench](../sim/gazebo/README.md) runs the shared
+mBot2 geometry with rigid-body dynamics and produces sensor traces for replay.
+Its Jazzy bridge publishes the simulation clock, IMU, wheel joints and overview camera.
+
 ## ROS contract
 
 | Topic | Type | Rate | Frame |
@@ -130,3 +159,9 @@ Odometry provides X, Y and yaw from the shared estimator, plus forward and yaw r
 Sonar reports the nearest simulated echo within the 30° beam and the 0–3 m model range. No detected echo publishes `+Inf` with variance unspecified. Occupancy cells use row-major order from the lower-left origin with `-1` for unknown and `0`–`100` for occupancy. [REP-117](https://www.ros.org/reps/rep-0117.html)
 
 Use one `/cmd_vel` publisher per simulator. The command subscriber uses best-effort delivery with depth 1. It accepts finite `linear.x` up to ±0.5 m/s and `angular.z` up to ±2 rad/s, with other components zero and a `base_link` or empty frame ID. Each stamp must be newer than startup, the most recent accepted command and the most recent stop-service cutoff. Future stamps and commands aged 250 ms or more are rejected. The SDK receives only the remaining lifetime, which also bounds motion after a publisher disappears. A fresh zero command or the stop service stops the simulator. A new valid command can resume it.
+
+## Message stamps from device time
+
+`robot_bridge` (physical robot over Link TCP) stamps JointState, Odometry, Range and TF with the sample's device
+acquisition time converted to the host clock when the firmware advertises timestamps (`SensorSample.clock_domain ==
+"device_synced"`, see [docs/TIMING.md](../docs/TIMING.md)); otherwise it uses the receipt time. The stock/USB reader and the simulator keep host-receipt stamps.

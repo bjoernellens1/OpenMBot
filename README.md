@@ -20,9 +20,13 @@ The [evidence gallery](docs/EVIDENCE.md) collects testing-branch bench measureme
 | Stock CyberPi USB SDK | Read-only telemetry and command-line probe verified with software fixtures |
 | Synthetic stock F3 fixture | Bounded turn and stop over virtual serial |
 | OpenMBot Link on USB-only Core | Read-only battery, encoder and range telemetry in QEMU |
-| Wi-Fi Link and OTA (optional Connected build) | Authenticated read-only telemetry over TCP and inactive-slot firmware update. [Link over TCP](docs/LINK-TCP.md) · [Wi-Fi OTA](docs/OTA-WIFI.md) |
+| Wi-Fi Link and teleop (standard hardware build) | Run the robot over Wi-Fi with `scripts/teleop.py`. Provision with `scripts/provision_wifi.py`. [Link over TCP](docs/LINK-TCP.md). USB-only is the fallback build. |
+| Wi-Fi OTA update | `scripts/ota_wifi.py IMAGE` streams a new image into the inactive slot over authenticated TCP 7448 and confirms it after reboot. [Wi-Fi OTA](docs/OTA-WIFI.md) |
+| Audio and speech | Speaker, microphone, beeps, emoji sounds and host-side TTS (`robot.say`, `scripts/say.py`); output pin and microphone mode need the hardware probe. [Audio](docs/AUDIO.md) |
+| DualShock 4 teleoperation (opt-in build) | Pair a PS4 controller directly with the robot over Bluetooth and drive without a computer. [Gamepad](docs/GAMEPAD.md) |
+| MAVLink 2 telemetry (stage M1) | Native heartbeat, battery, wheel distance and sonar over Wi-Fi UDP 14550, read-only. [MAVLink M1](docs/MAVLINK.md) |
 | Native QEMU motion fixture | Bounded virtual wheel commands, stop, expiry during a scheduler hold or serial detach, and disarmed reconnect |
-| ROS 2 Jazzy | Simulator bridge and RViz, with read-only stock and native telemetry readers in software tests. [ROS guide](ros/README.md) |
+| ROS 2 Jazzy | Simulator bridge and RViz, with read-only stock and native telemetry readers in software tests. [ROS guide](ros/README.md); mBot2 [digital twin](ros/README.md#digital-twin) in RViz or Foxglove. |
 | Blockly / micro-ROS | Unscheduled |
 
 ## Try the first slice
@@ -31,7 +35,7 @@ The simulator runs on Python 3.10+ with no runtime dependencies. From a clone:
 
 ```sh
 python -m openmbot
-python -m unittest discover -s tests -v
+python -m pytest -q tests
 ```
 
 The example connects to the simulated robot, reads a modeled range, moves for a finite simulated interval and stops. `Room` in `openmbot.sim` sets the four wall coordinates in metres. Call `command_velocity()` and `advance()` to sample during a command, or `drive()` to execute the whole interval at once. Snapshots include encoder angles, wheel rates, yaw rate, ideal lateral acceleration and wall contact. These are idealized software measurements.
@@ -84,6 +88,6 @@ The Linux bench tool resets the installed firmware, opens its MicroPython mainte
 
 Start with the [roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE.md) and [contribution rules](CONTRIBUTING.md). See the [founding contributor discussion](https://github.com/bjoernellens1/OpenMBot/issues/9) and [good first issues](https://github.com/bjoernellens1/OpenMBot/labels/good%20first%20issue). Existing projects are welcome to propose shared tests and integration points.
 
-[Community and upstream collaboration](docs/COMMUNITY.md) · [Security](SECURITY.md) · [GitHub project and wiki setup](docs/PROJECT.md) · [Wiki](https://github.com/bjoernellens1/OpenMBot/wiki)
+[Apps overview](docs/APPS.md) · [Community and upstream collaboration](docs/COMMUNITY.md) · [Security](SECURITY.md) · [GitHub project and wiki setup](docs/PROJECT.md) · [Wiki](https://github.com/bjoernellens1/OpenMBot/wiki)
 
 New OpenMBot code is MIT-licensed. Third-party contributions and donor material require separate provenance and compatible permission; no vendor firmware is distributed.

@@ -9,6 +9,7 @@ from threading import Lock
 from time import monotonic
 
 from . import _motion_wire, link
+from .clock_sync import ClockSync
 from .link_auth import AuthWire, client_handshake
 from ._usb import open_port, validate_device
 from .link_client import LinkClient
@@ -49,18 +50,29 @@ class NativeRobot:
         self._clock = clock
         self._lock = Lock()
         self._emulated_motion = False
+        self.clock_sync = ClockSync()
+        self._last_sync_s = None
+
+    SYNC_ROUNDS = 8       # CLOCK exchanges on the first read
+    SYNC_INTERVAL_S = 1.0  # one more exchange this often keeps the drift fit current
 
     @classmethod
     def connect(
         cls, wire, *, timeout_s: float = 10.0, wait_for_startup: bool = False,
-        clock: Callable[[], float] = monotonic,
+        clock: Callable[[], float] = monotonic, usb_wake: bool = False,
     ) -> "NativeRobot":
-        """Take ownership of an open socket-like stream and negotiate a new session."""
+        """Take ownership of an open socket-like stream and negotiate a new session.
+
+        usb_wake: the peer is a USB serial port of a possibly light-sleeping robot (wake preamble, HELLO retries).
+        """
         try:
             client = LinkClient(wire, timeout_s=timeout_s)
-            if wait_for_startup:
-                client.wait_for(link.STARTUP_DELIMITERS)
-            client.hello(resync=True)
+            if usb_wake:
+                client.open_usb_session(wait_for_startup=wait_for_startup)
+            else:
+                if wait_for_startup:
+                    client.wait_for(link.STARTUP_DELIMITERS)
+                client.hello(resync=True)
             return cls(client, clock=clock)
         except BaseException:
             try:
@@ -72,6 +84,7 @@ class NativeRobot:
     @classmethod
     def connect_usb(
         cls, device: str, *, timeout_s: float = 10.0, wait_for_startup: bool = False,
+        allow_motion: bool = False,
     ) -> "NativeRobot":
         """Open a local USB port using pySerial and negotiate a read-only Link session.
 
@@ -82,9 +95,17 @@ class NativeRobot:
         if not isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("Link timeout must be finite and positive")
         port = open_port(device, timeout_s)
-        return cls.connect(
+        robot = cls.connect(
             _SerialLinkWire(port, timeout_s), timeout_s=timeout_s, wait_for_startup=wait_for_startup,
+            usb_wake=True,
         )
+        if allow_motion:
+            # Physical wheels move: opt in explicitly and only when the peer advertises motion.
+            if not robot._client.capabilities & _motion_wire.CAPABILITY:
+                robot.close()
+                raise NotImplementedError("Native Link peer does not advertise motion")
+            robot._emulated_motion = True
+        return robot
 
     @classmethod
     def connect_tcp(
@@ -111,6 +132,7 @@ class NativeRobot:
             sock.close()
             raise
         robot = cls.connect(wire, timeout_s=timeout_s, wait_for_startup=False)
+        robot._tcp_peer = (host, bytes(key))  # for say(): the speech stream reuses host and key
         if allow_motion:
             if not robot._client.capabilities & _motion_wire.CAPABILITY:
                 robot.close()
@@ -211,6 +233,81 @@ class NativeRobot:
         """Clear the emulated setpoint and disarm after any in-flight I/O."""
         self._motion_request(_motion_wire.STOP)
 
+    def status_flags(self) -> dict:
+        """Maintenance/armed/driving flags and remaining maintenance auto-exit seconds.
+
+        Needs firmware with the FLAGS_STATE selector; older firmware does not answer (timeout).
+        """
+        with self._lock:
+            client = self._client
+            if client is None:
+                raise ConnectionError("Native Link session is closed")
+            try:
+                return client.flags_state()
+            except BaseException:
+                try:
+                    self._close()
+                except OSError:
+                    pass
+                raise
+
+    def say(self, text: str, *, wait: bool = True, backend=None, voice=None, wpm=None,
+            port: int = 7449) -> float:
+        """Speak `text` on the robot: host-side TTS (espeak-ng or piper) streamed to the speaker.
+
+        Needs a robot connected with connect_tcp (the speech stream reuses its host and key).
+        Returns the audio length in seconds. See docs/AUDIO.md.
+        """
+        peer = getattr(self, "_tcp_peer", None)
+        if peer is None:
+            raise RuntimeError("say() needs a robot connected with NativeRobot.connect_tcp")
+        from . import speech
+        return speech.say(peer[0], peer[1], text, backend=backend, port=port, wait=wait, voice=voice, wpm=wpm)
+
+    def reboot(self) -> None:
+        """Ask the robot to restart (Link TCP only, accepted while disarmed). Closes the session."""
+        with self._lock:
+            client = self._client
+            if client is None:
+                raise ConnectionError("Native Link session is closed")
+            try:
+                accepted = client.reboot()
+            except BaseException:
+                try:
+                    self._close()
+                except OSError:
+                    pass
+                raise
+            self._close()
+        if not accepted:
+            raise RuntimeError("robot is armed; reboot refused")
+
+    def _sync_once(self, client):
+        t0 = self._clock()
+        rx_us, tx_us = client.clock()
+        t3 = self._clock()
+        self.clock_sync.add(t0, t3, rx_us, tx_us)
+        self._last_sync_s = t3
+
+    def sync_clock(self, rounds: int | None = None) -> ClockSync:
+        """Run CLOCK exchanges to (re)fit the device-to-host clock; needs stamped-capable firmware."""
+        with self._lock:
+            client = self._client
+            if client is None:
+                raise ConnectionError("Native Link session is closed")
+            if not client.capabilities & link.STAMPED_CAPABILITY:
+                raise NotImplementedError("Native Link peer does not advertise device timestamps")
+            try:
+                for _ in range(rounds or self.SYNC_ROUNDS):
+                    self._sync_once(client)
+            except BaseException:
+                try:
+                    self._close()
+                except OSError:
+                    pass
+                raise
+        return self.clock_sync
+
     def read_sensors(self) -> SensorSample:
         """Read advertised topics in SI units and stamp final host receipt."""
         with self._lock:
@@ -222,14 +319,29 @@ class NativeRobot:
                 raise NotImplementedError("Native Link peer advertises no supported sensors")
 
             left = right = range_m = None
+            stamped = bool(capabilities & link.STAMPED_CAPABILITY)
+            encoder_us = range_us = None
             try:
+                if stamped and (self._last_sync_s is None
+                                or self._clock() - self._last_sync_s >= self.SYNC_INTERVAL_S):
+                    for _ in range(1 if self.clock_sync.ready else self.SYNC_ROUNDS):
+                        self._sync_once(client)
                 if capabilities & link.ENCODER_STATE:
-                    encoders = client.encoder_state()
+                    encoders = (client.encoder_state_stamped() if stamped else client.encoder_state())
                     left = encoders["left_encoder_rad"]
                     right = encoders["right_encoder_rad"]
+                    stamps = [encoders.get("left_device_time_us"), encoders.get("right_device_time_us")]
+                    stamps = [t for t in stamps if t is not None]
+                    encoder_us = max(stamps) if stamps else None
                 if capabilities & link.RANGE_STATE:
-                    range_m = client.range_state()["range_m"]
-                return SensorSample(left, right, range_m, self._clock(), "host_receipt")
+                    ranged = client.range_state_stamped() if stamped else client.range_state()
+                    range_m = ranged["range_m"]
+                    range_us = ranged.get("device_time_us")
+                primary = encoder_us if encoder_us is not None else range_us
+                if stamped and primary is not None and self.clock_sync.ready:
+                    return SensorSample(left, right, range_m, self.clock_sync.device_to_host(primary),
+                                        "device_synced", encoder_us, range_us)
+                return SensorSample(left, right, range_m, self._clock(), "host_receipt", encoder_us, range_us)
             except BaseException:
                 try:
                     self._close()

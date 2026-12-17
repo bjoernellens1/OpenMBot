@@ -1,0 +1,3 @@
+# Extra sdkconfig of the opt-in SLAM test image only (OPENMBOT_SLAM=1, docs/SLAM.md "Firmware test release"): the SLAM state (about 60 kB) does not
+# fit the internal DRAM left by the connected profile, so static data tagged EXT_RAM_BSS_ATTR (SLAM_BSS) is placed in PSRAM.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 import math
 from typing import TYPE_CHECKING
 
+from .model import mbot2_spec
+
 if TYPE_CHECKING:
     from .sim import Snapshot
 
@@ -49,8 +51,8 @@ class Calibration:
     rest and subtracted before scaling. Range bias is added after scaling.
     """
 
-    wheel_track_m: float = 0.12
-    wheel_radius_m: float = 0.03
+    wheel_track_m: float = mbot2_spec.NOMINAL_WHEEL_TRACK_M
+    wheel_radius_m: float = mbot2_spec.NOMINAL_WHEEL_RADIUS_M
     left_encoder_scale: float = 1.0
     right_encoder_scale: float = 1.0
     gyro_scale: float = 1.0

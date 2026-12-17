@@ -86,6 +86,30 @@ Include low-overhead native counters in the shared health/telemetry schema: inte
 
 Hold toolchain, clocks and power state, driver configuration, sensor inputs or recorded replay, radio workloads, rates and feature set fixed across the sweep. Run idle, Wi-Fi and ESP-NOW, estimator, display and audio where enabled, full concurrent workloads, GC, peripheral silence, congestion and reconnect. Repeat with burst and sustained workloads on physical hardware. Qualify stopping and control before comparing tail latency, fresh sample age and application headroom. Use QEMU timing to catch functional regressions. Select a qualified placement at startup or while disarmed. Keep critical tasks, driver interrupt owners and the estimator pinned, and adapt only bounded background telemetry, logging and optional DSP budgets during motion.
 
+## Dynamic controller tuning
+
+The current native motion authority checks the command lease, encoder freshness
+and watchdog at a 10 ms period. The acquisition task sends the shield wheel RPM
+setpoints at most every 20 ms, refreshes them after 75 ms and uses the independent
+150 ms shield expiry for bounded motion. The existing path exposes speed and
+stop commands. The shield owns its internal velocity loop. The documented stock
+mBot2 power command does not establish access to the shield's PID gains,
+current feedback or an independent expiry in power mode.
+
+The [controller candidate](https://github.com/bjoernellens1/OpenMBot/commit/ec67a5a09f42256e88365c270d90ba62051228ce)
+provides a jerk-limited profile, per-wheel feedforward and bounded body speed
+and yaw corrections. It also has slope compensation and pitch/roll limits.
+It needs integration and physical identification before deployment. Tune the
+outer loop around the speed-controlled shield. Log the requested and transmitted
+setpoints with encoder, gyro and accelerometer timestamps. Start by measuring
+wheel delay, deadband, braking and left/right asymmetry. Validate forward slip
+against independent ground motion before closing a body-speed integrator.
+
+Use encoder/IMU disagreement and attitude as fast control inputs, with age and
+confidence checks. Sonar can limit forward speed near obstacles. Use ground
+colour and audio as slower evidence about terrain and traction once validated.
+Keep expiry, stop and disarmed recovery in the existing motion authority.
+
 ## One authoritative multisensor state estimate
 
 Adaptive multimodal fusion is a core design and research objective. Keep a single authoritative local estimate for control, telemetry, recording and 3D visualization. First qualify the existing physical C5 baseline (#61); use #127 for the follow-up, not a parallel milestone. The current host Mapper (wheel increments with fixed gyro blend) and the frozen float64 planar EKF / float32 native kernel landed in #129 remain replay references and fallbacks. See [odometry qualification](ODOMETRY-QUALIFICATION.md); do not redo this evidence for unchanged code.
@@ -95,6 +119,12 @@ Adaptive multimodal fusion is a core design and research objective. Keep a singl
 Start with nominal position p in the local odom frame, unit quaternion q (body to odom), and 3-axis gyro bias b_g; the error state is [delta-p, delta-theta, delta-b_g] (9 dimensions, 324 bytes for a full FP32 covariance alone). Use a multiplicative rotation error, normalized quaternion injection and the corresponding covariance reset Jacobian. Derive forward velocity from timestamped wheel increments rather than adding velocity and accelerometer-bias states prematurely. Propagate orientation from fresh bias-corrected gyro; integrate encoder displacement along the 3D body-forward direction using interval/midpoint orientation, with calibrated wheel geometry, explicit frames and shared uncertainty. Include uncertainty from wheel input and orientation in translation; do not treat wheel-derived translation and yaw as independent if they share encoder noise. Use gravity direction from accelerometer only when motion/acceleration permits; use valid wheel yaw constraints and stationary zero-rate cues to refine bias. Do not separately fuse an AHRS quaternion derived from the same raw IMU as independent truth.
 
 The model assumes rolling ground contact, small lateral displacement and a calibrated body/axle geometry. Ramp height changes follow orientation and wheel distance, not assumed flat z or double-integrated acceleration. Under lift, slip, impacts or missing wheels, stop applying unreliable contact constraints, predict only observable motion, inflate uncertainty and mark translation/velocity degraded or unknown. Without magnetometer or external heading reference yaw drifts; absolute position, airborne displacement and arbitrary vertical motion are not generally observable. A full 6DoF pose representation is not an unconstrained inertial navigation claim. Add extra states only after observability and held-out benefit justify them.
+
+The connected firmware accepts two build-time calibration values for an individually measured unit. Set `OPENMBOT_ODOMETRY_TRACK_MM` to the effective encoder track in millimetres and `OPENMBOT_GYRO_YAW_SCALE` to the measured ratio of reference angle to bias-corrected gyro yaw. The defaults are 112 mm and 1.0. Use the same values for the control rate measurement and telemetry by building them into the image. Keep the nominal profile for other units and verify both directions after installing a calibrated image.
+
+For bench measurements, `scripts/webcam_floor_pose.py` extracts planar heading from a fixed-camera video using OpenCV and SciPy. Provide `image_to_floor_m` and the reference `width_px` and `height_px` in the calibration JSON. Initialize a convex `--polygon` on the robot's rigid top in first-frame pixels. An optional `--reference-edge` sets the origin and positive x-axis from two ordered points on a flat paper edge. Supply two `--heading` points from the rear toward the front for heading in that frame. Otherwise the script reports rotation relative to the first image.
+
+The tracker uses forward/backward keypoints and periodically renews its reference patch. The JSON lines include a valid flag, the tracked patch center, yaw and fit residuals. Record a stationary interval before and after each turn to check measurement noise. The patch can sit above the axle, so its plane-projected center is a position proxy. An annotated `--preview` video shows which features supported the estimate.
 
 ### Asynchronous inputs and adaptive health
 
@@ -117,6 +147,10 @@ One sonar echo does not uniquely constrain pose; unknown/outlier returns are haz
 ### Canonical state and resource budget
 
 Expose p, quaternion, observable twist, pose/twist uncertainty, timestamps, quality/mode and per-sensor health in the existing state contract. Use MAVLink 2 ODOMETRY, suitable standard IMU/range/wheel and health messages (see #132/#134); explicit conversion of frames and covariance from Core SI/FLU at the wire boundary. Preserve unknown components using defined message semantics; do not fabricate covariance or GPS. Current Link and legacy recordings remain migration references. Use the shared SDK and standard ROS Odometry/TF/diagnostics projection for the digital twin (#133), not another state hierarchy. Show stale/uncertain/degraded state and pose uncertainty.
+
+The offline [ground-constrained ESKF reference](../openmbot/ground_eskf.py) and its [synthetic replay tests](../tests/test_ground_eskf.py) exercise the nine-state error model, quaternion propagation through inversion, wheel projection on ramps, held translation without ground contact, and gated gravity, rest-bias and independent position corrections. The reference uses host floating-point linear algebra to check the model before a native FP32 port. Its tuning and trajectory errors are synthetic, and the dashboard continues to use the deployed onboard estimator.
+
+The reference supports a fixed-noise baseline and an adaptive mode. Wheel and gyro yaw disagreement reduces trusted wheel displacement, increases translation process noise and restores trust gradually when the samples agree. The gravity update uses acceleration magnitude and past accepted innovations to scale measurement noise within bounds. A rejected innovation cannot raise its own gate. With missing gyro data, quaternion and translation hold while uncertainty increases. The model still needs independent observations to estimate travel during severe or equal-wheel slip.
 
 Use fixed-size static FP32 storage, sparse analytical transitions, scalar/sequential updates only for independent or whitened measurements, stable covariance correction (Joseph form or validated equivalent), and reuse innovations/intermediates. Target under 5% of one original ESP32 LX6 core and 16 KiB working memory for estimator/reliability, with the complete analytical acquisition/fusion/context processing targeting under 10% core where practical. These are engineering budgets, not measured performance or mandatory rates; include scratch, stack and feature extraction, report clock/rates and tail latency, and preserve control deadlines. No generic matrix framework, runtime ML or new mandatory dependencies; only profile and optimize actual bottlenecks.
 

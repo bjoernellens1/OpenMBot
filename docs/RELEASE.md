@@ -15,7 +15,7 @@ In Bash, activate it with `source .venv/bin/activate`. In PowerShell, replace `p
 ```sh
 python -m pip install ".[stock-usb]"
 python -I -m openmbot
-python -m unittest discover -s tests -v
+python -m pytest -q tests
 python -m scripts.motion_example
 python -I -m openmbot.explore run --record exploration.json
 python -I -m openmbot.explore replay exploration.json

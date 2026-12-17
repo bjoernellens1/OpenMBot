@@ -30,12 +30,34 @@ and incremented after every record. A bad tag, zero or oversized `len`, or count
 connection. The receiver appends the `0x00` delimiter and feeds the frame to the unchanged Link
 decoder (CRC, session, correlation).
 
-## Motion and maintenance
+## Motion safety
 
-- In builds with a motion service, TCP sessions use their own motion owner; USB and TCP cannot renew each other's lease. STOP is
+- TCP sessions use their own motion owner; USB and TCP cannot renew each other's lease. STOP is
   accepted from either. Any HELLO on either transport disarms motion (USB can always pre-empt).
 - While armed, if more than 250 ms pass between authenticated records from the client, the robot
   disarms (`LINK_LOST`) and refuses DRIVE until a new ARM. Socket close, handshake failure and
   eviction also disarm immediately. The lease (≤500 ms) remains the backstop.
-- The physical Connected profile in this increment exposes read-only Link. A separate motion qualification is required for physical drive.
-- MAINTENANCE and provisioning use USB. Firmware updates can also use the separate [Wi-Fi OTA](OTA-WIFI.md) service. The services reserve access so USB maintenance and Wi-Fi OTA cannot enter at the same time.
+- Teleoperation clients renew DRIVE at 10–20 Hz with a 300 ms lifetime.
+- MAINTENANCE is refused over TCP. Provisioning and firmware updates use USB with motion disarmed.
+
+## Recovery operations
+
+- `REBOOT` (op 9, empty payload, TCP only; USB ignores it): reply payload is one byte, `0x01` ACK or
+  `0x00` REFUSED. It is accepted only while no motion owner holds the lease and nothing is driving
+  (a robot stuck in USB maintenance is always disarmed). After an ACK the robot disarms motion and
+  restarts about 200 ms later; the TCP session ends. Older firmware does not answer (timeout).
+- `READ_STATE` selector `0x08` (flags): reply `flags` (u8: bit0 maintenance, bit1 motion owner
+  held, bit2 driving) and `maintenance_idle_s` (u16 LE, seconds left before the maintenance
+  auto-exit, 0 when not counting). Existing STATUS/READ_STATE replies are unchanged.
+- Maintenance auto-exit: in USB maintenance, if there is no activity for 60 s (`MAINT_IDLE_S`),
+  firmware disarms motion and restarts (the confirmed A/B slot boots). It is an inactivity timeout:
+  every received UART0 byte and every REPL output byte renews it, so a long snippet that prints at
+  least once a minute is never cut off (a snippet silent for 60 s is). `native_core.status()['maintenance_idle_s']` and the LCD banner show the countdown.
+- Host: `NativeRobot.reboot()`, `NativeRobot.status_flags()`, `scripts/robot_recover.py`.
+
+## Device timestamps (compatible extension)
+
+HELLO capability bit `0x10` marks firmware with stamps. `READ_STATE` selectors with bit `0x80` (`0x81`/`0x82`/`0x84`)
+return the legacy reply plus u64 LE acquisition stamps in device microseconds (battery +8, encoders +16, sonar +8).
+`CLOCK` (op 10, empty request) replies with u64 `rx_us` and u64 `tx_us` of the device clock for host clock
+synchronisation. Old selectors and replies are unchanged; see [TIMING.md](TIMING.md).

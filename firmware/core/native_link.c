@@ -5,18 +5,23 @@
 #include "esp_attr.h"
 #include "esp_random.h"
 #include "esp_rom_crc.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#ifndef traceISR_EXIT_TO_SCHEDULER  // IDF 5.5 portYIELD_FROM_ISR uses it; FreeRTOS.h hides the default here
+#define traceISR_EXIT_TO_SCHEDULER()
+#endif
 #include "py/mpconfig.h"
 #include "py/obj.h"
 #include "py/smallint.h"
 
 #include "core_state.h"
 #include "native_link.h"
-
 #include "motion.h"
+#include "uart0_pm.h"
+#include "uart0_pm_logic.h"
 
 enum {
     LINK_VERSION = 1,
@@ -25,7 +30,11 @@ enum {
     LINK_STATUS = 3,
     LINK_MAINTENANCE = 4,
     LINK_READ_STATE = 5,
-    #if OPENMBOT_SIM_MOTION
+    LINK_REBOOT = 9,  // TCP only; accepted while disarmed (docs/LINK-TCP.md)
+    LINK_CLOCK = 10,  // empty request; reply = u64 rx_us, u64 tx_us (device esp_timer, docs/TIMING.md)
+    LINK_CAP_STAMPED = 0x10,  // HELLO capability: CLOCK op and stamped READ_STATE selectors
+    LINK_STAMPED = 0x80,      // READ_STATE selector flag: legacy reply + u64 acquisition stamps
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     LINK_ARM = 6,
     LINK_DRIVE = 7,
     LINK_STOP = 8,
@@ -35,6 +44,12 @@ enum {
     LINK_BATTERY = 1,
     LINK_ENCODERS = 2,
     LINK_SONAR = 4,
+    LINK_FLAGS = 8,  // READ_STATE selector: flags byte + remaining maintenance auto-exit seconds
+    FLAG_MAINTENANCE = 1,
+    FLAG_ARMED = 2,
+    FLAG_DRIVING = 4,
+    MAINT_IDLE_S = 60,    // leave maintenance after this long without a UART0 RX byte
+    REBOOT_DELAY_MS = 200,
     SESSION_BYTES = 8,
     HEADER_BYTES = 14,
     CRC_BYTES = 4,
@@ -44,6 +59,7 @@ enum {
     TRANSPORT_CORE = 0,
     RX_CAPACITY = 256,
     RX_BUDGET = 128,
+    NOTIFY_TIMEOUT_MS = 20,  // fallback wake when no RX notification arrives
     STACK_BYTES = 3072,
 };
 
@@ -61,6 +77,7 @@ static DRAM_ATTR openmbot_link_health_t health;
 static uint32_t vm_gc_free;
 
 static StaticTask_t transport_task;
+static DRAM_ATTR volatile TaskHandle_t transport_handle;
 static StackType_t transport_stack[STACK_BYTES / sizeof(StackType_t)];
 
 _Static_assert(OPENMBOT_LINK_MAX_ENCODED == MAX_ENCODED, "Link session buffer matches the frame bound");
@@ -84,6 +101,15 @@ void IRAM_ATTR openmbot_link_receive_isr(const uint8_t *bytes, size_t length) {
         health.rx_high_water = occupied;
     }
     portEXIT_CRITICAL_ISR(&rx_lock);
+    // Wake the transport task instead of letting it poll every tick.
+    TaskHandle_t handle = transport_handle;
+    if (length > 0 && handle != NULL) {
+        BaseType_t woken = pdFALSE;
+        vTaskNotifyGiveFromISR(handle, &woken);
+        if (woken) {
+            portYIELD_FROM_ISR(woken);
+        }
+    }
 }
 
 static int read_byte(link_state_t *link) {
@@ -132,8 +158,87 @@ static void write_le32(uint8_t *bytes, uint32_t value) {
     }
 }
 
+static void write_le64(uint8_t *bytes, uint64_t value) {
+    for (size_t i = 0; i < 8; ++i) {
+        bytes[i] = value >> (8 * i);
+    }
+}
+
 static uint32_t link_ticks(int64_t us) {
     return (us / 1000) & (MICROPY_PY_TIME_TICKS_PERIOD - 1);
+}
+
+// Last UART0 RX time (low 32 bits of esp_timer microseconds; wraps harmlessly for spans < 71 min).
+static DRAM_ATTR volatile uint32_t last_rx_us;
+static DRAM_ATTR volatile uint32_t last_tx_us;  // last REPL output in maintenance (the snippet is alive)
+static volatile bool maint_timer_running;
+// Set by the MicroPython task once the VM can take over UART0 (before boot.py/main.py). MAINTENANCE is
+// refused with a not-ready reply until then; a running main.py is interrupted by the host with Ctrl-C.
+DRAM_ATTR volatile bool openmbot_link_repl_ready;
+
+void openmbot_link_note_tx(size_t length) {
+    if (length) {
+        last_tx_us = (uint32_t)esp_timer_get_time();
+    }
+}
+
+void IRAM_ATTR openmbot_link_note_rx(size_t length) {
+    if (length) {
+        last_rx_us = (uint32_t)esp_timer_get_time();
+    }
+}
+
+uint32_t openmbot_link_rx_age_ms(void) {
+    uint32_t then = last_rx_us;
+    return then == 0 ? UINT32_MAX : ((uint32_t)esp_timer_get_time() - then) / 1000u;
+}
+
+uint32_t openmbot_link_maintenance_remaining_s(void) {
+    if (!openmbot_link_maintenance || !maint_timer_running) {
+        return 0;
+    }
+    return uart0_pm_maint_remaining_s((uint32_t)esp_timer_get_time(), last_rx_us, last_tx_us, MAINT_IDLE_S);
+}
+
+// Leave maintenance the simple safe way: motion is disarmed first, then the chip restarts
+// (the confirmed A/B slot boots again).
+static void restart_disarmed(void) {
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+    openmbot_motion_disarm(MOTION_MAINTENANCE);
+    #endif
+    esp_restart();
+}
+
+static void restart_timer_cb(void *arg) {
+    restart_disarmed();
+}
+
+static void maintenance_idle_cb(void *arg) {
+    // Inactivity timeout: any UART0 RX byte or REPL output renews it.
+    if (uart0_pm_maint_remaining_s((uint32_t)esp_timer_get_time(), last_rx_us, last_tx_us, MAINT_IDLE_S) == 0) {
+        restart_disarmed();
+    }
+}
+
+static void start_maintenance_idle_timer(void) {
+    static esp_timer_handle_t timer;
+    last_rx_us = last_tx_us = (uint32_t)esp_timer_get_time();
+    const esp_timer_create_args_t args = {.callback = maintenance_idle_cb, .name = "maint_idle"};
+    if (timer == NULL && esp_timer_create(&args, &timer) != ESP_OK) {
+        return;
+    }
+    if (esp_timer_start_periodic(timer, 1000000) == ESP_OK) {
+        maint_timer_running = true;
+    }
+}
+
+static void schedule_restart(void) {
+    static esp_timer_handle_t timer;
+    const esp_timer_create_args_t args = {.callback = restart_timer_cb, .name = "link_reboot"};
+    if (timer == NULL && esp_timer_create(&args, &timer) != ESP_OK) {
+        return;
+    }
+    esp_timer_start_once(timer, REBOOT_DELAY_MS * 1000);
 }
 
 static size_t decode_cobs(const uint8_t *encoded, size_t length, uint8_t *raw) {
@@ -155,6 +260,14 @@ static size_t decode_cobs(const uint8_t *encoded, size_t length, uint8_t *raw) {
         }
     }
     return written;
+}
+
+// The only UART0 TX path of the Link: light sleep must not stop the UART clock while the FIFO drains.
+static bool link_uart_write(const uint8_t *bytes, size_t length) {
+    openmbot_uart0_pm_tx();
+    bool ok = openmbot_link_uart_write(bytes, length);
+    openmbot_uart0_pm_tx();  // the drain window counts from the end of the write
+    return ok;
 }
 
 #if OPENMBOT_LINK_TCP
@@ -188,7 +301,7 @@ static bool reserve_usb_maintenance(void) {
 #endif
 
 static bool uart_sink(void *context, const uint8_t *encoded, size_t length) {
-    return openmbot_link_uart_write(encoded, length);
+    return link_uart_write(encoded, length);
 }
 
 static bool write_frame(link_state_t *link, const uint8_t *raw, size_t length) {
@@ -218,21 +331,32 @@ static bool fresh(mbuild_sensor_t sensor, const core_sample_t *sample, int64_t n
     return sample->result == MBUILD_SAMPLE && openmbot_core_sample_current(sensor, sample, now);
 }
 
+// READ_STATE. Selector byte with LINK_STAMPED set returns the legacy reply followed by the
+// acquisition stamps (u64 LE, device esp_timer microseconds; 0 = no sample): battery +8,
+// encoders +16 (left, right), sonar +8. Legacy requests and replies are unchanged.
 static size_t read_state(uint8_t *payload, size_t length) {
     int64_t now = esp_timer_get_time();
-    if (length == 0) {
+    const bool stamped = length == 1 && (payload[0] & LINK_STAMPED);
+    const uint8_t selector = stamped ? payload[0] & ~LINK_STAMPED : length == 1 ? payload[0] : 0;
+    if (length == 0 || (stamped && selector == LINK_BATTERY)) {
         core_sample_t sample;
         openmbot_core_snapshot(MBUILD_BATTERY, 1, &sample);
         bool valid = fresh(MBUILD_BATTERY, &sample, now);
         write_le32(payload, link_ticks(valid ? sample.receipt_us : now));
         payload[4] = valid;
-        payload[5] = valid ? sample.wire_value / 10 : 0;
+        // Link keeps its percent byte: linear 3.3 V = 0 % to 4.2 V = 100 %, clamped.
+        int32_t percent = (sample.wire_value - 3300 + 4) / 9;
+        payload[5] = valid ? (sample.wire_value <= 3300 ? 0 : percent > 100 ? 100 : percent) : 0;
+        if (stamped) {
+            write_le64(payload + 6, valid ? (uint64_t)sample.stamp_us : 0);
+            return 14;
+        }
         return 6;
     }
     if (length != 1) {
         return 0;
     }
-    if (payload[0] == LINK_ENCODERS) {
+    if (selector == LINK_ENCODERS) {
         core_sample_t wheels[2];
         openmbot_core_snapshot(MBUILD_LEFT_ENCODER, 2, wheels);
         bool left = fresh(MBUILD_LEFT_ENCODER, &wheels[0], now);
@@ -243,9 +367,39 @@ static size_t read_state(uint8_t *payload, size_t length) {
         payload[4] = left | (right << 1);
         write_le32(payload + 5, left ? wheels[0].wire_value : 0);
         write_le32(payload + 9, right ? wheels[1].wire_value : 0);
+        if (stamped) {
+            write_le64(payload + 13, left ? (uint64_t)wheels[0].stamp_us : 0);
+            write_le64(payload + 21, right ? (uint64_t)wheels[1].stamp_us : 0);
+            return 29;
+        }
         return 13;
     }
-    if (payload[0] == LINK_SONAR) {
+    if (payload[0] == LINK_FLAGS) {
+        uint32_t remaining = openmbot_link_maintenance_remaining_s();
+        uint8_t flags = openmbot_link_maintenance ? FLAG_MAINTENANCE : 0;
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+        openmbot_motion_status_t motion = openmbot_motion_status();
+        flags |= (motion.maintenance ? FLAG_MAINTENANCE : 0) | (motion.owner ? FLAG_ARMED : 0)
+            | (motion.driving ? FLAG_DRIVING : 0);
+        #endif
+        payload[0] = flags;
+        payload[1] = remaining;
+        payload[2] = remaining >> 8;
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+        // Diagnostics (older clients read only the first 3 bytes): latest stop reason and
+        // per-reason disarm counts since boot, saturated at 255.
+        payload[3] = (uint8_t)motion.stop;
+        uint32_t counts[16];
+        openmbot_motion_stop_counts(counts);
+        for (int i = 0; i < 16; ++i) {
+            payload[4 + i] = counts[i] > 255 ? 255 : (uint8_t)counts[i];
+        }
+        return 20;
+        #else
+        return 3;
+        #endif
+    }
+    if (selector == LINK_SONAR) {
         core_sample_t sample;
         openmbot_core_snapshot(MBUILD_SONAR, 1, &sample);
         bool valid = fresh(MBUILD_SONAR, &sample, now);
@@ -254,12 +408,16 @@ static size_t read_state(uint8_t *payload, size_t length) {
         payload[4] = valid;
         payload[5] = millimeters;
         payload[6] = millimeters >> 8;
+        if (stamped) {
+            write_le64(payload + 7, valid ? (uint64_t)sample.stamp_us : 0);
+            return 15;
+        }
         return 7;
     }
     return 0;
 }
 
-#if OPENMBOT_SIM_MOTION
+#if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
 static int16_t signed_le16(const uint8_t *bytes) {
     return (uint16_t)bytes[0] | (uint16_t)bytes[1] << 8;
 }
@@ -283,7 +441,15 @@ static bool motion_request(link_state_t *link, uint8_t operation, const uint8_t 
 }
 #endif
 
+static DRAM_ATTR volatile uint32_t usb_frame_ms;
+static DRAM_ATTR volatile bool usb_frame_seen;
+
+uint32_t openmbot_link_usb_frame_age_ms(void) {
+    return usb_frame_seen ? (uint32_t)(esp_timer_get_time() / 1000) - usb_frame_ms : UINT32_MAX;
+}
+
 static void dispatch(link_state_t *link) {
+    const int64_t rx_us = esp_timer_get_time();
     uint8_t frame[MAX_FRAME];
     size_t frame_length = decode_cobs(link->bytes, link->length, frame);
     if (frame_length < HEADER_BYTES + CRC_BYTES || frame[0] != LINK_VERSION) {
@@ -293,6 +459,10 @@ static void dispatch(link_state_t *link) {
     if (read_le32(frame + end) != esp_rom_crc32_le(0, frame, end)) {
         return;
     }
+    if (!link->remote) {
+        usb_frame_ms = esp_timer_get_time() / 1000;
+        usb_frame_seen = true;
+    }
 
     uint8_t operation = frame[1];
     size_t payload_length = end - HEADER_BYTES;
@@ -300,6 +470,7 @@ static void dispatch(link_state_t *link) {
     uint8_t *payload = frame + HEADER_BYTES;
     uint32_t sequence = read_le32(frame + 10);
     bool maintenance = false;
+    bool reboot = false;
 
     if (operation == LINK_HELLO) {
         if (payload_length || memcmp(session, no_session, SESSION_BYTES) != 0) {
@@ -314,10 +485,14 @@ static void dispatch(link_state_t *link) {
         payload[0] = MICROPY_VERSION_MAJOR;
         payload[1] = MICROPY_VERSION_MINOR;
         payload[2] = MICROPY_VERSION_MICRO;
-        payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR;
-        #if OPENMBOT_SIM_MOTION
+        payload[3] = LINK_BATTERY | LINK_ENCODERS | LINK_SONAR | LINK_CAP_STAMPED;
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+        // A (re)connect releases only what this session itself armed. Disarming whoever holds motion here
+        // let a new Link client take the lease from a streaming MAVLink controller (ONE motor authority).
+        if (link->armed) {
+            openmbot_motion_disarm_owner(link->motion_owner, MOTION_SESSION_CHANGED);
+        }
         link->armed = false;
-        openmbot_motion_disarm(MOTION_SESSION_CHANGED);
         payload[3] |= LINK_MOTION;
         #endif
         payload_length = 4;
@@ -336,17 +511,30 @@ static void dispatch(link_state_t *link) {
             if (payload_length == 0) {
                 return;
             }
+        } else if (operation == LINK_CLOCK && payload_length == 0) {
+            write_le64(payload, (uint64_t)rx_us);
+            write_le64(payload + 8, (uint64_t)esp_timer_get_time());  // tx stamp, just before framing
+            payload_length = 16;
         } else if (operation == LINK_MAINTENANCE && payload_length == 0 && !link->remote) {
             #if OPENMBOT_LINK_TCP
-            maintenance = reserve_usb_maintenance();
+            maintenance = openmbot_link_repl_ready && reserve_usb_maintenance();
+            #else
+            maintenance = openmbot_link_repl_ready;
+            #endif
             if (!maintenance) {
-                payload[0] = 0;  // temporarily unavailable while Wi-Fi OTA owns flash
+                payload[0] = 0;  // VM still starting or Wi-Fi OTA has reserved flash
                 payload_length = 1;
             }
-            #else
-            maintenance = true;
+        } else if (operation == LINK_REBOOT && payload_length == 0 && link->remote) {
+            bool disarmed = true;
+            #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
+            openmbot_motion_status_t motion = openmbot_motion_status();
+            disarmed = motion.owner == 0 && !motion.driving;
             #endif
-        #if OPENMBOT_SIM_MOTION
+            payload[0] = disarmed;
+            payload_length = 1;
+            reboot = disarmed;
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         } else if (operation == LINK_ARM || operation == LINK_DRIVE || operation == LINK_STOP) {
             payload[0] = motion_request(link, operation, payload, payload_length);
             payload_length = 1;
@@ -360,19 +548,19 @@ static void dispatch(link_state_t *link) {
     frame[1] |= LINK_REPLY;
     end = HEADER_BYTES + payload_length;
     write_le32(frame + end, esp_rom_crc32_le(0, frame, end));
-    #if OPENMBOT_SIM_MOTION
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     if (maintenance) {
         openmbot_motion_set_maintenance(true);
     }
     #endif
     bool sent = write_frame(link, frame, end + CRC_BYTES);
-    #if OPENMBOT_SIM_MOTION
+    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     if (maintenance && !sent) {
         openmbot_motion_set_maintenance(false);
     }
     #endif
     #if OPENMBOT_LINK_TCP
-    if (!sent && maintenance) {
+    if (maintenance && !sent) {
         portENTER_CRITICAL(&rx_lock);
         usb_maintenance_reserved = false;
         portEXIT_CRITICAL(&rx_lock);
@@ -381,7 +569,12 @@ static void dispatch(link_state_t *link) {
     if (sent && maintenance) {
         // The upstream ISR and REPL own subsequent bytes until a hard reset.
         // The ACK is already in the FIFO, ahead of any REPL output.
+        start_maintenance_idle_timer();
         openmbot_link_maintenance = true;
+        openmbot_uart0_pm_service();  // hold the no-light-sleep lock for the whole REPL session
+    }
+    if (sent && reboot) {
+        schedule_restart();
     }
 }
 
@@ -409,11 +602,13 @@ bool openmbot_link_session_frame(link_state_t *session, const uint8_t *encoded, 
 static void transport(void *arg) {
     link_state_t link = {.sink = uart_sink, .motion_owner = MOTION_LINK};
     static const uint8_t startup[4];
-    openmbot_link_uart_write(startup, sizeof(startup));
+    link_uart_write(startup, sizeof(startup));
     for (;;) {
+        bool drained = false;
         for (unsigned budget = 0; budget < RX_BUDGET; ++budget) {
             int byte = read_byte(&link);
             if (byte < 0) {
+                drained = true;
                 break;
             }
             if (byte == 0) {
@@ -431,17 +626,27 @@ static void transport(void *arg) {
                 link.bytes[link.length++] = byte;
             }
         }
-        vTaskDelay(1);
+        openmbot_uart0_pm_service();
+        if (!drained) {
+            vTaskDelay(1);  // budget exhausted with bytes pending: yield one tick, as before
+        } else if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(NOTIFY_TIMEOUT_MS)) != 0) {
+            portENTER_CRITICAL(&rx_lock);
+            ++health.wakeups;
+            portEXIT_CRITICAL(&rx_lock);
+        }
     }
 }
 
 void openmbot_link_start(void) {
-    if (xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
-            NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE) == NULL) {
+    openmbot_uart0_pm_init();
+    transport_handle = xTaskCreateStaticPinnedToCore(transport, "core_link", sizeof(transport_stack),
+        NULL, 3, transport_stack, &transport_task, TRANSPORT_CORE);
+    if (transport_handle == NULL) {
         // A failed native startup leaves the existing maintenance console available.
-        #if OPENMBOT_SIM_MOTION
+        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         openmbot_motion_set_maintenance(true);
         #endif
         openmbot_link_maintenance = true;
+        openmbot_uart0_pm_service();
     }
 }

@@ -51,16 +51,30 @@ index 697f4ef..feabdd4 100644
 
      // initialise peripherals
      machine_pins_init();
-@@ -168,6 +180,14 @@ soft_reset:
+@@ -150,6 +162,10 @@ soft_reset:
+     machine_i2s_init0();
+     #endif
+
++    #if defined(OPENMBOT_NATIVE_LINK)
++    openmbot_link_repl_ready = true;  // MAINTENANCE may hand UART0 to the REPL from here (Ctrl-C breaks main.py)
++    #endif
++
+     // run boot-up scripts
+     pyexec_frozen_module("_boot.py", false);
+     int ret = pyexec_file_if_exists("boot.py");
+@@ -168,6 +184,17 @@ soft_reset:
          }
      }
 
 +    #if defined(OPENMBOT_NATIVE_LINK)
 +    gc_info_fast(&heap);
 +    openmbot_link_set_gc_free(heap.free);
++    // Release the GIL while idle so Python threads (status display) keep running.
++    MP_THREAD_GIL_EXIT();
 +    while (!openmbot_link_maintenance) {
 +        vTaskDelay(pdMS_TO_TICKS(20));
 +    }
++    MP_THREAD_GIL_ENTER();
 +    #endif
 +
      for (;;) {
@@ -80,7 +94,7 @@ index c6b8808..d61d3c6 100644
 
  #if MICROPY_PY_STRING_TX_GIL_THRESHOLD < 0
  #error "MICROPY_PY_STRING_TX_GIL_THRESHOLD must be positive"
-@@ -168,7 +171,12 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, size_t len) {
+@@ -168,7 +171,15 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, size_t len) {
      did_write = true;
      #endif
      #if MICROPY_HW_ENABLE_UART_REPL
@@ -89,6 +103,9 @@ index c6b8808..d61d3c6 100644
 +    if (openmbot_link_maintenance)
 +    #endif
 +    {
++        #if defined(OPENMBOT_NATIVE_LINK)
++        openmbot_link_note_tx(len);  // REPL output renews the maintenance inactivity timeout
++        #endif
 +        uart_stdout_tx_strn(str, len);
 +    }
      did_write = true;
@@ -127,11 +144,12 @@ index 6e00fa3..35fde7b 100644
  // all code executed in ISR must be in IRAM, and any const data must be in DRAM
  static void IRAM_ATTR uart_irq_handler(void *arg) {
      uint8_t rbuf[SOC_UART_FIFO_LEN];
-@@ -111,6 +126,13 @@ static void IRAM_ATTR uart_irq_handler(void *arg) {
+@@ -111,6 +126,14 @@ static void IRAM_ATTR uart_irq_handler(void *arg) {
 
      uart_hal_read_rxfifo(&repl_hal, rbuf, &len);
 
 +    #if defined(OPENMBOT_NATIVE_LINK)
++    openmbot_link_note_rx(len);
 +    if (!openmbot_link_maintenance) {
 +        openmbot_link_receive_isr(rbuf, len);
 +        return;

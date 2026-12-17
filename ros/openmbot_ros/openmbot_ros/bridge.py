@@ -3,14 +3,14 @@
 from array import array
 import math
 
-from geometry_msgs.msg import Quaternion, TransformStamped, TwistStamped
+from geometry_msgs.msg import Quaternion, TransformStamped, Twist, TwistStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import Imu, Range
+from sensor_msgs.msg import Imu, JointState, Range
 from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
@@ -38,6 +38,11 @@ def _diagonal(*values):
 class SimulationBridge(Node):
     def __init__(self):
         super().__init__("openmbot_bridge")
+        # The twin launch moves odom to base_footprint and lets robot_state_publisher own
+        # the static sensor frames from the URDF; defaults keep the original contract.
+        self.declare_parameter("base_frame", _BASE_FRAME)
+        self.declare_parameter("static_sonar_tf", True)
+        self._base = self.get_parameter("base_frame").value
         self._robot = Robot.connect("sim")
         self._mapper = Mapper()
         self._mapper.update(Observation.from_snapshot(self._robot.read()))
@@ -55,21 +60,34 @@ class SimulationBridge(Node):
         self._map = self.create_publisher(
             OccupancyGrid, "map", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
+        self._joints = self.create_publisher(JointState, "joint_states", 10)
         self._tf = TransformBroadcaster(self)
-        self._tf_static = StaticTransformBroadcaster(self)
-        sonar_transform = TransformStamped()
-        sonar_transform.header.stamp = self._map_load_time
-        sonar_transform.header.frame_id = _BASE_FRAME
-        sonar_transform.child_frame_id = _SONAR_FRAME
-        sonar_transform.transform.rotation.w = 1.0
-        self._tf_static.sendTransform(sonar_transform)
+        if self.get_parameter("static_sonar_tf").value:
+            self._tf_static = StaticTransformBroadcaster(self)
+            sonar_transform = TransformStamped()
+            sonar_transform.header.stamp = self._map_load_time
+            sonar_transform.header.frame_id = _BASE_FRAME
+            sonar_transform.child_frame_id = _SONAR_FRAME
+            sonar_transform.transform.rotation.w = 1.0
+            self._tf_static.sendTransform(sonar_transform)
 
         self.create_subscription(
             TwistStamped, "cmd_vel", self._command,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
         )
+        self.create_subscription(
+            Twist, "cmd_vel_unstamped", self._command_unstamped,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
+        )
         self.create_service(Trigger, "~/stop", self._stop)
         self.create_timer(0.05, self._publish, clock=self._steady_clock)
+
+    def _command_unstamped(self, msg):
+        # Plain Twist publishers (teleop_twist_keyboard) are stamped on receipt.
+        stamped = TwistStamped()
+        stamped.header.stamp = self._system_clock.now().to_msg()
+        stamped.twist = msg
+        self._command(stamped)
 
     def _advance(self):
         now_ns = self._steady_clock.now().nanoseconds
@@ -123,7 +141,7 @@ class SimulationBridge(Node):
         odom = Odometry()
         odom.header.stamp = stamp
         odom.header.frame_id = _ODOM_FRAME
-        odom.child_frame_id = _BASE_FRAME
+        odom.child_frame_id = self._base
         odom.pose.pose.position.x = pose.x_m
         odom.pose.pose.position.y = pose.y_m
         odom.pose.pose.orientation = Quaternion(
@@ -146,6 +164,13 @@ class SimulationBridge(Node):
         transform.transform.translation.y = pose.y_m
         transform.transform.rotation = odom.pose.pose.orientation
         self._tf.sendTransform(transform)
+
+        joints = JointState()
+        joints.header.stamp = stamp
+        joints.name = ["left_wheel_joint", "right_wheel_joint"]
+        joints.position = [sample.left_encoder_rad, sample.right_encoder_rad]
+        joints.velocity = [sample.left_wheel_rad_s, sample.right_wheel_rad_s]
+        self._joints.publish(joints)
 
         imu = Imu()
         imu.header.stamp = stamp

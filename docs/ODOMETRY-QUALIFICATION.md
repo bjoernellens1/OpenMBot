@@ -65,3 +65,19 @@ All four frozen trajectories passed. A continuous 32-loop stress run covered 63,
 Two additional replays inject an outlier into the wheel-only observation and a joint yaw disagreement immediately before gyro loss. The rejected yaw contributes zero rotation to the next prediction in both precisions. After a subsequent valid wheel-only turn, the next prediction advances by 0.03491 rad in each case. The four frozen float64 trajectories reproduce byte for byte with this rejection behavior.
 
 ESP-IDF 5.5.6's Xtensa compiler produced a 2,381-byte object at `-O2` with floating-point contraction disabled. A standalone ESP32 application replayed all 4,466 frozen observations in Espressif QEMU 9.2.2. It had zero wheel or freshness disagreements, stayed within the frozen tolerances and reported 408 bytes of persistent state, the same size as on the host. The opt-in odometry Core build also exercise the same kernel against live emulated encoder pairs. Board deadlines, end-to-end profiling and estimator admission still require revision 1.0 qualification. [Live odometry trial](../firmware/core/README.md#c5-live-odometry-trial)
+
+## Adaptive quaternion replay
+
+Run `python -m scripts.fusion_replay --verify` to compare the adaptive and fixed-noise ESKF on identical seeded 3D inputs. The simulator scores against the generated trajectory. The filter only sees wheel increments, gyro, accelerometer and validity cues. The disturbed runs include missed samples, an accelerometer disturbance, and separate cases of moving slip and spinning wheels on a nearly stalled chassis.
+
+The table reports median RMSE over six reserved synthetic seeds. It gives separate results for translation and full quaternion orientation because rejecting wheel motion improves the stalled case and can hide real displacement during moving slip.
+
+| Scenario | Position RMSE fixed → adaptive | Orientation RMSE fixed → adaptive |
+| --- | ---: | ---: |
+| Nominal | 2.30 → 2.30 cm | 1.00 → 1.00° |
+| Moving slip | 49.40 → 50.33 cm | 0.53 → 0.75° |
+| Spinning wheels, nearly stalled chassis | 49.25 → 19.51 cm | 0.58 → 0.73° |
+
+Fast Anything 3.0.0 scan `mxp1u1jd-7664f3f82f` reproduced the acceptance output exactly for those seeds. Whole-workload verification `mxp1pp10-d55484bd4f/a1` compared the adaptive estimator before and after eliminating repeated rotation and covariance matrix construction. In 9,600 prediction windows and 4,800 gravity observations, the median fell from 765 to 636 ms. The 95% speedup interval was 1.134–1.246×. Verification required exact sampled quaternion, position, covariance and health digests and passed the estimator unit tests.
+
+These runs cover the host reference. Promotion to the live estimator requires target CPU/deadline measurements and synchronized physical truth, especially for moving slip and acceleration.
