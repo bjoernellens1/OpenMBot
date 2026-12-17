@@ -16,7 +16,7 @@ from sim.mujoco.ball_balance import Ball, SHIELD_DT, SUPPORTS, Trial, WRITE_DT
 from sim.mujoco.ball_capture import MovingRelease
 from sim.mujoco.ball_controls import support_signature
 from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
-from sim.mujoco.ball_navigation import IMU_DT, IMU_OFFSET, IMU_TICKS, simulated_imu
+from sim.mujoco.ball_navigation import IMU_DT, IMU_OFFSET, IMU_TICKS, SimulatedImuNoise, simulated_imu
 
 
 CHECKPOINT = (Path(__file__).resolve().parents[2] /
@@ -215,10 +215,7 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
     if checkpoint["duty_cap"] != drive.duty_limit:
         raise ValueError("checkpoint duty cap differs from the stock replay model")
     bias = np.asarray(bias)
-    if not all(math.isfinite(value) and value >= 0. for value in imu_noise):
-        raise ValueError("IMU noise standard deviations must be finite and nonnegative")
-    tilt_sd, gyro_sd, accel_sd = imu_noise
-    imu_rng = np.random.default_rng(noise_seed) if any(imu_noise) else None
+    noise = SimulatedImuNoise(imu_noise, noise_seed)
     pulses = ((push_start_s, push_duration_s, push), *additional_pushes)
     wrenches = [
         (start, width, np.array((fx, fy, 0., tx, ty, 0.)))
@@ -240,13 +237,7 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
             if 0. < phase < 1.:
                 applied += wrench*np.sin(np.pi*phase)**2
         if controller is not None and tick % IMU_TICKS == 0:
-            measured_tilt, gyro, accel = simulated_imu(data, bias)
-            if imu_rng is not None:
-                noise = imu_rng.standard_normal(8)
-                measured_tilt = measured_tilt+math.radians(tilt_sd)*noise[:2]
-                gyro = gyro+gyro_sd*noise[2:5]
-                accel = accel+accel_sd*noise[5:]
-            controller.sample(measured_tilt, gyro, accel)
+            controller.sample(*noise.apply(*simulated_imu(data, bias)))
         if tick % TICKS_PER_WRITE == 0:
             angles = data.qpos[trial.wheel_angles]
             request = np.zeros(2) if controller is None else controller.command(
@@ -294,8 +285,7 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
         "initial_inward_roll_rate_deg_s": inward_roll_rate,
         "initial_yaw_rate_deg_s": yaw_rate,
         "accelerometer_bias_mps2": np.asarray(bias).tolist(),
-        "imu_noise": {"tilt_sd_deg": tilt_sd, "gyro_sd_rad_s": gyro_sd,
-                      "accel_sd_mps2": accel_sd, "seed": noise_seed},
+        "imu_noise": noise.report(),
         "push_force_xy_n": push[:2],
         "push_torque_xy_nm": push[2:],
         "push_target": push_target,

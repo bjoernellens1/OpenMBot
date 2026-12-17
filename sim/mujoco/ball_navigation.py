@@ -3,7 +3,8 @@
 import argparse
 from dataclasses import dataclass
 import json
-from math import isfinite
+from math import isfinite, radians
+from operator import index
 from pathlib import Path
 
 import mujoco
@@ -34,6 +35,29 @@ def simulated_imu(data, accel_bias):
              + np.cross(data.qacc[3:6], IMU_OFFSET)
              + np.cross(gyro, np.cross(gyro, IMU_OFFSET)) + accel_bias)
     return attitude(np, data.qpos), gyro, accel
+
+
+class SimulatedImuNoise:
+    """Independent, repeatable measurement errors for the replay IMU."""
+
+    def __init__(self, standard_deviations, seed):
+        values = tuple(map(float, standard_deviations))
+        self.seed = index(seed)
+        if self.seed < 0 or not all(isfinite(value) and value >= 0. for value in values):
+            raise ValueError("IMU noise needs finite, nonnegative standard deviations and seed")
+        self.tilt_sd, self.gyro_sd, self.accel_sd = values
+        self.rng = np.random.default_rng(self.seed) if any(values) else None
+
+    def apply(self, tilt, gyro, accel):
+        if self.rng is None:
+            return tilt, gyro, accel
+        noise = self.rng.standard_normal(8)
+        return (tilt+radians(self.tilt_sd)*noise[:2], gyro+self.gyro_sd*noise[2:5],
+                accel+self.accel_sd*noise[5:])
+
+    def report(self):
+        return {"tilt_sd_deg": self.tilt_sd, "gyro_sd_rad_s": self.gyro_sd,
+                "accel_sd_mps2": self.accel_sd, "seed": self.seed}
 
 
 @dataclass(frozen=True)
