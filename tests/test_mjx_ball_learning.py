@@ -47,6 +47,17 @@ def test_policy_observation_ignores_ball_and_world_translation():
     np.testing.assert_array_equal(changed, baseline)
 
 
+def test_fast_solver_changes_only_the_mjx_training_model():
+    trial = ball_learning.Trial(ball_learning.Ball())
+    native = trial.model.opt
+    expected = (native.iterations, native.ls_iterations)
+    fast = ball_learning.make_training_model(trial.model, fast_solver=True).opt
+    regular = ball_learning.make_training_model(trial.model, fast_solver=False).opt
+    assert (fast.iterations, fast.ls_iterations) == (5, 12)
+    assert (regular.iterations, regular.ls_iterations) == expected
+    assert (native.iterations, native.ls_iterations) == expected
+
+
 def test_native_selection_retains_the_initializer_if_mjx_leaders_degrade(monkeypatch):
     candidates = [("initial", np.array([0.])), ("generation 0", np.array([1.])),
                   ("generation 1", np.array([2.]))]

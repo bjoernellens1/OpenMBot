@@ -245,12 +245,20 @@ def replay_checkpoint(path, out, duration):
     print(json.dumps(report), flush=True)
 
 
+def make_training_model(native_model, fast_solver):
+    """Keep the native verifier's solver settings independent of MJX training."""
+    model = mjx.put_model(native_model, impl="jax")
+    if fast_solver:
+        model = model.replace(opt=model.opt.replace(iterations=5, ls_iterations=12))
+    return model
+
+
 def train(args):
     trial = Trial(Ball(diameter_mm=args.diameter, mass_kg=args.mass,
                        inertia_factor=args.inertia_factor))
     if not trial.geometry()["valid"]:
         raise ValueError("the sphere does not have a collision-clear three-contact start")
-    model = mjx.put_model(trial.model, impl="jax")
+    model = make_training_model(trial.model, args.fast_solver)
     angles = [(0., 0.), (-args.perturb, 0.), (args.perturb, 0.),
               (0., -args.perturb), (0., args.perturb)]
     data, motor = starts(trial, angles)
@@ -263,13 +271,16 @@ def train(args):
     spread = np.full_like(mean, args.spread)
     best = mean.copy()
     best_score = -np.inf
-    candidates = {best.tobytes(): ("initial", best)} if args.select_native else None
+    verify_candidates = args.select_native or args.fast_solver
+    candidates = {best.tobytes(): ("initial", best)} if verify_candidates else None
     args.out.mkdir(parents=True, exist_ok=False)
     report = {"backend": jax.default_backend(), "devices": [str(d) for d in jax.devices()],
               "mujoco": mujoco.__version__, "jax": jax.__version__,
               "ball": asdict(trial.ball), "duty_cap": trial.plant.duty_limit, "seed": args.seed,
               "features": list(FEATURE_NAMES), "angles_deg": angles,
               "write_interval_s": WRITE_DT, "physics_dt_s": SHIELD_DT,
+              "mjx_solver": {"iterations": int(model.opt.iterations),
+                             "line_search_iterations": int(model.opt.ls_iterations)},
               "writes_per_trial": args.writes, "population": args.population, "iterations": []}
     target = args.out / "policy.json"
 
@@ -323,6 +334,8 @@ def main():
     parser.add_argument("--replay-seconds", type=float, default=3.)
     parser.add_argument("--select-native", action="store_true",
                         help="select among the initializer and MJX generation leaders in native MuJoCo")
+    parser.add_argument("--fast-solver", action="store_true",
+                        help="use a smaller MJX solver budget and select the checkpoint in native MuJoCo")
     checkpoint = parser.add_mutually_exclusive_group()
     checkpoint.add_argument("--resume", type=Path)
     checkpoint.add_argument("--replay-only", type=Path, metavar="POLICY",
