@@ -12,42 +12,55 @@ import math
 from dataclasses import dataclass, field
 
 # ------------------------------------------------------------------ kinematics
-WHEEL_RADIUS_M = 0.0319
-WHEEL_WIDTH_M = 0.0168
-HALF_TRACK_M = 0.053            # wheel centre to the centreline
+WHEEL_RADIUS_M = 0.03225
+WHEEL_WIDTH_M = 0.016
+HALF_TRACK_M = 0.057            # tire centre to centreline; CAD complete wheel bbox centre is 0.055
 WHEEL_TRACK_M = 2 * HALF_TRACK_M
 WHEEL_MASS_KG = 0.03
 # Nominal kinematics of the simulator, the dead-reckoning Calibration defaults and the firmware
-# virtual robot. They predate the CAD-derived geometry above and differ from it (track 7 %, radius
-# 8 %); many encoder-count fixtures encode them, so they stay until the bench wheel calibration
+# virtual robot. They predate the CAD-derived geometry above and differ from it (track 5 %, radius
+# 7 %); many encoder-count fixtures encode them, so they stay until the bench wheel calibration
 # decides one value. Kept here so the gap is one visible, tested place.
 NOMINAL_WHEEL_TRACK_M = 0.12
 NOMINAL_WHEEL_RADIUS_M = 0.03
 BODY_MASS_KG = 0.4
-BODY_BOX_M = (0.175, 0.127, 0.094)  # collision box and inertia estimate: measured overall size incl. wheels
-BODY_BOX_CENTER_M = (0.0225, 0.0, 0.0151)  # measured x -0.065..0.110; z 0..0.094 above ground (base_link at 0.0319)
+BODY_BOX_M = (0.176, 0.130, 0.09493)  # CAD overall envelope; still a coarse collision/inertia proxy
+BODY_BOX_CENTER_M = (0.020, 0.0, 0.015215)
 BODY_RADIUS_M = 0.08            # footprint circle the simulator uses for wall contact
 CASTER_RADIUS_M = 0.008
 CASTER_MASS_KG = 0.01
-CASTER_X_M = 0.063              # ball caster under the FRONT, ahead of the axle
+CASTER_X_M = 0.06014            # CAD centre X; retain ground-tangent ball proxy for physics
 SONAR_MAX_RANGE_M = 3.0
+
+# Measured third-party STEP component AABBs in base_link, metres.
+# Candidate contact envelopes only; not a continuous surface or measured physical extrinsics.
+CONTACT_BOUNDS_M = {
+    "chassis": ((-0.068, -0.046, -0.01325), (0.108, 0.046, 0.02568)),
+    "shield": ((-0.033, -0.042, 0.01768), (0.077, 0.04296, 0.05668)),
+    "cyberpi": ((-0.0315, -0.0425, 0.04368), (0.0035, 0.042, 0.06268)),
+    "sonar": ((0.082, -0.029, 0.00375), (0.104, 0.029, 0.03975)),
+    "quad": ((0.06564, -0.040, -0.02232), (0.08964, 0.040, -0.01207)),
+    "left_tire": ((-0.03225, 0.049, -0.03225), (0.03225, 0.065, 0.03225)),
+    "right_tire": ((-0.03225, -0.065, -0.03225), (0.03225, -0.049, 0.03225)),
+}
+
 
 def _z(mm_above_ground):
     """Height above the ground in mm -> z in base_link (the axle is one wheel radius up)."""
     return mm_above_ground / 1000.0 - WHEEL_RADIUS_M
 
 
-# Part dimensions below are measured from product photos and a reference model (bounding boxes
+# Part dimensions below are measured from product photos and a third-party STEP assembly (bounding boxes
 # only; all geometry here is original). Sizes in mm in the part builders, metres in the constants.
 
 # ----------------------------------------------------- CyberPi layout (base_link, metres)
-# A dark bar lying crosswise at the rear-top (x -28..6, y -44..42, 76..91 mm above ground):
+# A dark bar lying crosswise at the rear-top (CAD envelope, excluding joystick):
 # buttons at the robot-right end, a centred screen and a five-segment light bar on the rear face,
 # the joystick at the robot-left end.
-PI_X0, PI_X1, PI_Y0, PI_Y1 = -0.028, 0.006, -0.044, 0.042
-PI_Z0, PI_Z1 = _z(76.0), _z(91.0)
+PI_X0, PI_X1, PI_Y0, PI_Y1 = -0.0315, 0.0035, -0.0425, 0.042
+PI_Z0, PI_Z1 = 0.04368, 0.05768
 BOARD_TOP_Z = PI_Z1                        # CyberPi top surface
-SCREEN_X, SCREEN_Y = -0.010, -0.002        # screen centre
+SCREEN_X, SCREEN_Y = -0.013, -0.0015        # screen centre
 SCREEN_SIZE_M = 0.030                      # square 1.44 inch panel, visible area
 SCREEN_PX = 128
 SCREEN_Z = BOARD_TOP_Z + 0.0020            # live pixel plane above the static screen details
@@ -56,25 +69,29 @@ LED_Z = BOARD_TOP_Z - 0.0058
 LED_Y = tuple(0.0068 * (2 - k) for k in range(5))   # left to right as seen from behind the robot
 LED_NAMES = ("led_red", "led_orange", "led_green", "led_cyan", "led_purple")
 LED_COLORS = ((1.0, 0.1, 0.1), (1.0, 0.5, 0.1), (0.1, 1.0, 0.3), (0.1, 0.9, 1.0), (0.7, 0.2, 1.0))
-JOY_XY = (-0.011, 0.034)
-SPEAKER_XY = (-0.005, 0.021)               # estimated; grille between the screen and joystick
-SHELL_X0, SHELL_X1, SHELL_HALF_Y = -0.029, 0.079, 0.042  # smoked shield shell, 50..88 mm above ground
+JOY_XY = (-0.014, 0.028)
+SPEAKER_XY = (-0.014, -0.027)              # estimated; actual grille needs PCB/photo registration
+SHELL_X0, SHELL_X1, SHELL_HALF_Y = -0.033, 0.077, 0.04248
+SHELL_Y_CENTER = 0.00048
+# Internal packages are not resolved in the STEP. These are provisional visualization offsets.
+IMU_XYZ = (-0.026, -0.002, (PI_Z0 + PI_Z1) / 2)
+MIC_PORT_XYZ = (-0.002, 0.022, PI_Z1)  # exterior port estimate, NOT MEMS die position
 
 # ------------------------------------------------- ultrasonic module (front) and eyes
-SONAR_X = 0.0860                           # housing back face (housing is 11 mm deep)
-SONAR_TUBE_FRONT_X = 0.1065                # transducer front (measured)
+SONAR_X = 0.0820                           # housing back face (housing is 11 mm deep)
+SONAR_TUBE_FRONT_X = 0.104                # transducer front (measured)
 SONAR_FACE_X = SONAR_TUBE_FRONT_X - 0.0007  # eye LEDs sit on the blue ring around the transducer
 SONAR_EYE_Y = 0.0160                       # transducer centre offset from the centreline
-SONAR_EYE_Z = _z(60.5)                     # transducer centres 60.5 mm above ground
+SONAR_EYE_Z = 0.02675                     # transducer centres 59 mm above ground
 EYE_RING_R = 0.0097                        # radius of the blue LED ring (mid of the annulus)
 # Segment order matches firmware/core/lights.py EYE_SEGMENTS: 0-3 the robot's right eye, 4-7 the
 # left; per eye clockwise seen from the front starting at the upper-left quarter.
 _EYE_QUARTERS = ((-1, 1), (1, 1), (1, -1), (-1, -1))  # (viewer-right sign, up sign)
 
 # ----------------------------------------------------------- quad colour sensor
-QUAD_X, QUAD_Z = 0.0820, _z(16.0)          # board centre (measured x 70..94, y +-40, 11..19.5 mm)
+QUAD_X, QUAD_Z = 0.07764, _z(17.5)          # CAD PCB centre; optical location remains provisional
 QUAD_SPOT_Y = tuple(-0.0225 + k * 0.0150 for k in range(4))
-QUAD_SPOT_Z = _z(11.0)                     # underside of the sensor patches
+QUAD_SPOT_Z = _z(11.0)  # optical height remains unverified                     # underside of the sensor patches
 
 
 @dataclass(frozen=True)
@@ -117,7 +134,9 @@ def _build_frames():
         Frame("right_wheel", (0.0, -HALF_TRACK_M, 0.0), joint_type="continuous", kind="wheel"),
         Frame("caster_link", (CASTER_X_M, 0.0, CASTER_RADIUS_M - WHEEL_RADIUS_M), kind="caster"),
         Frame("sonar_link", (SONAR_TUBE_FRONT_X, 0.0, SONAR_EYE_Z), kind="sonar"),  # midpoint of the two transducers
-        Frame("imu_link", (0.0, 0.0, 0.02), kind="imu"),
+        Frame("imu_link", IMU_XYZ, kind="imu", meta={"estimated": True, "orientation_verified": False}),
+        Frame("cyberpi_microphone", MIC_PORT_XYZ, kind="microphone",
+              meta={"estimated": True, "origin": "estimated exterior acoustic port; not MEMS die"}),
         Frame("sonar_left", (SONAR_TUBE_FRONT_X, SONAR_EYE_Y, SONAR_EYE_Z), kind="transducer"),
         Frame("sonar_right", (SONAR_TUBE_FRONT_X, -SONAR_EYE_Y, SONAR_EYE_Z), kind="transducer"),
     ]
@@ -242,9 +261,9 @@ def _mm(*v):
 
 
 # Side plate of the U-shaped aluminium bracket: (x, z above ground, corner radius) in mm.
-_SIDE_PLATE = [(-28, 20, 0), (-64, 31, 4), (-66, 38, 2), (-66, 56, 5), (-61, 62, 5), (-54, 58, 3),
-               (-38, 50, 3), (84, 50, 4), (96, 46, 3), (106, 42, 4), (110, 33, 6),
-               (106, 24, 4), (100, 20, 3)]
+_SIDE_PLATE = [(-28, 20, 0), (-66, 31, 4), (-68, 38, 2), (-68, 51, 5), (-63, 58, 5), (-54, 58, 3),
+               (-38, 50, 3), (84, 50, 4), (96, 46, 3), (104, 42, 4), (108, 33, 6),
+               (104, 24, 4), (100, 20, 3)]
 _PLATE_Y0, _PLATE_Y1 = 0.044, 0.046
 _HOLE_ROWS = (41.5, 33.0, 24.5)
 _HOLE_XS = tuple(22 + 8.5 * k for k in range(8))
@@ -295,9 +314,9 @@ def body_parts():
     P = []
     # ---- U-shaped bent aluminium bracket: bottom plate, front web with the smile, rear lip, side plates
     P.append(_p("alu_blue", "rbox", size=(0.123, 0.088, 0.002), radius=0.0008,
-                center=(0.0245, 0, _z(19.0)), n=1))
-    P.append(_p("alu_blue", "rbox", size=(0.002, 0.088, 0.033), radius=0.0008,
-                center=(0.085, 0, _z(34.5)), n=1))                 # front web x 84..86, 18..51 mm
+                center=(0.0245, 0, _z(20.0)), n=1))
+    P.append(_p("alu_blue", "rbox", size=(0.002, 0.088, 0.032), radius=0.0008,
+                center=(SONAR_X - 0.001, 0, _z(35.0)), n=1))                 # front web immediately behind the sonar housing
     _side_plate_parts(P)
     _rear_parts(P)
     # smile and holes on the front web (front face x = 86 mm)
@@ -307,29 +326,30 @@ def body_parts():
         smile.append((0.0112 * math.cos(a), _z(35.5) + 0.0112 * math.sin(a)))
     inner = [(0.0094 * math.cos(math.radians(205 + 130 * k / 12)), _z(35.5) + 0.0094 * math.sin(math.radians(205 + 130 * k / 12)))
              for k in range(13)]
-    P.append(_p("hole", "extrude", poly=smile + inner[::-1], plane="yz", a0=0.0860, a1=0.0864, arc=1))
+    P.append(_p("hole", "extrude", poly=smile + inner[::-1], plane="yz", a0=SONAR_X, a1=SONAR_X + 0.0004, arc=1))
     for hy, hz in ((-0.0245, 42.0), (0.0245, 42.0), (-0.0245, 26.0), (0.0245, 26.0)):
-        P.append(_p("hole", "disc", radius=0.0017, segs=12, center=(0.0861, hy, _z(hz)), axis="x"))
+        P.append(_p("hole", "disc", radius=0.0017, segs=12, center=(SONAR_X + 0.0001, hy, _z(hz)), axis="x"))
     # bottom plate slots / holes
     for hx in (-0.025, 0.0, 0.025, 0.05):
         for hy in (-0.030, 0.030):
-            P.append(_p("hole", "disc", radius=0.003, segs=14, center=(hx, hy, _z(20.05)), axis="z"))
+            P.append(_p("hole", "disc", radius=0.003, segs=14, center=(hx, hy, _z(21.05)), axis="z"))
     # ---- blue encoder motors (point-symmetric as on the real robot), shaft to the wheel hub
-    for side, cx in ((1, -0.0085), (-1, 0.0125)):
+    for side, cx in ((1, -0.011), (-1, 0.011)):
         y_out = side * 0.044
         P.append(_p("motor", "rbox", size=(0.040, 0.024, 0.026), radius=0.003,
-                    center=(cx, side * 0.032, _z(32.0)), n=2))              # gearbox next to the plate
+                    center=(cx, side * 0.032, 0.0), n=2))              # gearbox next to the plate
         P.append(_p("motor", "rbox", size=(0.030, 0.034, 0.022), radius=0.004,
-                    center=(cx, side * 0.003, _z(32.0)), n=2))              # motor body towards the middle
-        P.append(_p("steel", "cyl", radius=0.0030, length=0.0090, segs=20, bevel=0,
-                    center=(0.0, side * 0.0485, 0.0), axis="y"))
+                    center=(cx, side * 0.003, 0.0), n=2))              # motor body towards the middle
+        P.append(_p("steel", "cyl", radius=0.0030, length=0.0130, segs=20, bevel=0,
+                    center=(0.0, side * 0.0505, 0.0), axis="y"))
         P.append(_p("steel", "cyl", radius=0.0048, length=0.0030, segs=20, bevel=0,
                     center=(0.0, side * 0.0475, 0.0), axis="y"))
-    # ---- smoked transparent shield shell over the electronics (x -29..79, y +-42, 50..88 mm)
-    shell = [(-29, 50, 3), (79, 50, 3), (79, 70, 3), (72, 77, 4), (62, 88, 5), (7, 88, 5),
-             (7, 78, 3), (-29, 78, 4)]
+    # ---- smoked transparent shield shell over the electronics (CAD envelope)
+    shell = [(SHELL_X0 * 1000, 49.93, 3), (SHELL_X1 * 1000, 49.93, 3),
+             (SHELL_X1 * 1000, 70, 3), (70, 77, 4), (60, 88.93, 5), (7, 88.93, 5),
+             (7, 78, 3), (SHELL_X0 * 1000, 78, 4)]
     P.append(_p("shell_smoke", "extrude", poly=[(x / 1000.0, _z(z), r / 1000.0) for x, z, r in shell],
-                plane="xz", a0=-SHELL_HALF_Y, a1=SHELL_HALF_Y, arc=4))
+                plane="xz", a0=SHELL_Y_CENTER - SHELL_HALF_Y, a1=SHELL_Y_CENTER + SHELL_HALF_Y, arc=4))
     # inside the shell: logic board and a small battery pack, only partly visible
     P.append(_p("pcb", "rbox", size=(0.100, 0.074, 0.002), radius=0.0008, center=(0.025, 0, _z(52.0)), n=1))
     P.append(_p("plastic", "rbox", size=(0.034, 0.040, 0.014), radius=0.002, center=(0.040, 0, _z(60.0)), n=2))
@@ -357,14 +377,14 @@ def body_parts():
     P.append(_p("steel", "cyl", radius=0.0070, length=0.0014, segs=28, bevel=0,
                 center=(jx, jy, zt + 0.0007), axis="z"))
     P.append(_p("plastic", "cyl", radius=0.0026, length=0.0020, segs=20, bevel=0.0008,
-                center=(jx, jy, zt + 0.0024), axis="z"))
+                center=(jx, jy, zt + 0.0034), axis="z"))
     P.append(_p("button", "cyl", radius=0.0054, length=0.0016, segs=24, bevel=0.0004,
-                center=(jx, jy, zt + 0.0022), axis="z"))
-    for bx, by in ((-0.019, -0.038), (-0.003, -0.038)):
+                center=(jx, jy, zt + 0.0042), axis="z"))
+    for bx, by in ((-0.022, -0.038), (-0.006, -0.038)):
         P.append(_p("button", "cyl", radius=0.0033, length=0.0016, segs=20, bevel=0.0005,
                     center=(bx, by, zt + 0.0008), axis="z"))
     P.append(_p("button", "cyl", radius=0.0025, length=0.0016, segs=20, bevel=0.0005,
-                center=(-0.003, 0.022, zt + 0.0008), axis="z"))
+                center=(-0.006, 0.022, zt + 0.0008), axis="z"))
     P.append(_p("plastic", "rbox", size=(0.0014, 0.037, 0.0052), radius=0.0006,
                 center=(LED_X + 0.0004, 0, LED_Z), n=1))
     # Five diffused light segments in the centre of one rear-facing bar.
@@ -377,16 +397,16 @@ def body_parts():
         P.append(_p("steel", "ring", r=rr, center=(SPEAKER_XY[0], SPEAKER_XY[1], zt + 0.0004),
                     axis="z", segs=24))
     # ---- ultrasonic module: dark housing with a tab below, two tubes with blue LED rings
-    housing = [(-29.3, 74.2, 3.5), (29.3, 74.2, 3.5), (29.3, 49.0, 3.0), (12.0, 45.5, 1.5),
-               (11.2, 40.0, 1.0), (7.0, 37.0, 2.0), (-7.0, 37.0, 2.0), (-11.2, 40.0, 1.0),
-               (-12.0, 45.5, 1.5), (-29.3, 49.0, 3.0)]
+    housing = [(-29, 72, 3.5), (29, 72, 3.5), (29, 49.0, 3.0), (12.0, 45.5, 1.5),
+               (11.2, 40.0, 1.0), (7.0, 36.0, 2.0), (-7.0, 36.0, 2.0), (-11.2, 40.0, 1.0),
+               (-12.0, 45.5, 1.5), (-29, 49.0, 3.0)]
     P.append(_p("sonar_body", "extrude", poly=[(y / 1000.0, _z(z), r / 1000.0) for y, z, r in housing],
                 plane="yz", a0=SONAR_X, a1=SONAR_X + 0.0110, arc=4))
     for side in (-1, 1):
         ey, ez = side * SONAR_EYE_Y, SONAR_EYE_Z
-        P.append(_p("sonar_body", "cyl", radius=0.0112, length=0.0086, segs=40, bevel=0.0006,
-                    center=(0.0970 + 0.0043, ey, ez), axis="x"))
-        P.append(_p("eye_ring", "lathe", profile=[(0.0083, 0.0), (0.0112, 0.0), (0.0112, 0.0009), (0.0083, 0.0009)],
+        P.append(_p("sonar_body", "cyl", radius=0.011, length=0.0101, segs=40, bevel=0.0006,
+                    center=(SONAR_TUBE_FRONT_X - 0.0009 - 0.00505, ey, ez), axis="x"))
+        P.append(_p("eye_ring", "lathe", profile=[(0.0083, 0.0), (0.011, 0.0), (0.011, 0.0009), (0.0083, 0.0009)],
                     segs=40, center=(SONAR_TUBE_FRONT_X - 0.0009, ey, ez), axis="x"))
         P.append(_p("mesh", "cyl", radius=0.0083, length=0.0006, segs=40, bevel=0,
                     center=(SONAR_TUBE_FRONT_X - 0.0014, ey, ez), axis="x"))
@@ -397,17 +417,17 @@ def body_parts():
         if fr.kind == "eye":
             P.append(_p("eye_led", "dome", radius=0.0015, center=fr.xyz, axis="x", segs=12))
     # ---- quad colour sensor: dark board under the front with four sensor pods
-    P.append(_p("pcb", "rbox", size=(0.024, 0.080, 0.0040), radius=0.0012,
-                center=(QUAD_X, 0, _z(16.5)), n=2))
+    P.append(_p("pcb", "rbox", size=(0.024, 0.080, 0.00525), radius=0.0012,
+                center=(QUAD_X, 0, -0.014695), n=2))
     for iy in range(4):
         P.append(_p("sonar_body", "rbox", size=(0.014, 0.010, 0.0036), radius=0.0010,
-                    center=(QUAD_X, QUAD_SPOT_Y[iy], _z(13.0)), n=1))
+                    center=(QUAD_X, QUAD_SPOT_Y[iy], _z(12.0)), n=1))
         P.append(_p("white", "rbox", size=(0.0058, 0.0070, 0.0006), radius=0.0002,
                     center=(QUAD_X, QUAD_SPOT_Y[iy], QUAD_SPOT_Z + 0.0003), n=1))
     for side in (-1, 1):
         P.append(_p("steel", "cyl", radius=0.0020, length=0.0090, segs=12, bevel=0,
                     center=(QUAD_X, side * 0.0330, _z(23.0)), axis="z"))
-    # ---- ball caster on a small bracket under the front (ball centre x 63 mm)
+    # ---- ground-tangent ball caster proxy on a small bracket under the front
     cx, cz = CASTER_X_M, CASTER_RADIUS_M - WHEEL_RADIUS_M
     P.append(_p("plastic", "rbox", size=(0.0160, 0.0160, 0.0160), radius=0.0080,
                 center=(cx, 0, cz), n=6))
@@ -416,3 +436,4 @@ def body_parts():
     P.append(_p("sonar_body", "lathe", profile=[(0.0, 0.0), (0.0040, 0.0), (0.0105, 0.0100), (0.0, 0.0100)],
                 segs=24, center=(0.071, 0, _z(5.0)), axis="z"))
     return P
+

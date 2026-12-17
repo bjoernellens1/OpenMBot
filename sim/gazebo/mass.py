@@ -18,12 +18,12 @@ CHASSIS_COLLISIONS = (
 # The 154 g shield includes the 44.6 g battery.
 PARTS = (
     (0.110, (0.018, 0, -0.0039), (0.165, 0.088, 0.033)),  # aluminium deck and brackets
-    (0.070, (-0.0085, 0.020, 0.0001), (0.040, 0.060, 0.026)),
-    (0.070, (0.0125, -0.020, 0.0001), (0.040, 0.060, 0.026)),
+    (0.070, (-0.011, 0.01975, 0.0), (0.046, 0.0665, 0.024)),
+    (0.070, (0.011, -0.01975, 0.0), (0.046, 0.0665, 0.024)),
     (0.1094, (0.023, 0, 0.0291), (0.105, 0.080, 0.035)),  # shield shell and boards
     (0.0446, (0.036, 0, 0.0361), (0.018, 0.065, 0.018)),  # battery
-    (0.036, (spec.SCREEN_X, spec.SCREEN_Y, (spec.PI_Z0 + spec.PI_Z1) / 2), (0.035, 0.084, 0.016)),
-    (0.024, (0.096, 0, spec.SONAR_EYE_Z), (0.021, 0.066, 0.030)),
+    (0.036, ((spec.PI_X0 + spec.PI_X1) / 2, (spec.PI_Y0 + spec.PI_Y1) / 2, (spec.PI_Z0 + spec.PI_Z1) / 2), (0.035, 0.0845, 0.019)),
+    (0.024, ((spec.SONAR_X + spec.SONAR_TUBE_FRONT_X) / 2, 0, 0.02175), (0.022, 0.058, 0.036)),
     (0.014, (spec.QUAD_X, 0, spec.QUAD_Z), (0.024, 0.080, 0.009)),
     (0.004, (0.025, 0, 0.0111), (0.100, 0.080, 0.050)),  # remaining mass after caster
 )
@@ -44,3 +44,4 @@ def chassis_properties():
                 total -= weight * shift[i] * shift[j]
         tensor[name] = total
     return mass, centre, tensor
+
