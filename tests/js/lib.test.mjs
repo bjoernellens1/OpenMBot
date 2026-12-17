@@ -55,10 +55,14 @@ for (const c of fx.cases) {
   const c = new BlockCache(); const ch = c.apply({ epoch: 1, rev: 3, res: 0.04, trunc: 0.08, blocks: [{ b: fx.block.b, d: fx.block.d }] });
   assert.equal(ch.length, 1); assert.equal(c.apply({ epoch: 1, rev: 2, blocks: [{ b: fx.block.b, d: fx.block.d }] }).length, 0);   // stale diff ignored
   assert.equal(c.apply({ epoch: 2, rev: 0, blocks: [] }).length, 0); assert.equal(c.blocks.size, 0);                              // new epoch clears
-  // micro-benchmark: decode + instance fill for 100 blocks, generous bound
-  const t0 = performance.now(); let n = 0;
+  // Measure decoder CPU time independently of runner scheduling and cold JIT startup.
+  for (let r = 0; r < 20; r++) decodeBlock(fx.block.d);
+  const start = process.cpuUsage(); let n = 0;
   for (let r = 0; r < 100; r++) { const x = decodeBlock(fx.block.d); for (let i = 0; i < 256; i++) if (x.occ[i] >= 6) n++; }
-  const ms = performance.now() - t0; console.log(`map decode x100 blocks: ${ms.toFixed(2)} ms`); assert.ok(ms < 200, 'decode too slow');
+  const cpu = process.cpuUsage(start), ms = (cpu.user + cpu.system) / 1000;
+  assert.equal(n, fx.block.occ.filter(v => v >= 6).length * 100);
+  console.log(`map decode x100 blocks: ${ms.toFixed(2)} ms CPU`);
+  assert.ok(ms < 200, 'decode too slow');
 }
 
 // --- XR input mapping: deadman on right grip, A/X stop, deadzone, tracking loss
