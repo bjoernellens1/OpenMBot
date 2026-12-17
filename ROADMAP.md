@@ -135,6 +135,12 @@ a solver check with the rounded tyres and corrected chassis. Start with diameter
 masses of 150, 350 and 700 g, and solid and hollow inertia models. Vary
 tyre–ball, caster–ball and ball–floor friction independently.
 
+For inflatable seating balls, use hollow-shell inertia and compliant contact
+with the tyres, caster and floor. Characterize each tested contact setting by
+simulated compression under the robot and rebound from a fixed-height drop.
+Include softer and firmer settings in steering, stopping and recovery trials.
+[MuJoCo setup and measurements](sim/mujoco/README.md#inflatable-sphere)
+
 | Stage | Acceptance |
 | --- | --- |
 | B0 — Free sphere | Produce one reproducible simulation with a free sphere and unmodified robot. Record contact IDs and normal forces, clearance, relative pose, slip and sphere motion during five seconds with motors off and during common and differential motor pulses. |

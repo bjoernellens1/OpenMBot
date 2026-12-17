@@ -282,18 +282,23 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--turn", choices=("left", "right"), default="left")
     parser.add_argument("--dt", type=float, choices=(.001, .0005), default=.001)
+    parser.add_argument("--contact-time-s", type=float, default=INFLATABLE.contact_time_s)
+    parser.add_argument("--contact-damping-ratio", type=float, default=INFLATABLE.contact_damping_ratio)
     parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
     parser.add_argument("--no-calibration", action="store_true", help="skip the simulated flat-floor IMU calibration")
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     if not all(map(math.isfinite, args.accel_bias)):
         parser.error("use finite accelerometer bias values")
+    contact = dict(contact_time_s=args.contact_time_s, contact_damping_ratio=args.contact_damping_ratio)
+    if not all(math.isfinite(value) and value > 0. for value in contact.values()):
+        parser.error("use a finite, positive contact time and damping ratio")
     checkpoint = json.loads(COURSE_CHECKPOINT.read_text())
     course = Course(1.18, 90. if args.turn == "left" else -90.)
     args.out.mkdir(parents=True, exist_ok=False)
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
         result = replay(course, checkpoint, dt=args.dt, accel_bias=args.accel_bias,
-                        calibrate=not args.no_calibration, trace=trace)
+                        calibrate=not args.no_calibration, ball_properties=contact, trace=trace)
     write_report(args.out/"course.json", result)
     print(json.dumps(result, indent=2))
 
