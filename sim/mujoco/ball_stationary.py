@@ -13,6 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from sim.mujoco.ball_balance import Ball, SHIELD_DT, SUPPORTS, Trial, WRITE_DT
+from sim.mujoco.ball_capture import MovingRelease
 from sim.mujoco.ball_controls import support_signature
 from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
 from sim.mujoco.ball_navigation import IMU_DT, IMU_OFFSET, IMU_TICKS, simulated_imu
@@ -196,9 +197,11 @@ class RollRecovery(StationaryFeedback):
 
 
 def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bias=(0., 0., 0.),
-           push=(0., 0., 0., 0.), trace=None):
+           push=(0., 0., 0., 0.), inward_roll_rate=0., yaw_rate=0., trace=None):
     """Replay the fixed calibration. Simulator truth is used to measure the result."""
-    trial = Trial(Ball(**checkpoint["ball"]), dt)
+    ball = Ball(**checkpoint["ball"])
+    trial = (MovingRelease(ball, inward_roll_rate, yaw_rate, dt=dt)
+             if inward_roll_rate or yaw_rate else Trial(ball, dt))
     data, model, drive = trial.data, trial.model, trial.drive
     trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1])
     controller_type = RollRecovery if "roll_recovery" in checkpoint else StationaryFeedback
@@ -263,6 +266,8 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
         "controller": controller_name,
         "duration_s": duration,
         "start_tilt_deg": tilt,
+        "initial_inward_roll_rate_deg_s": inward_roll_rate,
+        "initial_yaw_rate_deg_s": yaw_rate,
         "accelerometer_bias_mps2": np.asarray(bias).tolist(),
         "push_force_xy_n": push[:2],
         "push_torque_xy_nm": push[2:],
@@ -292,12 +297,16 @@ def main():
                              help="use the learned turning recovery from a tilted release")
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("--tilt", type=float, nargs=2, default=(0., 0.), metavar=("ROLL", "PITCH"))
+    parser.add_argument("--inward-rate", type=float, default=0., help="initial roll rate toward level, in degrees per second")
+    parser.add_argument("--yaw-rate", type=float, default=0., help="initial yaw rate, in degrees per second")
     parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
     parser.add_argument("--push", type=float, nargs=4, default=(0., 0., 0., 0.),
                         metavar=("FORCE_X", "FORCE_Y", "TORQUE_X", "TORQUE_Y"))
     args = parser.parse_args()
     if not all(math.isfinite(x) for x in (args.seconds, *args.tilt, *args.accel_bias, *args.push)) or args.seconds < SHIELD_DT:
         parser.error("use finite inputs and a duration of at least one physics tick")
+    if not all(map(math.isfinite, (args.inward_rate, args.yaw_rate))) or args.inward_rate < 0.:
+        parser.error("use finite initial rates and a nonnegative inward roll rate")
     if args.roll_recovery and args.profile != "refined":
         parser.error("--roll-recovery requires --profile refined")
     args.out.mkdir(parents=True, exist_ok=False)
@@ -311,7 +320,8 @@ def main():
         checkpoint["recovery"] = json.loads(RECOVERY_CHECKPOINT.read_text())
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
         result = replay(checkpoint, args.seconds, dt=args.dt, motor_off=args.motor_off, tilt=args.tilt,
-                        bias=args.accel_bias, push=args.push, trace=trace)
+                        bias=args.accel_bias, push=args.push, inward_roll_rate=args.inward_rate,
+                        yaw_rate=args.yaw_rate, trace=trace)
     write_report(args.out/"replay.json", result)
     print(json.dumps(result, indent=2))
 
