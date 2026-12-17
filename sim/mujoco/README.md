@@ -329,3 +329,30 @@ same sphere without training or using a GPU, run:
 The native replay writes `replay.json` and checks loaded tire contact at
 every millisecond. It records the heading change through complete revolutions
 so a long balance run also shows whether the robot held its heading.
+
+## Ball navigation replays
+
+The navigation demonstrator uses the saved stock sensor-feedback balance
+policy on a free 300 mm, 1.45 kg thin-shell sphere. It adds a learned planar
+velocity estimate from simulated onboard IMU and encoder signals, and
+modulates the two bounded motor duties as the chassis rotates. The `stop`
+demo commands one metre along a single line. The `corner` demo turns the
+requested floor direction by 90°, while the chassis continues rotating.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_navigation stop --trace --out /tmp/mbot-ball-stop
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_navigation corner --out /tmp/mbot-ball-corner
+```
+
+`replay.json` includes the measured floor path, support loss, stopping
+metrics and estimated endpoint. `--trace` also records 50 Hz model poses
+for rendering. Use `--heading`, `--tilt ROLL PITCH` and `--imu-bias X Y Z`
+to vary the commanded direction, release angle and simulated accelerometer
+bias. The linked checkpoint records the simulation plant and learned weights.
+The nominal stop replay kept both drive tires loaded for 65 s and finished
+at (1.001, 0.031) m, with 0.021 m/s of residual speed. The corner replay
+logged a 91.3° change in travel direction and ended in tire
+liftoff at 36.347 s. Seven of eight stop replays with varied release tilt or
+simulated accelerometer bias ended in tire liftoff.
+
+[Navigation checkpoint](../../docs/evidence/2026-12-17/stock-ball-navigation-policy.json)

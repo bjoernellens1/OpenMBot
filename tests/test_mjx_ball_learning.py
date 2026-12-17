@@ -1,5 +1,8 @@
 """Optional JAX checks for the ball policy and shared motor plant."""
 
+import io
+import json
+
 import numpy as np
 import pytest
 
@@ -8,6 +11,7 @@ pytest.importorskip("mujoco.mjx")
 
 from sim.mujoco import ball_learning
 from sim.mujoco.ball_learning import observation
+from sim.mujoco.ball_navigation import CHECKPOINT, replay
 from sim.mujoco.drive import MotorPlant, ShieldDrive
 from sim.mujoco.mjx_drive import raw_tick, snapshot
 
@@ -57,3 +61,15 @@ def test_native_selection_retains_the_initializer_if_mjx_leaders_degrade(monkeyp
     np.testing.assert_array_equal(weights, candidates[0][1])
     assert report["source"] == "initial"
     assert [row["min_hold_s"] for row in report["candidates"]] == [5., 3., 5.]
+
+
+def test_navigation_checkpoint_replays_sensor_control_and_records_support():
+    checkpoint = json.loads(CHECKPOINT.read_text())
+    with io.StringIO() as trace:
+        report = replay(checkpoint, [1.], .1, trace=trace)
+        poses = [json.loads(line) for line in trace.getvalue().splitlines()]
+    assert report["hold_s"] == pytest.approx(.1)
+    assert report["duty_cap"] == .23
+    assert report["turn_s"] is None
+    assert len(poses) == 5
+    assert all(pose["support"] & 3 == 3 for pose in poses)
