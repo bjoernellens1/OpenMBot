@@ -76,7 +76,7 @@ def test_navigation_checkpoint_replays_sensor_control_and_records_support():
     assert all(pose["support"] & 3 == 3 for pose in poses)
 
 
-def test_pitch_recovery_gates_on_the_initial_observation_and_then_expires():
+def test_pitch_recovery_settles_after_entering_the_pitch_band_and_then_expires():
     checkpoint = json.loads(PITCH_CHECKPOINT.read_text())
     features = np.zeros(len(ball_learning.FEATURE_NAMES))
     recovery = PitchRecovery(checkpoint)
@@ -84,7 +84,11 @@ def test_pitch_recovery_gates_on_the_initial_observation_and_then_expires():
     features[2] = -.85
     np.testing.assert_array_equal(recovery(features, 20), np.zeros(2))
     assert np.linalg.norm(recovery(features, 0)) > 0.
-    np.testing.assert_array_equal(recovery(features, 3000), np.zeros(2))
+    features[2] = -.40
+    recovery(features, 600)
+    assert np.linalg.norm(recovery(features, 3000)) > 0.
+    np.testing.assert_array_equal(recovery(features, 3620), np.zeros(2))
+    np.testing.assert_array_equal(recovery(features, 0), np.zeros(2))
 
 
 def test_moving_roll_capture_records_the_release_and_raw_duties():
