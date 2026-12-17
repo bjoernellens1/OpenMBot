@@ -434,14 +434,19 @@ def revolve_dome(radius, segs):
 
 # ------------------------------------------------------------------- wheel
 
-def build_wheel():
-    """Smooth dark tyre, grey face disc with a hexagonal grid of small round holes, steel centre cap."""
-    parts = {"rubber": [], "hub": [], "steel": [], "hole": []}
+def wheel_tread(segments=48):
+    """Revolve the stock tyre profile at the requested circumferential resolution."""
     R, h = WHEEL["radius"], WHEEL["width"] / 2
     r_in = WHEEL["bore_r"]
-    parts["rubber"].append(lathe([(r_in, -h), (R - 0.0045, -h), (R - 0.0012, -h + 0.0010), (R, -h + 0.0040),
-                                  (R, h - 0.0040), (R - 0.0012, h - 0.0010), (R - 0.0045, h),
-                                  (r_in, h)], 48))
+    return lathe([(r_in, -h), (R - 0.0045, -h), (R - 0.0012, -h + 0.0010), (R, -h + 0.0040),
+                  (R, h - 0.0040), (R - 0.0012, h - 0.0010), (R - 0.0045, h),
+                  (r_in, h)], segments)
+
+
+def build_wheel():
+    """Smooth dark tyre, grey face disc with a hexagonal grid of small round holes, steel centre cap."""
+    parts = {"rubber": [wheel_tread()], "hub": [], "steel": [], "hole": []}
+    h = WHEEL["width"] / 2
     hw = WHEEL["hub_half_width"]
     parts["hub"].append(lathe([(0.0, -hw), (WHEEL["hub_r"], -hw), (WHEEL["hub_r"], hw), (0.0, hw)], 48))
     for x, z in spec.wheel_hole_centres()[1:]:

@@ -258,6 +258,19 @@ Use the same geometry and contact settings in the training entry point.
 The saved checkpoint records the contact settings for native MuJoCo replay.
 [Compliance measurements and first recovery screen](../../docs/evidence/2026-12-17/stock-ball-inflatable-contact.json)
 
+For tyre mesh convergence checks, repeat either command with
+`--tire-segments 96` or `--tire-segments 192`. The higher resolution adds
+circumferential samples to the same tyre profile. The default 48 segments
+replay existing checkpoints. New training checkpoints save the chosen
+resolution for native replay.
+
+In four post-braking replays, the 192-segment mesh reduced mean RMS yaw
+rate from 30.2 to 7.8 degrees per second with the tracking controller.
+In seven uninterrupted replays at that resolution, both tested controllers
+kept both tyres supported for the course and the 30-second stop window.
+The best terminal steady interval was 0.78 seconds.
+[Tyre mesh convergence and course results](../../docs/evidence/2026-12-17/stock-ball-tread-convergence.json)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized

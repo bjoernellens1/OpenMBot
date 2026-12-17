@@ -74,14 +74,18 @@ def main():
     parser.add_argument("--mass", type=float, default=INFLATABLE.mass_kg)
     parser.add_argument("--contact-time-s", type=float, default=INFLATABLE.contact_time_s)
     parser.add_argument("--contact-damping-ratio", type=float, default=INFLATABLE.contact_damping_ratio)
+    parser.add_argument("--tire-segments", type=int, default=INFLATABLE.tire_segments)
     parser.add_argument("--drop-height-m", type=float, default=.05)
     parser.add_argument("--dt", type=float, choices=(.001, .0005, .00025), default=.001)
     args = parser.parse_args()
     values = (args.diameter, args.mass, args.contact_time_s, args.contact_damping_ratio, args.drop_height_m)
     if not all(math.isfinite(value) and value > 0. for value in values):
         parser.error("Sphere and drop parameters must be finite and positive")
+    if args.tire_segments < Ball.tire_segments:
+        parser.error(f"Use at least {Ball.tire_segments} tyre collision segments")
     ball = Ball(diameter_mm=args.diameter, mass_kg=args.mass, inertia_factor=2/3,
-                contact_time_s=args.contact_time_s, contact_damping_ratio=args.contact_damping_ratio)
+                contact_time_s=args.contact_time_s, contact_damping_ratio=args.contact_damping_ratio,
+                tire_segments=args.tire_segments)
     print(json.dumps(measure(ball, args.drop_height_m, args.dt), indent=2))
 
 

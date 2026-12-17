@@ -36,11 +36,14 @@ class Ball:
     ground_friction: float = .70
     contact_time_s: float = .006
     contact_damping_ratio: float = 1.
+    tire_segments: int = 48
 
     def __post_init__(self):
         parameters = (self.contact_time_s, self.contact_damping_ratio)
         if not all(math.isfinite(value) and value > 0. for value in parameters):
             raise ValueError("Sphere contact time and damping ratio must be finite and positive")
+        if not isinstance(self.tire_segments, int) or self.tire_segments < 48:
+            raise ValueError("Tire collision mesh requires at least 48 circumferential segments")
 
     @property
     def radius(self):
@@ -49,7 +52,7 @@ class Ball:
 
 def sphere_model(ball, dt=.001, *, visuals=False):
     """Add an isotropic, free sphere to the stock model without modifying the robot."""
-    stock_xml, assets = stock_model(dt=dt, visuals=visuals)
+    stock_xml, assets = stock_model(dt=dt, visuals=visuals, tire_segments=ball.tire_segments)
     root = ET.fromstring(stock_xml)
     world = root.find("worldbody")
     radius = ball.radius
