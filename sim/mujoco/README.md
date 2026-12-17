@@ -1,0 +1,193 @@
+# mBot2 digital twin in MuJoCo
+
+This fixture uses the STEP-refined canonical model for appearance and contacts.
+The visible body and wheel meshes come from the ROS/web model generator and
+share its axle frame. Ground contact uses separate convex profiles for the six
+aluminium pieces, shield and CyberPi shells, crowned tire tread, and joystick.
+Sonar and quad-colour contacts use their STEP envelopes. The caster is a free
+ball joint. Render meshes carry neither inertia nor contact. The flat floor
+and upright start are the same in every episode.
+
+Install NumPy, MuJoCo, Trimesh and SciPy in the optional simulation environment.
+Install Gymnasium for the RL adapter and ffmpeg for video export.
+
+## Calibration and limits
+
+| Model input | Evidence |
+| --- | --- |
+| 64.5 mm tire diameter, 114 mm physical track, 16 mm tires, component locations | STEP-derived geometry. The nominal odometry gains are separate. |
+| 0.502123 kg modeled total and full inertia tensor | Shared [component reconstruction](../../docs/ROBOT-MODEL.md#stock-mass-and-inertia-estimates) for MuJoCo, Gazebo and the URDF. The assembled center of mass has yet to be bench measured. |
+| Independent motor gains and effective lag | Refitted to the first 20 paired packets of the physical v12 lifted-wheel trace at up to 23% duty. The last 10 samples in the same capture serve as a temporal check. |
+| Per-wheel transport lag | Coarse 0/10 ms values from the original stand fit. |
+| Raw shield watchdog | 150 ms modeled. The physical PWM cutoff brackets span roughly 140–163 ms across wheels. |
+| High-duty response | Makeblock lists 207 RPM at 5 V and 350 RPM at 7.4 V. The transition above 23% is interpolated to the 7.4 V unloaded speed. The 0.145 N·m drive and 0.115 N·m brake limits come from the Gazebo experiment profile. Loaded torque, current limiting, voltage sag and gearbox effects require further identification. |
+| Traction, contact compliance, coast damping | Estimated simulation parameters. Loaded torque, current, bounce, center of mass, and floor friction need physical measurements. |
+
+[Motor data sheet](https://support.makeblock.com/hc/en-us/articles/12544873173783-About-180-Optical-Encoder-Motor)
+
+The wheel interface accepts signed commands every 20 ms, slews PWM by at most
+five percentage points per millisecond, and uses per-wheel voltage response,
+back-EMF, asymmetric drive/brake limits and coast in the 1 kHz plant. Velocity
+mode follows the experimental CyberPi raw-speed loop with quantized encoder
+angles, feedforward and PI feedback, reversal reset, pivot trim, anti-windup,
+25% duty and ±45 RPM limits. An explicit zero-speed request brakes for 120 ms
+then releases torque. Raw mode sends direct duty and supports research policies.
+
+Replay or refit from the existing private bench capture.
+
+```sh
+python3 -m sim.mujoco.motor_replay physical-v12.json --out /tmp/mbot-stand
+python3 -m sim.mujoco.motor_replay physical-v12.json --out /tmp/mbot-stand-fit --fit
+```
+
+## Train a motor-only flip policy
+
+```sh
+python3 -m sim.mujoco.search --out /tmp/mbot-flip --seed 42
+python3 -m sim.mujoco.search --out /tmp/mbot-flip-replay --replay /tmp/mbot-flip/policy.json
+python3 -m sim.mujoco.search --out /tmp/mbot-flip-cap --seed 42 --duty-limit .25
+```
+
+The included cross-entropy search learns a time-indexed duty policy. It saves
+the highest-return policy and, if different, the highest-tilt policy. Their
+replays record quaternion, wheel request, applied PWM and torque at each control
+step. The reward credits new tilt progress,
+a sustained inversion, then an inverted roof contact with low body speeds.
+A single impact or a short caster lift does not count as a flip.
+
+Install Gymnasium separately to use the feedback environment with an external
+RL trainer. It exposes body-frame gravity and motion, wheel rate, applied duty
+and elapsed episode progress. The fused attitude and velocity in this
+initial environment come from simulator state. Validate promising maneuvers
+with sensor noise and an independently tuned simulator before using this
+evidence to support a physical trial.
+
+```python
+from sim.mujoco.flip_env import MotorPlant, make_gym_env
+
+env = make_gym_env(plant=MotorPlant(duty_limit=0.25))
+obs, info = env.reset(seed=42)
+obs, reward, terminated, truncated, info = env.step([0.25, -0.25])
+```
+
+Inversion means at least 20 ms within about 11.5° of upside down. Roof success
+also requires 200 ms of contact through the upper electronics geoms with linear
+speed below 0.08 m/s and angular speed below 0.5 rad/s.
+
+## Train a two-wheel balance policy
+
+```sh
+python3 -m sim.mujoco.balance_search --out /tmp/mbot-wheelie --seed 261
+python3 -m sim.mujoco.balance_search --out /tmp/mbot-wheelie-speed --motor-mode velocity
+MUJOCO_GL=glfw python3 -m sim.mujoco.balance_video /tmp/mbot-wheelie/summary.json /tmp/mbot-wheelie.mp4
+```
+
+The cross-entropy search trains a feedback policy on the same flat floor and
+stock chassis. It starts every run upright. The policy can back up and lift
+the caster, then controls paired wheel duty from simulated pitch, pitch rate
+and forward speed at 50 Hz. Ground contact labels score the trials at 1 kHz.
+A two-wheel interval requires both tires in contact, the caster and chassis
+clear of the floor, and at least 3° of nose-up pitch. The run also reports
+the longest interval within 3° of the learned target, and counts chassis
+contacts separately. The six held-out trials perturb the policy's sensor
+observations with independent seeded noise while leaving physics unchanged.
+
+`episodes.csv` records policy parameters and outcomes for every trial.
+`trace.csv.gz` records all trials at 50 Hz and keys them by episode.
+`best-replay.csv` contains an exact replay of the best-return policy.
+`summary.json` contains the learning curve, benchmark and held-out outcomes.
+Use `--duty-limit .25` for the low-duty comparison. Full-duty results use
+modeled torque beyond the physically measured motor range.
+
+The renderer verifies that the detailed visual replay reproduces the stored
+trial metrics. The pre-STEP flat model and its logs can be replayed with
+the MuJoCo code at commit `5fce21f`.
+
+## Stock locomotion screen
+
+Run from the repository root with the simulation dependencies. The recorded
+screen used MuJoCo 3.14.0, NumPy 2.4.6, Trimesh 4.12.2, SciPy 1.17.1,
+Gymnasium 1.2.3, Stable-Baselines3 2.9.2, and PyTorch 2.14.1 on CPU.
+
+```sh
+python -m sim.mujoco.contact_qualification --out /tmp/mbot-contact
+python -m sim.mujoco.periodic_screen --out /tmp/mbot-periodic
+python -m sim.mujoco.ppo_screen --out /tmp/mbot-ppo
+```
+
+Pass `--wheelie` and `--flip` to the contact qualifier with the saved feedback
+summary and flip policy. The free replays compare old and reconstructed
+inertia on identical corrected geometry, vary the physics step, and keep the
+shield at 1 kHz and writes at 50 Hz. The slow pitch replay prescribes axle
+height and pitch to locate the first touching surface. The free replays
+measure support and impacts with no pose constraints.
+
+The original procedural side plates touched at 28.543° for the nominal
+tire radius. Their lower rear profile extended past the registered CAD
+edge. The corrected collision geometry uses the registered side-plate
+tangencies and two separate rear flange lobes, preserving the centre
+opening. The resulting rear strike is at axle-frame X = −42 mm,
+Z = −12.75 mm.
+
+| Tire radius | CAD strike | Procedural strike | Slow MuJoCo replay |
+| ---: | ---: | ---: | ---: |
+| 30.32 mm | 26.805° | 26.805° | 26.810° |
+| 31.90 mm | 29.730° | 29.730° | 29.735° |
+| 32.25 mm | 30.399° | 30.399° | 30.404° |
+
+The replayed wheelie held both tires for 0.247–0.248 s on the reconstructed
+model across the three timesteps. The old inertia held 0.269–0.272 s. The
+flip control reached 42.2–43.4° of tilt before returning, with the first strike
+at 1.720–1.722 s. The modeled net mechanical-energy loss in the 12 ms window
+was 33.6–38.1 mJ for the reconstructed model. The replay input settings,
+contact points and angular momentum are in the [contact evidence](../../docs/evidence/2026-12-17/stock-contact.json).
+
+```sh
+jq '.policies.wheelie.replay_settings' docs/evidence/2026-12-17/stock-contact.json >/tmp/mbot-wheelie.json
+jq '.policies.flip.replay_settings' docs/evidence/2026-12-17/stock-contact.json >/tmp/mbot-flip.json
+python -m sim.mujoco.contact_qualification --out /tmp/mbot-contact \
+  --wheelie /tmp/mbot-wheelie.json --flip /tmp/mbot-flip.json
+```
+
+PPO trains with independent signed duty for the two wheels, using 200 Hz
+samples of simulated IMU quantities and quantized encoder differences at
+50 Hz. The attitude observation uses a simulated ideal fused gravity vector.
+Ground contacts contribute to scoring at every 1 kHz physics step. The PPO
+report compares the modeled full-duty runs with 23% direct-duty replays and
+the bench velocity mode at ±45 RPM and 25% duty. The checkpoints, worker
+trace schemas, reset corpora, detailed replays and episode summaries are
+written under the output directory.
+
+The periodic runner searches three periods with eight duty knots per motor,
+then repeats the top five for ten cycles with the motor delay state carried
+through each boundary. Its report stores per-cycle closure errors and the
+first support interruption. The compressed physics trace is keyed by
+candidate, stage and cycle.
+
+### Bounded screen results
+
+Each PPO seed completed 200,000 transitions. Ten held-out upright starts and
+ten capture starts were evaluated at each checkpoint. The final full-duty
+results rank trials by uninterrupted support.
+
+| Full-duty control | Upright median (s) | Upright best (s) | Capture median (s) | Capture best (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Prior feedback | 0.232 | 0.237 | 0.085 | 0.206 |
+| PPO seed 261 | 0.125 | 0.153 | 0.0665 | 0.119 |
+| PPO seed 262 | 0.058 | 0.087 | 0.0565 | 0.087 |
+| PPO seed 263 | 0.0475 | 0.07 | 0.055 | 0.092 |
+
+The largest capture hold across checkpoints was 0.261 s at 150,000 steps
+for seed 263. Zero trials reached 5 s upright and zero seeds reached a
+1 s capture median. The screen ended at the registered 200,000-step budget.
+The 23% direct-duty and ±45 RPM / 25% velocity replays at the final checkpoint
+both produced zero upright support across the three seeds. Capture medians
+were 0.085–0.086 s and 0.077–0.079 s, respectively.
+
+The periodic screen tested 720 candidates. Its best uninterrupted hold was
+0.283 s for a 0.64 s period. Caster touchdown and loss of left-tire support
+ended that interval. None of the five finalists qualified across ten cycles
+without a reset. [Checkpoint and periodic evidence](../../docs/evidence/2026-12-17/stock-locomotion-screen.json)
+
+Follow the [passive physical qualification worksheet](PHYSICAL.md) after the
+simulation screen.

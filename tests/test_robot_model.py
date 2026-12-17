@@ -90,7 +90,7 @@ def test_mesh_urdf_references_existing_meshes_and_simple_urdf_has_none():
 def test_dashboard_expander_handles_the_generated_xacro():
     text = dashboard.load_robot_description()
     assert "${" not in text and "<xacro" not in text
-    assert "0.0319" in text and "-0.0239" in text and 'type="continuous"' in text
+    assert "0.03225" in text and "-0.02425" in text and 'type="continuous"' in text
 
 
 # ---------------------------------------------------------------------- DAE
@@ -196,7 +196,7 @@ def test_kinematic_constants_come_from_the_spec():
     cal = mapping.Calibration()
     assert (cal.wheel_track_m, cal.wheel_radius_m) == (spec.NOMINAL_WHEEL_TRACK_M, spec.NOMINAL_WHEEL_RADIUS_M)
     # known, bounded gap between the nominal simulator values and the CAD-derived geometry
-    assert _close(spec.NOMINAL_WHEEL_TRACK_M, spec.WHEEL_TRACK_M, 0.15)  # measured geometry track 0.106 m vs simulator nominal 0.12 m; settle with the bench wheel calibration
+    assert _close(spec.NOMINAL_WHEEL_TRACK_M, spec.WHEEL_TRACK_M, 0.15)  # CAD tire-centre track 0.114 m vs simulator nominal 0.12 m; settle with the bench wheel calibration
     assert _close(spec.NOMINAL_WHEEL_RADIUS_M, spec.WHEEL_RADIUS_M, 0.10)
 
 
@@ -236,7 +236,7 @@ def test_body_mesh_matches_collision_box_and_frames_lie_on_it():
     (x0, y0, z0), (x1, y1, z1) = _robot_bounds("mbot2_body.glb")
     bx, by, bz = spec.BODY_BOX_M
     assert _close(x1 - x0, bx)
-    assert y1 <= spec.HALF_TRACK_M  # axle stubs end inside the hubs
+    assert y1 <= spec.HALF_TRACK_M + 1e-8  # axle stubs end inside the hubs
     assert _close(z1, spec.BODY_BOX_CENTER_M[2] + bz / 2)
     assert z0 == pytest.approx(-spec.WHEEL_RADIUS_M, abs=0.002)  # caster touches the ground plane
     for frame in spec.FRAMES:
@@ -261,9 +261,9 @@ def test_glb_total_size_is_reasonable():
 
 def test_chassis_is_a_u_bracket_with_rising_ears():
     lo, hi = _material_bounds("mbot2_body.glb", "alu_blue")
-    assert lo[0] == pytest.approx(-0.066, abs=0.002) and hi[0] == pytest.approx(0.110, abs=0.002)
+    assert lo[0] == pytest.approx(-0.068, abs=0.002) and hi[0] == pytest.approx(0.108, abs=0.002)
     assert hi[1] == pytest.approx(0.046, abs=0.001) and lo[1] == pytest.approx(-0.046, abs=0.001)
-    assert _above_ground(lo[2]) == pytest.approx(18, abs=1) and _above_ground(hi[2]) == pytest.approx(60, abs=1)
+    assert _above_ground(lo[2]) == pytest.approx(19, abs=1) and _above_ground(hi[2]) == pytest.approx(58, abs=1)
     # the side plates rise into a rear ear above the 50 mm plate top; the front ear stays below it
     plates = [p for (m, kind, p) in spec.body_parts() if kind == "extrude" and m == "alu_blue" and p["plane"] == "xz"]
     assert len(plates) == 2  # two vertical side plates
@@ -274,9 +274,9 @@ def test_chassis_is_a_u_bracket_with_rising_ears():
 def test_cyberpi_is_a_dark_bar_lying_crosswise_at_the_rear_top():
     lo, hi = _material_bounds("mbot2_body.glb", "pi_body")
     assert (hi[1] - lo[1]) > 2 * (hi[0] - lo[0])  # crosswise: much longer in y than in x
-    assert lo[0] == pytest.approx(-0.028, abs=0.001) and hi[0] == pytest.approx(0.006, abs=0.001)
-    assert lo[1] == pytest.approx(-0.044, abs=0.001) and hi[1] == pytest.approx(0.042, abs=0.001)
-    assert _above_ground(lo[2]) == pytest.approx(76, abs=1) and _above_ground(hi[2]) == pytest.approx(91, abs=1)
+    assert lo[0] == pytest.approx(-0.0315, abs=0.001) and hi[0] == pytest.approx(0.0035, abs=0.001)
+    assert lo[1] == pytest.approx(-0.0425, abs=0.001) and hi[1] == pytest.approx(0.042, abs=0.001)
+    assert _above_ground(lo[2]) == pytest.approx(76, abs=1) and _above_ground(hi[2]) == pytest.approx(89.93, abs=1)
     assert spec.MATERIALS["pi_body"]["color"][0] < 0.15  # dark
     top = spec.BOARD_TOP_Z
     for frame in spec.FRAMES:
@@ -296,9 +296,9 @@ def test_cyberpi_is_a_dark_bar_lying_crosswise_at_the_rear_top():
 def test_shell_is_a_smoked_clear_box_over_the_shield():
     lo, hi = _material_bounds("mbot2_body.glb", "shell_smoke")
     assert spec.MATERIALS["shell_smoke"]["alpha"] < 0.6
-    assert lo[0] == pytest.approx(-0.029, abs=0.001) and hi[0] == pytest.approx(0.079, abs=0.001)
+    assert lo[0] == pytest.approx(-0.033, abs=0.001) and hi[0] == pytest.approx(0.077, abs=0.001)
     assert hi[1] == pytest.approx(0.042, abs=0.001) and lo[1] == pytest.approx(-0.042, abs=0.001)
-    assert _above_ground(lo[2]) == pytest.approx(50, abs=1) and _above_ground(hi[2]) == pytest.approx(88, abs=1)
+    assert _above_ground(lo[2]) == pytest.approx(50, abs=1) and _above_ground(hi[2]) == pytest.approx(88.93, abs=1)
     # sloped front: the front-most vertices sit lower than the roof
     verts = trimesh.load(MESH_DIR / "mbot2_body.glb").geometry["shell_smoke"].vertices
     front = verts[verts[:, 0] > 0.070]
@@ -314,14 +314,14 @@ def test_ultrasonic_module_is_dark_with_two_tubes_and_blue_led_rings():
     assert max(spec.MATERIALS["sonar_body"]["color"]) < 0.1  # dark housing, not silver
     ring_lo, ring_hi = _material_bounds("mbot2_body.glb", "eye_ring")
     assert ring_hi[0] == pytest.approx(spec.SONAR_TUBE_FRONT_X, abs=0.0005)
-    assert _above_ground(ring_lo[2]) == pytest.approx(60.5 - 11.2, abs=0.6)
-    assert _above_ground(ring_hi[2]) == pytest.approx(60.5 + 11.2, abs=0.6)
-    assert ring_hi[1] == pytest.approx(spec.SONAR_EYE_Y + 0.0112, abs=0.0005)
+    assert _above_ground(ring_lo[2]) == pytest.approx(59 - 11, abs=0.6)
+    assert _above_ground(ring_hi[2]) == pytest.approx(59 + 11, abs=0.6)
+    assert ring_hi[1] == pytest.approx(spec.SONAR_EYE_Y + 0.011, abs=0.0005)
     assert spec.MATERIALS["eye_ring"]["emissive"][2] > 0.5  # blue and emissive
     # housing 37..74 mm above ground at the front
     parts = [p for m, k, p in spec.body_parts() if m == "sonar_body" and k == "extrude"]
     zs = [v for p in parts for (_y, v, _r) in p["poly"]]
-    assert _above_ground(min(zs)) == pytest.approx(37, abs=0.5) and _above_ground(max(zs)) == pytest.approx(74.2, abs=0.5)
+    assert _above_ground(min(zs)) == pytest.approx(36, abs=0.5) and _above_ground(max(zs)) == pytest.approx(72, abs=0.5)
     # the eye segment frames sit on the ring, one quarter each
     for frame in spec.FRAMES:
         if frame.kind == "eye":
@@ -346,7 +346,7 @@ def test_caster_bracket_and_quad_board_sit_under_the_front():
     assert any(abs(frame.xyz[0] - spec.CASTER_X_M) < 1e-9 for frame in spec.FRAMES if frame.kind == "caster")
     board = [p for m, k, p in spec.body_parts() if m == "pcb" and k == "rbox" and p["center"][0] == spec.QUAD_X]
     assert board and board[0]["size"][1] == pytest.approx(0.080)
-    assert _above_ground(board[0]["center"][2]) == pytest.approx(16.5, abs=0.5)
+    assert _above_ground(board[0]["center"][2]) == pytest.approx(17.555, abs=0.5)
     for k in range(4):
         spot = spec.FRAME[f"quad_spot_{k}"].xyz
         assert spot[2] < board[0]["center"][2] - board[0]["size"][2] / 2  # sensors look at the floor from below the board
@@ -400,3 +400,17 @@ def test_sim_battery_drains_on_diagnostics():
     for _ in range(200):
         source.sample(0.05)
     assert 5 <= source.diagnostics.snapshot()["battery_percent"] < first <= 90
+
+
+def test_step_contact_envelopes_and_provisional_sensor_frames():
+    doc = json.loads((PKG / "frames.json").read_text())
+    assert doc["contact_bounds_m"] == json.loads(json.dumps(spec.CONTACT_BOUNDS_M))
+    for lo, hi in spec.CONTACT_BOUNDS_M.values():
+        assert all(a < b for a, b in zip(lo, hi))
+    assert spec.WHEEL_TRACK_M == pytest.approx(0.114)
+    assert spec.NOMINAL_WHEEL_TRACK_M == 0.12
+    assert spec.NOMINAL_WHEEL_RADIUS_M == 0.03
+    for name in ("imu_link", "cyberpi_microphone"):
+        assert doc["frames"][name]["estimated"] is True
+    assert doc["frames"]["imu_link"]["orientation_verified"] is False
+    assert spec.FRAME["sonar_left"].xyz == pytest.approx((0.104, 0.016, 0.02675))

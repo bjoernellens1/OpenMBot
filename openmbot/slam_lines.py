@@ -242,8 +242,10 @@ _SPARSE_SWEEP_STEP = math.radians(3.5)
 class LineSlam:
     """EKF over the robot pose, odometry calibration and Manhattan wall offsets; same sample interface as GridSlam."""
 
-    def __init__(self, max_lines=64, dtype=np.float64, marks=None, noise=None, *, project_first_sweep=False, forward_updates=True):
+    def __init__(self, max_lines=64, dtype=np.float64, marks=None, noise=None, *, project_first_sweep=False,
+                 forward_updates=True, sonar_geometry=(SENSOR_FORWARD_M, SENSOR_HEIGHT_M)):
         self.project_first_sweep = project_first_sweep
+        self.sonar_forward_m, self.sonar_height_m = sonar_geometry
         self.dt = dtype
         self.forward_updates = forward_updates               # False: no single-echo EKF updates while driving (NavStack variant)
         self.max = max_lines
@@ -333,7 +335,7 @@ class LineSlam:
             if self._z0 is None:
                 self._z0 = z
             low = pitch - VHALF                                   # elevation of the lowest ray of the beam axis
-            if low < 0.0 and range_m * math.sin(-low) >= SENSOR_HEIGHT_M - 0.01:       # it reaches the floor before range_m
+            if low < 0.0 and range_m * math.sin(-low) >= self.sonar_height_m - 0.01:       # it reaches the floor before range_m
                 self.floor_rejects += 1
                 return
             if abs(roll) > TILT_MAX or abs(pitch) > TILT_MAX or abs(z - self._z0) > Z_FLAT_M:
@@ -376,8 +378,8 @@ class LineSlam:
             return
         a = k0 * HALF_PI
         ca, sa = math.cos(a), math.sin(a)
-        sx = self.x[0] + SENSOR_FORWARD_M * math.cos(th)
-        sy = self.x[1] + SENSOR_FORWARD_M * math.sin(th)
+        sx = self.x[0] + self.sonar_forward_m * math.cos(th)
+        sy = self.x[1] + self.sonar_forward_m * math.sin(th)
         tau = -sa * sx + ca * sy
         best, second = None, None
         for i in np.flatnonzero(self.k[:self.n] == k0):
@@ -391,7 +393,7 @@ class LineSlam:
             return
         i, y = best
         idx = [0, 1, 2, POSE + i]
-        H = np.array([[-ca, -sa, SENSOR_FORWARD_M * math.sin(th - a), 1.0]], self.dt)
+        H = np.array([[-ca, -sa, self.sonar_forward_m * math.sin(th - a), 1.0]], self.dt)
         if ekf_update(self.x, self.P, idx, H, np.array([y], self.dt), np.array([[sigma_range(r) ** 2]], self.dt), gate=9.0) is not None:
             self.fwd_updates += 1
             self.last_path_touch(i)
@@ -413,7 +415,7 @@ class LineSlam:
         c1, s1 = math.cos(yaw1), math.sin(yaw1)
         cx = ((ox - ox1) * c1 + (oy - oy1) * s1) * (1 + kap)
         cy = (-(ox - ox1) * s1 + (oy - oy1) * c1) * (1 + kap)
-        px, py = cx + SENSOR_FORWARD_M * cp * np.cos(psi), cy + SENSOR_FORWARD_M * cp * np.sin(psi)
+        px, py = cx + self.sonar_forward_m * cp * np.cos(psi), cy + self.sonar_forward_m * cp * np.sin(psi)
         prior = [k * HALF_PI - float(self.x[2]) for k in range(4)] if self.frame_set else None
         gap = min(math.radians(11.0), 2.2 * self._sweep_step) if sparse else math.radians(5.0)
         walls = extract_walls(psi, r, px, py, prior, gap=gap, project_first_sweep=self.project_first_sweep)

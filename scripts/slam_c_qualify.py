@@ -31,6 +31,14 @@ HARNESS = ROOT / "tests" / "slam_pipeline_harness.c"
 STRICT = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion", "-Wdouble-promotion", "-Wfloat-equal", "-Wvla"]
 SANITIZE = ["-g", "-fsanitize=address,undefined,float-cast-overflow", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 HALF, MAX_INC, SF = L.HALF, L.MAX_INC, L.SENSOR_FORWARD_M
+MODEL_SONAR_GEOMETRY_M = (L.SENSOR_FORWARD_M, L.SENSOR_HEIGHT_M)
+# Exact historical qualification and device attribution fixtures predate the STEP registration.
+HISTORICAL_SONAR_GEOMETRY_M = (0.1065, 0.0605)
+
+
+def sonar_geom_flags(geometry):
+    forward, height = geometry
+    return (f"-DSLAM_SONAR_FORWARD_M={forward:.9f}f", f"-DSLAM_SONAR_HEIGHT_M={height:.9f}f")
 
 
 # -- build --------------------------------------------------------------------------------------------------------------------------
@@ -127,9 +135,9 @@ def run_c(exe, events, timeout=600, nodrain=False):
     return res
 
 
-def run_py(events):
+def run_py(events, sonar_geometry=MODEL_SONAR_GEOMETRY_M):
     """Replay the same events through LineSlam (float64) with the same quaternion input."""
-    s = L.LineSlam()
+    s = L.LineSlam(sonar_geometry=sonar_geometry)
     after = []
     for ev in events:
         if ev[0] == "B":
@@ -308,7 +316,7 @@ ROOMS = {
 
 
 # -- recorded sim drives ----------------------------------------------------------------------------------------------------------
-def record_drive(scenario, seed=0):
+def record_drive(scenario, seed=0, sonar_geometry=MODEL_SONAR_GEOMETRY_M):
     """Run the slam_sim scenario with LineSlam recording every call, and return (events, the run dict). The C pipeline is then driven
     with exactly the same samples, so the scheduler / sweep planner is not part of the comparison."""
     import importlib.util
@@ -336,17 +344,17 @@ def record_drive(scenario, seed=0):
     slam_sim.slam_lines.LineSlam = Recorder
     try:
         steer = "own" if scenario == "lroom" else "truth"
-        run = slam_sim.run_drive(algo="lines", seed=seed, steer=steer, **slam_sim.SCENARIOS[scenario])
+        run = slam_sim.run_drive(algo="lines", seed=seed, steer=steer, sonar_geometry=sonar_geometry, **slam_sim.SCENARIOS[scenario])
     finally:
         slam_sim.slam_lines.LineSlam = orig
     return events, run
 
 
-def replay_case(scenario, exe, seed=0):
-    events, run = record_drive(scenario, seed)
+def replay_case(scenario, exe, seed=0, sonar_geometry=MODEL_SONAR_GEOMETRY_M):
+    events, run = record_drive(scenario, seed, sonar_geometry)
     # the recorder's float64 timestamps and poses are rounded to the C input precision (us, float32) by odo_sample, so the Python
     # reference is replayed from the rounded stream as well (it is not the recorded run itself)
-    c, p = run_c(exe, events), run_py(events)
+    c, p = run_c(exe, events), run_py(events, sonar_geometry)
     cmp = compare(c, p)
     tx, ty, tyaw = run["trace"][-1][1]
     live = run["pf"].pose()

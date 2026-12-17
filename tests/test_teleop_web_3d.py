@@ -24,7 +24,7 @@ from openmbot.slam_view import SlamView  # noqa: E402
 from openmbot.model.mbot2_spec import FRAME  # noqa: E402
 from openmbot.sim_arena import ArenaRobot, Box  # noqa: E402
 
-SONAR_X = FRAME["sonar_link"].xyz[0]   # 0.0935: midpoint between the transducers
+SONAR_X = FRAME["sonar_link"].xyz[0]   # midpoint between the transducer faces
 
 NODE = shutil.which("node")
 
@@ -554,7 +554,8 @@ def test_real_floor_records_the_baseline_and_bracketed_changes():
     assert change["codes"] == (6, 0, 0, 0) and change["rgb"] is None
     assert change["light"] == 4
     assert [x for x, _ in change["xy"]] == pytest.approx((0.0725, 0.0575, 0.0425, 0.0275))
-    assert [y for _, y in change["xy"]] == pytest.approx((1.082,) * 4)
+    expected_spot_y = [round(1.0 + FRAME[f"quad_spot_{i}"].xyz[0], 4) for i in range(4)]
+    assert [y for _, y in change["xy"]] == pytest.approx(expected_spot_y)
     hub.track.add(2.22, 0.22, 1.0, math.pi / 2)
     hub._real_floor(2210, 5, [0, 0, 6, 6], None)
     assert [row["t_us"] for row in hub.floor.snapshot()["samples"]] == [2_000_000, 2_050_000, 2_100_000, 2_200_000]
@@ -670,7 +671,10 @@ def test_js_modules_match_python(tmp_path):
     enc = m.encode_block(sorted(m.blocks)[0])
     key, sdf, w, occ = sparse_map.decode_block(enc)
     fixture = tmp_path / "fx.json"
-    fixture.write_text(json.dumps({"frames": frames, "cases": cases, "block": {**enc, "sdf": sdf, "w": w, "occ": occ}}))
+    sonar = compose("sonar_link", 1.0, 0.0, math.pi / 2)
+    sonar[1] += 0.5
+    fixture.write_text(json.dumps({"frames": frames, "cases": cases, "sonar_hit": sonar,
+                                   "block": {**enc, "sdf": sdf, "w": w, "occ": occ}}))
     result = subprocess.run([NODE, str(ROOT / "tests/js/lib.test.mjs"), str(fixture)], capture_output=True, text=True, cwd=ROOT)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "js ok" in result.stdout

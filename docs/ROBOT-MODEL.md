@@ -1,6 +1,6 @@
 # Robot model
 
-One description, every format derived. [`openmbot/model/mbot2_spec.py`](../openmbot/model/mbot2_spec.py) holds the kinematic tree, wheel radius, width and track, masses, every named frame, the materials and the part geometry recipe. Nothing else hand-maintains a dimension or a frame. `python3 scripts/gen_robot_model.py` (deterministic, needs `trimesh`) writes everything below; `--check` fails when a committed file is stale, and `tests/test_robot_model.py` enforces that.
+[`openmbot/model/mbot2_spec.py`](../openmbot/model/mbot2_spec.py) holds the kinematic tree, dimensions, masses, frames, materials and part geometry. Run `python3 scripts/gen_robot_model.py` with `trimesh==4.12.2` to reproduce the committed GLB node layout. The `--check` option and `tests/test_robot_model.py` verify the generated files.
 
 | Output | Consumer |
 |---|---|
@@ -9,6 +9,7 @@ One description, every format derived. [`openmbot/model/mbot2_spec.py`](../openm
 | `urdf/mbot2.urdf.xacro` (generated, plain URDF; mesh visuals, primitive collisions, all frames) | ROS twin (`robot_state_publisher`), dashboard `/mbot2.urdf` |
 | `urdf/mbot2_simple.urdf` (primitives only) | lightweight consumers, dashboard `/robot_description` topic |
 | `frames.json` (every frame in `base_link`: xyz, rpy, quaternion; screen, LED, eye, colour-spot groups) | web app, dashboard `GET /frames.json` |
+| `firmware/core/slam/mbot2_sonar_geometry.h` (forward offset and floor height from the transducer frame) | native SLAM |
 | `WHEEL_RADIUS_M`, `HALF_TRACK_M` | `twin_core`, URDF; `NOMINAL_*` and `BODY_RADIUS_M` feed `openmbot/sim.py` and `Calibration` |
 
 Meshes are in the robot frame (X forward, Y left, Z up, metres, origin at the axle centre); the GLB nodes carry the glTF Y-up conversion. The two wheel joints use axis +Y. Fixed frames, all children of `base_link`:
@@ -19,28 +20,109 @@ Meshes are in the robot frame (X forward, Y left, Z up, metres, origin at the ax
 
 ![RViz with the Collada meshes and TF frames](img/rviz-robot-model.png)
 
-## Measured reference (2026-12-15)
+## Third-party STEP reference (2026-12-17)
 
-Dimensions were measured from a reference mesh of the real robot whose licence is unknown, so the mesh itself is NOT in the repository and must never be added; only the numbers below are used, in our own procedural model. Product photos were used only for the look (colours, hole patterns, the transparent shell).
+Original procedural geometry remains the canonical model; the third-party STEP is **not**
+redistributed (licence unverified). The supplied `MBOT2.STEP` (SHA-256
+`419bac6533b72846408eb2593de0ea8f302d7e73ab5decfa9fc5fa781675b332`)
+was imported as an AP214 assembly with all component placements applied. Dimensions are
+derived from placed solid bounds and transducer cylinder axes; they are not metrology
+on the physical robot.
 
-Renders of our procedural meshes (front, side, top, iso) used for the side-by-side check against the reference; the reference render itself stays out of the repository.
+Registration in millimetres: `(x,y,z)_base = (20 - Z_step, -108.49539 - X_step,
+Y_step - 15.79719)`. The origin is at the driven axle midpoint, axes FLU.
 
-![Our model, front, side, top and iso](img/robot-model-vs-reference.png)
+| Component | CAD geometry in base_link (mm) |
+|---|---|
+| Overall envelope | x -68..108, y -65..65, z -32.25..62.68 |
+| Tire centres / radius / width | y ±57, r 32.25, width 16 |
+| Whole wheel assembly | bbox centre y ±55, width 20 (inboard rim extension omitted by shared symmetric tire mesh) |
+| Chassis | x -68..108, y ±46, z -13.25..25.68 |
+| Shield | x -33..77, y -42..42.96, z 17.68..56.68 |
+| CyberPi | x -31.5..3.5, y -42.5..42, z 43.68..62.68 including joystick |
+| Joystick axis | x -14, y +28 |
+| Transducer faces | x 104, y ±16, z 26.75; radius 11 |
+| RGB module | x 65.64..89.64, y ±40, z -22.32..-12.07 |
+| Caster centre | x 60.14, y -0.05, z -22.32; radius 8 |
+| Motor bbox centres | left (-11, 19.75, 0), right (11, -19.75, 0) |
 
-| Item | Value (base_link frame, metres) | Note |
-|---|---|---|
-| wheel radius | 0.0319 | |
-| wheel width | 0.0168 | |
-| half track (wheel centre to centreline) | 0.053 | measured track 0.106 m; the simulator still uses the nominal 0.12 m until the bench wheel calibration |
-| ball caster | x +0.063 | under the front, ahead of the axle; radius 0.008 |
-| ultrasonic housing | x +0.086 … +0.1065 | dark housing 37–74 mm above ground, two tubes (radius 11 mm, centres y ±0.016, 60.5 mm above ground) with a blue LED ring each; transducer front face at +0.1065; eye centres 0.0286 above base_link |
-| quad colour sensor | x +0.070 … +0.094 | centre +0.082, 11–19.5 mm above ground |
-| blue chassis | x −0.066 … +0.110, y ±0.046 | U-shaped bent bracket: two 2 mm side plates with rows of round holes, a round front ear and an angled rear ear (up to 60 mm above ground), a bottom plate and a front web with the smile mark |
-| transparent shell | x −0.029 … +0.079, y ±0.042 | 50–88 mm above ground, smoked clear plastic |
-| CyberPi | x −0.028 … +0.006, y −0.044 … +0.042 | dark bar mounted crosswise at the rear-top, 76–91 mm above ground (joystick to 94): buttons at the robot-right end, screen, five LEDs along the rear long edge, joystick at the robot-left end |
-| overall size | 175 × 127 × 94 mm | |
+The CAD caster is a lateral roller whose bottom is 1.93 mm above the nominal tire ground
+plane. Retain the ground-tangent spherical simulation proxy pending physical measurement.
+The visual meshes retain original stylized rounded features; do not infer structural
+vibration transfer or exact surface contact from these meshes.
 
-The frame convention is base_link at the wheel axle midpoint at wheel-radius height, +x forward, +y left, +z up (REP-103).
+The CyberPi housing is a single solid. `imu_link` is a provisional body-aligned frame
+at (-26, -2, 50.68) mm; its physical orientation is unverified.
+`cyberpi_microphone` denotes an estimated exterior port (-2, 22, 57.68) mm,
+not the MEMS die. Speaker and optical sensing offsets are also provisional.
+Use physical PCB registration and calibration before quantitative contact inference.
+
+For C5 (#127), `CONTACT_BOUNDS_M` / `frames.json:contact_bounds_m` records
+component-specific conservative CAD AABBs in base_link. These are candidate contact
+regions (not validated collision surfaces); do not infer an exact point or height
+from a bounding box. Keep nominal simulator kinematics (120 mm track, 30 mm radius)
+and existing experimental firmware calibration independent of the CAD tire geometry.
+No contact classifier or firmware algorithm is added by this model refinement. The host and native
+SLAM use the resulting sonar origin of 104 mm forward of the axle and 59 mm above
+the floor. These are CAD-derived defaults. Historical benchmarks retain their
+original transducer placement when replaying published results.
+
+## Stock mass and inertia estimates
+
+The nominal component reconstruction supplied as `OpenMBot_mass.py` has SHA-256
+`b7c501ad2d3e4c4fa14df4c55eb144d96f8cf59a1c0142b4c0dc3777e985cb39`. The
+registered STEP assembly has 52 solid instances. The reconstruction includes the
+41 largest solids and two non-CAD proxies for the battery and wiring. The 11
+omitted solids are 0.4084 mm³ pins in the left half of the sonar. Even at a
+steel density of 7.8 g/cm³ they would total about 0.035 g. The model uses the
+source's 502.123 g estimate without adjusting its density assumptions.
+
+The source assigns nominal masses to functional assemblies and apportions them
+among their solids by volume. It estimates chassis aluminium at 2.7 g/cm³ and
+fastener steel at 7.8 g/cm³. It uses Makeblock's 44.6 g battery specification and
+uses nominal mass priors for the other groups.
+
+| Component | Nominal mass (g) |
+| --- | ---: |
+| Aluminium chassis | 118.031 |
+| Shield without battery | 70.000 |
+| CyberPi | 38.000 |
+| Battery proxy | 44.600 |
+| Gearboxes | 36.000 |
+| Motor cans | 64.000 |
+| Left rim, tire and hub screw | 25.692 |
+| Right rim, tire and hub screw | 25.692 |
+| Sonar | 20.000 |
+| Quad RGB | 16.000 |
+| Rotating caster proxy | 6.993 |
+| Caster mount | 3.007 |
+| Fasteners excluding hub screws | 25.108 |
+| Wiring proxy | 9.000 |
+
+MuJoCo, Gazebo and the URDF generator use the named SI component properties in
+[`mass_properties.py`](../openmbot/model/mass_properties.py). The mass, first moment,
+and axle-frame inertia of the ground-tangent 8 mm rotating caster are transferred
+to its own link. The caster mount belongs to the base.
+
+| Assembly | Mass (g) | Axle-frame centre (mm) | Centroidal pitch inertia (kg·m²) |
+| --- | ---: | --- | ---: |
+| Whole robot | 502.123 | (20.5567, -0.0172, 14.4403) | 0.0009692 |
+| Fixed base | 443.746 | (22.3133, -0.0190, 16.7224) | 0.0008793 |
+
+The assembled centroidal tensor in kg·m² is
+
+```text
+ [ 0.0006797753   0.0000253860   0.0000277175 ]
+ [ 0.0000253860   0.0009692240  -0.0000004518 ]
+ [ 0.0000277175  -0.0000004518   0.0012061504 ]
+```
+
+The nominal gravity balance point is 54.91° nose-up, beyond the rear strike
+angle. The nominal level caster reaction is 171.63 g at 60.14 mm horizontal
+support spacing. Both values are predictions from the reconstructed mass
+distribution. The prior detailed MuJoCo base already had 0.873 × 10⁻³ kg·m²
+centroidal pitch inertia. The current base has 0.879 × 10⁻³ kg·m². The reconstructed fixed assembly with the caster included has 0.901 × 10⁻³ kg·m²
+centroidal pitch inertia, about 31% below the previous URDF uniform-box estimate.
 
 ## ROS mesh format
 
@@ -48,4 +130,5 @@ The URDF uses Collada. In the ROS 2 Jazzy image RViz loads both formats without 
 
 ## Changing the model
 
-Edit the spec (dimensions, a frame, a part), run `python3 scripts/gen_robot_model.py` and commit the regenerated files; link names and frame origins are a contract with the web and ROS consumers, so change them deliberately. The simulator and `Calibration` still use nominal wheel values (track 0.12 m, radius 0.03 m) that differ from the geometry by 7 and 8 percent; `test_robot_model.py` bounds that gap until bench calibration picks one value.
+Edit the spec (dimensions, a frame, a part), run `python3 scripts/gen_robot_model.py` and commit the regenerated files; link names and frame origins are a contract with the web and ROS consumers, so change them deliberately. The simulator and `Calibration` still use nominal wheel values (track 0.12 m, radius 0.03 m) that differ from the geometry by about 5 and 7 percent; `test_robot_model.py` bounds that gap until bench calibration picks one value.
+
