@@ -402,6 +402,30 @@ with at least 55.6 s of steady balance. Peak drift in those 12 cases was
 5° static release remains outside the demonstrated recovery range.
 [Paired moving release results](../../docs/evidence/2026-12-17/stock-inflatable-moving-roll-capture.json)
 
+### Recovery on the 600 mm inflatable sphere
+
+The `large` profile uses a 600 mm, 1.45 kg hollow sphere and the same
+contact parameters, sensor cadence and 23% duty cap. Its balance gain and
+contact reference are fitted to the larger sphere. It uses the same learned
+recovery correction and turning gains as the refined profile.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --profile large --roll-recovery \
+  --seconds 60 --tilt 5 0 --inward-rate 5.5 --trace --out /tmp/mbot-large-ball-roll
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 \
+  --turn left --trace --out /tmp/mbot-large-ball-course
+```
+
+All six still starts and all 12 fore-aft 5° releases balanced for 60 s
+across varied mass, friction, compliance and simulated sensor bias. Fifteen
+of 16 moving 5° sideways releases held for 60 s, with 3.6–7.1°/s of initial
+inward roll sampled across the trials. The 16 matched runs without inward
+roll lost tyre support. All 12 two-speed courses completed, including eight
+with a push during steering or after braking. Actual sonar-aligned travel
+was 1.11–1.22 m and stopped drift stayed under 9 mm.
+[600 mm calibration](../../docs/evidence/2026-12-17/stock-inflatable-large-stationary-policy.json) ·
+[Recovery and course results](../../docs/evidence/2026-12-17/stock-inflatable-large-replays.json)
+
 ### Two-speed forward course on the inflatable sphere
 
 The course commands 12 mm/s, turns 90° while moving, changes to 9 mm/s, and

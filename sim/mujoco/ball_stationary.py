@@ -23,6 +23,7 @@ CHECKPOINT = (Path(__file__).resolve().parents[2] /
               "docs/evidence/2026-12-17/stock-inflatable-stationary-policy.json")
 RECOVERY_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-recovery-policy.json")
 REFINED_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-refined-stationary-policy.json")
+LARGE_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-large-stationary-policy.json")
 ROLL_CHECKPOINT = CHECKPOINT.with_name("stock-inflatable-refined-roll-policy.json")
 UP = np.array((0., 0., 1.))
 PUSH_START_S = 1.6
@@ -284,12 +285,13 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
 
 
 def main():
+    profiles = {"standard": CHECKPOINT, "refined": REFINED_CHECKPOINT, "large": LARGE_CHECKPOINT}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=60.)
     parser.add_argument("--dt", type=float, choices=(.001, .0005, .00025), default=.001)
-    parser.add_argument("--profile", choices=("standard", "refined"), default="standard",
-                        help="select the standard or refined MuJoCo calibration")
+    parser.add_argument("--profile", choices=profiles, default="standard",
+                        help="select the standard, refined, or 600 mm MuJoCo calibration")
     controllers = parser.add_mutually_exclusive_group()
     controllers.add_argument("--motor-off", action="store_true")
     controllers.add_argument("--recovery", action="store_true", help="use the learned small-push correction")
@@ -307,11 +309,10 @@ def main():
         parser.error("use finite inputs and a duration of at least one physics tick")
     if not all(map(math.isfinite, (args.inward_rate, args.yaw_rate))) or args.inward_rate < 0.:
         parser.error("use finite initial rates and a nonnegative inward roll rate")
-    if args.roll_recovery and args.profile != "refined":
-        parser.error("--roll-recovery requires --profile refined")
+    if args.roll_recovery and args.profile == "standard":
+        parser.error("--roll-recovery requires --profile refined or --profile large")
     args.out.mkdir(parents=True, exist_ok=False)
-    source = REFINED_CHECKPOINT if args.profile == "refined" else CHECKPOINT
-    checkpoint = json.loads(source.read_text())
+    checkpoint = json.loads(profiles[args.profile].read_text())
     if args.roll_recovery:
         checkpoint["roll_recovery"] = json.loads(ROLL_CHECKPOINT.read_text())["capture"]
     elif not args.recovery:
