@@ -281,6 +281,25 @@ to roll. The four push inputs are world-frame forces in newtons followed
 by torques in newton metres. The pulse starts at 1.6 s and lasts 0.1 s.
 [Stationary replay evidence](../../docs/evidence/2026-12-17/stock-inflatable-stationary-replay.json)
 
+For small-push recovery, the optional trained policy adjusts the velocity,
+position, and yaw feedback and adds a correction from tilt, angular rates,
+and integrated heading. The simulator used the true sphere pose to score
+training and evaluation. The controller receives the same stock sensor
+signals and uses the same motor cap as the classical replay.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --recovery --seconds 20 \
+  --tilt .01 -.02 --push 0 -.19 -.013 0 --out /tmp/mbot-stationary-side-push
+```
+
+In 24 held-out native replays with varied compliance, mass, friction,
+motor torque, and sensor bias, both controllers kept both driven tyres
+supported for 30 s. The learned correction settled within 5 cm in 12 trials,
+up from 3. Median peak drift fell from 51 cm to 2.6 cm. Static 5° roll
+releases still lose a driven tyre within about 1 s.
+[Learned checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-recovery-policy.json)
+and [held-out comparison](../../docs/evidence/2026-12-17/stock-inflatable-recovery-replay.json).
+
 ## Batched JAX/MJX rollout pilot
 
 The optional pilot runs the detailed stock model through MJX-JAX with the
