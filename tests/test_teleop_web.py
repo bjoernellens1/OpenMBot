@@ -343,3 +343,47 @@ def test_studio_shell_uses_existing_static_server():
         assert error.value.code == 403
     finally:
         teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_studio_sim_motion_requires_isolated_backend():
+    # A mode-switchable server must reject Studio motion even in simulator mode.
+    robot = teleop_web.ModeRobot(teleop_web.SimBackend(), _GoodRobot(), "sim")
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        for path in ("/cmd", "/stop"):
+            request = urllib.request.Request(base + path, b'{"studio_sim":true,"forward":1}')
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request)
+            assert error.value.code == 409
+        assert teleop.analog is None
+        assert not json.loads(urllib.request.urlopen(base + "/state").read())["studio_sim"]
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_studio_isolated_sim_and_read_only_viewer():
+    robot = teleop_web.SimBackend()
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0", token="studio-test")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(base + "/viewer")
+        assert error.value.code == 403
+        html = urllib.request.urlopen(base + "/viewer?token=studio-test").read()
+        assert b'/static/scene.js' in html and b'/static/ui.js' not in html
+        state = json.loads(urllib.request.urlopen(base + "/state?token=studio-test").read())
+        assert state["studio_sim"] and state["mode"] == "sim"
+        for path, body in (("/mode", {"mode": "real"}), ("/robot/address", {"address": "192.0.2.1"})):
+            body["token"] = "studio-test"
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(urllib.request.Request(base + path, json.dumps(body).encode()))
+            assert error.value.code in (400, 409)
+        assert _post(base, {"studio_sim": True, "token": "studio-test", "forward": .5})["control_active"]
+        state = json.loads(urllib.request.urlopen(urllib.request.Request(
+            base + "/stop", b'{"studio_sim":true,"token":"studio-test"}')).read())
+        assert state["linear"] == 0 and teleop.analog is None
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)

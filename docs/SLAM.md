@@ -313,7 +313,17 @@ Recorded sim drives (`scripts/slam_sim.py` scenarios recorded sample by sample f
 | sparse seed 0 (sweeps every 2 m) | - / - | 12 / 12 | 12 | 0.0050 | 0.068 | 0.025 / - | 0.0012 | 1 / 0 / 0, equal | 27.6 / 27.6 (map) |
 | tilt (6D: wobble, bumps, floor echoes) | 4597 / 14 | 12 / 12 | 12 | 0.12 | 222 (one wall, see below) | 0.13 / 0.12 | 0.0014 | 0 / 0 / 0 / 183; gated 34 = 34, floor rejects 1466 = 1466 | 31.2 / 31.2 |
 
-Parity gaps (everything else agrees to float32 rounding; no association, merge, rejection or calibration decision differed in any run):
+The tables above used the original transducer placement (106.5 mm forward of
+the axle and 60.5 mm above the floor). The current model uses 104 and 59 mm
+respectively. The exact device attribution, synthetic quality, and duplicate
+merge witnesses freeze the original geometry. The straight-wall, held-out
+room and L-room replay tests use the current mount. With the new mount in the
+laps seed-3 replay, both implementations still match the wall count, offsets,
+pose and loop closures within the original gates. One wall's fitted endpoint
+differs by 66 mm at the first differing forward update, which changes the
+number of accepted forward echoes (1,474 in C, 1,533 in Python).
+
+Parity gaps in the original runs (everything else agrees to float32 rounding, with the same association, merge, rejection and calibration decisions):
 1. `tilt`: one of 12 walls has a different extent (0.947 m against 0.725 m at the upper end) while its offset agrees to 0.12 mm. It is a borderline float32 / float64 decision in the contiguous-run test (5 deg gap) on one sweep; the pose and map offsets are unaffected (0.13 mm).
 2. Bounded buffers that Python does not have: at most 320 echo samples per sweep (the rest are dropped and counted in `overflow`), 16 walls and 72 candidates / start values per sweep, 256 Hough bins (a 7.7 m depth spread), 64 landmarks. None was reached by any case above (a 600-sample sweep in the fuzz test does overflow, safely).
 3. Hough peak ties (`np.argsort` is unspecified, the C picks the lowest bin) and the histogram edge convention (numpy `[lo, hi)` bins against `floor`) can differ for samples exactly on a bin edge; not seen.

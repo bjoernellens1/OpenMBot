@@ -15,7 +15,7 @@ import numpy as np
 from openmbot.model import mbot2_spec as spec
 from openmbot.model.mbot2_spec import WHEEL_RADIUS_M
 from sim.gazebo.drive_control import DriveController, load_profile
-from sim.gazebo.mass import CHASSIS_COLLISIONS
+from sim.gazebo.generate import CHASSIS_COLLISIONS
 
 
 WORLD = "/world/bench"

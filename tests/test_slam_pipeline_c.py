@@ -29,6 +29,11 @@ def exe(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
+def exe_historical(tmp_path_factory):
+    return Q.build(tmp_path_factory.mktemp("slam_c_historical"), extra=Q.sonar_geom_flags(Q.HISTORICAL_SONAR_GEOMETRY_M))
+
+
+@pytest.fixture(scope="module")
 def exe_san(tmp_path_factory):
     try:
         return Q.build(tmp_path_factory.mktemp("slam_c_san"), sanitize=True)
@@ -220,10 +225,14 @@ def test_held_out_rooms_agree_with_python(exe, name, seed):
     assert r["truth_pos_err_c"] < 0.15
 
 
-@pytest.mark.parametrize("scenario,seed,merges", [("lroom", 0, 0), ("laps", 3, 1)])      # laps seed 3 is the one drive with a duplicate merge
-def test_recorded_sim_drive_replays_identically(exe, scenario, seed, merges):
-    """The samples of a slam_sim drive (recorded from LineSlam) replayed sweep by sweep through the C pipeline (the C scheduler is bypassed)."""
-    r = Q.replay_case(scenario, exe, seed)
+@pytest.mark.parametrize("scenario,seed,merges,profile,binary", [
+    ("lroom", 0, 0, Q.MODEL_SONAR_GEOMETRY_M, "exe"),
+    # Preserve the exact published duplicate-merge witness, including its transducer geometry.
+    ("laps", 3, 1, Q.HISTORICAL_SONAR_GEOMETRY_M, "exe_historical"),
+])
+def test_recorded_sim_drive_replays_identically(request, scenario, seed, merges, profile, binary):
+    """Record the same sweep samples for C and Python without the C scheduler."""
+    r = Q.replay_case(scenario, request.getfixturevalue(binary), seed, profile)
     assert r["stats_c"]["merged"] == r["stats_py"]["merged"] == merges
     assert r["n_c"] == r["n_py"] == r["matched"]
     assert r["max_dc_m"] < 1e-4 and r["pose_pos_m"] < 1e-3 and r["max_sweep_pose_m"] < 1e-3 and r["sweeps_with_line_count_diff"] == 0

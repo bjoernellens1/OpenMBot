@@ -25,9 +25,9 @@ for (const c of fx.cases) {
   const p = position(m);
   for (let i = 0; i < 3; i++) near(p[i], c.expect[i], 1e-3, `${c.link} ${c.name}[${i}]`);
 }
-{ // sonar hit for pose (1, 0, 90 deg), range 0.5: sonar_link 0.1065 ahead (transducer midpoint), heading +y => (1, 0.6065, 0.0605)
+{ // Python independently composes the sonar frame and adds the 0.5 m range along +Y.
   const h = sonarHit(tree, { x: 1, y: 0, yaw: Math.PI / 2 }, 0, 0, 0.5);
-  near(h[0], 1.0, 1e-6, 'hit x'); near(h[1], 0.6065, 1e-6, 'hit y'); near(h[2], 0.0605, 1e-6, 'hit z');
+  for (let i = 0; i < 3; i++) near(h[i], fx.sonar_hit[i], 1e-6, `sonar hit[${i}]`);
 }
 
 // --- interpolation: smooth, ~50 ms behind, snaps over a gap, shortest-way angles
