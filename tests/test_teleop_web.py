@@ -280,7 +280,7 @@ def test_page_has_key_elements_and_substitutions():
         html = urllib.request.urlopen(base + "/").read().decode()
     finally:
         teleop_web.shutdown(robot, teleop, worker, server)
-    for element_id in ("state", "joybase", "stop", "speed", "turn", "chart", "cdot", "batpct", "dbg"):
+    for element_id in ("state", "joybase", "stop", "speed", "turn", "chart", "cdot", "batpct", "dbg", "studio"):
         assert f'id="{element_id}"' in html, element_id
     assert "aria-label" in html and "MAXS" not in html and "WHEELR" not in html
     assert "http://" not in html.replace("http://www.w3.org", "") and "https://" not in html  # no CDNs
@@ -329,3 +329,17 @@ def test_dashboard_control_is_shared_across_listeners():
         phone.shutdown()
         phone.server_close()
         teleop_web.shutdown(robot, teleop, worker, primary)
+
+def test_studio_shell_uses_existing_static_server():
+    robot, teleop, worker, server, base = _serve(token="studio-test")
+    try:
+        with urllib.request.urlopen(base + "/static/studio/index.html?token=studio-test") as response:
+            assert b"OpenMBot Studio" in response.read()
+        with urllib.request.urlopen(base + "/static/studio/worker.js") as response:
+            assert response.headers["Content-Type"].startswith("text/javascript")
+        assert teleop_web.MIME[".wasm"] == "application/wasm"
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(base + "/telemetry")
+        assert error.value.code == 403
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)

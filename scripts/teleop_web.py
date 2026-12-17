@@ -509,7 +509,7 @@ def clamp_axis(value):
 
 
 MIME = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
-        ".json": "application/json", ".png": "image/png", ".glb": "model/gltf-binary",
+        ".wasm": "application/wasm", ".gif": "image/gif", ".cur": "image/x-icon", ".json": "application/json", ".png": "image/png", ".glb": "model/gltf-binary",
         ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".html": "text/html; charset=utf-8",
         "": "text/plain; charset=utf-8"}
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]*(/[A-Za-z0-9_][A-Za-z0-9_.\-]*)*$")

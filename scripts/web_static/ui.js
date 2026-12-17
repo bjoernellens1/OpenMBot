@@ -1,8 +1,10 @@
 
 // Controls and panels: keys, joystick, gamepad, STOP, the 50 ms /cmd loop (deadman), status, chart, drawer,
 // backend switch, PWA install and wake lock. The 3D scene (scene.js) only reads TELE.
-import { TELE, TOKEN, CLIENT_ID, $, postJson } from './lib/tele.js';
+import { TELE, TOKEN, CLIENT_ID, $, postJson, q } from './lib/tele.js';
 import { powerPill } from './lib/power.js';
+
+$('studio').onclick = () => location.assign('/static/studio/index.html' + q);
 
 const keys=new Set(), K={ArrowUp:[1,0],w:[1,0],ArrowDown:[-1,0],s:[-1,0],ArrowLeft:[0,1],a:[0,1],ArrowRight:[0,-1],d:[0,-1]};
 let joy=null,gp=null,stopHeld=false;
