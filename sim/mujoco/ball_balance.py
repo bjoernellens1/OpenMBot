@@ -34,6 +34,13 @@ class Ball:
     tire_friction: float = .70
     caster_friction: float = .40
     ground_friction: float = .70
+    contact_time_s: float = .006
+    contact_damping_ratio: float = 1.
+
+    def __post_init__(self):
+        parameters = (self.contact_time_s, self.contact_damping_ratio)
+        if not all(math.isfinite(value) and value > 0. for value in parameters):
+            raise ValueError("Sphere contact time and damping ratio must be finite and positive")
 
     @property
     def radius(self):
@@ -57,7 +64,8 @@ def sphere_model(ball, dt=.001, *, visuals=False):
                              (ball.tire_friction, ball.tire_friction, ball.caster_friction,
                               ball.ground_friction), strict=True):
         node(pairs, "pair", geom1="ball", geom2=geom, condim=6,
-             friction=(friction, friction, .001, .00005, .00005), solref=(.006, 1.))
+             friction=(friction, friction, .001, .00005, .00005),
+             solref=(ball.contact_time_s, ball.contact_damping_ratio))
     return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets)
 
 

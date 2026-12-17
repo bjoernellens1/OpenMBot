@@ -1,5 +1,7 @@
 """Optional solver checks for the free-sphere stock mBot2 bench."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -8,6 +10,7 @@ pytest.importorskip("trimesh")
 pytest.importorskip("scipy")
 
 from sim.mujoco.ball_balance import Ball, SUPPORTS, Trial
+from sim.mujoco.ball_compliance import INFLATABLE, measure
 from openmbot.model.mass_properties import ASSEMBLED
 
 
@@ -38,3 +41,15 @@ def test_motor_pulse_sphere_motion_and_reset_reproduce(tmp_path):
     assert records[0]["first_support_loss"] is None
     left, right = ({k: v for k, v in record.items() if k != "trace"} for record in records)
     assert left == right
+
+
+def test_inflatable_contact_increases_compression_and_rebound():
+    standard = replace(INFLATABLE, contact_time_s=Ball.contact_time_s,
+                       contact_damping_ratio=Ball.contact_damping_ratio)
+    standard_result = measure(standard)
+    inflatable_result = measure(INFLATABLE)
+    assert inflatable_result["first_rebound_height_m"] > standard_result["first_rebound_height_m"] + .001
+    assert inflatable_result["loaded_floor_contact_compression_m"] > standard_result[
+        "loaded_floor_contact_compression_m"] + .0003
+    assert inflatable_result["loaded_two_tyre_support_s"] == pytest.approx(.7)
+    assert not inflatable_result["loaded_chassis_contact"]
