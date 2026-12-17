@@ -1,0 +1,245 @@
+"""Learn a sensor-feedback policy in parallel MJX ball rollouts; replay it in MuJoCo."""
+
+import argparse
+from dataclasses import asdict
+import json
+from pathlib import Path
+from time import perf_counter
+
+import jax
+import jax.numpy as jnp
+import mujoco
+from mujoco import mjx
+import numpy as np
+
+from sim.mujoco.ball_balance import Ball, SHIELD_DT, Trial, WRITE_DT
+from sim.mujoco.ball_controls import HELD_OUT, imu_attitude_at_rest, support_signature
+from sim.mujoco.mjx_drive import raw_tick, snapshot
+
+
+TICKS_PER_WRITE = round(WRITE_DT / SHIELD_DT)
+FEATURE_NAMES = ("bias", "roll", "pitch_error", "roll_rate", "pitch_rate", "yaw_rate",
+                 "wheel_mean", "wheel_difference", "wheel_mean_x_roll",
+                 "wheel_mean_x_yaw_rate", "wheel_mean_x_roll_rate")
+# Scaling gives perturbations comparable magnitudes across features.
+FEATURE_SCALE = (1., 10., 10., 1., 1., 1., .08, .08, 1., .08, .08)
+BASELINE = Path(__file__).resolve().parents[2] / "docs/evidence/2026-12-17/stock-ball-balance.json"
+
+
+def attitude(xp, qpos):
+    w, x, y, z = qpos[3:7]
+    up_x, up_y, up_z = 2*(x*z - w*y), 2*(y*z + w*x), 1 - 2*(x*x + y*y)
+    return xp.arctan2(up_y, up_z), xp.arctan2(up_x, xp.hypot(up_y, up_z))
+
+
+def observation(xp, qpos, qvel, measured_wheels, last_encoder, pitch_target):
+    # The ideal fused gravity observation is the same assumption used in B2.
+    roll, pitch = attitude(xp, qpos)
+    gx, gy, gz = qvel[3:6]
+    encoder = xp.rint(xp.rad2deg(qpos[measured_wheels]))
+    rates = xp.deg2rad(encoder - last_encoder) / WRITE_DT
+    mean, diff = xp.mean(rates), (rates[1] - rates[0])/2
+    features = xp.stack((xp.ones_like(roll), roll, pitch - pitch_target, gx, -gy, gz,
+                         mean, diff, mean*roll, mean*gz, mean*gx))
+    return features * xp.asarray(FEATURE_SCALE), encoder
+
+
+def duty_command(xp, weights, features, cap):
+    common, differential = weights @ features
+    return xp.clip(xp.stack((common-differential, common+differential)), -cap, cap)
+
+
+def seeded_weights(diameter):
+    """Initialize from the existing B2 policy when this sphere was screened."""
+    evidence = json.loads(BASELINE.read_text())
+    weights = np.zeros((2, len(FEATURE_NAMES)), dtype=np.float32)
+    rows = evidence["B2"]["results"]
+    if str(diameter) in rows:
+        gains = np.asarray(rows[str(diameter)]["best"]["gains"])
+        weights[0, [2, 4, 6]] = gains[:3] / np.asarray(FEATURE_SCALE)[[2, 4, 6]]
+        weights[1, [1, 3, 5]] = gains[3:] / np.asarray(FEATURE_SCALE)[[1, 3, 5]]
+    return weights
+
+
+def make_rollout(trial, model, writes):
+    addresses = jnp.asarray(trial.wheel_angles)
+    rates = jnp.asarray(trial.wheel_rates)
+    pitch_target = float(imu_attitude_at_rest(trial)[1])
+    advance = raw_tick(trial.drive)
+    cap = trial.plant.duty_limit
+    left, right, caster = trial.supports
+
+    def support(data):
+        contact = data._impl.contact
+        a, b = contact.geom.T
+        sphere = (a == trial.ball_geom) | (b == trial.ball_geom)
+        floor = (a == trial.floor) | (b == trial.floor)
+        other = jnp.where(a == trial.ball_geom, b, a)
+        # All stock sphere pairs are elliptic, so the first constraint row
+        # of each contact is its normal force.
+        addresses = jnp.asarray(contact.efc_address)
+        active = (addresses >= 0) & (contact.dist < contact.includemargin)
+        loaded = active & (data._impl.efc_force[jnp.maximum(addresses, 0)] > .01)
+        chassis = jnp.any(active & ((floor & ~sphere)
+                          | (sphere & ~floor & (other != left) & (other != right) & (other != caster))))
+        return (~chassis & jnp.any(loaded & sphere & (other == left))
+                         & jnp.any(loaded & sphere & (other == right)))
+
+    def rollout(data, motor, weights):
+        encoder = jnp.rint(jnp.rad2deg(data.qpos[addresses]))
+        initial = (data, motor, encoder, jnp.bool_(True), jnp.int32(0), jnp.float32(0.))
+
+        def write(carry, _):
+            data, motor, encoder, live, ticks, reward = carry
+            features, encoder = observation(jnp, data.qpos, data.qvel, addresses, encoder, pitch_target)
+            command = duty_command(jnp, weights, features, cap)
+
+            def tick(carry, _):
+                data, motor, live, ticks = carry
+                motor, torque = advance(motor, jnp.where(live, command, 0.), data.qvel[rates])
+                data = mjx.step(model, data.replace(ctrl=torque))
+                # mjx.step's forces describe the starting pose of this tick.
+                live = live & support(data)
+                return (data, motor, live, ticks + live), None
+
+            (data, motor, live, ticks), _ = jax.lax.scan(
+                tick, (data, motor, live, ticks), None, length=TICKS_PER_WRITE)
+            cost = .2*features[1]**2 + .07*features[2]**2 + .02*jnp.sum(features[3:6]**2)
+            reward += jnp.where(live, .2*jnp.exp(-cost) - .01*jnp.sum(command**2), 0.)
+            return (data, motor, encoder, live, ticks, reward), None
+
+        (data, _, _, live, ticks, reward), _ = jax.lax.scan(write, initial, None, length=writes)
+        # Account for the final post-integration pose in the hold duration.
+        valid_end = support(mjx.forward(model, data))
+        ticks = jnp.maximum(0, ticks - (live & ~valid_end))
+        return ticks * SHIELD_DT, (ticks + reward*TICKS_PER_WRITE) * SHIELD_DT
+
+    return jax.jit(jax.vmap(jax.vmap(rollout, in_axes=(0, 0, None)), in_axes=(None, None, 0)))
+
+
+def starts(trial, angles):
+    data, motors = [], []
+    for roll, pitch in angles:
+        trial.reset(roll_deg=roll, pitch_deg=pitch)
+        data.append(mjx.put_data(trial.model, trial.data, impl="jax"))
+        motors.append(snapshot(trial.drive))
+    return tuple(jax.tree.map(lambda *arrays: jnp.stack(arrays), *rows) for rows in (data, motors))
+
+
+def native_replay(trial, weights, angle, duration):
+    trial.reset(roll_deg=angle[0], pitch_deg=angle[1])
+    data, model, drive = trial.data, trial.model, trial.drive
+    pitch_target = float(imu_attitude_at_rest(trial)[1])
+    last_encoder = np.rint(np.rad2deg(data.qpos[trial.wheel_angles]))
+    force = np.zeros(6)
+    count = 0
+    peak = 0.
+    reason = "window_complete"
+    ball_start = data.xpos[trial.sphere, :2].copy()
+    for tick in range(round(duration / SHIELD_DT)):
+        if tick % TICKS_PER_WRITE == 0:
+            features, last_encoder = observation(
+                np, data.qpos, data.qvel, trial.wheel_angles, last_encoder, pitch_target)
+            command = duty_command(np, weights, features, drive.duty_limit)
+            drive.command(command, data.qpos[trial.wheel_angles])
+        data.ctrl[:] = drive.advance(data.qvel[trial.wheel_rates])
+        mujoco.mj_step(model, data, trial.physics_per_tick)
+        mujoco.mj_forward(model, data)
+        mask = support_signature(trial, force)
+        roll, _ = attitude(np, data.qpos)
+        peak = max(peak, abs(float(roll)))
+        if mask < 0 or mask & 3 != 3:
+            reason = "chassis_contact" if mask < 0 else "driven_tire_liftoff"
+            break
+        count += 1
+    return {"start_deg": list(angle), "hold_s": count * SHIELD_DT, "reason": reason,
+            "peak_abs_roll_deg": np.rad2deg(peak),
+            "sphere_displacement_m": float(np.linalg.norm(data.xpos[trial.sphere, :2] - ball_start))}
+
+
+def write_report(path, report):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    temporary.replace(path)
+
+
+def train(args):
+    trial = Trial(Ball(diameter_mm=args.diameter))
+    if not trial.geometry()["valid"]:
+        raise ValueError("the sphere does not have a collision-clear three-contact start")
+    model = mjx.put_model(trial.model, impl="jax")
+    angles = [(0., 0.), (-args.perturb, 0.), (args.perturb, 0.),
+              (0., -args.perturb), (0., args.perturb)]
+    data, motor = starts(trial, angles)
+    rollout = make_rollout(trial, model, args.writes)
+    rng = np.random.default_rng(args.seed)
+    mean = seeded_weights(args.diameter)
+    if args.resume:
+        previous = json.loads(args.resume.read_text())
+        if previous["features"] != list(FEATURE_NAMES):
+            raise ValueError("checkpoint features do not match this policy")
+        mean = np.asarray(previous["weights"], dtype=np.float32)
+
+    spread = np.full_like(mean, args.spread)
+    best = mean.copy()
+    best_score = -np.inf
+    args.out.mkdir(parents=True, exist_ok=False)
+    report = {"backend": jax.default_backend(), "devices": [str(d) for d in jax.devices()],
+              "mujoco": mujoco.__version__, "jax": jax.__version__,
+              "ball": asdict(trial.ball), "duty_cap": trial.plant.duty_limit, "seed": args.seed,
+              "features": list(FEATURE_NAMES), "angles_deg": angles,
+              "write_interval_s": WRITE_DT, "physics_dt_s": SHIELD_DT,
+              "writes_per_trial": args.writes, "population": args.population, "iterations": []}
+    target = args.out / "policy.json"
+
+    for generation in range(args.generations):
+        proposals = (mean + spread*rng.standard_normal((args.population, *mean.shape))).astype(np.float32)
+        proposals[0] = best
+        start = perf_counter()
+        hold, fitness = (np.asarray(x) for x in rollout(data, motor, proposals))
+        score = .6*np.min(fitness, axis=1) + .4*np.mean(fitness, axis=1)
+        ranking = np.argsort(score)[::-1]
+        leader = ranking[0]
+        if score[leader] > best_score:
+            best, best_score = proposals[leader].copy(), score[leader]
+        elite = proposals[ranking[:max(2, args.population // 5)]]
+        mean = .25*mean + .75*np.mean(elite, axis=0)
+        spread = np.maximum(.006, .25*spread + .75*np.std(elite, axis=0))
+        result = {"generation": generation, "score": float(score[leader]),
+                  "mjx_hold_s": hold[leader].tolist(), "elapsed_s": perf_counter()-start}
+        report["iterations"].append(result)
+        report["weights"] = best.tolist()
+        write_report(target, report)
+        print(json.dumps(result), flush=True)
+
+    duration = args.replay_seconds
+    held_out = [(0., 0.), *HELD_OUT]
+    report["native_replay_s"] = duration
+    report["native_replay"] = [native_replay(trial, best, angle, duration) for angle in held_out]
+    write_report(target, report)
+    print(json.dumps({"native_replay": report["native_replay"]}), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--diameter", type=int, default=300)
+    parser.add_argument("--writes", type=int, default=75)
+    parser.add_argument("--population", type=int, default=24)
+    parser.add_argument("--generations", type=int, default=10)
+    parser.add_argument("--seed", type=int, default=151)
+    parser.add_argument("--perturb", type=float, default=.6, help="training perturbation magnitude in degrees")
+    parser.add_argument("--spread", type=float, default=.065)
+    parser.add_argument("--replay-seconds", type=float, default=3.)
+    parser.add_argument("--resume", type=Path)
+    parser.add_argument("--require-gpu", action="store_true")
+    args = parser.parse_args()
+    if args.population < 4 or min(args.writes, args.generations, args.replay_seconds, args.spread) <= 0:
+        parser.error("use at least four candidates and positive write, generation, replay and spread settings")
+    if args.require_gpu and jax.default_backend() not in ("gpu", "rocm", "cuda"):
+        parser.error("a GPU backend is required")
+    train(args)
+
+
+if __name__ == "__main__":
+    main()

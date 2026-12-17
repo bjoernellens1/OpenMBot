@@ -283,3 +283,30 @@ first chassis strike moved from 1.722 s to 1.719 s. In the strike replay,
 only 49.45% of individual contact masks agreed, despite the close first
 strike and peak pitch. Keep native MuJoCo as the training reference for
 the detailed contact-based reward. [Raw timing and replay evidence](../../docs/evidence/2026-12-17/mjx-stock-locomotion.json)
+
+## Parallel ball policy search
+
+The optional MJX learner searches common and differential duty feedback with
+a cross-entropy update. Each population member runs on the same initial states
+in parallel. The simulator uses the B0 free sphere, stock collision meshes
+and raw shield timing. The policy sees sampled ideal fused gravity, gyro and
+quantized wheel encoders. It has no ball pose, tire loads or world position
+input. It starts from the B2 gains for the registered diameters and keeps
+the 23% duty cap.
+
+Use the MJX environment documented above. The short smoke compiles the full
+model and checks the training, checkpoint and native runner together.
+
+```sh
+JAX_PLATFORMS=rocm XLA_PYTHON_CLIENT_PREALLOCATE=false /tmp/mbot-mjx/bin/python \
+  -m sim.mujoco.ball_learning --require-gpu --population 4 --generations 1 \
+  --writes 3 --out /tmp/mbot-ball-smoke
+```
+
+For a longer search, increase the population, generations and writes.
+`policy.json` records the seed, sphere, weights and MJX hold per start after
+each generation. The final candidate replays on native MuJoCo from rest and
+from the four B2 held-out ±5° perturbations. Use `--resume` to seed another
+population with saved weights and `--replay-seconds` to lengthen the native
+evaluation. A short hold or an MJX score alone does not establish stable
+balance. The native replay checks loaded tire contact at every millisecond.
