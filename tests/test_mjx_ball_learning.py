@@ -91,6 +91,23 @@ def test_pitch_recovery_settles_after_entering_the_pitch_band_and_then_expires()
     np.testing.assert_array_equal(recovery(features, 0), np.zeros(2))
 
 
+def test_pitch_settling_uses_roll_rate_wheel_difference_and_coupled_tilt():
+    checkpoint = json.loads(PITCH_CHECKPOINT.read_text())
+    checkpoint["common_differential_pulse"] = np.zeros((len(checkpoint["pulse_knot_s"]), 2))
+    checkpoint["common_differential_feedback"] = np.zeros((2, 3))
+    settling = np.zeros((2, 8))
+    settling[0, 5] = 1.
+    settling[1, 6:] = (1., 1.)
+    checkpoint["common_differential_settling"] = settling
+    recovery = PitchRecovery(checkpoint)
+    features = np.zeros(len(ball_learning.FEATURE_NAMES))
+    features[2] = -.85
+    recovery(features, 0)
+    features[[1, 2, 3, 7]] = (.2, -.4, -.1, .3)
+    np.testing.assert_allclose(recovery(features, 600), (0., 0.))
+    np.testing.assert_allclose(recovery(features, 820), (-.1, .22))
+
+
 def test_moving_roll_capture_records_the_release_and_raw_duties():
     with io.StringIO() as trace:
         report = replay_capture(angle=(5., 0.), inward_roll_rate=6., duration=.1,
