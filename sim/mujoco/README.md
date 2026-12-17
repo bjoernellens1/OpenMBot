@@ -247,6 +247,29 @@ tyres remain supported in each 0.7 s load check. The measurements describe
 the simulation. A physical ball requires measured load and rebound data
 before its contact parameters can be calibrated.
 
+At the same diameter and mass, the table shows how the simulated ball
+responds to softer and firmer contacts. Use the same `--contact-time-s`
+and `--contact-damping-ratio` with `ball_compliance` and `ball_course`.
+
+| Contact setting | Time constant (s) | Damping ratio | Floor compression under load (mm) | Rebound from 50 mm (mm) |
+| --- | ---: | ---: | ---: | ---: |
+| Firmer | 0.054 | 0.40 | 0.52 | 2.87–2.92 |
+| Nominal | 0.072 | 0.38 | 0.67 | 3.35–3.40 |
+| Softer | 0.090 | 0.36 | 0.82 | 3.93–3.94 |
+
+Both turns at 1 ms and 0.5 ms passed at all three settings with the same
+controller. Each held contact, traveled 1.11–1.17 m along the sonar heading,
+finished within 2.1 degrees of the target yaw, and ended with at least
+2.48 seconds of steady balance. The softer ball had the shortest steady
+intervals in right turns. Relating these settings to inflation pressure
+requires measurements on a physical ball.
+[Drop, load and paired course results](../../docs/evidence/2026-12-17/stock-inflatable-contact-envelope.json)
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --turn right --dt .0005 \
+  --contact-time-s .090 --contact-damping-ratio .36 --out /tmp/mbot-ball-soft-course
+```
+
 Use the same geometry and contact settings in the training entry point.
 
 ```sh
