@@ -13,6 +13,7 @@ import numpy as np
 
 from sim.mujoco.flip_env import PHYSICS_DT, STEPS_PER_ACTION
 from sim.mujoco.locomotion import BOTH_TIRES, CHASSIS, FeedbackReplay, Locomotion, generate_capture_corpus
+from sim.mujoco.mjx_drive import raw_tick, snapshot
 
 
 HOLD_TOLERANCE_S = .050
@@ -31,7 +32,7 @@ def fixture(env, writes):
     for name in CASES:
         env.reset(snapshot=capture if name == "capture" else None)
         drive = env.drive
-        motor = tuple(np.copy(getattr(drive, key)) for key in ("commands", "tick_ms", "duty", "voltage"))
+        motor = snapshot(drive)
         starts.append((mjx.put_data(env.model, env.data, impl="jax"), motor))
         feedback = FeedbackReplay()
         actions, samples = [], []
@@ -54,13 +55,7 @@ def fixture(env, writes):
 
 def make_rollout(env, model):
     """Run the raw-duty shield delay, voltage and torque model inside the 1 kHz scan."""
-    drive = env.drive
-    plant = drive.plant
-    delay = jnp.array(drive.delay)
-    low = jnp.array(drive.low_fraction)
-    high = jnp.array(drive.high_fraction)
-    lag = jnp.array(drive.lag)
-    sides = jnp.arange(2)
+    advance = raw_tick(env.drive)
     floor = env.floor
     support = jnp.array(env.support_geom)
     wheel_start, wheel_stop = env.wheel_qvel.start, env.wheel_qvel.stop
@@ -74,34 +69,20 @@ def make_rollout(env, model):
     def rollout(start, actions):
         def write(carry, target):
             def tick(carry, _):
-                data, commands, ms, duty, voltage = carry
-                index = ms % commands.shape[0]
-                commands = commands.at[index].set(target)
-                requested = commands[(index - delay) % commands.shape[0], sides]
-                duty = duty + jnp.clip(requested - duty, -.05, .05)
-                fraction = jnp.abs(duty)
-                normalized = low*jnp.minimum(fraction, .23) + high*jnp.maximum(fraction-.23, 0)
-                voltage = voltage + lag*(jnp.copysign(normalized, duty) - voltage)
-                rate = data.qvel[wheel_start:wheel_stop]
-                torque = plant.stall_torque_nm * (voltage - rate/drive.free_speed)
-                limit = jnp.where(torque*rate < 0, plant.brake_torque_nm, plant.stall_torque_nm)
-                torque = jnp.clip(torque, -limit, limit)
-                coasting = duty == 0
-                voltage = jnp.where(coasting, 0., voltage)
-                torque = jnp.where(coasting, jnp.clip(-plant.coast_damping * rate,
-                                                     -plant.brake_torque_nm, plant.brake_torque_nm), torque)
+                data, motor = carry
+                motor, torque = advance(motor, target, data.qvel[wheel_start:wheel_stop])
                 data = mjx.step(model, data.replace(ctrl=torque))
 
                 # step carries contacts at the pose before integration, and qpos after it.
                 mask = contact_mask(data._impl.contact)
                 w, x, y, z = data.qpos[3:7]
                 pitch = jnp.rad2deg(jnp.arctan2(2*(x*z-w*y), 1-2*(x*x+y*y)))
-                return (data, commands, ms + 1, duty, voltage), (mask, pitch, data.qpos[:2], torque)
+                return (data, motor), (mask, pitch, data.qpos[:2], torque)
 
             return jax.lax.scan(tick, carry, None, length=STEPS_PER_ACTION)
 
         data, motor = start
-        (end, *_), trace = jax.lax.scan(write, (data, *motor), actions)
+        (end, _), trace = jax.lax.scan(write, (data, motor), actions)
         # Match the native scorer's post-integration contacts at each tick by
         # using the next tick's contacts and querying the final pose once.
         final = mjx.collision(model, mjx.kinematics(model, end))
