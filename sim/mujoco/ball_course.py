@@ -132,13 +132,9 @@ class CourseFeedback(StationaryFeedback):
         return rate
 
     def command_on_course(self, encoder, drive, elapsed):
-        if elapsed >= self.course.stop_s and self.stop_anchor is None:
-            self.stop_anchor = self.position.copy()
-            self.previous_rate = self.state[self.wheel_rates].copy()
-            self.alpha = self.stop_alpha
+        if self.stop_anchor is not None or elapsed >= self.course.stop_s:
+            return self.command_stopped(encoder, drive.voltage, drive.commands, drive.tick_ms)
         super().command(encoder, drive.voltage, drive.commands, drive.tick_ms)
-        if self.stop_anchor is not None:
-            return self._stop_command()
 
         speed, yaw_rate = self.course.reference(elapsed)
         last_speed, last_rate = self.previous_reference
@@ -152,6 +148,15 @@ class CourseFeedback(StationaryFeedback):
         ref = ({name: values((speed, yaw_rate)) for name, values in self.references.items()}
                if abs(speed)>1e-9 or abs(yaw_rate)>1e-9 else self.rest)
         return self._tracking_command(ref)
+
+    def command_stopped(self, encoder, voltage, command_history, tick):
+        """Keep the stopped controller's observer current and return its duty request."""
+        if self.stop_anchor is None:
+            self.stop_anchor = self.position.copy()
+            self.previous_rate = self.state[self.wheel_rates].copy()
+            self.alpha = self.stop_alpha
+        super().command(encoder, voltage, command_history, tick)
+        return self._stop_command()
 
     def _tracking_command(self, reference):
         n, s = self.nv, self.sphere_rate

@@ -14,6 +14,7 @@ from sim.mujoco import ball_learning, ball_stationary
 from sim.mujoco.ball_capture import PITCH_CHECKPOINT, PitchRecovery, replay_capture
 from sim.mujoco.ball_learning import observation
 from sim.mujoco.ball_navigation import CHECKPOINT, calibrate_rest_imu, replay
+from sim.mujoco.ball_push_recovery import replay_push
 from sim.mujoco.drive import MotorPlant, ShieldDrive
 from sim.mujoco.mjx_drive import raw_tick, snapshot
 
@@ -70,6 +71,21 @@ def test_refined_stationary_cli_roll_recovery_holds_through_a_2_45_degree_tilt(t
     assert report["terminal_quiet_s"] > 6.
     assert report["max_drift_m"] < .12
     assert report["max_applied_duty"] <= .23
+
+
+def test_large_ball_push_recovery_hands_back_to_stopped_feedback():
+    pulse = dict(force_xy=(0., 1.2), duration=32., push_at=2.8, push_duration=.15, dt=.0005)
+    baseline = replay_push(**pulse, baseline=True)
+    recovery = replay_push(**pulse)
+    assert baseline["reason"] == "driven_tire_liftoff"
+    assert recovery["reason"] == "window_complete"
+    assert recovery["hold_s"] == pytest.approx(32.)
+    assert recovery["push_target"] == "sphere"
+    assert pulse["push_at"] < recovery["recovery_start_s"] < recovery["stop_handoff_s"]
+    assert recovery["terminal_quiet_s"] >= 2.
+    assert recovery["max_drift_m"] <= .10
+    assert abs(recovery["final_heading_deg"]) < 5.
+    assert recovery["max_applied_duty"] <= .23
 
 
 def test_raw_tick_preserves_delay_slew_and_braking():

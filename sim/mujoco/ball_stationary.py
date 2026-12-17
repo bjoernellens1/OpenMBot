@@ -198,7 +198,9 @@ class RollRecovery(StationaryFeedback):
 
 
 def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bias=(0., 0., 0.),
-           push=(0., 0., 0., 0.), inward_roll_rate=0., yaw_rate=0., trace=None):
+           push=(0., 0., 0., 0.), inward_roll_rate=0., yaw_rate=0., trace=None,
+           push_target="chassis", push_start_s=PUSH_START_S, push_duration_s=PUSH_DURATION_S,
+           controller_factory=None, quiet_yaw_rate_deg_s=math.inf):
     """Replay the fixed calibration. Simulator truth is used to measure the result."""
     ball = Ball(**checkpoint["ball"])
     trial = (MovingRelease(ball, inward_roll_rate, yaw_rate, dt=dt)
@@ -206,7 +208,9 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
     data, model, drive = trial.data, trial.model, trial.drive
     trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1])
     controller_type = RollRecovery if "roll_recovery" in checkpoint else StationaryFeedback
-    controller = None if motor_off else controller_type(trial, checkpoint)
+    controller = None if motor_off else (controller_factory or controller_type)(trial, checkpoint)
+    push_body = {"chassis": trial.chassis, "sphere": trial.sphere}[push_target]
+    quiet_yaw_rate = math.radians(quiet_yaw_rate_deg_s)
     if checkpoint["duty_cap"] != drive.duty_limit:
         raise ValueError("checkpoint duty cap differs from the stock replay model")
     bias = np.asarray(bias)
@@ -217,11 +221,11 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
     force = np.zeros(6)
     normal_loads = np.zeros(len(SUPPORTS)) if trace is not None else None
     count = 0
-    drift = peak_tilt = peak_yaw = quiet = peak_duty = 0.
+    drift = peak_tilt = peak_yaw = quiet = peak_duty = heading = 0.
     reason = "window_complete"
     for tick in range(round(duration / SHIELD_DT)):
-        phase = (tick*SHIELD_DT-PUSH_START_S)/PUSH_DURATION_S
-        data.xfrc_applied[trial.chassis] = wrench*np.sin(np.pi*phase)**2 if 0. < phase < 1. else 0.
+        phase = (tick*SHIELD_DT-push_start_s)/push_duration_s
+        data.xfrc_applied[push_body] = wrench*np.sin(np.pi*phase)**2 if 0. < phase < 1. else 0.
         if controller is not None and tick % IMU_TICKS == 0:
             controller.sample(*simulated_imu(data, bias))
         if tick % TICKS_PER_WRITE == 0:
@@ -245,13 +249,14 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
             reason = "chassis_contact" if mask < 0 else "driven_tire_liftoff"
             break
         count += 1
-        yaw = abs(math.degrees(math.atan2(data.xmat[trial.chassis, 3], data.xmat[trial.chassis, 0])))
+        heading = math.degrees(math.atan2(data.xmat[trial.chassis, 3], data.xmat[trial.chassis, 0]))
         lean = math.degrees(np.linalg.norm(np.asarray(attitude(np, data.qpos))-target_tilt))
         speed = float(np.linalg.norm(data.qvel[sphere_rate:sphere_rate+2]))
         drift = max(drift, float(np.linalg.norm(data.qpos[trial.ball_qpos:trial.ball_qpos+2]-start)))
         peak_tilt = max(peak_tilt, lean)
-        peak_yaw = max(peak_yaw, yaw)
-        quiet = quiet+SHIELD_DT if speed < .010 and yaw < 5. and lean < .6 else 0.
+        peak_yaw = max(peak_yaw, abs(heading))
+        calm = speed < .010 and abs(heading) < 5. and lean < .6 and abs(data.qvel[5]) < quiet_yaw_rate
+        quiet = quiet+SHIELD_DT if calm else 0.
     if motor_off:
         controller_name = "off"
     elif "roll_recovery" in checkpoint:
@@ -272,13 +277,15 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
         "accelerometer_bias_mps2": np.asarray(bias).tolist(),
         "push_force_xy_n": push[:2],
         "push_torque_xy_nm": push[2:],
-        "push_start_s": PUSH_START_S,
-        "push_duration_s": PUSH_DURATION_S,
+        "push_target": push_target,
+        "push_start_s": push_start_s,
+        "push_duration_s": push_duration_s,
         "hold_s": count*SHIELD_DT,
         "reason": reason,
         "max_drift_m": drift,
         "peak_tilt_departure_deg": peak_tilt,
         "peak_abs_heading_deg": peak_yaw,
+        "final_heading_deg": heading,
         "terminal_quiet_s": quiet,
         "max_applied_duty": peak_duty,
     }
