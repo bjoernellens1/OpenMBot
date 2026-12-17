@@ -149,14 +149,23 @@ class CourseFeedback(StationaryFeedback):
                if abs(speed)>1e-9 or abs(yaw_rate)>1e-9 else self.rest)
         return self._tracking_command(ref)
 
-    def command_stopped(self, encoder, voltage, command_history, tick):
+    def command_stopped(self, encoder, voltage, command_history, tick, *,
+                        return_speed=0., tracking_blend=0.):
         """Keep the stopped controller's observer current and return its duty request."""
         if self.stop_anchor is None:
             self.stop_anchor = self.position.copy()
             self.previous_rate = self.state[self.wheel_rates].copy()
             self.alpha = self.stop_alpha
         super().command(encoder, voltage, command_history, tick)
-        return self._stop_command()
+        if return_speed <= 0. or tracking_blend <= 0.:
+            return self._stop_command()
+
+        measured_state = self.state.copy()
+        stopped = self._stop_command()
+        self.state[:] = measured_state
+        self.path_position[:] = self.position
+        reference = {name: values((return_speed, 0.)) for name, values in self.references.items()}
+        return (1.-tracking_blend)*stopped+tracking_blend*self._tracking_command(reference)
 
     def _tracking_command(self, reference):
         n, s = self.nv, self.sphere_rate

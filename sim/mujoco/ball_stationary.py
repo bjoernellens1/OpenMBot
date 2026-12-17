@@ -200,7 +200,7 @@ class RollRecovery(StationaryFeedback):
 def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bias=(0., 0., 0.),
            push=(0., 0., 0., 0.), inward_roll_rate=0., yaw_rate=0., trace=None,
            push_target="chassis", push_start_s=PUSH_START_S, push_duration_s=PUSH_DURATION_S,
-           controller_factory=None, quiet_yaw_rate_deg_s=math.inf):
+           additional_pushes=(), controller_factory=None, quiet_yaw_rate_deg_s=math.inf):
     """Replay the fixed calibration. Simulator truth is used to measure the result."""
     ball = Ball(**checkpoint["ball"])
     trial = (MovingRelease(ball, inward_roll_rate, yaw_rate, dt=dt)
@@ -214,7 +214,11 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
     if checkpoint["duty_cap"] != drive.duty_limit:
         raise ValueError("checkpoint duty cap differs from the stock replay model")
     bias = np.asarray(bias)
-    wrench = np.array((push[0], push[1], 0., push[2], push[3], 0.))
+    pulses = ((push_start_s, push_duration_s, push), *additional_pushes)
+    wrenches = [
+        (start, width, np.array((fx, fy, 0., tx, ty, 0.)))
+        for start, width, (fx, fy, tx, ty) in pulses
+    ]
     start = data.qpos[trial.ball_qpos:trial.ball_qpos+2].copy()
     target_tilt = np.asarray(attitude(np, checkpoint["equilibrium_qpos"]))
     sphere_rate = int(model.joint("sphere_free").dofadr[0])
@@ -224,8 +228,12 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
     drift = peak_tilt = peak_yaw = quiet = peak_duty = heading = 0.
     reason = "window_complete"
     for tick in range(round(duration / SHIELD_DT)):
-        phase = (tick*SHIELD_DT-push_start_s)/push_duration_s
-        data.xfrc_applied[push_body] = wrench*np.sin(np.pi*phase)**2 if 0. < phase < 1. else 0.
+        applied = data.xfrc_applied[push_body]
+        applied[:] = 0.
+        for pulse_start, width, wrench in wrenches:
+            phase = (tick*SHIELD_DT-pulse_start)/width
+            if 0. < phase < 1.:
+                applied += wrench*np.sin(np.pi*phase)**2
         if controller is not None and tick % IMU_TICKS == 0:
             controller.sample(*simulated_imu(data, bias))
         if tick % TICKS_PER_WRITE == 0:
@@ -280,6 +288,10 @@ def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bia
         "push_target": push_target,
         "push_start_s": push_start_s,
         "push_duration_s": push_duration_s,
+        "additional_pushes": [
+            {"start_s": pulse_start, "duration_s": width, "force_xy_n": force[:2], "torque_xy_nm": force[2:]}
+            for pulse_start, width, force in pulses[1:]
+        ],
         "hold_s": count*SHIELD_DT,
         "reason": reason,
         "max_drift_m": drift,

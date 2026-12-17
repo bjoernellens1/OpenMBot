@@ -88,6 +88,22 @@ def test_large_ball_push_recovery_hands_back_to_stopped_feedback():
     assert recovery["max_applied_duty"] <= .23
 
 
+def test_large_ball_recovery_can_rearm_for_a_second_shove():
+    sequence = dict(force_xy=(0., 1.2), duration=40., push_at=2.8, dt=.0005,
+                    additional_pushes=[(15., .15, (0., 1.24))])
+    previous = replay_push(**sequence, single_recovery=True)
+    repeat = replay_push(**sequence)
+    assert previous["reason"] == "driven_tire_liftoff"
+    assert repeat["reason"] == "window_complete"
+    assert repeat["hold_s"] == pytest.approx(40.)
+    first, second = repeat["recovery_starts_s"]
+    first_stop, second_stop = repeat["stop_handoffs_s"]
+    assert 2.8 < first < first_stop < 15. < second < second_stop
+    assert repeat["terminal_quiet_s"] >= 2.
+    assert repeat["max_drift_m"] <= .10
+    assert repeat["max_applied_duty"] <= .23
+
+
 def test_raw_tick_preserves_delay_slew_and_braking():
     drive = ShieldDrive(MotorPlant(duty_limit=.23))
     state = snapshot(drive)
