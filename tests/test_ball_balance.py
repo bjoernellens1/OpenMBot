@@ -77,6 +77,25 @@ def test_tire_collision_resolution_preserves_dimensions_and_support():
     assert refined.trace(np.zeros(2))["support"] == sorted(SUPPORTS)
 
 
+@pytest.mark.parametrize(("turns", "first"), [(5, 90.), (6, -90.)])
+def test_alternating_course_has_continuous_speed_and_expected_final_heading(turns, first):
+    from sim.mujoco.ball_course import AlternatingCourse, FIRST_SPEED, SECOND_SPEED
+
+    course = AlternatingCourse(turns, first)
+    sample_period = .1
+    references = np.asarray([course.reference(t) for t in np.arange(0., course.stop_s, sample_period)])
+    assert course.turn_count == turns
+    assert course.turn_deg == (first if turns % 2 else 0.)
+    assert references[:, 0].sum()*sample_period == pytest.approx(course.path_m, abs=1e-6)
+    assert references[:, 1].sum()*sample_period == pytest.approx(course.turn_deg, abs=1e-6)
+    assert course.reference(course.stop_s) == pytest.approx((0., 0.))
+    for i in range(1, turns):
+        boundary = course.turn_start_s+i*course.turn_period_s
+        expected = SECOND_SPEED if i % 2 else FIRST_SPEED
+        assert course.reference(boundary-.001)[0] == pytest.approx(expected)
+        assert course.reference(boundary+.001)[0] == pytest.approx(expected)
+
+
 def test_course_feedback_reference_loads_driven_tyres_on_smaller_ball():
     pytest.importorskip("jax")
     from sim.mujoco.ball_controls import support_signature
