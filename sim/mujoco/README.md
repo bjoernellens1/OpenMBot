@@ -444,12 +444,33 @@ and heading. Both controllers retain the stock 23% duty cap.
 ```
 
 In 16 paired native replays with varied compliance, mass, friction, IMU
-bias and push timing, the new controller held tyre support for 32 s in
+bias and push timing, the one-push controller held tyre support for 32 s in
 15 trials and met both the 10 cm peak-drift and 2 s steady-stop criteria
-in 14. With `--baseline`, the prior controller held four trials for 32 s
+in 14. With `--baseline`, the roll controller held four trials for 32 s
 and none met the drift and steady-stop criteria together. A 5° release
 from rest is still outside the demonstrated recovery range.
 [600 mm contact and paired push results](../../docs/evidence/2026-12-17/stock-inflatable-lateral-push-recovery.json)
+
+For a sequence of pushes, the controller can recover again after settling.
+If the recovery turn leaves the robot facing back toward the starting
+position, the course controller briefly rolls the ball toward that position
+at up to 12 mm/s before restoring the original heading. The return ramps in
+and backs off if the roll or roll rate grows.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_push_recovery --force 1.2 \
+  --push-at 2.8 --push-again 15 .15 0 1.24 --seconds 40 --dt .0005 \
+  --trace --out /tmp/mbot-large-ball-repeat-pushes
+```
+
+In 24 paired native replays, the two pulses varied in direction, timing
+and strength, with varied ball mass, compliance, friction and accelerometer
+bias. The new controller held tyre support for 40 s in 23 trials, finished
+with at least 2 s of steady balance in 22, and also stayed within 10 cm of
+the starting position in 21. Using `--single-recovery`, the earlier
+controller met all three criteria in eight trials. The repeat controller
+also passed all 16 cases from the original one-push screen.
+[Repeated-push and one-push replays](../../docs/evidence/2026-12-17/stock-inflatable-repeat-push-recovery.json)
 
 ### Two-speed forward course on the inflatable sphere
 
