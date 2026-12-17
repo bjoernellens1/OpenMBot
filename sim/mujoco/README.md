@@ -228,6 +228,36 @@ pitch trial held 1.475 s and the best periodic probe held 0.720 s. The tested
 control and sensing configuration did not open the classical-control or
 learning stages. [Ball geometry, contact and control evidence](../../docs/evidence/2026-12-17/stock-ball-balance.json)
 
+### Inflatable sphere
+
+The inflatable-sphere example uses thin-shell inertia and compliant contact
+at the tyres, caster, and floor. MuJoCo's contact time constant and damping
+ratio approximate local compression and rebound. Inflation pressure and
+changes in the shell's overall shape are outside this model.
+[MuJoCo contact model](https://mujoco.readthedocs.io/en/3.3.3/modeling.html#solver-parameters)
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_compliance
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_compliance --dt .0005
+```
+
+The 450 mm, 1.05 kg example rebounds 3.35–3.40 mm from a 50 mm drop. The
+floor contact compresses by about 0.67 mm under the robot, and both driven
+tyres remain supported in each 0.7 s load check. The measurements describe
+the simulation. A physical ball requires measured load and rebound data
+before its contact parameters can be calibrated.
+
+Use the same geometry and contact settings in the training entry point.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_learning \
+  --diameter 450 --mass 1.05 --inertia-factor 0.6666666666666666 \
+  --contact-time-s .072 --contact-damping-ratio .38 --out /tmp/mbot-inflatable-training
+```
+
+The saved checkpoint records the contact settings for native MuJoCo replay.
+[Compliance measurements and first recovery screen](../../docs/evidence/2026-12-17/stock-ball-inflatable-contact.json)
+
 ## Batched JAX/MJX rollout pilot
 
 The optional pilot runs the detailed stock model through MJX-JAX with the
