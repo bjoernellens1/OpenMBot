@@ -110,6 +110,26 @@ def test_course_feedback_reference_loads_driven_tyres_on_smaller_ball():
     assert support_signature(trial, np.zeros(6)) == 7
 
 
+def test_course_recovers_after_a_lateral_push_and_finishes_at_rest(tmp_path, monkeypatch):
+    pytest.importorskip("jax")
+    from sim.mujoco.ball_course import main
+
+    output = tmp_path / "course"
+    monkeypatch.setattr(sys, "argv", ["ball_course", "--diameter", "600", "--mass", "1.45",
+                                    "--turn", "left", "--recover-turns", "--hold-seconds", "3",
+                                    "--sphere-push", "32.816", ".12", "-.675", ".913",
+                                    "--out", str(output)])
+    main()
+    report = json.loads((output / "course.json").read_text())
+    assert report["turn_recovery_starts_s"] == pytest.approx([33.2], abs=.2)
+    assert report["reason"] == "window_complete"
+    assert report["signed_forward_m"] > 1.
+    assert report["peak_path_error_m"] < .10
+    assert report["heading_deg"] == pytest.approx(90., abs=5.)
+    assert report["terminal_quiet_s"] >= 2.
+    assert report["stop_drift_m"] < .02
+
+
 def test_stationary_trace_reports_loaded_contacts_at_finer_step():
     pytest.importorskip("jax")
     from sim.mujoco.ball_stationary import REFINED_CHECKPOINT, ROLL_CHECKPOINT, replay
