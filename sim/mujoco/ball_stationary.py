@@ -1,0 +1,207 @@
+"""Replay stock IMU and encoder feedback on the inflatable sphere."""
+
+import argparse
+from collections import deque
+from contextlib import nullcontext
+from dataclasses import asdict
+import json
+import math
+from pathlib import Path
+
+import mujoco
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from sim.mujoco.ball_balance import Ball, SHIELD_DT, Trial, WRITE_DT
+from sim.mujoco.ball_controls import support_signature
+from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
+from sim.mujoco.ball_navigation import IMU_DT, IMU_OFFSET, IMU_TICKS, simulated_imu
+
+
+CHECKPOINT = (Path(__file__).resolve().parents[2] /
+              "docs/evidence/2026-12-17/stock-inflatable-stationary-policy.json")
+UP = np.array((0., 0., 1.))
+PUSH_START_S = 1.6
+PUSH_DURATION_S = .1
+
+
+class StationaryFeedback:
+    """Estimate sphere motion using wheel contact geometry and sampled acceleration."""
+
+    def __init__(self, trial, checkpoint):
+        model = trial.model
+        reference = mujoco.MjData(model)
+        reference.qpos[:] = checkpoint["equilibrium_qpos"]
+        mujoco.mj_forward(model, reference)
+        self.orientation = Rotation.from_quat(reference.qpos[3:7], scalar_first=True)
+        center = reference.qpos[trial.ball_qpos:trial.ball_qpos+3]
+        self.reference_arm = reference.qpos[:3] - center
+        self.arm = self.orientation.inv().apply(self.reference_arm)
+        contacts = {}
+        for contact in reference.contact:
+            first, second = map(int, contact.geom)
+            if trial.ball_geom in (first, second):
+                contacts[second if first == trial.ball_geom else first] = contact.pos.copy()
+        spin_rows = []
+        wheel_rows = np.zeros((6, 2))
+        for wheel, (geom, joint) in enumerate(zip(trial.supports[:2], trial.wheels, strict=True)):
+            contact = contacts[geom]
+            contact_arm = self.orientation.inv().apply(contact - center)
+            spin_rows.append(np.cross(np.eye(3), contact_arm).T)
+            axle_arm = contact - reference.xanchor[joint.id]
+            wheel_rows[3*wheel:3*wheel+3, wheel] = self.orientation.inv().apply(
+                np.cross(reference.xaxis[joint.id], axle_arm))
+        self.wheel_to_spin = np.linalg.pinv(np.vstack(spin_rows)) @ wheel_rows
+        self.radius = trial.ball.radius
+        self.gravity = model.opt.gravity.copy()
+        self.nv = model.nv
+        self.sphere_rate = int(model.joint("sphere_free").dofadr[0])
+        self.wheel_rates = self.nv + np.array(trial.wheel_rates)
+        self.gain = np.asarray(checkpoint["duty_gain"])
+        self.delay = max(trial.drive.delay)
+        self.yaw_gain = checkpoint["yaw_gain"]
+        self.alpha = np.exp(-TICKS_PER_WRITE*SHIELD_DT/checkpoint["velocity_filter_s"])
+        self.encoders = deque(maxlen=checkpoint["encoder_window_writes"] + 1)
+        self.state = np.zeros(2*self.nv + 2 + 2*self.delay)
+        self.heading = 0.
+        self.velocity = np.zeros(3)
+        self.position = np.zeros(3)
+        self.last_accel = None
+        self.last_gyro = None
+        self.last_ball_velocity = None
+
+    def sample(self, tilt, gyro, accel):
+        roll, pitch = tilt
+        _, gy, gz = gyro
+        self.heading += IMU_DT*(gy*np.sin(roll) + gz*np.cos(roll))/np.cos(pitch)
+        self.rotation = Rotation.from_euler("ZYX", (self.heading, -pitch, roll))
+        angular_accel = np.zeros(3) if self.last_gyro is None else (gyro - self.last_gyro)/IMU_DT
+        linear = accel - np.cross(angular_accel, IMU_OFFSET) - np.cross(gyro, np.cross(gyro, IMU_OFFSET))
+        world_accel = self.rotation.apply(linear) + self.gravity
+        if self.last_accel is not None:
+            self.velocity += .5*IMU_DT*(world_accel + self.last_accel)
+        self.last_accel = world_accel
+        self.last_gyro = gyro
+
+    def command(self, encoder_degrees, voltage, command_history, tick):
+        self.encoders.append(np.deg2rad(encoder_degrees))
+        span = len(self.encoders) - 1
+        wheel_rate = (self.encoders[-1] - self.encoders[0])/(WRITE_DT*span) if span else np.zeros(2)
+        arm = self.rotation.apply(self.arm)
+        spin = self.rotation.apply(self.last_gyro + self.wheel_to_spin @ wheel_rate)
+        angular_velocity = np.cross(self.rotation.apply(self.last_gyro), arm)
+        self.velocity = self.alpha*self.velocity + (1.-self.alpha)*(
+            self.radius*np.cross(spin, UP) + angular_velocity)
+        ball_velocity = self.velocity - angular_velocity
+        if self.last_ball_velocity is not None:
+            self.position += .5*WRITE_DT*(ball_velocity + self.last_ball_velocity)
+        self.last_ball_velocity = ball_velocity
+
+        n, s = self.nv, self.sphere_rate
+        self.state[:3] = arm - self.reference_arm + self.position
+        self.state[3:6] = (self.orientation.inv()*self.rotation).as_rotvec()
+        self.state[s:s+3] = self.position
+        self.state[n:n+3] = self.velocity
+        self.state[n+3:n+6] = self.last_gyro
+        self.state[self.wheel_rates] = wheel_rate
+        self.state[n+s:n+s+3] = ball_velocity
+        self.state[n+s+3:n+s+6] = spin
+        self.state[2*n:2*n+2] = voltage
+        self.state[2*n+2:] = command_history[(tick + np.arange(-self.delay, 0)) % len(command_history)].ravel()
+        self.state[[5, n+5]] *= self.yaw_gain
+        return -(self.gain @ self.state)
+
+
+def replay(checkpoint, duration, *, motor_off=False, tilt=(0., 0.), bias=(0., 0., 0.),
+           push=(0., 0., 0., 0.), trace=None):
+    """Replay the fixed calibration. Simulator truth is used to measure the result."""
+    trial = Trial(Ball(**checkpoint["ball"]))
+    data, model, drive = trial.data, trial.model, trial.drive
+    trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1])
+    controller = None if motor_off else StationaryFeedback(trial, checkpoint)
+    if checkpoint["duty_cap"] != drive.duty_limit:
+        raise ValueError("checkpoint duty cap differs from the stock replay model")
+    bias = np.asarray(bias)
+    wrench = np.array((push[0], push[1], 0., push[2], push[3], 0.))
+    start = data.qpos[trial.ball_qpos:trial.ball_qpos+2].copy()
+    target_tilt = np.asarray(attitude(np, checkpoint["equilibrium_qpos"]))
+    sphere_rate = int(model.joint("sphere_free").dofadr[0])
+    force = np.zeros(6)
+    count = 0
+    drift = peak_tilt = peak_yaw = quiet = peak_duty = 0.
+    reason = "window_complete"
+    for tick in range(round(duration / SHIELD_DT)):
+        phase = (tick*SHIELD_DT-PUSH_START_S)/PUSH_DURATION_S
+        data.xfrc_applied[trial.chassis] = wrench*np.sin(np.pi*phase)**2 if 0. < phase < 1. else 0.
+        if controller is not None and tick % IMU_TICKS == 0:
+            controller.sample(*simulated_imu(data, bias))
+        if tick % TICKS_PER_WRITE == 0:
+            angles = data.qpos[trial.wheel_angles]
+            request = np.zeros(2) if controller is None else controller.command(
+                np.rint(np.rad2deg(angles)), drive.voltage, drive.commands, drive.tick_ms)
+            drive.command(request, angles)
+        data.ctrl[:] = drive.advance(data.qvel[trial.wheel_rates])
+        peak_duty = max(peak_duty, float(np.max(np.abs(drive.duty))))
+        mujoco.mj_step(model, data, trial.physics_per_tick)
+        mujoco.mj_forward(model, data)
+        mask = support_signature(trial, force)
+        supported = mask >= 0 and mask & 3 == 3
+        if trace is not None and (tick % TICKS_PER_WRITE == 0 or not supported):
+            trace.write(json.dumps({"time_s": (tick+1)*SHIELD_DT, "qpos": data.qpos.tolist(),
+                                    "duty": drive.duty.tolist(), "support": mask}) + "\n")
+        if not supported:
+            reason = "chassis_contact" if mask < 0 else "driven_tire_liftoff"
+            break
+        count += 1
+        yaw = abs(math.degrees(math.atan2(data.xmat[trial.chassis, 3], data.xmat[trial.chassis, 0])))
+        lean = math.degrees(np.linalg.norm(np.asarray(attitude(np, data.qpos))-target_tilt))
+        speed = float(np.linalg.norm(data.qvel[sphere_rate:sphere_rate+2]))
+        drift = max(drift, float(np.linalg.norm(data.qpos[trial.ball_qpos:trial.ball_qpos+2]-start)))
+        peak_tilt = max(peak_tilt, lean)
+        peak_yaw = max(peak_yaw, yaw)
+        quiet = quiet+SHIELD_DT if speed < .010 and yaw < 5. and lean < .6 else 0.
+    return {
+        "mujoco": mujoco.__version__,
+        "ball": asdict(trial.ball),
+        "controller": "off" if motor_off else "complementary_imu_encoder",
+        "duration_s": duration,
+        "start_tilt_deg": tilt,
+        "accelerometer_bias_mps2": np.asarray(bias).tolist(),
+        "push_force_xy_n": push[:2],
+        "push_torque_xy_nm": push[2:],
+        "push_start_s": PUSH_START_S,
+        "push_duration_s": PUSH_DURATION_S,
+        "hold_s": count*SHIELD_DT,
+        "reason": reason,
+        "max_drift_m": drift,
+        "peak_tilt_departure_deg": peak_tilt,
+        "peak_abs_heading_deg": peak_yaw,
+        "terminal_quiet_s": quiet,
+        "max_applied_duty": peak_duty,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--seconds", type=float, default=60.)
+    parser.add_argument("--motor-off", action="store_true")
+    parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--tilt", type=float, nargs=2, default=(0., 0.), metavar=("ROLL", "PITCH"))
+    parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
+    parser.add_argument("--push", type=float, nargs=4, default=(0., 0., 0., 0.),
+                        metavar=("FORCE_X", "FORCE_Y", "TORQUE_X", "TORQUE_Y"))
+    args = parser.parse_args()
+    if not all(math.isfinite(x) for x in (args.seconds, *args.tilt, *args.accel_bias, *args.push)) or args.seconds < SHIELD_DT:
+        parser.error("use finite inputs and a duration of at least one physics tick")
+    args.out.mkdir(parents=True, exist_ok=False)
+    checkpoint = json.loads(CHECKPOINT.read_text())
+    with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
+        result = replay(checkpoint, args.seconds, motor_off=args.motor_off, tilt=args.tilt,
+                        bias=args.accel_bias, push=args.push, trace=trace)
+    write_report(args.out/"replay.json", result)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
