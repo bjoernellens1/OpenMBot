@@ -1,0 +1,694 @@
+{
+  "mujoco_version": "3.14.0",
+  "geometry_pass": true,
+  "geometry": [
+    {
+      "radius_m": 0.03032,
+      "cad_deg": 26.80481964547665,
+      "cad_point_axle_m": [
+        -0.042,
+        0.02587565,
+        -0.01275000481
+      ],
+      "old_procedural": {
+        "pitch_deg": 26.595269115106202,
+        "parts": [
+          "side_plate_left",
+          "side_plate_right"
+        ],
+        "point_axle_m": [
+          -0.06479938322658065,
+          -0.044,
+          -0.0014653146848791323
+        ],
+        "axle_support_height_m": 0.03032
+      },
+      "procedural": {
+        "pitch_deg": 26.80482739596627,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_axle_m": [
+          -0.042,
+          -0.0130303,
+          -0.01275
+        ],
+        "axle_support_height_m": 0.03032
+      },
+      "slow_replay": {
+        "time_s": 0.401,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -0.031734714909101944,
+          0.02587560005486014,
+          -1.3845543258192948e-06
+        ],
+        "point_axle_m": [
+          -0.04199937506974681,
+          0.025875600054860136,
+          -0.012748764073588263
+        ],
+        "axle_support_height_m": 0.03032,
+        "contact_gap_m": -2.7691086516385896e-06,
+        "pitch_deg": 26.80982739596627
+      },
+      "cad_difference_deg": 7.75048962253777e-06,
+      "replay_difference_deg": 0.004999999999999005
+    },
+    {
+      "radius_m": 0.0319,
+      "cad_deg": 29.72979044165464,
+      "cad_point_axle_m": [
+        -0.042,
+        0.02587565,
+        -0.01275000481
+      ],
+      "old_procedural": {
+        "pitch_deg": 28.18742253109812,
+        "parts": [
+          "side_plate_left",
+          "side_plate_right"
+        ],
+        "point_axle_m": [
+          -0.06479938322658065,
+          -0.044,
+          -0.0014653146848791323
+        ],
+        "axle_support_height_m": 0.0319
+      },
+      "procedural": {
+        "pitch_deg": 29.729798379540448,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_axle_m": [
+          -0.042,
+          -0.0130303,
+          -0.01275
+        ],
+        "axle_support_height_m": 0.0319
+      },
+      "slow_replay": {
+        "time_s": 0.401,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -0.03014605490541984,
+          0.025875600054860143,
+          -1.3152311806893888e-06
+        ],
+        "point_axle_m": [
+          -0.041999347209724924,
+          0.025875600054860143,
+          -0.01274885774478323
+        ],
+        "axle_support_height_m": 0.0319,
+        "contact_gap_m": -2.6304623613787777e-06,
+        "pitch_deg": 29.734798379540447
+      },
+      "cad_difference_deg": 7.93788580821797e-06,
+      "replay_difference_deg": 0.004999999999999005
+    },
+    {
+      "radius_m": 0.03225,
+      "cad_deg": 30.39909261641462,
+      "cad_point_axle_m": [
+        -0.042,
+        0.02587565,
+        -0.01275000481
+      ],
+      "old_procedural": {
+        "pitch_deg": 28.543467473518106,
+        "parts": [
+          "side_plate_left",
+          "side_plate_right"
+        ],
+        "point_axle_m": [
+          -0.06479938322658065,
+          -0.044,
+          -0.0014653146848791323
+        ],
+        "axle_support_height_m": 0.03225
+      },
+      "procedural": {
+        "pitch_deg": 30.399100600020034,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_axle_m": [
+          -0.042,
+          -0.0130303,
+          -0.01275
+        ],
+        "axle_support_height_m": 0.03225
+      },
+      "slow_replay": {
+        "time_s": 0.401,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -0.029771335114888362,
+          0.025875600054860143,
+          -1.298879901045092e-06
+        ],
+        "point_axle_m": [
+          -0.04199934218889508,
+          0.025875600054860143,
+          -0.012748879545426297
+        ],
+        "axle_support_height_m": 0.03225,
+        "contact_gap_m": -2.597759802090184e-06,
+        "pitch_deg": 30.404100600020033
+      },
+      "cad_difference_deg": 7.983605414096928e-06,
+      "replay_difference_deg": 0.004999999999999005
+    }
+  ],
+  "policies": {
+    "wheelie": {
+      "source_sha256": "cc9592635857304d46f76c42e56f15ac959866e49b619cf84e6d64b0cb20910f",
+      "replay_settings": {
+        "plant": {
+          "low_duty_rpm": [
+            216.01,
+            224.21
+          ],
+          "voltage_lag_s": [
+            0.02401,
+            0.01645
+          ],
+          "delay_ms": [
+            0,
+            10
+          ],
+          "free_speed_rpm": 350.0,
+          "stall_torque_nm": 0.145,
+          "brake_torque_nm": 0.115,
+          "coast_damping": 0.002,
+          "duty_limit": 1.0
+        },
+        "horizon": 115,
+        "mode": "raw",
+        "tread_friction": 0.86,
+        "best_policy": {
+          "reverse_s": 0.4725992561491821,
+          "reverse_duty": 0.5329673051012991,
+          "launch_duty": 0.5,
+          "catch_deg": 4.548805214872723,
+          "target_deg": 7.455534664919573,
+          "feedforward": 0.2052999573207251,
+          "pitch_gain": 0.5444145237000594,
+          "rate_gain": 0.019613870914819878,
+          "speed_gain": 0.0305035459791404
+        }
+      }
+    },
+    "flip": {
+      "source_sha256": "c4c70403b9c7c569fb493ea9e7dab724f743958e2a526040ac822f43589f48eb",
+      "replay_settings": {
+        "plant": {
+          "low_duty_rpm": [
+            216.01,
+            224.21
+          ],
+          "voltage_lag_s": [
+            0.02401,
+            0.01645
+          ],
+          "delay_ms": [
+            0,
+            10
+          ],
+          "free_speed_rpm": 350.0,
+          "stall_torque_nm": 0.145,
+          "brake_torque_nm": 0.115,
+          "coast_damping": 0.002,
+          "duty_limit": 1.0
+        },
+        "horizon": 160,
+        "duty_knots": [
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      }
+    }
+  },
+  "replays": [
+    {
+      "control": "wheelie",
+      "trace": "wheelie-legacy-1ms.jsonl.gz",
+      "timestep_s": 0.001,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 2300,
+      "motor_writes": 115,
+      "mass_profile": "legacy",
+      "first_strike": null,
+      "peak_pitch_deg": 22.27980779938495,
+      "peak_tilt_deg": 22.27982618045811,
+      "strikes": 0,
+      "longest_two_tire_s": 0.269
+    },
+    {
+      "control": "wheelie",
+      "trace": "wheelie-legacy-0.5ms.jsonl.gz",
+      "timestep_s": 0.0005,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 2300,
+      "motor_writes": 115,
+      "mass_profile": "legacy",
+      "first_strike": null,
+      "peak_pitch_deg": 22.76513328183355,
+      "peak_tilt_deg": 22.76514581751593,
+      "strikes": 0,
+      "longest_two_tire_s": 0.272
+    },
+    {
+      "control": "wheelie",
+      "trace": "wheelie-legacy-0.25ms.jsonl.gz",
+      "timestep_s": 0.00025,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 2300,
+      "motor_writes": 115,
+      "mass_profile": "legacy",
+      "first_strike": null,
+      "peak_pitch_deg": 22.6618650280504,
+      "peak_tilt_deg": 22.661884235107593,
+      "strikes": 0,
+      "longest_two_tire_s": 0.27125
+    },
+    {
+      "control": "wheelie",
+      "trace": "wheelie-stock-1ms.jsonl.gz",
+      "timestep_s": 0.001,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 2300,
+      "motor_writes": 115,
+      "mass_profile": "stock",
+      "first_strike": null,
+      "peak_pitch_deg": 19.14628457471294,
+      "peak_tilt_deg": 19.14628808578112,
+      "strikes": 0,
+      "longest_two_tire_s": 0.247
+    },
+    {
+      "control": "wheelie",
+      "trace": "wheelie-stock-0.5ms.jsonl.gz",
+      "timestep_s": 0.0005,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 2300,
+      "motor_writes": 115,
+      "mass_profile": "stock",
+      "first_strike": null,
+      "peak_pitch_deg": 19.016586929866268,
+      "peak_tilt_deg": 19.016597708382267,
+      "strikes": 0,
+      "longest_two_tire_s": 0.247
+    },
+    {
+      "control": "wheelie",
+      "trace": "wheelie-stock-0.25ms.jsonl.gz",
+      "timestep_s": 0.00025,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 2300,
+      "motor_writes": 115,
+      "mass_profile": "stock",
+      "first_strike": null,
+      "peak_pitch_deg": 19.303257975931235,
+      "peak_tilt_deg": 19.303271651541685,
+      "strikes": 0,
+      "longest_two_tire_s": 0.2475
+    },
+    {
+      "control": "flip",
+      "trace": "flip-legacy-1ms.jsonl.gz",
+      "timestep_s": 0.001,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 3200,
+      "motor_writes": 160,
+      "mass_profile": "legacy",
+      "first_strike": {
+        "time_s": 1.7159999999999218,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -1.6457587926457016,
+          -0.10294630563105532,
+          -0.00015725401178679735
+        ],
+        "point_axle_m": [
+          -0.041919120609666134,
+          0.025875574634748943,
+          -0.01261513905257953
+        ],
+        "axle_support_height_m": 0.03222550479855764,
+        "contact_gap_m": -0.0003145080235735947,
+        "pitch_deg": 30.952036694785345,
+        "angular_momentum_before_kg_m2_s": [
+          -0.0008765956070634457,
+          -0.023612473408434136,
+          -0.004292367895053539
+        ],
+        "mechanical_energy_before_j": 0.3928330215981456,
+        "angular_momentum_after_kg_m2_s": [
+          -0.0038909112670180786,
+          -0.017407406910664718,
+          -0.0035322232414653812
+        ],
+        "mechanical_energy_after_j": 0.37455809433130816,
+        "noncontact_work_j": 0.02267472563188495,
+        "impact_window_s": 0.012,
+        "apparent_contact_energy_loss_j": 0.04094965289872238
+      },
+      "peak_pitch_deg": 44.38083325600041,
+      "peak_tilt_deg": 44.380833415492674,
+      "strikes": 33,
+      "longest_two_tire_s": 0.014
+    },
+    {
+      "control": "flip",
+      "trace": "flip-legacy-0.5ms.jsonl.gz",
+      "timestep_s": 0.0005,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 3200,
+      "motor_writes": 160,
+      "mass_profile": "legacy",
+      "first_strike": {
+        "time_s": 1.7154999999998666,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -1.650697649882461,
+          -0.11407986407137012,
+          -4.122632086091911e-05
+        ],
+        "point_axle_m": [
+          -0.041979169170442095,
+          0.025875568200795708,
+          -0.012714423066579331
+        ],
+        "axle_support_height_m": 0.032161592680195694,
+        "contact_gap_m": -8.245264172183821e-05,
+        "pitch_deg": 30.34921083923412,
+        "angular_momentum_before_kg_m2_s": [
+          -0.0008761127155163283,
+          -0.023712324986174028,
+          -0.004224891432794143
+        ],
+        "mechanical_energy_before_j": 0.38775235641025985,
+        "angular_momentum_after_kg_m2_s": [
+          -0.003727395288785434,
+          -0.01790539799407741,
+          -0.003653927558733034
+        ],
+        "mechanical_energy_after_j": 0.3741672004402852,
+        "noncontact_work_j": 0.024881507128255813,
+        "impact_window_s": 0.012,
+        "apparent_contact_energy_loss_j": 0.03846666309823049
+      },
+      "peak_pitch_deg": 44.70688219533321,
+      "peak_tilt_deg": 44.70688226348123,
+      "strikes": 38,
+      "longest_two_tire_s": 0.015
+    },
+    {
+      "control": "flip",
+      "trace": "flip-legacy-0.25ms.jsonl.gz",
+      "timestep_s": 0.00025,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 3200,
+      "motor_writes": 160,
+      "mass_profile": "legacy",
+      "first_strike": {
+        "time_s": 1.716500000000157,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -1.6518916429377155,
+          -0.13515631141434561,
+          -4.61512888006116e-05
+        ],
+        "point_axle_m": [
+          -0.041976549777246894,
+          0.025875591849769532,
+          -0.012710249960698274
+        ],
+        "axle_support_height_m": 0.03223427112913617,
+        "contact_gap_m": -9.23025776012232e-05,
+        "pitch_deg": 30.537785987235864,
+        "angular_momentum_before_kg_m2_s": [
+          -0.00036087178856557495,
+          -0.023790819283785097,
+          -0.004579444477072438
+        ],
+        "mechanical_energy_before_j": 0.3898443604518773,
+        "angular_momentum_after_kg_m2_s": [
+          -0.0037926151374674433,
+          -0.017533576542593646,
+          -0.0034680647704819225
+        ],
+        "mechanical_energy_after_j": 0.3736001140603685,
+        "noncontact_work_j": 0.023797937248879453,
+        "impact_window_s": 0.012,
+        "apparent_contact_energy_loss_j": 0.04004218364038825
+      },
+      "peak_pitch_deg": 44.53389654034047,
+      "peak_tilt_deg": 44.53389654557858,
+      "strikes": 75,
+      "longest_two_tire_s": 0.01425
+    },
+    {
+      "control": "flip",
+      "trace": "flip-stock-1ms.jsonl.gz",
+      "timestep_s": 0.001,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 3200,
+      "motor_writes": 160,
+      "mass_profile": "stock",
+      "first_strike": {
+        "time_s": 1.7219999999999211,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -1.6300499182911647,
+          -0.11133899531414786,
+          -9.166061262861529e-05
+        ],
+        "point_axle_m": [
+          -0.04195336859248691,
+          0.025875519736845314,
+          -0.012671087091213557
+        ],
+        "axle_support_height_m": 0.0321829836320187,
+        "contact_gap_m": -0.00018332122525723058,
+        "pitch_deg": 30.57961252919512,
+        "angular_momentum_before_kg_m2_s": [
+          -0.0011343062383198336,
+          -0.021342657833259577,
+          -0.0029549362044218597
+        ],
+        "mechanical_energy_before_j": 0.3644724646042883,
+        "angular_momentum_after_kg_m2_s": [
+          -0.003209316267988813,
+          -0.016583426189191477,
+          -0.003227669351786172
+        ],
+        "mechanical_energy_after_j": 0.35316859318283333,
+        "noncontact_work_j": 0.02226715862319828,
+        "impact_window_s": 0.012,
+        "apparent_contact_energy_loss_j": 0.03357103004465323
+      },
+      "peak_pitch_deg": 43.37951665665325,
+      "peak_tilt_deg": 43.379518959156144,
+      "strikes": 29,
+      "longest_two_tire_s": 0.014
+    },
+    {
+      "control": "flip",
+      "trace": "flip-stock-0.5ms.jsonl.gz",
+      "timestep_s": 0.0005,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 3200,
+      "motor_writes": 160,
+      "mass_profile": "stock",
+      "first_strike": {
+        "time_s": 1.7194999999998661,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -1.6249914902428075,
+          -0.19977142083819363,
+          -5.103542949103437e-05
+        ],
+        "point_axle_m": [
+          -0.041974015870722636,
+          -0.025875582627044237,
+          -0.012706074142737847
+        ],
+        "axle_support_height_m": 0.032264021679571875,
+        "contact_gap_m": -0.00010207085898206875,
+        "pitch_deg": 30.605908231761905,
+        "angular_momentum_before_kg_m2_s": [
+          0.0036835202795204506,
+          -0.021146693549836275,
+          0.0027414923054502965
+        ],
+        "mechanical_energy_before_j": 0.3725773746565991,
+        "angular_momentum_after_kg_m2_s": [
+          0.0054155081046693785,
+          -0.01538262531189531,
+          0.003011374103741346
+        ],
+        "mechanical_energy_after_j": 0.35162917664700866,
+        "noncontact_work_j": 0.01711571603562223,
+        "impact_window_s": 0.012,
+        "apparent_contact_energy_loss_j": 0.0380639140452127
+      },
+      "peak_pitch_deg": 43.10584820825701,
+      "peak_tilt_deg": 43.105848684737175,
+      "strikes": 45,
+      "longest_two_tire_s": 0.014
+    },
+    {
+      "control": "flip",
+      "trace": "flip-stock-0.25ms.jsonl.gz",
+      "timestep_s": 0.00025,
+      "shield_tick_s": 0.001,
+      "motor_write_s": 0.02,
+      "shield_ticks": 3200,
+      "motor_writes": 160,
+      "mass_profile": "stock",
+      "first_strike": {
+        "time_s": 1.720000000000158,
+        "parts": [
+          "rear_flange_left",
+          "rear_flange_right"
+        ],
+        "point_world_m": [
+          -1.6348321922120477,
+          -0.12158178081535648,
+          -6.008365047652751e-06
+        ],
+        "point_axle_m": [
+          -0.04199695997646276,
+          0.02587559928137197,
+          -0.01274481699521132
+        ],
+        "axle_support_height_m": 0.03223680627319906,
+        "contact_gap_m": -1.2016730095305503e-05,
+        "pitch_deg": 30.390427457273795,
+        "angular_momentum_before_kg_m2_s": [
+          -9.486888879274742e-05,
+          -0.02086686820511754,
+          -0.003396329719923645
+        ],
+        "mechanical_energy_before_j": 0.372007513820951,
+        "angular_momentum_after_kg_m2_s": [
+          -0.002977308844429374,
+          -0.015372258692105654,
+          -0.0029278458158982657
+        ],
+        "mechanical_energy_after_j": 0.3468984260715074,
+        "noncontact_work_j": 0.012792287944913187,
+        "impact_window_s": 0.012,
+        "apparent_contact_energy_loss_j": 0.037901375694356754
+      },
+      "peak_pitch_deg": 42.18148800273909,
+      "peak_tilt_deg": 42.18148800521342,
+      "strikes": 64,
+      "longest_two_tire_s": 0.0135
+    }
+  ]
+}

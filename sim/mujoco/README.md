@@ -16,14 +16,14 @@ Install Gymnasium for the RL adapter and ffmpeg for video export.
 | Model input | Evidence |
 | --- | --- |
 | 64.5 mm tire diameter, 114 mm physical track, 16 mm tires, component locations | STEP-derived geometry. The nominal odometry gains are separate. |
-| 0.552 kg modeled total and full inertia tensor | Existing component mass estimates, combined at their axle-frame locations using the parallel-axis theorem. The six structural pieces use volume-weighted mass and the inertia of their convex mesh. The assembled center of mass has yet to be bench measured. |
+| 0.502123 kg modeled total and full inertia tensor | Shared [component reconstruction](../../docs/ROBOT-MODEL.md#stock-mass-and-inertia-estimates) for MuJoCo, Gazebo and the URDF. The assembled center of mass has yet to be bench measured. |
 | Independent motor gains and effective lag | Refitted to the first 20 paired packets of the physical v12 lifted-wheel trace at up to 23% duty. The last 10 samples in the same capture serve as a temporal check. |
 | Per-wheel transport lag | Coarse 0/10 ms values from the original stand fit. |
 | Raw shield watchdog | 150 ms modeled. The physical PWM cutoff brackets span roughly 140–163 ms across wheels. |
-| High-duty response | The manufacturer lists 350 RPM unloaded at 7.4 V. The transition above 23% is interpolated to that prior. The 0.145 N·m drive and 0.115 N·m brake limits come from the Gazebo experiment profile. |
+| High-duty response | Makeblock lists 207 RPM at 5 V and 350 RPM at 7.4 V. The transition above 23% is interpolated to the 7.4 V unloaded speed. The 0.145 N·m drive and 0.115 N·m brake limits come from the Gazebo experiment profile. Loaded torque, current limiting, voltage sag and gearbox effects require further identification. |
 | Traction, contact compliance, coast damping | Estimated simulation parameters. Loaded torque, current, bounce, center of mass, and floor friction need physical measurements. |
 
-[Motor data sheet](https://www.makeblock.com/products/180-optical-encoder-motor-for-mbot2)
+[Motor data sheet](https://support.makeblock.com/hc/en-us/articles/12544873173783-About-180-Optical-Encoder-Motor)
 
 The wheel interface accepts signed commands every 20 ms, slews PWM by at most
 five percentage points per millisecond, and uses per-wheel voltage response,
@@ -102,3 +102,67 @@ modeled torque beyond the physically measured motor range.
 The renderer verifies that the detailed visual replay reproduces the stored
 trial metrics. The pre-STEP flat model and its logs can be replayed with
 the MuJoCo code at commit `5fce21f`.
+
+## Stock locomotion screen
+
+Run from the repository root with the simulation dependencies. The recorded
+screen used MuJoCo 3.14.0, NumPy 2.4.6, Trimesh 4.12.2, SciPy 1.17.1,
+Gymnasium 1.2.3, Stable-Baselines3 2.9.2, and PyTorch 2.14.1 on CPU.
+
+```sh
+python -m sim.mujoco.contact_qualification --out /tmp/mbot-contact
+python -m sim.mujoco.periodic_screen --out /tmp/mbot-periodic
+python -m sim.mujoco.ppo_screen --out /tmp/mbot-ppo
+```
+
+Pass `--wheelie` and `--flip` to the contact qualifier with the saved feedback
+summary and flip policy. The free replays compare old and reconstructed
+inertia on identical corrected geometry, vary the physics step, and keep the
+shield at 1 kHz and writes at 50 Hz. The slow pitch replay prescribes axle
+height and pitch to locate the first touching surface. The free replays
+measure support and impacts with no pose constraints.
+
+The original procedural side plates touched at 28.543° for the nominal
+tire radius. Their lower rear profile extended past the registered CAD
+edge. The corrected collision geometry uses the registered side-plate
+tangencies and two separate rear flange lobes, preserving the centre
+opening. The resulting rear strike is at axle-frame X = −42 mm,
+Z = −12.75 mm.
+
+| Tire radius | CAD strike | Procedural strike | Slow MuJoCo replay |
+| ---: | ---: | ---: | ---: |
+| 30.32 mm | 26.805° | 26.805° | 26.810° |
+| 31.90 mm | 29.730° | 29.730° | 29.735° |
+| 32.25 mm | 30.399° | 30.399° | 30.404° |
+
+The replayed wheelie held both tires for 0.247–0.248 s on the reconstructed
+model across the three timesteps. The old inertia held 0.269–0.272 s. The
+flip control reached 42.2–43.4° of tilt before returning, with the first strike
+at 1.720–1.722 s. The modeled net mechanical-energy loss in the 12 ms window
+was 33.6–38.1 mJ for the reconstructed model. The replay input settings,
+contact points and angular momentum are in the [contact evidence](../../docs/evidence/2026-12-17/stock-contact.json).
+
+```sh
+jq '.policies.wheelie.replay_settings' docs/evidence/2026-12-17/stock-contact.json >/tmp/mbot-wheelie.json
+jq '.policies.flip.replay_settings' docs/evidence/2026-12-17/stock-contact.json >/tmp/mbot-flip.json
+python -m sim.mujoco.contact_qualification --out /tmp/mbot-contact \
+  --wheelie /tmp/mbot-wheelie.json --flip /tmp/mbot-flip.json
+```
+
+PPO trains with independent signed duty for the two wheels, using 200 Hz
+samples of simulated IMU quantities and quantized encoder differences at
+50 Hz. The attitude observation uses a simulated ideal fused gravity vector.
+Ground contacts contribute to scoring at every 1 kHz physics step. The PPO
+report compares the modeled full-duty runs with 23% direct-duty replays and
+the bench velocity mode at ±45 RPM and 25% duty. The checkpoints, worker
+trace schemas, reset corpora, detailed replays and episode summaries are
+written under the output directory.
+
+The periodic runner searches three periods with eight duty knots per motor,
+then repeats the top five for ten cycles with the motor delay state carried
+through each boundary. Its report stores per-cycle closure errors and the
+first support interruption. The compressed physics trace is keyed by
+candidate, stage and cycle.
+
+Follow the [passive physical qualification worksheet](PHYSICAL.md) after the
+simulation screen.

@@ -49,8 +49,7 @@ Y_step - 15.79719)`. The origin is at the driven axle midpoint, axes FLU.
 The CAD caster is a lateral roller whose bottom is 1.93 mm above the nominal tire ground
 plane. Retain the ground-tangent spherical simulation proxy pending physical measurement.
 The visual meshes retain original stylized rounded features; do not infer structural
-vibration transfer or exact surface contact from these meshes. Existing mass assumptions
-are retained; CAD bounds refine selected inertia proxies, not measured mass properties.
+vibration transfer or exact surface contact from these meshes.
 
 The CyberPi housing is a single solid. `imu_link` is a provisional body-aligned frame
 at (-26, -2, 50.68) mm; its physical orientation is unverified.
@@ -67,6 +66,63 @@ No contact classifier or firmware algorithm is added by this model refinement. T
 SLAM use the resulting sonar origin of 104 mm forward of the axle and 59 mm above
 the floor. These are CAD-derived defaults. Historical benchmarks retain their
 original transducer placement when replaying published results.
+
+## Stock mass and inertia estimates
+
+The nominal component reconstruction supplied as `OpenMBot_mass.py` has SHA-256
+`b7c501ad2d3e4c4fa14df4c55eb144d96f8cf59a1c0142b4c0dc3777e985cb39`. The
+registered STEP assembly has 52 solid instances. The reconstruction includes the
+41 largest solids and two non-CAD proxies for the battery and wiring. The 11
+omitted solids are 0.4084 mm³ pins in the left half of the sonar. Even at a
+steel density of 7.8 g/cm³ they would total about 0.035 g. The model uses the
+source's 502.123 g estimate without adjusting its density assumptions.
+
+The source assigns nominal masses to functional assemblies and apportions them
+among their solids by volume. It estimates chassis aluminium at 2.7 g/cm³ and
+fastener steel at 7.8 g/cm³. It uses Makeblock's 44.6 g battery specification and
+uses nominal mass priors for the other groups.
+
+| Component | Nominal mass (g) |
+| --- | ---: |
+| Aluminium chassis | 118.031 |
+| Shield without battery | 70.000 |
+| CyberPi | 38.000 |
+| Battery proxy | 44.600 |
+| Gearboxes | 36.000 |
+| Motor cans | 64.000 |
+| Left rim, tire and hub screw | 25.692 |
+| Right rim, tire and hub screw | 25.692 |
+| Sonar | 20.000 |
+| Quad RGB | 16.000 |
+| Rotating caster proxy | 6.993 |
+| Caster mount | 3.007 |
+| Fasteners excluding hub screws | 25.108 |
+| Wiring proxy | 9.000 |
+
+MuJoCo, Gazebo and the URDF generator use the named SI component properties in
+[`mass_properties.py`](../openmbot/model/mass_properties.py). The mass, first moment,
+and axle-frame inertia of the ground-tangent 8 mm rotating caster are transferred
+to its own link. The caster mount belongs to the base.
+
+| Assembly | Mass (g) | Axle-frame centre (mm) | Centroidal pitch inertia (kg·m²) |
+| --- | ---: | --- | ---: |
+| Whole robot | 502.123 | (20.5567, -0.0172, 14.4403) | 0.0009692 |
+| Fixed base | 443.746 | (22.3133, -0.0190, 16.7224) | 0.0008793 |
+
+The assembled centroidal tensor in kg·m² is
+
+```text
+ [ 0.0006797753   0.0000253860   0.0000277175 ]
+ [ 0.0000253860   0.0009692240  -0.0000004518 ]
+ [ 0.0000277175  -0.0000004518   0.0012061504 ]
+```
+
+The nominal gravity balance point is 54.91° nose-up, beyond the rear strike
+angle. The nominal level caster reaction is 171.63 g at 60.14 mm horizontal
+support spacing. Both values are predictions from the reconstructed mass
+distribution. The prior detailed MuJoCo base already had 0.873 × 10⁻³ kg·m²
+centroidal pitch inertia. The current base has 0.879 × 10⁻³ kg·m². The reconstructed fixed assembly with the caster included has 0.901 × 10⁻³ kg·m²
+centroidal pitch inertia, about 31% below the previous URDF uniform-box estimate.
 
 ## ROS mesh format
 

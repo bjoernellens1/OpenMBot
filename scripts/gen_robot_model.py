@@ -26,7 +26,8 @@ from trimesh.visual.material import PBRMaterial
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from openmbot.model import mbot2_spec as spec  # noqa: E402
+from openmbot.model import mbot2_spec as spec
+from openmbot.model.mass_properties import LINKS, TENSOR_KEYS  # noqa: E402
 
 PKG_DIR = ROOT / "ros" / "openmbot_ros"
 OUT_DIR = PKG_DIR / "meshes"
@@ -600,18 +601,10 @@ def _shape(c):
 
 
 def _inertia(link):
-    mass, centre = spec.INERTIALS[link]
-    if link == "base_link":
-        x, y, z = spec.BODY_BOX_M
-        i = (mass / 12 * (y * y + z * z), mass / 12 * (x * x + z * z), mass / 12 * (x * x + y * y))
-    elif link.endswith("wheel"):
-        r, w = spec.WHEEL_RADIUS_M, spec.WHEEL_WIDTH_M
-        i = (mass / 12 * (3 * r * r + w * w), mass * r * r / 2, mass / 12 * (3 * r * r + w * w))
-    else:
-        i = (0.4 * mass * spec.CASTER_RADIUS_M ** 2,) * 3
-    return (f"<inertial>{_origin(centre)}<mass value=\"{_n(mass)}\"/>"
-            f'<inertia ixx="{_n(i[0])}" ixy="0" ixz="0" iyy="{_n(i[1])}" iyz="0" izz="{_n(i[2])}"/>'
-            "</inertial>")
+    props = LINKS[link]
+    tensor = " ".join(f'{key}="{_n(value)}"' for key, value in zip(TENSOR_KEYS, props.tensor_kg_m2))
+    return (f'<inertial>{_origin(props.centroid_m)}<mass value="{_n(props.mass_kg)}"/>'
+            f"<inertia {tensor}/></inertial>")
 
 
 # ROS loads Collada colours reliably in RViz and Gazebo; GLB stays for the web viewers.

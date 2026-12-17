@@ -6,7 +6,8 @@ import numpy as np
 
 from openmbot.model import mbot2_spec as spec
 from scripts import gen_robot_model as meshgen
-from sim.gazebo import mass
+from openmbot.model.mass_properties import LINKS, MassProperties
+from sim.mujoco.contact_geometry import aluminium_contacts
 
 
 def node(parent, tag, **attrs):
@@ -41,21 +42,24 @@ def _visual_geom(body, name, link):
          contype=0, conaffinity=0, group=2)
 
 
-def _chassis_properties(aluminium):
-    """Reuse the teardown masses with shape inertia for each aluminium piece."""
-    total_volume = sum(mesh.volume for mesh in aluminium)
-    pieces = []
-    for mesh in aluminium:
-        weight = mass.PARTS[0][0] * mesh.volume / total_volume
-        pieces.append((weight, mesh.center_mass, mesh.moment_inertia * (weight / mesh.volume)))
-    for weight, center, size in mass.PARTS[1:]:
-        box_inertia = weight / 12 * (sum(v*v for v in size) - np.square(size))
-        pieces.append((weight, np.array(center), np.diag(box_inertia)))
-    weight = sum(p[0] for p in pieces)
-    center = sum(w*p for w, p, _ in pieces) / weight
-    tensor = sum(I + w*((d @ d)*np.eye(3) - np.outer(d, d))
-                 for w, p, I in pieces for d in (p-center,))
-    return weight, tuple(center), tuple(tensor[i, j] for i, j in ((0,0),(1,1),(2,2),(0,1),(0,2),(1,2)))
+# Exact inertials from the STEP-refined MuJoCo baseline at 23f57be.
+# Keep these fixed across timestep and collision sweeps.
+_LEGACY_BASE = MassProperties(
+    .482, (.019610752122969442, -.000018672199170123594, .01398489242986673),
+    (.0005511325134795746, .0008725568573117822, .0010205080383126008,
+     .000030112503230893282, .000006604248520403173, .0000003302559681312271),
+)
+_LEGACY_WHEEL = MassProperties(
+    .031, (0, 0, 0), (1.0871280208333333e-5, 2.041989375e-5, 1.0871280208333333e-5, 0, 0, 0),
+)
+_LEGACY_LINKS = {
+    "base_link": _LEGACY_BASE, "left_wheel": _LEGACY_WHEEL, "right_wheel": _LEGACY_WHEEL,
+    "caster_link": MassProperties(.008, (0, 0, 0), (2.048e-7,) * 3 + (0,) * 3),
+}
+
+
+def _inertial(body, props):
+    node(body, "inertial", pos=props.centroid_m, mass=props.mass_kg, fullinertia=props.tensor_kg_m2)
 
 
 def _component_bounds(body, name):
@@ -66,9 +70,11 @@ def _component_bounds(body, name):
 ROOF_GEOMS = ("electronics", "shield_shell", "joystick")
 
 
-@lru_cache(maxsize=6)
-def stock_model(dt=.001, visuals=False, stand=False):
+@lru_cache(maxsize=16)
+def stock_model(dt=.001, visuals=False, stand=False, *,
+                tire_radius=spec.WHEEL_RADIUS_M, mass_profile="stock"):
     """Return MJCF and mesh assets. The stand profile fixes the base for motor identification."""
+    links = {"stock": LINKS, "legacy": _LEGACY_LINKS}[mass_profile]
     root = ET.Element("mujoco", model="OpenMBot STEP-refined mBot2")
     node(root, "compiler", angle="radian", inertiafromgeom="false")
     options = node(root, "option", timestep=dt, integrator="implicitfast", cone="elliptic")
@@ -83,18 +89,13 @@ def stock_model(dt=.001, visuals=False, stand=False):
     node(world, "light", pos=(-.5,.4,.7), dir=(.5,-.4,-1), diffuse=(.32,.32,.32), castshadow="false")
     node(world, "geom", name="floor", type="plane", size=(10,10,.1), group=0, priority=0,
          contype=1, conaffinity=2, friction=(.86,.003,.0001), rgba=(.30,.33,.36,1))
-    radius = spec.WHEEL_RADIUS_M
+    radius = tire_radius
     body = node(world, "body", name="chassis", pos=(0,0,.24 if stand else radius+.00005))
     if not stand:
         node(body, "freejoint", name="floating_base")
     parts = spec.body_parts()
-    aluminium = [meshgen.build_part(kind, data).convex_hull
-                 for material, kind, data in parts if material == "alu_blue"]
-    weight, center, inertia = _chassis_properties(aluminium)
-    node(body, "inertial", pos=center, mass=weight, fullinertia=inertia)
-    names = ("deck", "front_web", "side_plate_right", "side_plate_left",
-             "rear_bracket_right", "rear_bracket_left")
-    for name, geometry in zip(names, aluminium, strict=True):
+    _inertial(body, links["base_link"])
+    for name, geometry in aluminium_contacts(parts):
         node(body, "geom", name=name, type="mesh", mesh=_mesh(asset, assets, name, geometry))
     for name, mat in (("shield_shell", "shell_smoke"), ("electronics", "pi_body"), ("joystick", "button")):
         _, kind, data = next(part for part in parts if part[0] == mat)
@@ -107,15 +108,16 @@ def stock_model(dt=.001, visuals=False, stand=False):
             _visual_geom(body, name, "chassis")
 
     wheel_scene = meshgen.build_wheel()
-    tire = _mesh(asset, assets, "crowned_tyre", wheel_scene.geometry["rubber"].convex_hull)
+    tread = wheel_scene.geometry["rubber"].convex_hull
+    if radius != spec.WHEEL_RADIUS_M:
+        scale = radius / spec.WHEEL_RADIUS_M
+        tread.apply_scale((scale, 1, scale))
+    tire = _mesh(asset, assets, "crowned_tyre", tread)
     wheel_visuals = list(_visuals(asset, assets, "wheel", wheel_scene)) if visuals else ()
-    width = spec.WHEEL_WIDTH_M
-    spin = .5 * mass.WHEEL_MASS_KG * (radius**2 + .6*spec.WHEEL["bore_r"]**2)
-    cross = .5*spin + mass.WHEEL_MASS_KG * width**2 / 12
     motors = node(root, "actuator")
     for side, sign in (("left", 1), ("right", -1)):
         wheel = node(body, "body", name=f"{side}_wheel", pos=(0, sign*spec.HALF_TRACK_M, 0))
-        node(wheel, "inertial", mass=mass.WHEEL_MASS_KG, pos=(0,0,0), diaginertia=(cross,spin,cross))
+        _inertial(wheel, links[f"{side}_wheel"])
         node(wheel, "joint", name=f"{side}_hinge", type="hinge", axis=(0,1,0), damping=.0001)
         node(wheel, "geom", name=f"{side}_tread", type="mesh", mesh=tire, condim=6,
              friction=(.86,.003,.00006))
@@ -125,8 +127,7 @@ def stock_model(dt=.001, visuals=False, stand=False):
 
     r = spec.CASTER_RADIUS_M
     caster = node(body, "body", name="caster", pos=(spec.CASTER_X_M,0,r-radius))
-    caster_spin = .4*mass.CASTER_MASS_KG*r*r
-    node(caster, "inertial", mass=mass.CASTER_MASS_KG, pos=(0,0,0), diaginertia=(caster_spin,)*3)
+    _inertial(caster, links["caster_link"])
     node(caster, "joint", name="caster_ball", type="ball", damping=.00001)
     node(caster, "geom", name="caster_contact", type="sphere", size=r, condim=6,
          group=0, friction=(.42,.0004,.00003), rgba=(.55,.59,.65,1))

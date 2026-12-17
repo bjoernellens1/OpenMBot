@@ -6,6 +6,7 @@ mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("trimesh")
 pytest.importorskip("scipy")
 
+from openmbot.model.mass_properties import ASSEMBLED
 from sim.mujoco.flip_env import FlipEnv, MotorPlant, OBSERVATION_SIZE
 
 
@@ -66,7 +67,7 @@ def test_step_meshes_add_only_renderable_geoms_and_preserve_dynamics():
     assert visible.sum() >= 25
     assert not rendered.model.geom_contype[visible].any()
     assert not rendered.model.geom_conaffinity[visible].any()
-    assert rendered.model.body_mass.sum() == pytest.approx(.552)
+    assert rendered.model.body_mass.sum() == pytest.approx(ASSEMBLED.mass_kg, abs=1e-5)
     assert rendered.model.geom("side_plate_right").type[0] == mujoco.mjtGeom.mjGEOM_MESH
     for _ in range(10):
         plain.step((-.8, -.8))

@@ -16,19 +16,16 @@ WHEEL_RADIUS_M = 0.03225
 WHEEL_WIDTH_M = 0.016
 HALF_TRACK_M = 0.057            # tire centre to centreline; CAD complete wheel bbox centre is 0.055
 WHEEL_TRACK_M = 2 * HALF_TRACK_M
-WHEEL_MASS_KG = 0.03
 # Nominal kinematics of the simulator, the dead-reckoning Calibration defaults and the firmware
 # virtual robot. They predate the CAD-derived geometry above and differ from it (track 5 %, radius
 # 7 %); many encoder-count fixtures encode them, so they stay until the bench wheel calibration
 # decides one value. Kept here so the gap is one visible, tested place.
 NOMINAL_WHEEL_TRACK_M = 0.12
 NOMINAL_WHEEL_RADIUS_M = 0.03
-BODY_MASS_KG = 0.4
 BODY_BOX_M = (0.176, 0.130, 0.09493)  # CAD overall envelope; still a coarse collision/inertia proxy
 BODY_BOX_CENTER_M = (0.020, 0.0, 0.015215)
 BODY_RADIUS_M = 0.08            # footprint circle the simulator uses for wall contact
 CASTER_RADIUS_M = 0.008
-CASTER_MASS_KG = 0.01
 CASTER_X_M = 0.06014            # CAD centre X; retain ground-tangent ball proxy for physics
 SONAR_MAX_RANGE_M = 3.0
 
@@ -181,13 +178,6 @@ SIMPLE_MATERIALS = {"body": (0.15, 0.45, 0.85, 1), "tyre": (0.1, 0.1, 0.1, 1),
                     "sensor": (0.9, 0.6, 0.1, 1)}
 SIMPLE_COLOR = {"base_link": "body", "left_wheel": "tyre", "right_wheel": "tyre",
                 "caster_link": "tyre", "sonar_link": "sensor"}
-INERTIALS = {  # link -> (mass, centre)
-    "base_link": (BODY_MASS_KG, BODY_BOX_CENTER_M),
-    "left_wheel": (WHEEL_MASS_KG, (0, 0, 0)),
-    "right_wheel": (WHEEL_MASS_KG, (0, 0, 0)),
-    "caster_link": (CASTER_MASS_KG, (0, 0, 0)),
-}
-
 # Mesh files (package://openmbot_ros/meshes/<name>) per link, attached at the link origin.
 MESH_BASENAMES = {"base_link": "mbot2_body", "left_wheel": "mbot2_wheel", "right_wheel": "mbot2_wheel"}
 
