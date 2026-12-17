@@ -30,6 +30,7 @@ import slam_c_qualify as Q  # noqa: E402
 SRC = Q.SRC
 FIXTURE = SRC / "slam_bench_data.h"
 FLAGS = [f for f in Q.STRICT]
+DEVICE_BENCH_GEOMETRY = Q.sonar_geom_flags(Q.HISTORICAL_SONAR_GEOMETRY_M)
 HOST_SUPPORTED = sys.platform == "linux" and platform.machine().lower() in {"x86_64", "amd64"}
 
 
@@ -47,7 +48,10 @@ def build_attr(out, src=SRC, harness=False):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     inc = [src, SRC] if Path(src) != SRC else [SRC]
-    objs = [_compile(out, n, Path(src) / f"{n}.c", [], inc) for n in ("slam_core", "slam_pipeline")]
+    objs = [
+        _compile(out, "slam_core", Path(src) / "slam_core.c", (), inc),
+        _compile(out, "slam_pipeline", Path(src) / "slam_pipeline.c", () if harness else DEVICE_BENCH_GEOMETRY, inc),
+    ]
     objs.append(_compile(out, "slam_attr_globals", ROOT / "tests" / "slam_attr_globals.c", [], inc))
     drv = ROOT / "tests" / ("slam_pipeline_harness.c" if harness else "slam_attr_host.c")
     obj = out / "driver.o"

@@ -4,9 +4,12 @@ import math
 
 import numpy as np
 
-# Footprint from openmbot.model.mbot2_spec: body box x -0.065..0.110, y +-0.0635 about the axle (wheel track 0.106 + tyre width).
-FOOT_X = (-0.065, 0.110)
-FOOT_Y = 0.0635
+from openmbot.model import mbot2_spec as spec
+
+# The planar scoring envelope is the same CAD-derived box as the body model.
+FOOT_X = (spec.BODY_BOX_CENTER_M[0] - spec.BODY_BOX_M[0] / 2,
+          spec.BODY_BOX_CENTER_M[0] + spec.BODY_BOX_M[0] / 2)
+FOOT_Y = spec.BODY_BOX_M[1] / 2
 
 
 def footprint_points(step=0.01):
@@ -65,7 +68,7 @@ def footprint_clearance(boxes, x, y, yaw):
     return min((float(b.distance(pts).min()) for b in boxes), default=math.inf)
 
 
-def sonar_echo(boxes, x, y, yaw, half=math.radians(15), max_range=3.0, rays=15, sensor_forward=0.1065):
+def sonar_echo(boxes, x, y, yaw, half=math.radians(15), max_range=3.0, rays=15, sensor_forward=spec.SONAR_TUBE_FRONT_X):
     ox, oy = x + sensor_forward * math.cos(yaw), y + sensor_forward * math.sin(yaw)
     best = math.inf
     for k in range(rays):

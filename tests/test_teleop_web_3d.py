@@ -24,7 +24,7 @@ from openmbot.slam_view import SlamView  # noqa: E402
 from openmbot.model.mbot2_spec import FRAME  # noqa: E402
 from openmbot.sim_arena import ArenaRobot, Box  # noqa: E402
 
-SONAR_X = FRAME["sonar_link"].xyz[0]   # 0.0935: midpoint between the transducers
+SONAR_X = FRAME["sonar_link"].xyz[0]   # midpoint between the transducer faces
 
 NODE = shutil.which("node")
 

@@ -9,6 +9,7 @@
 | `urdf/mbot2.urdf.xacro` (generated, plain URDF; mesh visuals, primitive collisions, all frames) | ROS twin (`robot_state_publisher`), dashboard `/mbot2.urdf` |
 | `urdf/mbot2_simple.urdf` (primitives only) | lightweight consumers, dashboard `/robot_description` topic |
 | `frames.json` (every frame in `base_link`: xyz, rpy, quaternion; screen, LED, eye, colour-spot groups) | web app, dashboard `GET /frames.json` |
+| `firmware/core/slam/mbot2_sonar_geometry.h` (forward offset and floor height from the transducer frame) | native SLAM |
 | `WHEEL_RADIUS_M`, `HALF_TRACK_M` | `twin_core`, URDF; `NOMINAL_*` and `BODY_RADIUS_M` feed `openmbot/sim.py` and `Calibration` |
 
 Meshes are in the robot frame (X forward, Y left, Z up, metres, origin at the axle centre); the GLB nodes carry the glTF Y-up conversion. The two wheel joints use axis +Y. Fixed frames, all children of `base_link`:
@@ -62,7 +63,10 @@ component-specific conservative CAD AABBs in base_link. These are candidate cont
 regions (not validated collision surfaces); do not infer an exact point or height
 from a bounding box. Keep nominal simulator kinematics (120 mm track, 30 mm radius)
 and existing experimental firmware calibration independent of the CAD tire geometry.
-No contact classifier or firmware algorithm is added by this model refinement.
+No contact classifier or firmware algorithm is added by this model refinement. The host and native
+SLAM use the resulting sonar origin of 104 mm forward of the axle and 59 mm above
+the floor. These are CAD-derived defaults. Historical benchmarks retain their
+original transducer placement when replaying published results.
 
 ## ROS mesh format
 

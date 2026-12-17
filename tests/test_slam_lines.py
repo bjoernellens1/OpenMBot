@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scripts.slam_c_qualify import HISTORICAL_SONAR_GEOMETRY_M
+
 from openmbot import slam_lines as L
 from openmbot.sim_arena import ArenaRobot, Box
 
@@ -88,9 +90,10 @@ def test_scattered_ranges_are_not_a_wall():
 
 def test_manhattan_heading_correction_pulls_a_drifted_heading_back():
     clock = Clock()
-    arena = ArenaRobot(clock=clock, boxes=())
+    sonar_geometry = HISTORICAL_SONAR_GEOMETRY_M
+    arena = ArenaRobot(clock=clock, boxes=(), sonar_forward_m=sonar_geometry[0])
     arena.sync()
-    f = L.LineSlam()
+    f = L.LineSlam(sonar_geometry=sonar_geometry)
     end = sweep_at(arena, clock, -1.0, -2.0, 0.0, f, (0.0, 0.0, 0.3))
     assert abs(math.degrees(L.wrap(f.pose()[2] - end))) < 2.0      # building frame = the true frame (walls are axis-aligned)
     # second sweep from the same place with the odometry heading 6 deg off: the walls pull it back to < 1.5 deg
@@ -209,7 +212,7 @@ def test_tilt_scenario_stays_accurate():
 
 
 def test_first_sweep_without_prior_accounts_for_the_sonar_offset():
-    """The no-prior start guess must refer wall distance to the robot origin, not the sensor 0.1065 m ahead of it."""
+    """The no-prior start guess must refer wall distance to the robot origin, instead of the sensor origin ahead of it."""
     import math
     import numpy as np
     from openmbot.slam_lines import SENSOR_FORWARD_M, extract_walls, wall_model
