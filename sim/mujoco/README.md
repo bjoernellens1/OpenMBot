@@ -426,6 +426,31 @@ was 1.11–1.22 m and stopped drift stayed under 9 mm.
 [600 mm calibration](../../docs/evidence/2026-12-17/stock-inflatable-large-stationary-policy.json) ·
 [Recovery and course results](../../docs/evidence/2026-12-17/stock-inflatable-large-replays.json)
 
+For this 600 mm ball, the firmer, nominal and softer contact settings above
+compress 0.49, 0.64 and 0.77 mm against the floor under the robot. From a
+50 mm drop, they rebound 2.87–2.92, 3.35–3.40 and 3.94 mm respectively.
+The same course controller completed both 90° turns at every setting,
+traveled 1.16–1.21 m along the sonar heading and drifted at most 11 mm after
+braking. These settings approximate a mildly springy seating ball in simulation.
+
+A lateral push on the sphere can trigger a short turn from the measured
+IMU tilt and roll rate. Once roll and motion settle, the stopped controller
+uses the same encoder and IMU history to return toward the initial position
+and heading. Both controllers retain the stock 23% duty cap.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_push_recovery --force 1.2 \
+  --push-at 2.8 --push-duration .15 --dt .0005 --trace --out /tmp/mbot-large-ball-push
+```
+
+In 16 paired native replays with varied compliance, mass, friction, IMU
+bias and push timing, the new controller held tyre support for 32 s in
+15 trials and met both the 10 cm peak-drift and 2 s steady-stop criteria
+in 14. With `--baseline`, the prior controller held four trials for 32 s
+and none met the drift and steady-stop criteria together. A 5° release
+from rest is still outside the demonstrated recovery range.
+[600 mm contact and paired push results](../../docs/evidence/2026-12-17/stock-inflatable-lateral-push-recovery.json)
+
 ### Two-speed forward course on the inflatable sphere
 
 The course commands 12 mm/s, turns 90° while moving, changes to 9 mm/s, and
