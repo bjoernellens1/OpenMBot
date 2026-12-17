@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scripts.slam_c_qualify import HISTORICAL_SONAR_GEOMETRY_M
+
 from openmbot import slam, sparse_map
 from openmbot.mapping import Calibration
 from openmbot.sim_arena import floor_rgb
@@ -21,7 +23,8 @@ SPEC.loader.exec_module(slam_sim)
 @pytest.fixture(scope="module")
 def run():
     # 5 % wheel scale error and a 0.004 rad/s gyro bias: odometry is 1.2 m off after two minutes
-    return slam_sim.run_drive(waypoints=slam_sim.WAYPOINTS[:4], particles=40, seed=1, scale=1.05, gyro_bias_rps=0.004)
+    return slam_sim.run_drive(waypoints=slam_sim.WAYPOINTS[:4], particles=40, seed=1, scale=1.05, gyro_bias_rps=0.004,
+                              sonar_geometry=HISTORICAL_SONAR_GEOMETRY_M)
 
 
 def test_true_pose_stays_inside_the_particle_cloud(run):

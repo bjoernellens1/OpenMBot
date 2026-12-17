@@ -20,7 +20,6 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from openmbot import sim_arena, slam, slam_lines  # noqa: E402
-slim = slam_lines
 from openmbot.sim_arena import ArenaRobot  # noqa: E402
 from test_sparse_map_quality import box_distance, metrics, occupied_cells  # noqa: E402
 
@@ -42,23 +41,27 @@ class Clock:
 
 def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, scale=1.03, gyro_bias_rps=0.0015,
               res=0.04, max_s=600.0, steer="truth", algo="grid", boxes=sim_arena.DEFAULT_BOXES, room=None,
-              sweep_m=1.0, planner_kw=None, tilt=None, **pf_args):
+              sweep_m=1.0, planner_kw=None, tilt=None,
+              sonar_geometry=(slam_lines.SENSOR_FORWARD_M, slam_lines.SENSOR_HEIGHT_M), **pf_args):
     """Drive the waypoints with a sweep every metre; returns a dict with the trace, both filters and the arena.
     steer="truth" aims with the simulator's ground-truth pose (the tests); steer="own" aims with the filter's own
     slam.pose() and stops and sweeps when the sonar sees something closer than STOP_RANGE_M."""
     clock = Clock()
-    arena = ArenaRobot(clock=clock, boxes=boxes, room=room)
+    sonar_forward_m, sonar_height_m = sonar_geometry
+    arena = ArenaRobot(clock=clock, boxes=boxes, room=room, sonar_forward_m=sonar_forward_m)
     arena.sync()
     if algo == "lines":
         arena._rng = random.Random(1000 + seed)            # the seed varies the sonar noise
     odo = slam.DriftOdometry(scale, gyro_bias_rps)
     if algo == "lines":
-        pf = slam_lines.LineSlam(marks=LINE_MARKS if loop_closure else None, **pf_args)
+        pf = slam_lines.LineSlam(marks=LINE_MARKS if loop_closure else None, sonar_geometry=sonar_geometry, **pf_args)
         base = None
     else:
         marks = slam.FloorMarks(sim_arena.floor_rgb) if loop_closure else None
+        sonar_offset = (sonar_forward_m, 0.0)
+        pf_args.setdefault("sonar_offset", sonar_offset)
         pf = slam.GridSlam(particles, seed=seed, res=res, floor_marks=marks, **pf_args)
-        base = slam.GridSlam(1, seed=seed, res=res, noise=slam.Noise.none(), match=False)      # odometry-only map
+        base = slam.GridSlam(1, seed=seed, res=res, sonar_offset=sonar_offset, noise=slam.Noise.none(), match=False)
     filters = [f for f in (pf, base) if f is not None]
     planner = slam.SweepPlanner(distance_m=sweep_m, **(planner_kw or {}))
     seen, trace, queue, target, sweeps, sweeping = set(), [], [], 0, 0, False
@@ -103,12 +106,12 @@ def run_drive(waypoints=WAYPOINTS, particles=60, seed=0, loop_closure=False, sca
                 od = odo.update(t, ev["pose"])
                 rng_m, att = ev["range_m"], None
                 if tilt:
-                    rng_m, att = tilted(tilt, t - 100.0, ev["range_m"])
+                    rng_m, att = tilted(tilt, t - 100.0, ev["range_m"], sonar_height_m)
                 for f in filters:
                     f.add_sample(t, od, rng_m, att) if att is not None and f is pf else f.add_sample(t, od, ev["range_m"])
                 trace.append((t, ev["pose"], od, pf.pose()))
                 tx, ty, tyaw = ev["pose"]
-                sx, sy = tx + slam.SENSOR_FORWARD_M * math.cos(tyaw), ty + slam.SENSOR_FORWARD_M * math.sin(tyaw)
+                sx, sy = tx + sonar_forward_m * math.cos(tyaw), ty + sonar_forward_m * math.sin(tyaw)
                 best = None
                 for off in np.radians(np.linspace(-15, 15, 31)):
                     a = tyaw + off
@@ -157,7 +160,7 @@ SCENARIOS = {
 }
 
 
-def tilted(tilt, t, range_m):
+def tilted(tilt, t, range_m, sonar_height_m=slam_lines.SENSOR_HEIGHT_M):
     """Simulated 6D attitude and the sonar range the tilted chassis really returns: a pitch/roll wobble (`wobble_deg`, 0.7 / 0.9 Hz),
     nose-down phases `nose_down` = (period s, duration s, pitch deg) and the measured slant range, or the floor echo when the beam
     axis hits the floor first. Returns (range, (roll, pitch, z, jolt))."""
@@ -173,8 +176,8 @@ def tilted(tilt, t, range_m):
     if range_m is None:
         range_m = math.inf
     slant = range_m / math.cos(pitch)
-    if pitch < 0.0 and slim.SENSOR_HEIGHT_M / math.sin(-pitch) < slant:
-        slant = slim.SENSOR_HEIGHT_M / math.sin(-pitch)                  # floor echo
+    if pitch < 0.0 and sonar_height_m / math.sin(-pitch) < slant:
+        slant = sonar_height_m / math.sin(-pitch)                  # floor echo
     return (slant if slant <= 3.0 else None), (roll, pitch, 0.0, jolt)
 
 

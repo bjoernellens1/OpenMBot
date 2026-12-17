@@ -71,9 +71,11 @@ DEFAULT_BOXES = (
 class ArenaRobot(Robot):
     """Sim Robot in a room with box obstacles, wall-clock stepping, battery and IMU."""
 
-    def __init__(self, *, room: Room | None = None, boxes=DEFAULT_BOXES, clock=time.monotonic, sonar_noise=True):
+    def __init__(self, *, room: Room | None = None, boxes=DEFAULT_BOXES, clock=time.monotonic,
+                 sonar_noise=True, sonar_forward_m=SENSOR_FORWARD_M):
         super().__init__(room=room)
         self.sonar_noise = sonar_noise
+        self.sonar_forward_m = sonar_forward_m
         self.boxes = tuple(boxes)
         self._clock = clock
         self._wall = clock()
@@ -86,7 +88,8 @@ class ArenaRobot(Robot):
 
     def reset(self):
         """Back to the start pose with a full battery and the lease dropped."""
-        self.__init__(room=self._room, boxes=self.boxes, clock=self._clock, sonar_noise=self.sonar_noise)
+        self.__init__(room=self._room, boxes=self.boxes, clock=self._clock, sonar_noise=self.sonar_noise,
+                      sonar_forward_m=self.sonar_forward_m)
 
     @property
     def pose(self):
@@ -128,8 +131,8 @@ class ArenaRobot(Robot):
 
     def sonar_range(self):
         """Echo range of the first surface in the 15 deg half-angle cone, or None (see _cone_echo)."""
-        sx = self._x + SENSOR_FORWARD_M * math.cos(self._yaw)
-        sy = self._y + SENSOR_FORWARD_M * math.sin(self._yaw)
+        sx = self._x + self.sonar_forward_m * math.cos(self._yaw)
+        sy = self._y + self.sonar_forward_m * math.sin(self._yaw)
         best = self._cone_echo(sx, sy, self._yaw)
         if best is not None and best < SONAR_MIN_RANGE_M:
             return None

@@ -1,6 +1,7 @@
 // C port of openmbot/slam_lines.py LineSlam (sweep assembly, extract_walls, data association, duplicate merge, sweep scheduler).
 // float32, static memory, math.h + string.h only, no recursion; every loop is bounded by a compile-time maximum.
 #include "slam.h"
+#include "mbot2_sonar_geometry.h"
 #include <math.h>
 #include <string.h>
 #include "slam_attr.h"
@@ -13,8 +14,12 @@
 #define D2R(a) ((a) * 0.017453292519943295f)
 #define HALF D2R(15.0f)
 #define SPARSE_SWEEP_STEP D2R(3.5f)
-#define SENSOR_FORWARD_M 0.1065f
-#define SENSOR_HEIGHT_M 0.0605f
+#ifndef SLAM_SONAR_FORWARD_M
+#define SLAM_SONAR_FORWARD_M MBOT2_SONAR_FORWARD_M
+#endif
+#ifndef SLAM_SONAR_HEIGHT_M
+#define SLAM_SONAR_HEIGHT_M MBOT2_SONAR_HEIGHT_M
+#endif
 #define MAX_STARTS 72
 #define MAX_CAND 72
 #define MAX_WALLS 16
@@ -269,7 +274,7 @@ static void forward(float r) {
     int k0 = kof(th / HP);
     if (fabsf(wrapf(th - (float)k0 * HP)) > D2R(9.0f) || r < 0.1f) return;
     float a = (float)k0 * HP, ca = cosf(a), sa = sinf(a);
-    float sx = G.x[0] + SENSOR_FORWARD_M * cosf(th), sy = G.x[1] + SENSOR_FORWARD_M * sinf(th), tau = -sa * sx + ca * sy;
+    float sx = G.x[0] + SLAM_SONAR_FORWARD_M * cosf(th), sy = G.x[1] + SLAM_SONAR_FORWARD_M * sinf(th), tau = -sa * sx + ca * sy;
     int bi = -1, si = -1;
     float by = 0.0f, sy2 = 0.0f;
     ATTR_CNT(C_FWD_SCAN, 1); ATTR_CNT(C_FWD_TEST, G.n);
@@ -280,7 +285,7 @@ static void forward(float r) {
     }
     if (bi < 0 || (si >= 0 && fabsf(sy2) < 0.15f)) return;
     int idx[4] = {0, 1, 2, POSE + bi};
-    float H[4] = {-ca, -sa, SENSOR_FORWARD_M * sinf(th - a), 1.0f}, sg = sigma_range(r), R = sg * sg;
+    float H[4] = {-ca, -sa, SLAM_SONAR_FORWARD_M * sinf(th - a), 1.0f}, sg = sigma_range(r), R = sg * sg;
     if (upd(idx, 4, 1, H, &by, &R, 9.0f) >= 0.0f) { ATTR_CNT(C_FWD_UPD, 1); G.st.fwd_updates++; G.last_path[bi] = G.path; }
 }
 
@@ -327,7 +332,7 @@ static void consume_sonar(const rec_t *r) {
     if (r->jolt) { G.st.gated++; return; }
     if (!G.z0_set) { G.z0 = r->z; G.z0_set = 1; }
     float low = pitch - D2R(0.5f);
-    if (low < 0.0f && r->range * sinf(-low) >= SENSOR_HEIGHT_M - 0.01f) { G.st.floor_rejects++; return; }
+    if (low < 0.0f && r->range * sinf(-low) >= SLAM_SONAR_HEIGHT_M - 0.01f) { G.st.floor_rejects++; return; }
     if (fabsf(roll) > D2R(3.0f) || fabsf(pitch) > D2R(3.0f) || fabsf(r->z - G.z0) > 0.05f) { G.st.gated++; return; }
     float cp = cosf(pitch);
     if (G.sweeping) {
@@ -718,8 +723,8 @@ static void ph_asm(void) {
     ATTR_CNT(C_ASM_PTS, end - G.cur);
     for (int i = G.cur; i < end; i++) {
         float psi = (sw_yaw[i] - yaw1) + bias * (t1 - sw_t[i]), dx = sw_ox[i] - G.ox, dy = sw_oy[i] - G.oy;
-        float px = ((dx * c1 + dy * s1) * sc) + SENSOR_FORWARD_M * sw_cp[i] * cosf(psi);
-        float py = ((-dx * s1 + dy * c1) * sc) + SENSOR_FORWARD_M * sw_cp[i] * sinf(psi);
+        float px = ((dx * c1 + dy * s1) * sc) + SLAM_SONAR_FORWARD_M * sw_cp[i] * cosf(psi);
+        float py = ((-dx * s1 + dy * c1) * sc) + SLAM_SONAR_FORWARD_M * sw_cp[i] * sinf(psi);
         sw_t[i] = psi; sw_ox[i] = px; sw_oy[i] = py;
     }
     G.cur = end;
