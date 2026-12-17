@@ -35,8 +35,8 @@ SEED_POLICY = np.array([.40, 1., 1., 8., 10., .22, 4., .06, 1.2])
 class WheelieTrial(FlipEnv):
     """Use ground contact for scoring and stock observations for control."""
 
-    def __init__(self, plant, horizon):
-        super().__init__(plant, horizon)
+    def __init__(self, plant, horizon, **kwargs):
+        super().__init__(plant, horizon, **kwargs)
         self.tires = {self.model.geom(side + "_tread").id for side in ("left", "right")}
         self.supports = self.tires | {self.model.geom("caster_contact").id}
 
@@ -97,7 +97,8 @@ def episode(env, policy, rng, noise, trace_writer, index, generation, candidate)
             duty = (policy.feedforward + policy.pitch_gain * (env.target - pitch)
                     - policy.rate_gain * rate + policy.speed_gain * speed)
             phase = "balance"
-        duty = max(-env.plant.duty_limit, min(env.plant.duty_limit, duty))
+        limit = env.plant.duty_limit if env.drive.mode == "raw" else 1.0
+        duty = max(-limit, min(limit, duty))
         obs, _, terminated, truncated, info = env.step((duty, duty))
         truth_pitch, truth_rate, truth_speed = _observe(obs)
         if trace_writer is not None:
@@ -106,7 +107,8 @@ def episode(env, policy, rng, noise, trace_writer, index, generation, candidate)
                 "time_s": round(info["time_s"], 4), "phase": phase,
                 "pitch_deg": round(math.degrees(truth_pitch), 5),
                 "pitch_rate_rad_s": round(truth_rate, 6), "body_speed_mps": round(truth_speed, 6),
-                "requested_duty": round(duty, 6), "applied_duty_l": round(env.duty[0], 6),
+                "requested_duty": round(duty, 6) if env.drive.mode == "raw" else "",
+                "requested_rpm": round(duty*env.drive.encoder_limit_rpm, 6) if env.drive.mode == "velocity" else "", "applied_duty_l": round(env.duty[0], 6),
                 "applied_duty_r": round(env.duty[1], 6),
                 "x_m": round(float(env.data.qpos[0]), 6), "z_m": round(float(env.data.qpos[2]), 6),
                 "wheel_only": int(env.wheel_only), "within_3_deg": int(env.in_band),
@@ -127,17 +129,19 @@ def episode(env, policy, rng, noise, trace_writer, index, generation, candidate)
 
 TRACE_FIELDS = (
     "episode", "generation", "candidate", "time_s", "phase", "pitch_deg", "pitch_rate_rad_s",
-    "body_speed_mps", "requested_duty", "applied_duty_l", "applied_duty_r", "x_m", "z_m",
+    "body_speed_mps", "requested_duty", "requested_rpm", "applied_duty_l", "applied_duty_r", "x_m", "z_m",
     "wheel_only", "within_3_deg", "chassis_contact",
 )
 
 
-def search(out, seed, generations, population, horizon, duty_limit):
+def search(out, seed, generations, population, horizon, duty_limit, mode="raw", friction=.86):
     rng = np.random.default_rng(seed)
     mean = (SEED_POLICY - LOW)/(HIGH - LOW)
     spread = np.full_like(mean, .32)
     plant = MotorPlant(duty_limit=duty_limit)
-    env = WheelieTrial(plant, horizon)
+    env = WheelieTrial(plant, horizon, mode=mode)
+    for name in ("left_tread", "right_tread"):
+        env.model.geom(name).friction[0] = friction
     best = None
     iterations = []
     results = []
@@ -184,6 +188,7 @@ def search(out, seed, generations, population, horizon, duty_limit):
             raise RuntimeError("The chosen policy did not replay deterministically")
     report = {
         "seed": seed, "mujoco_version": mujoco.__version__, "plant": asdict(plant), "horizon": horizon,
+        "mode": mode, "tread_friction": friction, "robot_geometry": "step-refined",
         "training_episodes": len(results), "initial_policy": results[0], "best_policy": best[0],
         "longest_contact_free": max(results, key=lambda row: row["two_wheels_s"] if not row["chassis_contacts"] else -1.),
         "held_out_sensor_noise": {"pitch_rad": noise[0], "pitch_rate_rad_s": noise[1], "speed_mps": noise[2]},
@@ -201,11 +206,15 @@ def main():
     parser.add_argument("--population", type=int, default=24)
     parser.add_argument("--horizon", type=int, default=115)
     parser.add_argument("--duty-limit", type=float, default=1.)
+    parser.add_argument("--motor-mode", choices=("raw", "velocity"), default="raw")
+    parser.add_argument("--tread-friction", type=float, default=.86)
     args = parser.parse_args()
+    if not math.isfinite(args.tread_friction) or args.tread_friction <= 0:
+        parser.error("Tread friction must be positive and finite")
     if args.generations < 1 or args.population < 8:
         parser.error("Use at least one generation and eight candidates")
     args.out.mkdir(parents=True, exist_ok=True)
-    search(args.out, args.seed, args.generations, args.population, args.horizon, args.duty_limit)
+    search(args.out, args.seed, args.generations, args.population, args.horizon, args.duty_limit, args.motor_mode, args.tread_friction)
 
 
 if __name__ == "__main__":

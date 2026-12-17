@@ -2,7 +2,9 @@
 import numpy as np
 import pytest
 
-pytest.importorskip("mujoco")
+mujoco = pytest.importorskip("mujoco")
+pytest.importorskip("trimesh")
+pytest.importorskip("scipy")
 
 from sim.mujoco.flip_env import FlipEnv, MotorPlant, OBSERVATION_SIZE
 
@@ -55,3 +57,45 @@ def test_balance_search_records_every_episode_and_replays_its_policy(tmp_path):
     assert len(result["held_out"]) == 6
     with (tmp_path / "best-replay.csv").open() as trace:
         assert len(list(csv.DictReader(trace))) == 12
+
+
+def test_step_meshes_add_only_renderable_geoms_and_preserve_dynamics():
+    plain = FlipEnv()
+    rendered = FlipEnv(visuals=True)
+    visible = rendered.model.geom_group == 2
+    assert visible.sum() >= 25
+    assert not rendered.model.geom_contype[visible].any()
+    assert not rendered.model.geom_conaffinity[visible].any()
+    assert rendered.model.body_mass.sum() == pytest.approx(.552)
+    assert rendered.model.geom("side_plate_right").type[0] == mujoco.mjtGeom.mjGEOM_MESH
+    for _ in range(10):
+        plain.step((-.8, -.8))
+        rendered.step((-.8, -.8))
+    np.testing.assert_array_equal(rendered.data.qpos, plain.data.qpos)
+
+
+def test_motor_velocity_controller_releases_hold_and_raw_watchdog_expires():
+    from sim.mujoco.drive import ShieldDrive
+
+    drive = ShieldDrive(MotorPlant(), mode="velocity")
+    drive.advance(np.zeros(2))
+    drive.command((1.,1.), (0.,0.))
+    assert 0 < drive.target[0] <= .25
+    for _ in range(20):
+        drive.advance(np.ones(2))
+    drive.command((0.,0.), (0.,0.))
+    assert drive.brake_until-drive.tick_ms == 120
+    for _ in range(119):
+        drive.advance(np.ones(2))
+    assert drive.torque[0] < -drive.plant.coast_damping
+    drive.advance(np.ones(2))
+    drive.advance(np.ones(2))
+    assert drive.torque[0] == pytest.approx(-drive.plant.coast_damping)
+
+    drive = ShieldDrive(MotorPlant())
+    drive.command(np.array((.23,.23)), ())
+    for _ in range(150):
+        drive.advance(np.zeros(2))
+    assert drive.duty[0] > 0
+    drive.advance(np.zeros(2))
+    assert not drive.duty.any()

@@ -94,7 +94,7 @@ def main():
     parser.add_argument("--knots", type=int, default=16)
     parser.add_argument("--horizon", type=int, default=180, help="maximum 20 ms actions per episode")
     parser.add_argument("--duty-limit", type=float, default=1.0)
-    parser.add_argument("--coast-damping", type=float, default=.008)
+    parser.add_argument("--coast-damping", type=float, default=MotorPlant().coast_damping)
     parser.add_argument("--replay", type=Path, help="replay an exact saved policy instead of training")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -114,7 +114,7 @@ def main():
             env, seed=seed, generations=args.generations, population=args.population, knot_count=args.knots)
     reward, last, trace = rollout(env, knots, trace=True)
     result = {
-        "mujoco_version": mujoco.__version__,
+        "mujoco_version": mujoco.__version__, "robot_geometry": "step-refined",
         "seed": seed, "horizon": env.horizon, "plant": asdict(env.plant),
         "duty_knots": knots.tolist(), "history": history, "return": reward, "final": last,
     }
