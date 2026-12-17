@@ -329,6 +329,23 @@ so in zero trials. Median peak drift fell from 55.7 cm to 3.0 cm.
 [Refined checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-refined-stationary-policy.json) ·
 [Paired push evidence](../../docs/evidence/2026-12-17/stock-inflatable-refined-push-holdout.json)
 
+A separate simulated roll recovery turns the robot after a sideways release
+so the drive wheels can correct the lean. It then returns toward the
+initial heading.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --profile refined --roll-recovery \
+  --seconds 20 --tilt 2.45 0 --trace --out /tmp/mbot-refined-roll
+```
+
+In the paired holdout, all 16 releases at the tested magnitudes from
+1.85° to 2.55° retained support for 30 s and finished with at least 2 s
+of quiet balance. Ten of the 16 stayed within 9 cm of their initial ball
+position. Heading excursions reached 78°. At 2.75°, one of four releases
+retained support. All 3° and 5° releases lost support.
+[Roll checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-refined-roll-policy.json) ·
+[Paired release evidence](../../docs/evidence/2026-12-17/stock-inflatable-refined-roll-holdout.json)
+
 ## Batched JAX/MJX rollout pilot
 
 The optional pilot runs the detailed stock model through MJX-JAX with the
