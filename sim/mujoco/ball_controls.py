@@ -67,8 +67,12 @@ def local_modes(trial):
     return jacobians
 
 
-def support_signature(trial, force):
+def support_signature(trial, force, *, normal_loads=None):
+    """Return the existing support mask and optionally sum loads in support order."""
     loaded = 0
+    collision = False
+    if normal_loads is not None:
+        normal_loads.fill(0.)
     for i, contact in enumerate(trial.data.contact):
         if contact.efc_address < 0:
             continue
@@ -77,13 +81,18 @@ def support_signature(trial, force):
             other = (geoms - {trial.ball_geom}).pop()
             if other in trial.supports:
                 mujoco.mj_contactForce(trial.model, trial.data, i, force)
+                index = trial.supports.index(other)
+                if normal_loads is not None:
+                    normal_loads[index] += force[0]
                 if force[0] > .01:
-                    loaded |= 1 << trial.supports.index(other)
+                    loaded |= 1 << index
             elif other != trial.floor:
-                return -1
+                collision = True
         elif trial.floor in geoms:
+            collision = True
+        if collision and normal_loads is None:
             return -1
-    return loaded
+    return -1 if collision else loaded
 
 
 def loaded_equilibrium(trial):

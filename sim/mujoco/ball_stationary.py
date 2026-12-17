@@ -12,7 +12,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from sim.mujoco.ball_balance import Ball, SHIELD_DT, Trial, WRITE_DT
+from sim.mujoco.ball_balance import Ball, SHIELD_DT, SUPPORTS, Trial, WRITE_DT
 from sim.mujoco.ball_controls import support_signature
 from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
 from sim.mujoco.ball_navigation import IMU_DT, IMU_OFFSET, IMU_TICKS, simulated_imu
@@ -195,10 +195,10 @@ class RollRecovery(StationaryFeedback):
         return balance
 
 
-def replay(checkpoint, duration, *, motor_off=False, tilt=(0., 0.), bias=(0., 0., 0.),
+def replay(checkpoint, duration, *, dt=.001, motor_off=False, tilt=(0., 0.), bias=(0., 0., 0.),
            push=(0., 0., 0., 0.), trace=None):
     """Replay the fixed calibration. Simulator truth is used to measure the result."""
-    trial = Trial(Ball(**checkpoint["ball"]))
+    trial = Trial(Ball(**checkpoint["ball"]), dt)
     data, model, drive = trial.data, trial.model, trial.drive
     trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1])
     controller_type = RollRecovery if "roll_recovery" in checkpoint else StationaryFeedback
@@ -211,6 +211,7 @@ def replay(checkpoint, duration, *, motor_off=False, tilt=(0., 0.), bias=(0., 0.
     target_tilt = np.asarray(attitude(np, checkpoint["equilibrium_qpos"]))
     sphere_rate = int(model.joint("sphere_free").dofadr[0])
     force = np.zeros(6)
+    normal_loads = np.zeros(len(SUPPORTS)) if trace is not None else None
     count = 0
     drift = peak_tilt = peak_yaw = quiet = peak_duty = 0.
     reason = "window_complete"
@@ -228,11 +229,14 @@ def replay(checkpoint, duration, *, motor_off=False, tilt=(0., 0.), bias=(0., 0.
         peak_duty = max(peak_duty, float(np.max(np.abs(drive.duty))))
         mujoco.mj_step(model, data, trial.physics_per_tick)
         mujoco.mj_forward(model, data)
-        mask = support_signature(trial, force)
+        mask = support_signature(trial, force, normal_loads=normal_loads)
         supported = mask >= 0 and mask & 3 == 3
         if trace is not None and (tick % TICKS_PER_WRITE == 0 or not supported):
             trace.write(json.dumps({"time_s": (tick+1)*SHIELD_DT, "qpos": data.qpos.tolist(),
-                                    "duty": drive.duty.tolist(), "support": mask}) + "\n")
+                                    "duty": drive.duty.tolist(), "support": mask,
+                                    "normal_load_n": dict(zip(SUPPORTS, normal_loads.tolist(), strict=True)),
+                                    "body_gyro_rad_s": data.qvel[3:6].tolist(),
+                                    "wheel_torque_nm": drive.torque.tolist()}) + "\n")
         if not supported:
             reason = "chassis_contact" if mask < 0 else "driven_tire_liftoff"
             break
@@ -255,6 +259,7 @@ def replay(checkpoint, duration, *, motor_off=False, tilt=(0., 0.), bias=(0., 0.
     return {
         "mujoco": mujoco.__version__,
         "ball": asdict(trial.ball),
+        "physics_step_s": dt,
         "controller": controller_name,
         "duration_s": duration,
         "start_tilt_deg": tilt,
@@ -277,6 +282,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=60.)
+    parser.add_argument("--dt", type=float, choices=(.001, .0005, .00025), default=.001)
     parser.add_argument("--profile", choices=("standard", "refined"), default="standard",
                         help="select the standard or refined MuJoCo calibration")
     controllers = parser.add_mutually_exclusive_group()
@@ -304,7 +310,7 @@ def main():
     elif args.profile == "standard":
         checkpoint["recovery"] = json.loads(RECOVERY_CHECKPOINT.read_text())
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
-        result = replay(checkpoint, args.seconds, motor_off=args.motor_off, tilt=args.tilt,
+        result = replay(checkpoint, args.seconds, dt=args.dt, motor_off=args.motor_off, tilt=args.tilt,
                         bias=args.accel_bias, push=args.push, trace=trace)
     write_report(args.out/"replay.json", result)
     print(json.dumps(result, indent=2))
