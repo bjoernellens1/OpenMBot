@@ -128,10 +128,10 @@ motor dynamics and MuJoCo locomotion code from
 simulation-only experiment outside the physical Core milestone.
 
 The preliminary rigid-cylinder geometry predicts tyre inner-shoulder contact
-and possible caster support. The STEP-refined estimates gave about 3.9 mm
-deck clearance at 200 mm diameter and 6.7 mm at 250 mm. Those estimates used
-the earlier collision proxies and require a solver check with the rounded
-tyres and corrected chassis. Start with diameters of 200, 250 and 300 mm,
+and possible caster support. The STEP-refined estimates put the deck near
+contact at 160 mm diameter, with about 3.9 mm clearance at 200 mm and 6.7 mm
+at 250 mm. Those estimates used the earlier collision proxies and require
+a solver check with the rounded tyres and corrected chassis. Start with diameters of 200, 250 and 300 mm,
 masses of 150, 350 and 700 g, and solid and hollow inertia models. Vary
 tyre–ball, caster–ball and ball–floor friction independently.
 
