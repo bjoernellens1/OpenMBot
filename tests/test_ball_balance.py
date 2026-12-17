@@ -3,6 +3,7 @@
 from dataclasses import replace
 from io import StringIO
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -123,3 +124,18 @@ def test_stationary_replay_initializes_inward_roll_at_the_selected_step():
     assert first["support"] == 7
     assert np.rad2deg(first["body_gyro_rad_s"][0]) == pytest.approx(-9., abs=.3)
     assert result["initial_inward_roll_rate_deg_s"] == 9.
+
+
+def test_large_stationary_profile_replays_from_the_cli(tmp_path, monkeypatch):
+    pytest.importorskip("jax")
+    from sim.mujoco.ball_stationary import main
+
+    output = tmp_path / "large"
+    monkeypatch.setattr(sys, "argv", ["ball_stationary", "--profile", "large", "--roll-recovery",
+                                    "--dt", ".0005", "--seconds", ".1", "--out", str(output)])
+    main()
+    report = json.loads((output / "replay.json").read_text())
+    assert report["ball"]["diameter_mm"] == 600
+    assert report["physics_step_s"] == .0005
+    assert report["hold_s"] == pytest.approx(.1)
+    assert report["reason"] == "window_complete"
