@@ -258,6 +258,29 @@ Use the same geometry and contact settings in the training entry point.
 The saved checkpoint records the contact settings for native MuJoCo replay.
 [Compliance measurements and first recovery screen](../../docs/evidence/2026-12-17/stock-ball-inflatable-contact.json)
 
+### Stationary balance on the inflatable sphere
+
+The native replay combines 200 Hz simulated IMU readings and quantized
+wheel encoders to estimate floor-relative motion. A 50 Hz controller uses
+the estimated position, velocity, and attitude to command both stock
+motors. The checkpoint holds the contact calibration and feedback gains
+for the 450 mm, 1.05 kg sphere.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --seconds 60 --trace --out /tmp/mbot-stationary
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --motor-off --seconds 3 --out /tmp/mbot-stationary-coast
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_stationary --seconds 20 --tilt .01 -.02 \
+  --push .19 0 0 .013 --out /tmp/mbot-stationary-fore-push
+```
+
+In the nominal simulation the controller held for 60 s with 1.7 mm peak
+drift. With zero duty, a driven tyre lifted at 1.90 s. Brief fore and aft
+pushes settled with under 6 mm peak drift. Sideways pushes and the
+accelerometer-bias trial kept both tyres supported for 20 s and continued
+to roll. The four push inputs are world-frame forces in newtons followed
+by torques in newton metres. The pulse starts at 1.6 s and lasts 0.1 s.
+[Stationary replay evidence](../../docs/evidence/2026-12-17/stock-inflatable-stationary-replay.json)
+
 ## Batched JAX/MJX rollout pilot
 
 The optional pilot runs the detailed stock model through MJX-JAX with the

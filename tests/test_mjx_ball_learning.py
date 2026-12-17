@@ -9,12 +9,23 @@ import pytest
 jax = pytest.importorskip("jax")
 pytest.importorskip("mujoco.mjx")
 
-from sim.mujoco import ball_learning
+from sim.mujoco import ball_learning, ball_stationary
 from sim.mujoco.ball_capture import PITCH_CHECKPOINT, PitchRecovery, replay_capture
 from sim.mujoco.ball_learning import observation
 from sim.mujoco.ball_navigation import CHECKPOINT, replay
 from sim.mujoco.drive import MotorPlant, ShieldDrive
 from sim.mujoco.mjx_drive import raw_tick, snapshot
+
+
+def test_inflatable_stationary_feedback_holds_the_level_release():
+    checkpoint = json.loads(ball_stationary.CHECKPOINT.read_text())
+    passive = ball_stationary.replay(checkpoint, 3., motor_off=True)
+    closed_loop = ball_stationary.replay(checkpoint, 60.)
+    assert passive["reason"] == "driven_tire_liftoff"
+    assert closed_loop["reason"] == "window_complete"
+    assert closed_loop["terminal_quiet_s"] == pytest.approx(60.)
+    assert closed_loop["max_drift_m"] < .003
+    assert 0. < closed_loop["max_applied_duty"] <= checkpoint["duty_cap"]
 
 
 def test_raw_tick_preserves_delay_slew_and_braking():
