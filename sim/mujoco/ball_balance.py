@@ -16,6 +16,7 @@ from scipy.spatial.transform import Rotation
 from openmbot.model import mbot2_spec as spec
 from openmbot.model.mass_properties import ASSEMBLED
 from sim.mujoco.drive import MotorPlant, ShieldDrive
+from sim.mujoco.ball_ribs import TEXTURE_NAME, paint_bands
 from sim.mujoco.robot_model import node, stock_model
 
 
@@ -50,7 +51,7 @@ class Ball:
         return self.diameter_mm / 2000.
 
 
-def sphere_model(ball, dt=.001, *, visuals=False):
+def sphere_model(ball, dt=.001, *, visuals=False, paint_ribs=False):
     """Add an isotropic, free sphere to the stock model without modifying the robot."""
     stock_xml, assets = stock_model(dt=dt, visuals=visuals, tire_segments=ball.tire_segments)
     root = ET.fromstring(stock_xml)
@@ -60,8 +61,14 @@ def sphere_model(ball, dt=.001, *, visuals=False):
     node(body, "freejoint", name="sphere_free")
     inertia = ball.inertia_factor * ball.mass_kg * radius**2
     node(body, "inertial", pos=(0, 0, 0), mass=ball.mass_kg, diaginertia=(inertia,) * 3)
-    node(body, "geom", type="sphere", name="ball", size=radius, contype=4, conaffinity=2,
-         group=0, rgba=(.73, .32, .13, 1.))
+    ball_geom = node(body, "geom", type="sphere", name="ball", size=radius, contype=4,
+                     conaffinity=2, group=0, rgba=(.73, .32, .13, 1.))
+    if paint_ribs:
+        asset = root.find("asset")
+        node(asset, "texture", name=TEXTURE_NAME, type="2d", builtin="flat", width=16, height=1536)
+        node(asset, "material", name=TEXTURE_NAME, texture=TEXTURE_NAME, rgba=(1, 1, 1, 1))
+        ball_geom.set("material", TEXTURE_NAME)
+        ball_geom.set("rgba", "1 1 1 1")
     pairs = node(root, "contact")
     for geom, friction in zip((*SUPPORTS, "floor"),
                              (ball.tire_friction, ball.tire_friction, ball.caster_friction,
@@ -69,7 +76,10 @@ def sphere_model(ball, dt=.001, *, visuals=False):
         node(pairs, "pair", geom1="ball", geom2=geom, condim=6,
              friction=(friction, friction, .001, .00005, .00005),
              solref=(ball.contact_time_s, ball.contact_damping_ratio))
-    return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets)
+    model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets)
+    if paint_ribs:
+        paint_bands(model)
+    return model
 
 
 class Trial:

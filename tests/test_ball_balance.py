@@ -58,6 +58,31 @@ def test_inflatable_contact_increases_compression_and_rebound():
     assert not inflatable_result["loaded_chassis_contact"]
 
 
+def test_gym_ball_rib_grip_follows_the_ball_frame():
+    from scipy.spatial.transform import Rotation
+
+    from sim.mujoco.ball_ribs import GYM_BALL_RINGS, RibbedGrip
+
+    trial = Trial(INFLATABLE)
+    model = trial.model
+    floor_pair = np.flatnonzero(
+        (model.pair_geom1 == trial.floor) | (model.pair_geom2 == trial.floor)
+    ).item()
+    initial = model.pair_friction[floor_pair].copy()
+    grip = RibbedGrip(trial, .15)
+
+    grip.update()
+    np.testing.assert_allclose(model.pair_friction[floor_pair, :2], initial[:2] * 1.15)
+    trial.data.qpos[trial.ball_qpos+3:trial.ball_qpos+7] = Rotation.from_euler(
+        "x", np.pi / (2 * GYM_BALL_RINGS)
+    ).as_quat(scalar_first=True)
+    mujoco.mj_forward(model, trial.data)
+    grip.update()
+    grip.update()
+    np.testing.assert_allclose(model.pair_friction[floor_pair, :2], initial[:2] * .85)
+    np.testing.assert_array_equal(model.pair_friction[floor_pair, 2:], initial[2:])
+
+
 def test_tire_collision_resolution_preserves_dimensions_and_support():
     coarse = Trial(INFLATABLE)
     refined = Trial(replace(INFLATABLE, tire_segments=192))

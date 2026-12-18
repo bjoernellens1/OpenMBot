@@ -10815,5 +10815,63 @@
       }
     },
     "finding": "All 18 replays retained support. The baseline, low-pass and slew runs passed four, three and one quiet stop respectively."
+  },
+  "cold_start_heading_bias": {
+    "scope": "Select a bounded integral differential trim from three gains on nine training materials. Verify on the six matched held-out 30-second perturbed cold starts. Scale the trim by predicted lean.",
+    "training_score_columns": [
+      "supported",
+      "quiet_at_least_two_seconds",
+      "median_terminal_quiet_s",
+      "negative_worst_terminal_heading_deg"
+    ],
+    "training_scores": {
+      "0.0": [
+        9,
+        6,
+        4.254999999999756,
+        -1.6879199912381735
+      ],
+      "0.02": [
+        9,
+        6,
+        2.4939999999998363,
+        -2.6838895249552914
+      ],
+      "0.055": [
+        9,
+        7,
+        2.949999999999786,
+        -2.7326752380337713
+      ]
+    },
+    "selected_integral_gain": 0.055,
+    "holdout": {
+      "0.0": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 4,
+        "worst_absolute_terminal_heading_deg": 5.830810576554341,
+        "terminal_quiet_s": [
+          9.794000000000011,
+          1.885999999999903,
+          11.218999999999221,
+          3.3929999999997373,
+          5.6890000000002345,
+          0.0
+        ]
+      },
+      "0.055": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 2,
+        "worst_absolute_terminal_heading_deg": 3.3450062073079696,
+        "terminal_quiet_s": [
+          1.5559999999999394,
+          1.0409999999999962,
+          5.849000000000288,
+          1.1449999999999847,
+          0.6910000000000005,
+          6.887000000000635
+        ]
+      }
+    }
   }
 }
