@@ -16,6 +16,7 @@ from sim.mujoco.ball_stationary import LARGE_CHECKPOINT, ROLL_CHECKPOINT, RollRe
 
 RETURN_WINDOW_S = 4.
 RETURN_SPEED_MPS = .012
+STATIC_ROLL_CHECKPOINT = LARGE_CHECKPOINT.with_name("stock-inflatable-static-roll-launch.json")
 
 
 class PushRecovery:
@@ -70,12 +71,7 @@ class PushRecovery:
         if (self.handoff_s is None and not self.capture.turning and elapsed-self.start_s >= .60 and
                 abs(roll) < np.deg2rad(1.) and abs(pitch-self.capture.pitch_target) < np.deg2rad(2.6) and
                 np.linalg.norm(self.capture.last_gyro) < .42 and np.linalg.norm(self.stop.velocity) < .045):
-            self.handoff_s = elapsed
-            self.handoffs.append(elapsed)
-            self.handoff_heading = self.stop.heading
-            self.handoff_anchor = self.stop.position.copy()
-            self.return_enabled = False
-            self.return_blend = 0.
+            self._handoff(elapsed)
         if self.handoff_s is None:
             return catch
         blend = np.clip((elapsed-self.handoff_s)/.75, 0., 1.)
@@ -88,6 +84,14 @@ class PushRecovery:
         self.capture.release_roll = np.copysign(max(abs(roll), np.deg2rad(1.76)), roll)
         self.capture.turning = True
         self.capture.capture["turn_limit_s"] = elapsed+turn_limit
+
+    def _handoff(self, elapsed):
+        self.handoff_s = elapsed
+        self.handoffs.append(elapsed)
+        self.handoff_heading = self.stop.heading
+        self.handoff_anchor = self.stop.position.copy()
+        self.return_enabled = False
+        self.return_blend = 0.
 
     def _update_stop_reference(self, elapsed):
         age = elapsed-self.handoff_s
@@ -111,28 +115,91 @@ class PushRecovery:
         return speed, .80*self.return_blend
 
 
+class StaticRollRecovery(PushRecovery):
+    """Apply a learned launch from rest, then reuse the existing recovery and stop."""
+
+    def __init__(self, trial, checkpoint, launch, *, repeat=True):
+        super().__init__(trial, checkpoint, repeat=repeat)
+        self.launch = launch
+        self.side = None
+        self.profile = None
+
+    def command(self, encoder, voltage, command_history, tick):
+        elapsed = tick*SHIELD_DT
+        roll, pitch = self.capture.last_tilt
+        gx, gy, gz = self.capture.last_gyro
+        roll_rate = gx-(gy*math.sin(roll)+gz*math.cos(roll))*math.tan(pitch)
+        if self.side is None:
+            self.side = np.sign(roll)
+            if abs(roll) >= math.radians(1.75):
+                self.profile = self.launch["negative" if self.side < 0. else "positive"]
+                self._start_turn(elapsed, roll, self.first_turn_limit)
+        if self.profile is None:
+            return super().command(encoder, voltage, command_history, tick)
+        vx, vy = self.stop.velocity[:2]
+        if (self.start_s is not None and self.handoff_s is None and not self.capture.turning and
+                elapsed-self.start_s >= .55 and abs(roll) < math.radians(1.) and
+                abs(roll+.09*roll_rate) < math.radians(1.05) and
+                abs(pitch-self.capture.pitch_target) < math.radians(2.4) and
+                np.linalg.norm(self.capture.last_gyro) < .47 and
+                math.hypot(vx, vy) < self.profile["handoff_speed_mps"]):
+            self._handoff(elapsed)
+
+        request = super().command(encoder, voltage, command_history, tick)
+        end = self.profile["end_s"]
+        if elapsed >= end:
+            return request
+        knots = self.launch["knots_s"]
+        common = np.interp(elapsed, knots, self.profile["common_duty"])
+        differential = (self.side*np.interp(elapsed, knots, self.profile["differential_duty"])
+                        + self.profile["roll_rate_gain"]*roll_rate)
+        blend = min(1., (end-elapsed)/.10)
+        return request+blend*(common+differential*np.array((-1., 1.)))
+
+    def _update_stop_reference(self, elapsed):
+        speed, blend = super()._update_stop_reference(elapsed)
+        if self.profile is None:
+            return speed, blend
+        age = elapsed-self.handoff_s
+        shift = self.handoff_anchor-self.initial_anchor
+        decay = self.profile["anchor_decay_s"]
+        self.stop.stop_anchor += shift*(math.exp(-age/decay)-math.exp(-age/1.6))
+        if self.stop.last_ball_velocity is not None:
+            lead = self.profile["velocity_lead_s"]
+            self.stop.stop_anchor -= lead*math.exp(-age/2.4)*self.stop.last_ball_velocity
+        return speed, blend
+
+
 def replay_push(*, force_xy, duration, push_at, push_duration=.15, dt=.001, baseline=False,
                 single_recovery=False, additional_pushes=(), ball_properties=None,
-                accel_bias=(0., 0., 0.), trace=None, imu_noise=(0., 0., 0.), noise_seed=0):
+                accel_bias=(0., 0., 0.), trace=None, imu_noise=(0., 0., 0.), noise_seed=0,
+                static_roll_deg=None):
     """Run the same freely rolling sphere and pulse sequence with either controller."""
     checkpoint = json.loads(LARGE_CHECKPOINT.read_text())
     checkpoint["ball"].update(ball_properties or {})
     checkpoint["roll_recovery"] = json.loads(ROLL_CHECKPOINT.read_text())["capture"]
+    launch = None
+    if static_roll_deg is not None and not baseline:
+        launch = json.loads(STATIC_ROLL_CHECKPOINT.read_text())
     recovery = None
 
     def create(trial, policy):
         nonlocal recovery
-        recovery = PushRecovery(trial, policy, repeat=not single_recovery)
+        if launch is None:
+            recovery = PushRecovery(trial, policy, repeat=not single_recovery)
+        else:
+            recovery = StaticRollRecovery(trial, policy, launch, repeat=not single_recovery)
         return recovery
 
     later_pushes = [(start, width, (*force, 0., 0.)) for start, width, force in additional_pushes]
     report = replay(checkpoint, duration, dt=dt, bias=accel_bias, push=(*force_xy, 0., 0.),
+                    tilt=(0. if static_roll_deg is None else static_roll_deg, 0.),
                     additional_pushes=later_pushes, trace=trace,
                     push_target="sphere", push_start_s=push_at, push_duration_s=push_duration,
                     controller_factory=None if baseline else create, quiet_yaw_rate_deg_s=4.,
                     imu_noise=imu_noise, noise_seed=noise_seed)
     if recovery is not None:
-        report.update(controller="lateral_push_recovery",
+        report.update(controller="lateral_push_recovery" if launch is None else "static_roll_recovery",
                       recovery_start_s=recovery.starts[0] if recovery.starts else None,
                       stop_handoff_s=recovery.handoffs[0] if recovery.handoffs else None,
                       recovery_starts_s=recovery.starts, stop_handoffs_s=recovery.handoffs)
@@ -141,7 +208,9 @@ def replay_push(*, force_xy, duration, push_at, push_duration=.15, dt=.001, base
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--force", type=float, required=True, help="signed lateral force in newtons")
+    starts = parser.add_mutually_exclusive_group(required=True)
+    starts.add_argument("--force", type=float, default=0., help="signed lateral force in newtons")
+    starts.add_argument("--static-roll", type=float, help="signed sideways release angle from rest in degrees")
     parser.add_argument("--push-at", type=float, default=3., help="push start in seconds")
     parser.add_argument("--push-duration", type=float, default=.15, help="pulse duration in seconds")
     parser.add_argument("--push-again", type=float, nargs=4, action="append", default=[],
@@ -162,6 +231,8 @@ def main():
     args = parser.parse_args()
     if not all(map(math.isfinite, (args.force, args.push_at, args.push_duration, args.seconds))):
         parser.error("use finite force and time values")
+    if args.static_roll is not None and not math.isfinite(args.static_roll):
+        parser.error("use a finite static roll angle")
     if args.push_at < 0. or args.push_duration <= 0. or args.seconds < SHIELD_DT:
         parser.error("use a nonnegative push start and positive durations")
     if args.noise_seed < 0 or not all(math.isfinite(value) and value >= 0. for value in args.imu_noise):
@@ -176,6 +247,7 @@ def main():
                              push_duration=args.push_duration, dt=args.dt, baseline=args.baseline,
                              single_recovery=args.single_recovery, trace=trace,
                              imu_noise=args.imu_noise, noise_seed=args.noise_seed,
+                             static_roll_deg=args.static_roll,
                              additional_pushes=[(start, width, (fx, fy)) for start, width, fx, fy in args.push_again])
     write_report(args.out/"replay.json", report)
     print(json.dumps(report, indent=2))
