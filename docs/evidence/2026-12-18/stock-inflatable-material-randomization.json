@@ -3787,11 +3787,299 @@
         "supported seconds",
         "fitness"
       ]
-    }
+    },
+    "separate_batch_s": [
+      244.26500000000001,
+      30.477000000000004
+    ],
+    "combined_batch_s": [
+      98.001,
+      14.922
+    ],
+    "native_selection_aggregate": [
+      {
+        "source": "initializer",
+        "controlled_starts": 0,
+        "completed_starts": 8,
+        "min_hold_s": 2.749,
+        "mean_hold_s": 2.9721111111111114,
+        "peak_abs_heading_change_deg": 108.0896268791574,
+        "worst_endpoint_displacement_m": 0.13095758461933066
+      },
+      {
+        "source": "generation 0 rank 2",
+        "controlled_starts": 0,
+        "completed_starts": 0,
+        "min_hold_s": 2.223,
+        "mean_hold_s": 2.6835555555555555,
+        "peak_abs_heading_change_deg": 117.40316700041917,
+        "worst_endpoint_displacement_m": 0.2409073256664131
+      },
+      {
+        "source": "generation 1 rank 2",
+        "controlled_starts": 0,
+        "completed_starts": 3,
+        "min_hold_s": 2.172,
+        "mean_hold_s": 2.736,
+        "peak_abs_heading_change_deg": 101.14871984779235,
+        "worst_endpoint_displacement_m": 0.22398825081588017
+      }
+    ],
+    "selected_policy": "initializer",
+    "native_holdout": {
+      "replays": {
+        "trials": 30,
+        "completed": 11,
+        "completed_with_heading_within_five_degrees": 2,
+        "worst_peak_heading_deg": 97.15988290347966
+      },
+      "initializer": {
+        "trials": 30,
+        "completed": 11,
+        "completed_with_heading_within_five_degrees": 2,
+        "worst_peak_heading_deg": 97.15988290347966
+      }
+    },
+    "max_leader_score_difference": 7.915496826171875e-05,
+    "same_native_rollouts": true,
+    "same_selected_weights": true,
+    "same_leader_support": true,
+    "finding": "A single model batch reduced both first-generation and warmed processing time. It selected the same native controller and reproduced the native reports exactly. The position-aware search retained the initializer, which kept support through 11 of 30 native held-out releases and met the heading criterion in only two."
   },
   "native_yaw_profile_followup": {
     "command": "PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_yaw.py --domain ./ball-material-native/domain-randomization.json --workers 12 --out ./ball-material-yaw",
     "scope": "Select one gyro yaw profile across the nine original training materials, then compare against the existing yaw guard on the six untouched material profiles.",
-    "encoder_recenter_gain_per_m": -0.16
+    "encoder_recenter_gain_per_m": -0.16,
+    "result": {
+      "profiles": {
+        "existing": {
+          "lookahead_s": 0.025,
+          "onset_rad_s": 0.053,
+          "gain": 0.32
+        },
+        "early-gentle": {
+          "lookahead_s": 0.034,
+          "onset_rad_s": 0.046,
+          "gain": 0.24
+        },
+        "short-lead": {
+          "lookahead_s": 0.012,
+          "onset_rad_s": 0.047,
+          "gain": 0.42
+        }
+      },
+      "material_seed": 724701,
+      "holdout_seed": 725113,
+      "encoder_recentering_gain_per_m": -0.16,
+      "training_ranking": [
+        {
+          "candidate": "existing",
+          "finished": 9,
+          "passed_stops": 14,
+          "worst_drift_m": 0.05853912457985509
+        },
+        {
+          "candidate": "early-gentle",
+          "finished": 9,
+          "passed_stops": 13,
+          "worst_drift_m": 0.057690167811251906
+        },
+        {
+          "candidate": "short-lead",
+          "finished": 9,
+          "passed_stops": 13,
+          "worst_drift_m": 0.0578296067302395
+        }
+      ],
+      "selected_on_training": "existing",
+      "heldout_ranking": [
+        {
+          "candidate": "existing",
+          "finished": 6,
+          "passed_stops": 9,
+          "worst_drift_m": 0.04970199931123293
+        }
+      ]
+    },
+    "finding": "The existing preset won the training comparison with 14 quiet stops. The two altered presets reached 13 each. The unchanged preset reproduced nine passing held-out stops."
+  },
+  "anchored_gpu_feedback_followup": {
+    "command": "XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_mjx.py --domain ./ball-material-native/domain-randomization.json --writes 120 --hold-position --batch-materials --anchored-feedback --out ./ball-material-mjx-anchored",
+    "scope": "Add gyro-integrated heading and cumulative mean wheel encoder angle to the feedback inputs. Use model truth only for scoring. Compare the new actuator weights against the initializer using the same domain samples and three-second native validation.",
+    "native_legacy_parity": "The default native feedback and the expanded feedback with both anchor weights zero produced identical reports on a near-level release.",
+    "generations": [
+      {
+        "generation": 0,
+        "best_score": 2.4809398651123047,
+        "leader_support_s_by_material_and_release": [
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ],
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ],
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ]
+        ]
+      },
+      {
+        "generation": 1,
+        "best_score": 2.4809842109680176,
+        "leader_support_s_by_material_and_release": [
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ],
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ],
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ]
+        ]
+      }
+    ],
+    "native_selection": [
+      {
+        "source": "initializer",
+        "controlled_starts": 0,
+        "completed_starts": 8,
+        "min_hold_s": 2.749,
+        "mean_hold_s": 2.9721111111111114,
+        "peak_abs_heading_change_deg": 108.0896268791574,
+        "worst_endpoint_displacement_m": 0.13095758461933066
+      },
+      {
+        "source": "anchored seed",
+        "controlled_starts": 1,
+        "completed_starts": 6,
+        "min_hold_s": 2.585,
+        "mean_hold_s": 2.9126666666666665,
+        "peak_abs_heading_change_deg": 106.39487740422612,
+        "worst_endpoint_displacement_m": 0.20490443226606045
+      }
+    ],
+    "selected_policy": "anchored seed",
+    "native_holdout": {
+      "replays": {
+        "trials": 30,
+        "completed": 13,
+        "completed_with_heading_within_five_degrees": 6,
+        "worst_peak_heading_deg": 103.97453815859227
+      },
+      "initializer": {
+        "trials": 30,
+        "completed": 11,
+        "completed_with_heading_within_five_degrees": 2,
+        "worst_peak_heading_deg": 97.15988290347966
+      }
+    },
+    "finding": "Native selection retained the hand-seeded heading and position gains. On the six held-out material profiles the anchored policy completed 13 of 30 releases and met both support and heading in six. The initializer completed 11, including two with controlled heading. The worst heading excursion remained above 100 degrees, so transfer to prolonged balance stays open."
+  },
+  "anchor_gain_followup": {
+    "command": "JAX_PLATFORMS=cpu PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_anchors.py --domain ./ball-material-native/domain-randomization.json --workers 12 --out ./ball-material-anchor-gains",
+    "scope": "Native balance gain selection across the nine original training ball profiles with a separately registered material holdout.",
+    "sample_seed": 724701,
+    "holdout_seed": 725113,
+    "release_angles_deg": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        -0.55,
+        0.0
+      ],
+      [
+        0.55,
+        0.0
+      ]
+    ],
+    "candidates": {
+      "initializer": [
+        0.0,
+        0.0
+      ],
+      "anchored seed": [
+        -0.012,
+        0.005
+      ],
+      "heading -0.006, position 0": [
+        -0.006,
+        0.0
+      ],
+      "heading -0.006, position 0.003": [
+        -0.006,
+        0.003
+      ],
+      "heading -0.006, position 0.006": [
+        -0.006,
+        0.006
+      ],
+      "heading -0.006, position 0.01": [
+        -0.006,
+        0.01
+      ],
+      "heading -0.012, position 0": [
+        -0.012,
+        0.0
+      ],
+      "heading -0.012, position 0.003": [
+        -0.012,
+        0.003
+      ],
+      "heading -0.012, position 0.006": [
+        -0.012,
+        0.006
+      ],
+      "heading -0.012, position 0.01": [
+        -0.012,
+        0.01
+      ],
+      "heading -0.02, position 0": [
+        -0.02,
+        0.0
+      ],
+      "heading -0.02, position 0.003": [
+        -0.02,
+        0.003
+      ],
+      "heading -0.02, position 0.006": [
+        -0.02,
+        0.006
+      ],
+      "heading -0.02, position 0.01": [
+        -0.02,
+        0.01
+      ],
+      "heading -0.03, position 0": [
+        -0.03,
+        0.0
+      ],
+      "heading -0.03, position 0.003": [
+        -0.03,
+        0.003
+      ],
+      "heading -0.03, position 0.006": [
+        -0.03,
+        0.006
+      ],
+      "heading -0.03, position 0.01": [
+        -0.03,
+        0.01
+      ]
+    }
   }
 }

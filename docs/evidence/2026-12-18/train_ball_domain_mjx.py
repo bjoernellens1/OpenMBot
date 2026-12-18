@@ -12,6 +12,8 @@ import numpy as np
 from sim.mujoco.ball_balance import Ball, Trial
 from sim.mujoco.ball_controls import imu_attitude_at_rest
 from sim.mujoco.ball_learning import (
+    ANCHOR_FEATURES,
+    FEATURE_NAMES,
     make_balance_episode,
     make_rollout,
     make_training_model,
@@ -23,7 +25,7 @@ from sim.mujoco.ball_learning import (
 )
 
 
-def material_batch(worlds, writes, *, hold_position):
+def material_batch(worlds, writes, *, hold_position, anchored_feedback=False):
     models = [model for _, model, _, _ in worlds]
     if any(model.nhfield for model in models):
         raise ValueError(
@@ -49,7 +51,12 @@ def material_batch(worlds, writes, *, hold_position):
         axes.append(None if same else 0)
     batched = jax.tree.unflatten(topology, packed)
     model_axes = jax.tree.unflatten(topology, axes)
-    episode = make_balance_episode(worlds[0][0], writes, hold_position=hold_position)
+    episode = make_balance_episode(
+        worlds[0][0],
+        writes,
+        hold_position=hold_position,
+        anchored_feedback=anchored_feedback,
+    )
     releases = jax.vmap(episode, in_axes=(None, 0, 0, None, None))
     candidates = jax.vmap(releases, in_axes=(None, None, None, 0, None))
     evaluate = jax.vmap(candidates, in_axes=(model_axes, 0, 0, None, 0))
@@ -68,12 +75,27 @@ def material_batch(worlds, writes, *, hold_position):
     return batch
 
 
-def select_across_models(cases, candidates, angles):
+def native_rank(row):
+    return (
+        row["controlled_starts"],
+        row["completed_starts"],
+        row["min_hold_s"],
+        row["mean_hold_s"],
+        -row["peak_abs_heading_change_deg"],
+        -row["worst_endpoint_displacement_m"],
+    )
+
+
+def select_across_models(cases, candidates, angles, *, anchored_feedback=False):
     duration = 3.0
     evaluated = {}
     for row in cases:
         _, scores = select_by_native_replay(
-            Trial(Ball(**row["ball"])), candidates, angles, duration
+            Trial(Ball(**row["ball"])),
+            candidates,
+            angles,
+            duration,
+            anchored_feedback=anchored_feedback,
         )
         evaluated[row["case"]] = scores["candidates"]
     ranking = []
@@ -99,17 +121,7 @@ def select_across_models(cases, candidates, angles):
                 ),
             }
         )
-    index = max(
-        range(len(ranking)),
-        key=lambda i: (
-            ranking[i]["controlled_starts"],
-            ranking[i]["completed_starts"],
-            ranking[i]["min_hold_s"],
-            ranking[i]["mean_hold_s"],
-            -ranking[i]["peak_abs_heading_change_deg"],
-            -ranking[i]["worst_endpoint_displacement_m"],
-        ),
-    )
+    index = max(range(len(ranking)), key=lambda i: native_rank(ranking[i]))
     return candidates[index][1], {
         "source": ranking[index]["source"],
         "duration_s": duration,
@@ -134,6 +146,11 @@ def main():
         "--batch-materials",
         action="store_true",
         help="evaluate all ball models together on the GPU",
+    )
+    parser.add_argument(
+        "--anchored-feedback",
+        action="store_true",
+        help="give the policy integrated gyro heading and cumulative mean wheel angle",
     )
     args = parser.parse_args()
     if jax.default_backend() not in ("gpu", "rocm", "cuda"):
@@ -161,11 +178,22 @@ def main():
         data, motors = starts(trial, angles)
         worlds.append((trial, model, data, motors))
     if args.batch_materials:
-        batch = material_batch(worlds, writes, hold_position=args.hold_position)
+        batch = material_batch(
+            worlds,
+            writes,
+            hold_position=args.hold_position,
+            anchored_feedback=args.anchored_feedback,
+        )
     else:
         runners = [
             (
-                make_rollout(trial, model, writes, hold_position=args.hold_position),
+                make_rollout(
+                    trial,
+                    model,
+                    writes,
+                    hold_position=args.hold_position,
+                    anchored_feedback=args.anchored_feedback,
+                ),
                 data,
                 motors,
             )
@@ -186,6 +214,9 @@ def main():
         "writes_per_world": writes,
         "hold_position_reward": args.hold_position,
         "batched_materials": args.batch_materials,
+        "features": list(
+            FEATURE_NAMES + (ANCHOR_FEATURES if args.anchored_feedback else ())
+        ),
         "solver": {"iterations": 5, "line_search_iterations": 12},
         "generations": [],
     }
@@ -196,16 +227,29 @@ def main():
     save()
     rng = np.random.default_rng(args.seed)
     initializer = seeded_weights(300)
-    mean = initializer.copy()
-    best = mean.copy()
+    if args.anchored_feedback:
+        initializer = np.pad(initializer, ((0, 0), (0, len(ANCHOR_FEATURES))))
+    anchor_seed = initializer.copy()
+    if args.anchored_feedback:
+        anchor_seed[1, -2] = -0.012
+        anchor_seed[0, -1] = 0.005
+    mean = anchor_seed.copy()
+    best = anchor_seed.copy()
     best_score = -np.inf
     candidates = {initializer.tobytes(): ("initializer", initializer)}
+    if args.anchored_feedback:
+        candidates[anchor_seed.tobytes()] = ("anchored seed", anchor_seed)
+    spread = np.full_like(mean, 0.065)
+    if args.anchored_feedback:
+        spread[:, -2:] = (0.020, 0.012)
     for generation in range(generations):
         proposals = (
-            mean + 0.065 * rng.standard_normal((population, *mean.shape))
+            mean + spread * rng.standard_normal((population, *mean.shape))
         ).astype(np.float32)
         proposals[0] = best
         proposals[1] = 0.0
+        if args.anchored_feedback:
+            proposals[2] = initializer
         if args.batch_materials:
             start = perf_counter()
             holds, score_rows = (np.asarray(part) for part in batch(proposals))
@@ -261,7 +305,10 @@ def main():
         name: weights.tolist() for name, weights in candidates.values()
     }
     best, result["native_selection"] = select_across_models(
-        cases, list(candidates.values()), angles
+        cases,
+        list(candidates.values()),
+        angles,
+        anchored_feedback=args.anchored_feedback,
     )
     result["weights"] = best.tolist()
     result["native_holdout"] = []
@@ -271,8 +318,12 @@ def main():
             {
                 "case": row["case"],
                 "ball": row["ball"],
-                "replays": replay_suite(trial, best, 3.0),
-                "initializer": replay_suite(trial, initializer, 3.0),
+                "replays": replay_suite(
+                    trial, best, 3.0, anchored_feedback=args.anchored_feedback
+                ),
+                "initializer": replay_suite(
+                    trial, initializer, 3.0, anchored_feedback=args.anchored_feedback
+                ),
             }
         )
     save()
