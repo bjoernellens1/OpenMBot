@@ -353,6 +353,14 @@ subsequently contacted the floor.
 [Timing and matched controls](../../docs/evidence/2026-12-18/stock-ball-timed-hop.json)
 · [Slow-motion hop](../../docs/evidence/2026-12-18/stock-ball-timed-hop.mp4)
 
+The post-pulse screen credited 84 upward launches in 15,535 rollouts.
+Refining the timing around two launch sequences produced hops at an 85%
+simulated duty cap on both diameters. The 600 mm leader rose 2.48 mm and turned
+7.3° during a 26 ms qualifying flight. Repeated fixed-period pumping did not
+produce a qualifying launch in 1,080 rollouts. No full backward flip passed
+the screen.
+[Post-pulse search and launch refinement](../../docs/evidence/2026-12-18/stock-ball-flip-timing-followup.json)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized
