@@ -127,38 +127,50 @@ motor dynamics and MuJoCo locomotion code from
 [#144](https://github.com/bjoernellens1/OpenMBot/pull/144). This is a
 simulation-only experiment outside the physical Core milestone.
 
-The preliminary rigid-cylinder geometry predicts tyre inner-shoulder contact
-and possible caster support. The STEP-refined estimates put the deck near
-contact at 160 mm diameter, with about 3.9 mm clearance at 200 mm and 6.7 mm
-at 250 mm. Those estimates used the earlier collision proxies and require
-a solver check with the rounded tyres and corrected chassis. Start with diameters of 200, 250 and 300 mm,
-masses of 150, 350 and 700 g, and solid and hollow inertia models. Vary
-tyre–ball, caster–ball and ball–floor friction independently.
+Use the [existing MuJoCo experiments](sim/mujoco/README.md#inflatable-sphere)
+as the baseline. B0–B3 cover free contact and motor pulses, equilibrium,
+sensing and controllability, then classical balance, steering and stopping.
+Keep the 600 mm profile, static launch, moving release and continuous course
+as regression cases. Current contact softness is a proxy for inflation.
+Reuse the stock motor limits, sampled estimator, seeded replay, scoring and
+parallel workers. Keep reverse travel separate from sonar-forward tracking.
 
-For inflatable seating balls, use hollow-shell inertia and compliant contact
-with the tyres, caster and floor. Characterize each tested contact setting by
-simulated compression under the robot and rebound from a fixed-height drop.
-Include softer and firmer settings in steering, stopping and recovery trials.
-[MuJoCo setup and measurements](sim/mujoco/README.md#inflatable-sphere)
+**B4 — Robust recovery and steering.** Work in this order under #151.
 
-| Stage | Acceptance |
-| --- | --- |
-| B0 — Free sphere | Produce one reproducible simulation with a free sphere and unmodified robot. Record contact IDs and normal forces, clearance, relative pose, slip and sphere motion during five seconds with motors off and during common and differential motor pulses. |
-| B1 — Contact and equilibrium | Check chassis and sensor clearance, support forces, slip and passive roll stability. Check contact convergence at smaller timesteps. |
-| B2 — Dynamics and sensing | Test whether two motors can stabilize roll indirectly while steering and whether sampled IMU and encoders provide the necessary state information. Consider dynamic or periodic balance if a static equilibrium cannot be stabilized. |
-| B3 — Classical control | Demonstrate balance in place, trajectory tracking with the sonar facing the direction of forward travel, tracking at multiple commanded speeds, and a stop followed by stable balance in place. Use a PID or LQR baseline if B2 supports it. Keep reverse travel as a separate diagnostic. |
-| B4 — Learning | Explore dynamic balance and recovery in parallel simulated rollouts. Vary sphere diameter, mass, inertia, contact friction, motor response and sensor error. Apply brief pushes and torques to the robot and sphere. Compare against the classical controller with identical sensing and motor limits, using held-out parameter combinations and disturbance sequences. Start training in regimes where earlier stages show feasibility. |
+1. **Ball physics.** Extend the existing load and drop tests with rolling
+   decay, resting orientation and off-centre loading across inflation states.
+   Fit pressure-dependent indentation, rebound and hysteresis to available
+   measurements. Mark unmeasured ranges as hypotheses. Add body-fixed ribs,
+   seams, asphericity and valve imbalance separately. Compare against smooth
+   and symmetric controls. Check timestep sensitivity and energy balance.
+   Use a pressurized shell reference on selected cases only if the fast model
+   misses coupled deformation or changes controller rankings.
+2. **Placement and release.** Let the free ball settle under gravity, lower
+   the robot, then unload the simulated hand. Vary offset, heading, release
+   duration, residual motion and controller delay. Log support work and verify
+   zero assistance after release. Pair motors-off, open-loop replay and
+   feedback from the same state. Score capture, drift and failure direction.
+3. **Domain randomization.** Sample coherent ball instances linking pressure,
+   shape, inertia, compliance and contact losses. Vary floor slope and grip,
+   caster drag, motor asymmetry, latency, IMU drift and encoder errors.
+   Hold out whole ball instances and release and disturbance sequences.
+   Compare on matched seeds and motor limits, including pushes during turns.
+4. **MAP-Elites.** Seed a small archive with existing launch and recovery
+   controllers. Bin by accumulated yaw and wheel reversals. Select within
+   each bin by capture, sustained support, signed progress, heading, speed
+   tracking and quiet stops. Allow transient lean and rocking. Compare with
+   existing search at equal rollout budgets. Report coverage and worst-case
+   failures. Replay finalists with finer steps and varied contact settings.
 
-Score floor-relative ball-center position and velocity, sonar heading relative
-to the commanded path, and ball–floor slip. Test launch from rest, steering and
-speed changes, braking, and drift during the stopped hold. For trajectory
-learning, reward signed progress along the commanded path and penalize speed and
-heading errors. During in-place balance and after braking, score position hold
-and low motion.
-
-Start with the existing Gazebo bench or reuse MuJoCo for the contact screen.
-One backend can deliver the first reproducible result. Stop before training
-if the tested contact modes lack sufficient support, control or observability.
+**B5 — Simplify after repeatable recovery and course results.** Freeze a
+robust teacher and define acceptable losses per task before compression.
+Distill into a small feedback law or compact policy using onboard signals.
+Retrain without each sensor group and with shorter histories. Separately
+train with simpler physics and evaluate every candidate on the same detailed
+benchmark. Use validation failures to refine the model or restore inputs.
+Reserve fresh held-out cases for final comparison. Report capture, tracking,
+stop drift, worst-group failures, parameter bytes, RAM and inference time.
+Keep the smallest controller within tolerance. No physical deployment here.
 
 ## OpenMBot Core qualification
 
