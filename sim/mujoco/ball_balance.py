@@ -26,6 +26,15 @@ WRITE_DT = .020
 CONTACT_GAP = -.00001
 
 
+def _validate_solref(pair, name):
+    if pair is None:
+        return
+    if len(pair) != 2 or not all(math.isfinite(v) and v != 0. for v in pair):
+        raise ValueError(f"{name} must be a 2-tuple of finite nonzero numbers")
+    if (pair[0] > 0.) != (pair[1] > 0.):
+        raise ValueError(f"{name} values must be both positive (time, damp) or both negative (-k, -b)")
+
+
 @dataclass(frozen=True)
 class Ball:
     diameter_mm: int = 200
@@ -37,6 +46,9 @@ class Ball:
     contact_time_s: float = .006
     contact_damping_ratio: float = 1.
     tire_segments: int = 48
+    floor_solref: tuple[float, float] | None = None
+    tire_solref: tuple[float, float] | None = None
+    caster_solref: tuple[float, float] | None = None
 
     def __post_init__(self):
         parameters = (self.contact_time_s, self.contact_damping_ratio)
@@ -44,6 +56,9 @@ class Ball:
             raise ValueError("Sphere contact time and damping ratio must be finite and positive")
         if not isinstance(self.tire_segments, int) or self.tire_segments < 48:
             raise ValueError("Tire collision mesh requires at least 48 circumferential segments")
+        _validate_solref(self.floor_solref, "floor_solref")
+        _validate_solref(self.tire_solref, "tire_solref")
+        _validate_solref(self.caster_solref, "caster_solref")
 
     @property
     def radius(self):
@@ -63,12 +78,20 @@ def sphere_model(ball, dt=.001, *, visuals=False):
     node(body, "geom", type="sphere", name="ball", size=radius, contype=4, conaffinity=2,
          group=0, rgba=(.73, .32, .13, 1.))
     pairs = node(root, "contact")
-    for geom, friction in zip((*SUPPORTS, "floor"),
-                             (ball.tire_friction, ball.tire_friction, ball.caster_friction,
-                              ball.ground_friction), strict=True):
+    default_solref = (ball.contact_time_s, ball.contact_damping_ratio)
+    solrefs = (
+        ball.tire_solref or default_solref,
+        ball.tire_solref or default_solref,
+        ball.caster_solref or default_solref,
+        ball.floor_solref or default_solref,
+    )
+    for geom, friction, solref in zip((*SUPPORTS, "floor"),
+                                      (ball.tire_friction, ball.tire_friction, ball.caster_friction,
+                                       ball.ground_friction),
+                                      solrefs, strict=True):
         node(pairs, "pair", geom1="ball", geom2=geom, condim=6,
              friction=(friction, friction, .001, .00005, .00005),
-             solref=(ball.contact_time_s, ball.contact_damping_ratio))
+             solref=solref)
     return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets)
 
 
