@@ -499,8 +499,8 @@ With these stop gains, both nominal steering replays stayed supported for
 The right trial finished at +3.3° for a −12° command. The magnitudes of the
 measured forward speeds on the two plateaus stayed below 1.4 mm/s, versus
 commands of 12 and 9 mm/s. Moving the stop controller's position target
-also retained support in the two launch screens and produced less than
-0.14 mm/s of signed forward speed. These runs did not qualify forward travel.
+also retained support in the two launch screens, with median forward speeds
+below 0.14 mm/s in magnitude. These runs did not qualify forward travel.
 [Tuned steering measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-tuned-steering.json)
 · [Tuned steering replay](../../docs/evidence/2026-12-18/stock-pressurized-shell-tuned-steering.mp4)
 · [Forward launch screens](../../docs/evidence/2026-12-18/stock-pressurized-shell-launch-screen.json)
@@ -536,8 +536,10 @@ zero-pulse control at the same timestep. The position-target screen also
 showed little movement under a continuing command. In the 600 mm nominal
 reference, the common-duty gains on chassis and ball position sum to
 0.125 duty per metre. The gains on their forward velocities sum to 12.945
-duty per m/s. The next launch screen retains the stopped controller's
-steering correction and searches a signed common-duty velocity reference.
+duty per m/s. A launch screen retained the stopped controller's steering
+correction and varied a signed common-duty velocity reference. Both training
+releases completed with each of the five fractions. Median forward speed
+on the scored plateau was below 0.15 mm/s in magnitude.
 
 ```sh
 PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_course.py \
