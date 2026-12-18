@@ -657,31 +657,31 @@ static void panel_feedback(void) {
     skill_presses = 0;
     portEXIT_CRITICAL(&state_lock);
     if (is_pairing && !was_pairing) {
-        openmbot_audio_cue(520, 1050, 130);
+        openmbot_audio_cue(520, 1050, 130, 35);
     } else if (connected != was_connected) {
-        openmbot_audio_cue(connected ? 740 : 520, connected ? 1100 : 310, 100);
+        openmbot_audio_cue(connected ? 740 : 520, connected ? 1100 : 310, 100, 35);
     } else if (!is_pairing && was_pairing) {
-        openmbot_audio_cue(550, 350, 100);
+        openmbot_audio_cue(550, 350, 100, 35);
     } else if (connected && pad.mode != last_mode) {
         const bool armed = pad.mode == GP_ARMED;
-        openmbot_audio_cue(armed ? 820 : 660, armed ? 1350 : 360, 110);
+        openmbot_audio_cue(armed ? 820 : 660, armed ? 1350 : 360, 110, 35);
     } else if (connected && pad.speed_percent != last_speed) {
-        openmbot_audio_cue(350 + 6 * pad.speed_percent, 0, 65);
+        openmbot_audio_cue(350 + 6 * pad.speed_percent, 0, 65, 35);
     } else if (connected && pad.steering_sticks != last_sticks) {
-        openmbot_audio_cue(720, 0, 75);
+        openmbot_audio_cue(720, 0, 75, 35);
         if (pad.steering_sticks == GP_TWO_STICKS) {
-            openmbot_audio_cue(1100, 0, 75);
+            openmbot_audio_cue(1100, 0, 75, 35);
         }
     } else if (mode_on != was_on) {
-        openmbot_audio_cue(mode_on ? 500 : 600, mode_on ? 800 : 340, 90);
+        openmbot_audio_cue(mode_on ? 500 : 600, mode_on ? 800 : 340, 90, 35);
     }
     uint8_t cue = GAMEPAD_CUE_NONE;
     if (connected && (pressed & BUTTON_X)) {
         cue = GAMEPAD_CUE_HORN;
-        openmbot_audio_cue(430, 350, 160);  // Square: horn
+        openmbot_audio_cue(680, 510, 210, 100);  // Square: horn
     } else if (connected && (pressed & BUTTON_A)) {
         cue = GAMEPAD_CUE_HELLO;
-        openmbot_audio_cue(600, 1250, 150); // Cross: greeting
+        openmbot_audio_cue(600, 1250, 150, 35); // Cross: greeting
     } else if (connected && (pressed & BUTTON_Y)) {
         cue = GAMEPAD_CUE_SONAR;
         core_sample_t sonar;
@@ -691,9 +691,9 @@ static void panel_feedback(void) {
                 && openmbot_core_sample_current(MBUILD_SONAR, &sonar, now)) {
             const int32_t mm = sonar.wire_value;
             const int32_t range = mm < 100 ? 100 : (mm > 1000 ? 1000 : mm);
-            openmbot_audio_cue(1300 - range, 0, 125);  // Triangle: nearer objects sound higher
+            openmbot_audio_cue(1300 - range, 0, 125, 35);  // Triangle: nearer objects sound higher
         } else {
-            openmbot_audio_cue(350, 200, 125);
+            openmbot_audio_cue(350, 200, 125, 35);
         }
     }
     if (cue != GAMEPAD_CUE_NONE) {

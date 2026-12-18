@@ -30,7 +30,7 @@ int openmbot_audio_test_result(void);   // -1 while a test runs, else the I2S er
 // Extend the opt-in parking alert for up to 2 s. Zero disables it. Starts audio asynchronously.
 bool openmbot_audio_park_lease(uint32_t hold_ms);
 // Queue a quiet feedback tone from the board I/O task without waiting for space.
-void openmbot_audio_cue(uint16_t from_hz, uint16_t to_hz, uint16_t ms);
+void openmbot_audio_cue(uint16_t from_hz, uint16_t to_hz, uint16_t ms, uint8_t amp);
 
 // Peripheral power (docs/POWER.md): `blocked` releases the I2S channels and keeps them down (tones and
 // capture then run without hardware); the release alone lets the next request bring them back.

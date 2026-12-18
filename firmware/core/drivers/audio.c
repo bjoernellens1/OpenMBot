@@ -669,11 +669,11 @@ static bool producer_take(void) {
     return xSemaphoreTake(producer_lock, pdMS_TO_TICKS(100)) == pdTRUE;
 }
 
-void openmbot_audio_cue(uint16_t from_hz, uint16_t to_hz, uint16_t ms) {
+void openmbot_audio_cue(uint16_t from_hz, uint16_t to_hz, uint16_t ms, uint8_t amp) {
     if (power_blocked_tx || !ensure() || xSemaphoreTake(producer_lock, 0) != pdTRUE) {
         return;
     }
-    const audio_note_t note = {.hz0 = from_hz, .hz1 = to_hz, .ms = ms, .amp = 35};
+    const audio_note_t note = {.hz0 = from_hz, .hz1 = to_hz, .ms = ms, .amp = amp};
     bool queued = audio_notes_push(&engine.notes, &note);
     xSemaphoreGive(producer_lock);
     if (queued) {
