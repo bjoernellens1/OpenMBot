@@ -3,10 +3,11 @@
 import math
 import numpy as np
 import pytest
-from scipy.integrate import solve_ivp
 
 pytest.importorskip("mujoco")
 pytest.importorskip("scipy")
+
+from scipy.integrate import solve_ivp
 
 from sim.mujoco.ball_profiles import BallCalibrationProfile, provisional_profiles
 from sim.mujoco.ball_sysid import (
