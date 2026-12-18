@@ -426,6 +426,24 @@ was 1.11–1.22 m and stopped drift stayed under 9 mm.
 [600 mm calibration](../../docs/evidence/2026-12-17/stock-inflatable-large-stationary-policy.json) ·
 [Recovery and course results](../../docs/evidence/2026-12-17/stock-inflatable-large-replays.json)
 
+The 600 mm bench also has a learned motor launch for a sideways release
+from rest, with a separate pulse profile for each direction of lean.
+It uses the sampled IMU and encoder estimate throughout, then transfers to
+the existing stopped controller. The stock motor duty cap remains 23%.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_push_recovery --static-roll 2.8 \
+  --seconds 30 --trace --out /tmp/mbot-large-ball-static-launch
+```
+
+All eight ±2.8° replays held both tyres for 30 s, drifted at most 9.1 cm,
+and ended with at least 11.4 s of continuous quiet. At ±2.9°, seven of
+eight met the same 10 cm drift and 2 s quiet criteria. The held-out replays
+varied mass, contact parameters and timestep and used noise-free simulated
+IMU readings. The ±5° static release remains outside the demonstrated range.
+[Launch checkpoint](../../docs/evidence/2026-12-17/stock-inflatable-static-roll-launch.json) ·
+[Static release results](../../docs/evidence/2026-12-17/stock-inflatable-static-roll-launch-replays.json)
+
 For this 600 mm ball, the firmer, nominal and softer contact settings above
 compress 0.49, 0.64 and 0.77 mm against the floor under the robot. From a
 50 mm drop, they rebound 2.87–2.92, 3.35–3.40 and 3.94 mm respectively.

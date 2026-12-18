@@ -115,6 +115,22 @@ def test_large_ball_replay_reproduces_seeded_imu_noise():
     assert first["max_drift_m"] != other["max_drift_m"]
 
 
+@pytest.mark.parametrize("roll_deg", [-2.8, 2.8])
+def test_static_roll_launch_recovers_and_holds_from_zero_inward_rate(roll_deg):
+    report = replay_push(force_xy=(0., 0.), push_at=0., duration=26., dt=.0005,
+                         static_roll_deg=roll_deg,
+                         ball_properties={"mass_kg": 1.457, "ground_friction": .683,
+                                          "contact_damping_ratio": .39})
+    assert tuple(report["start_tilt_deg"]) == (roll_deg, 0.)
+    assert report["initial_inward_roll_rate_deg_s"] == 0.
+    assert report["push_force_xy_n"] == (0., 0.)
+    assert report["controller"] == "static_roll_recovery"
+    assert report["recovery_starts_s"][0] == 0.
+    assert report["reason"] == "window_complete"
+    assert report["max_drift_m"] < .10
+    assert report["terminal_quiet_s"] >= 2.
+
+
 def test_raw_tick_preserves_delay_slew_and_braking():
     drive = ShieldDrive(MotorPlant(duty_limit=.23))
     state = snapshot(drive)
