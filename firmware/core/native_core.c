@@ -1025,6 +1025,15 @@ static mp_obj_t core_gamepad(void) {
     mp_obj_t dict = mp_obj_new_dict(0);
     #define STORE(key, value) mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(key), (value))
     STORE(MP_QSTR_mode, MP_OBJ_NEW_QSTR(pad.mode == 2 ? MP_QSTR_armed : MP_QSTR_disarmed));
+    STORE(MP_QSTR_speed_percent, MP_OBJ_NEW_SMALL_INT(pad.speed_percent));
+    STORE(MP_QSTR_steering_sticks, MP_OBJ_NEW_SMALL_INT(pad.steering_sticks));
+    STORE(MP_QSTR_cue, MP_OBJ_NEW_SMALL_INT(pad.cue));
+    const mp_obj_t lightbar_rgb[] = {
+        MP_OBJ_NEW_SMALL_INT(pad.lightbar_rgb >> 16),
+        MP_OBJ_NEW_SMALL_INT((pad.lightbar_rgb >> 8) & 0xff),
+        MP_OBJ_NEW_SMALL_INT(pad.lightbar_rgb & 0xff),
+    };
+    STORE(MP_QSTR_lightbar_rgb, mp_obj_new_tuple(3, lightbar_rgb));
     STORE(MP_QSTR_buttons, mp_obj_new_int_from_uint(pad.buttons));
     STORE(MP_QSTR_misc, mp_obj_new_int_from_uint(pad.misc));
     STORE(MP_QSTR_dpad, mp_obj_new_int_from_uint(pad.dpad));
