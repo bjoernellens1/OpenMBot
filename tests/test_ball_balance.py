@@ -96,6 +96,27 @@ def test_alternating_course_has_continuous_speed_and_expected_final_heading(turn
         assert course.reference(boundary+.001)[0] == pytest.approx(expected)
 
 
+def test_paused_course_preserves_motion_and_resumes_after_each_hold():
+    from sim.mujoco.ball_course import AlternatingCourse, PausedCourse
+
+    base = AlternatingCourse(3, -90.)
+    course = PausedCourse(base, 10.)
+    assert course.stop_s == pytest.approx(base.stop_s + 2*(10.+base.ramp_s))
+    sample_period = .1
+    references = np.asarray([course.reference(t) for t in np.arange(0., course.stop_s, sample_period)])
+    assert references[:, 0].sum()*sample_period == pytest.approx(base.path_m, abs=1e-6)
+    assert references[:, 1].sum()*sample_period == pytest.approx(base.turn_deg, abs=1e-6)
+
+    for (hold, resume, heading), expected_heading in zip(course.pause_windows, (-90., 0.), strict=True):
+        assert heading == expected_heading
+        assert resume-hold == pytest.approx(10.)
+        assert course.reference(hold) == (0., 0.)
+        assert course.reference((hold+resume)*.5) == (0., 0.)
+        assert course.reference(resume) == (0., 0.)
+        assert course.reference(hold-1.)[0] > 0.
+        assert course.reference(resume+1.)[0] > 0.
+
+
 def test_course_feedback_reference_loads_driven_tyres_on_smaller_ball():
     pytest.importorskip("jax")
     from sim.mujoco.ball_controls import support_signature

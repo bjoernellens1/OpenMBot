@@ -559,6 +559,23 @@ and rolled 11.52 m along the sonar heading. Peak timed path error was
 The runs used simulated sensor readings with a fixed calibration offset.
 [Continuous-course results](../../docs/evidence/2026-12-17/stock-inflatable-endurance-course.json)
 
+Add `--pause-between-turns` to brake, balance in place, and resume the same
+route between consecutive turns. The pause duration excludes the braking
+and acceleration ramps. The IMU, encoder, and motor history stays live
+through the pause and restart. The report records drift and terminal quiet
+time for each pause and the final stop.
+
+```sh
+/tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 \
+  --turn left --turns 3 --pause-between-turns 10 --trace --out /tmp/mbot-ball-pauses
+```
+
+Both turn directions completed the three-turn course with nominal simulated
+IMU readings. The two 10 s pauses in each run ended with at least 9.88 s of
+quiet balance and at most 2.3 mm of drift. The two driven tyres stayed
+supported through all pauses, restarts, and the final 30 s hold.
+[Pause and restart replays](../../docs/evidence/2026-12-18/stock-inflatable-course-pauses.json)
+
 ### Gyro bias during long runs
 
 Before driving on the sphere, the controller subtracts the mean gyro reading
