@@ -14,6 +14,7 @@ from sim.mujoco.ball_controls import imu_attitude_at_rest
 from sim.mujoco.ball_learning import (
     ANCHOR_FEATURES,
     FEATURE_NAMES,
+    HELD_OUT,
     make_balance_episode,
     make_rollout,
     make_training_model,
@@ -96,6 +97,7 @@ def select_across_models(cases, candidates, angles, *, anchored_feedback=False):
             angles,
             duration,
             anchored_feedback=anchored_feedback,
+            ball_velocities_xy=row.get("release_ball_velocities_xy_mps"),
         )
         evaluated[row["case"]] = scores["candidates"]
     ranking = []
@@ -131,6 +133,14 @@ def select_across_models(cases, candidates, angles, *, anchored_feedback=False):
     }
 
 
+def initial_velocities(seed, count, maximum):
+    rng = np.random.default_rng(seed)
+    bearing = rng.uniform(-np.pi, np.pi, count)
+    speed = rng.uniform(0.25 * maximum, maximum, count)
+    speed[0] = 0.0
+    return np.column_stack((speed * np.cos(bearing), speed * np.sin(bearing))).tolist()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--domain", type=Path, required=True)
@@ -138,6 +148,12 @@ def main():
     parser.add_argument("--seed", type=int, default=724711)
     parser.add_argument("--writes", type=int, default=120)
     parser.add_argument("--population", type=int, default=8)
+    parser.add_argument(
+        "--max-placement-speed",
+        type=float,
+        default=0.0,
+        help="maximum randomized rolling speed at reset in m/s",
+    )
     parser.add_argument(
         "--tire-segments",
         type=int,
@@ -168,6 +184,8 @@ def main():
         parser.error("Use at least four policies per generation.")
     if args.tire_segments < Ball.tire_segments:
         parser.error(f"Use at least {Ball.tire_segments} tyre collision segments.")
+    if not np.isfinite(args.max_placement_speed) or args.max_placement_speed < 0.0:
+        parser.error("Use a finite nonnegative placement speed.")
     domain = json.loads(args.domain.read_text())
     materials = list(
         dict.fromkeys(row["contact_profile"] for row in domain["training"])
@@ -181,6 +199,11 @@ def main():
         for row in sampled
     ]
     angles = [(0.0, 0.0), (-0.55, 0.0), (0.55, 0.0)]
+    if args.max_placement_speed:
+        for row in cases:
+            row["release_ball_velocities_xy_mps"] = initial_velocities(
+                row["push_seed"] + args.seed, len(angles), args.max_placement_speed
+            )
     population, writes, generations = args.population, args.writes, 2
     worlds = []
     for row in cases:
@@ -190,7 +213,9 @@ def main():
                 f"{row['case']} has no collision-clear three-contact initialization"
             )
         model = make_training_model(trial.model, fast_solver=True)
-        data, motors = starts(trial, angles)
+        data, motors = starts(
+            trial, angles, ball_velocities_xy=row.get("release_ball_velocities_xy_mps")
+        )
         worlds.append((trial, model, data, motors))
     if args.batch_materials:
         batch = material_batch(
@@ -224,6 +249,7 @@ def main():
         "sample_seed": domain["seed"],
         "ball_models": cases,
         "release_angles_deg": angles,
+        "max_placement_speed_mps": args.max_placement_speed,
         "population": population,
         "world_evaluations_per_generation": population * len(angles) * len(worlds),
         "writes_per_world": writes,
@@ -331,15 +357,31 @@ def main():
     for row in domain["holdout"]:
         ball = dict(row["ball"], tire_segments=args.tire_segments)
         trial = Trial(Ball(**ball))
+        velocities = None
+        if args.max_placement_speed:
+            velocities = initial_velocities(
+                row["push_seed"] + args.seed,
+                len(HELD_OUT) + 1,
+                args.max_placement_speed,
+            )
         result["native_holdout"].append(
             {
                 "case": row["case"],
                 "ball": ball,
+                "release_ball_velocities_xy_mps": velocities,
                 "replays": replay_suite(
-                    trial, best, 3.0, anchored_feedback=args.anchored_feedback
+                    trial,
+                    best,
+                    3.0,
+                    anchored_feedback=args.anchored_feedback,
+                    ball_velocities_xy=velocities,
                 ),
                 "initializer": replay_suite(
-                    trial, initializer, 3.0, anchored_feedback=args.anchored_feedback
+                    trial,
+                    initializer,
+                    3.0,
+                    anchored_feedback=args.anchored_feedback,
+                    ball_velocities_xy=velocities,
                 ),
             }
         )

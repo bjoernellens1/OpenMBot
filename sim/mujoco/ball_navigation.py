@@ -74,6 +74,7 @@ def calibrate_rest_imu(accel_bias, dt, tire_segments, *, gyro_bias=(0., 0., 0.))
     model = mujoco.MjModel.from_xml_string(*stock_model(dt=dt, tire_segments=tire_segments))
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
+    chassis = model.body("chassis").id
     steps = round(SHIELD_DT/dt)
     first_sample = round(6. / SHIELD_DT)
     accel_samples = []
@@ -81,15 +82,21 @@ def calibrate_rest_imu(accel_bias, dt, tire_segments, *, gyro_bias=(0., 0., 0.))
     max_gyro = 0.
     for tick in range(round(40. / SHIELD_DT)):
         mujoco.mj_step(model, data, steps)
-        if tick >= first_sample and tick % IMU_TICKS == 0:
+        if tick >= first_sample:
+            # Averaging every shield tick avoids aliasing periodic resting
+            # contact accelerations into the synthetic accelerometer bias.
             mujoco.mj_forward(model, data)
-            tilt, gyro, accel = simulated_imu(data, accel_bias)
-            gyro += gyro_bias
-            roll, pitch = tilt
-            orientation = Rotation.from_euler("ZYX", (0., -pitch, roll))
-            accel_samples.append(accel - orientation.inv().apply(-model.opt.gravity))
-            gyro_samples.append(gyro)
-            max_gyro = max(max_gyro, float(np.linalg.norm(gyro)))
+            gyro = data.qvel[3:6]
+            body_from_world = data.xmat[chassis].reshape(3, 3).T
+            # Ideal tilt subtracts the same gravity projection used by simulated_imu.
+            accel_samples.append(
+                body_from_world @ data.qacc[:3] + np.cross(data.qacc[3:6], IMU_OFFSET)
+                + np.cross(gyro, np.cross(gyro, IMU_OFFSET)) + accel_bias
+            )
+            if tick % IMU_TICKS == 0:
+                reading = gyro + gyro_bias
+                gyro_samples.append(reading)
+                max_gyro = max(max_gyro, float(np.linalg.norm(reading)))
     return RestImuCalibration(np.mean(accel_samples, axis=0), np.mean(gyro_samples, axis=0), max_gyro)
 
 

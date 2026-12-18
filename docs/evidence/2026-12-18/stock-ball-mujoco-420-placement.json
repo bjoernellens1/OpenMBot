@@ -1,0 +1,2844 @@
+{
+  "versions": {
+    "mujoco": "4.2.0",
+    "mjx": "4.2.0",
+    "newton_physics": "1.9.0",
+    "gpu": "AMD Radeon 8060S / ROCm"
+  },
+  "mujoco_native_rigid_crosscheck": {
+    "scope": "Same six 30-second perturbed stock cold holds, 0.5 ms physics, 768 tread segments. The existing MuJoCo 3.14 Newton reference passed five quiet stops. The 4.2 comparison was measured before the interval-averaged synthetic accelerometer calibration was introduced.",
+    "results": {
+      "default": {
+        "trials": 6,
+        "supported": 6,
+        "quiet_stops": 4,
+        "median_terminal_quiet_s": 5.751000000000255,
+        "worst_heading_error_deg": 4.921497364443093,
+        "worst_stop_drift_m": 0.026300566621152172,
+        "quiet_s_by_case": {
+          "medium-grip-1": 14.019999999997669,
+          "firm-lower-grip-1": 9.803000000000006,
+          "firm-lower-grip-2": 1.8259999999999097,
+          "soft-higher-grip-1": 5.6950000000002365,
+          "medium-grip-2": 5.807000000000274,
+          "soft-higher-grip-2": 0.09500000000000007
+        }
+      },
+      "dual-noslip": {
+        "trials": 6,
+        "supported": 6,
+        "quiet_stops": 2,
+        "median_terminal_quiet_s": 0.8529999999999945,
+        "worst_heading_error_deg": 11.181163158376545,
+        "worst_stop_drift_m": 0.012027758707663278,
+        "quiet_s_by_case": {
+          "medium-grip-1": 0.5970000000000004,
+          "firm-lower-grip-2": 16.95599999999774,
+          "firm-lower-grip-1": 18.997000000000234,
+          "medium-grip-2": 1.1089999999999887,
+          "soft-higher-grip-1": 0.0,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "primal-noslip": {
+        "trials": 6,
+        "supported": 6,
+        "quiet_stops": 4,
+        "median_terminal_quiet_s": 6.182500000000399,
+        "worst_heading_error_deg": 5.641472247800396,
+        "worst_stop_drift_m": 0.026929435432030725,
+        "quiet_s_by_case": {
+          "firm-lower-grip-2": 1.8929999999999023,
+          "firm-lower-grip-1": 13.239999999998101,
+          "medium-grip-1": 13.81999999999778,
+          "medium-grip-2": 5.799000000000271,
+          "soft-higher-grip-1": 6.566000000000527,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "discrete": {
+        "trials": 6,
+        "supported": 6,
+        "quiet_stops": 4,
+        "median_terminal_quiet_s": 4.409500000000026,
+        "worst_heading_error_deg": 5.046997200246025,
+        "worst_stop_drift_m": 0.025380572001033257,
+        "quiet_s_by_case": {
+          "firm-lower-grip-1": 10.892999999999402,
+          "firm-lower-grip-2": 1.8969999999999019,
+          "medium-grip-1": 13.884999999997744,
+          "medium-grip-2": 5.805000000000273,
+          "soft-higher-grip-1": 3.013999999999779,
+          "soft-higher-grip-2": 0.0
+        }
+      }
+    }
+  },
+  "newton_physics": {
+    "scope": "Separate CPU backend checks. The VBD shell is exploratory, with different constitutive and contact parameters from MuJoCo. Kamino simulates a rigid sphere and provides a runtime and collision check only.",
+    "vbd": {
+      "newton": "1.9.0",
+      "solver": "VBD",
+      "device": "cpu",
+      "nodes": 42,
+      "actual_particle_mass_kg": 1.0500000715255737,
+      "dt_s": 0.0005,
+      "test_drop_m": 0.05,
+      "gauge_pressure_nominal_pa": 4000.0,
+      "inflated_volume_m3": 0.04118554666638374,
+      "max_height_reduction_m": 0.01454693078994751,
+      "minimum_floor_clearance_m": -0.005244547035545111,
+      "first_upward_motion_s": 0.1315,
+      "first_rebound_height_m": 0.03791622817516327
+    },
+    "kamino_rigid_drop": {
+      "solver": "Kamino",
+      "device": "cpu",
+      "backend": "unified",
+      "steps": 500,
+      "dt_s": 0.0005,
+      "final_center_z_m": 0.22498993575572968,
+      "min_center_z_m": 0.22481848299503326
+    }
+  },
+  "native_pressurized_shell": {
+    "scope": "The explicit flexible mesh uses assumed material and gas parameters. IPC is enabled only for the static floor interaction, while the moving tyre is handled by the regular constraint contacts. These probes are not physical measurements.",
+    "drop": [
+      {
+        "mujoco": "4.2.0",
+        "timestep_s": 0.0005,
+        "ipc_floor": false,
+        "nodes": 42,
+        "test_drop_m": 0.05,
+        "mass_kg": 1.05,
+        "gauge_pressure_nominal_pa": 4000.0,
+        "young_modulus_pa": 8000000.0,
+        "shell_thickness_m": 0.0018,
+        "initial_shell_height_m": 0.45028611788487233,
+        "settled_volume_m3": 0.04162713507014112,
+        "max_height_reduction_m": 0.017271475276417148,
+        "minimum_floor_clearance_m": -0.004081191915726839,
+        "first_rebound_height_m": 0.02684009534226256,
+        "first_upward_motion_s": 0.1335000000000001,
+        "numerical_warnings": 0
+      },
+      {
+        "mujoco": "4.2.0",
+        "timestep_s": 0.00025,
+        "ipc_floor": true,
+        "nodes": 162,
+        "test_drop_m": 0.05,
+        "mass_kg": 1.05,
+        "gauge_pressure_nominal_pa": 4000.0,
+        "young_modulus_pa": 8000000.0,
+        "shell_thickness_m": 0.0018,
+        "initial_shell_height_m": 0.4500951612343269,
+        "settled_volume_m3": 0.046079484358122126,
+        "max_height_reduction_m": 0.020278068440292563,
+        "minimum_floor_clearance_m": -0.00015975625000313933,
+        "first_rebound_height_m": 0.0237954602470343,
+        "first_upward_motion_s": 0.12775000000000009,
+        "numerical_warnings": 0
+      },
+      {
+        "mujoco": "4.2.0",
+        "timestep_s": 0.0005,
+        "ipc_floor": true,
+        "nodes": 162,
+        "test_drop_m": 0.05,
+        "mass_kg": 1.05,
+        "gauge_pressure_nominal_pa": 4000.0,
+        "young_modulus_pa": 8000000.0,
+        "shell_thickness_m": 0.0018,
+        "initial_shell_height_m": 0.4500951612346289,
+        "settled_volume_m3": 0.04607948435821285,
+        "max_height_reduction_m": 0.019939993899221242,
+        "minimum_floor_clearance_m": -0.0003206835207364136,
+        "first_rebound_height_m": 0.02126956100877181,
+        "first_upward_motion_s": 0.12800000000000009,
+        "numerical_warnings": 0
+      },
+      {
+        "mujoco": "4.2.0",
+        "timestep_s": 0.0005,
+        "ipc_floor": true,
+        "nodes": 42,
+        "test_drop_m": 0.05,
+        "mass_kg": 1.05,
+        "gauge_pressure_nominal_pa": 4000.0,
+        "young_modulus_pa": 8000000.0,
+        "shell_thickness_m": 0.0018,
+        "initial_shell_height_m": 0.45028611788487233,
+        "settled_volume_m3": 0.04162713507014112,
+        "max_height_reduction_m": 0.016894471163747482,
+        "minimum_floor_clearance_m": -0.0002836075000996743,
+        "first_rebound_height_m": 0.026982246328802306,
+        "first_upward_motion_s": 0.1295000000000001,
+        "numerical_warnings": 0
+      },
+      {
+        "mujoco": "4.2.0",
+        "timestep_s": 0.00025,
+        "ipc_floor": false,
+        "nodes": 162,
+        "test_drop_m": 0.05,
+        "mass_kg": 1.05,
+        "gauge_pressure_nominal_pa": 4000.0,
+        "young_modulus_pa": 8000000.0,
+        "shell_thickness_m": 0.0018,
+        "initial_shell_height_m": 0.4500951612343269,
+        "settled_volume_m3": 0.046079484358122126,
+        "max_height_reduction_m": 0.019501303331308173,
+        "minimum_floor_clearance_m": -0.004498006523576874,
+        "first_rebound_height_m": 0.02215692838101782,
+        "first_upward_motion_s": 0.1315000000000001,
+        "numerical_warnings": 0
+      },
+      {
+        "mujoco": "4.2.0",
+        "timestep_s": 0.0005,
+        "ipc_floor": false,
+        "nodes": 162,
+        "test_drop_m": 0.05,
+        "mass_kg": 1.05,
+        "gauge_pressure_nominal_pa": 4000.0,
+        "young_modulus_pa": 8000000.0,
+        "shell_thickness_m": 0.0018,
+        "initial_shell_height_m": 0.4500951612346289,
+        "settled_volume_m3": 0.04607948435821285,
+        "max_height_reduction_m": 0.01935299881705288,
+        "minimum_floor_clearance_m": -0.004524567418347557,
+        "first_rebound_height_m": 0.020645631978281787,
+        "first_upward_motion_s": 0.1315000000000001,
+        "numerical_warnings": 0
+      }
+    ],
+    "tyre_load": [
+      {
+        "mujoco": "4.2.0",
+        "timestep_s": 0.0005,
+        "ipc_floor": true,
+        "nodes": 162,
+        "wheel_load_requested_n": 2.45,
+        "mean_reaction_n": 2.3848883841024313,
+        "loaded_shell_height_reduction_m": 0.004934626883644988,
+        "peak_abs_wheel_rate_rad_s": 1.5733258122747058,
+        "numerical_warnings": 0
+      },
+      {
+        "mujoco": "4.2.0",
+        "timestep_s": 0.00025,
+        "ipc_floor": true,
+        "nodes": 162,
+        "wheel_load_requested_n": 2.45,
+        "mean_reaction_n": 2.461531343851653,
+        "loaded_shell_height_reduction_m": 0.006020749587679952,
+        "peak_abs_wheel_rate_rad_s": 2.4801013234792935,
+        "numerical_warnings": 0
+      }
+    ]
+  },
+  "placement_drift": {
+    "scope": "Randomized volume-preserving geometric ovality with arbitrary initial phase. Independently sample floor-relative rolling motion from 6 to 25 mm/s. The native controller keeps its nominal spherical observation geometry.",
+    "primary": {
+      "seed": 748201,
+      "cases": [
+        {
+          "case": "firm-lower-grip-1",
+          "contact_profile": "firm-lower-grip",
+          "ball": {
+            "diameter_mm": 538,
+            "mass_kg": 1.2919,
+            "inertia_factor": 0.62749,
+            "tire_friction": 0.57159,
+            "caster_friction": 0.33811,
+            "ground_friction": 0.63593,
+            "contact_time_s": 0.06276,
+            "contact_damping_ratio": 0.33364
+          },
+          "route_seed": 990514301,
+          "noise_seed": 58424378,
+          "push_seed": 1069991056,
+          "motor_scale": 1.026,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 538,
+              "mass_kg": 1.2919,
+              "inertia_factor": 0.62749,
+              "tire_friction": 0.57159,
+              "caster_friction": 0.33811,
+              "ground_friction": 0.63593,
+              "contact_time_s": 0.06276,
+              "contact_damping_ratio": 0.33364,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.005055074230643053,
+            "effective_restitution": 0.3179645964771252,
+            "loaded_floor_contact_compression_m": 0.0004840469160936056,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.014629659456271,
+            1.0,
+            0.9855812814853936
+          ],
+          "phase_deg": [
+            17.43835599572388,
+            -26.586181322333378,
+            -63.86570135477615
+          ],
+          "velocity_xy": [
+            0.000611504987463014,
+            0.006637688056464893
+          ]
+        },
+        {
+          "case": "firm-lower-grip-2",
+          "contact_profile": "firm-lower-grip",
+          "ball": {
+            "diameter_mm": 647,
+            "mass_kg": 1.913,
+            "inertia_factor": 0.62434,
+            "tire_friction": 0.57595,
+            "caster_friction": 0.37364,
+            "ground_friction": 0.64051,
+            "contact_time_s": 0.06405,
+            "contact_damping_ratio": 0.35225
+          },
+          "route_seed": 1602198438,
+          "noise_seed": 1027626224,
+          "push_seed": 691303908,
+          "motor_scale": 1.0241,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 647,
+              "mass_kg": 1.913,
+              "inertia_factor": 0.62434,
+              "tire_friction": 0.57595,
+              "caster_friction": 0.37364,
+              "ground_friction": 0.64051,
+              "contact_time_s": 0.06405,
+              "contact_damping_ratio": 0.35225,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.004302228323582014,
+            "effective_restitution": 0.29333354133416156,
+            "loaded_floor_contact_compression_m": 0.0004992629841827911,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0214245664079336,
+            1.0,
+            0.9790248177765316
+          ],
+          "phase_deg": [
+            -21.42151607863497,
+            4.937260793303099,
+            -46.894900245588204
+          ],
+          "velocity_xy": [
+            0.008456443107094527,
+            -0.004386336635760738
+          ]
+        },
+        {
+          "case": "medium-grip-1",
+          "contact_profile": "medium-grip",
+          "ball": {
+            "diameter_mm": 538,
+            "mass_kg": 1.1519,
+            "inertia_factor": 0.61877,
+            "tire_friction": 0.76114,
+            "caster_friction": 0.34939,
+            "ground_friction": 0.62265,
+            "contact_time_s": 0.06947,
+            "contact_damping_ratio": 0.35928
+          },
+          "route_seed": 242158341,
+          "noise_seed": 625204321,
+          "push_seed": 164402161,
+          "motor_scale": 0.9431,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 538,
+              "mass_kg": 1.1519,
+              "inertia_factor": 0.61877,
+              "tire_friction": 0.76114,
+              "caster_friction": 0.34939,
+              "ground_friction": 0.62265,
+              "contact_time_s": 0.06947,
+              "contact_damping_ratio": 0.35928,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.004037798413711491,
+            "effective_restitution": 0.2841759459810591,
+            "loaded_floor_contact_compression_m": 0.0005995698773854641,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0119462279663847,
+            1.0,
+            0.9881947996482067
+          ],
+          "phase_deg": [
+            -131.37446528813402,
+            27.1211230951807,
+            -84.62635848231221
+          ],
+          "velocity_xy": [
+            -0.006666614207978785,
+            0.010782249066108883
+          ]
+        },
+        {
+          "case": "medium-grip-2",
+          "contact_profile": "medium-grip",
+          "ball": {
+            "diameter_mm": 662,
+            "mass_kg": 1.9396,
+            "inertia_factor": 0.63205,
+            "tire_friction": 0.63421,
+            "caster_friction": 0.33089,
+            "ground_friction": 0.69294,
+            "contact_time_s": 0.06875,
+            "contact_damping_ratio": 0.41734
+          },
+          "route_seed": 476683876,
+          "noise_seed": 525760563,
+          "push_seed": 1190853349,
+          "motor_scale": 0.9755,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 662,
+              "mass_kg": 1.9396,
+              "inertia_factor": 0.63205,
+              "tire_friction": 0.63421,
+              "caster_friction": 0.33089,
+              "ground_friction": 0.69294,
+              "contact_time_s": 0.06875,
+              "contact_damping_ratio": 0.41734,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.0023914707549201886,
+            "effective_restitution": 0.21869937150893637,
+            "loaded_floor_contact_compression_m": 0.0006497221383901519,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0184175215090727,
+            1.0,
+            0.9819155492515663
+          ],
+          "phase_deg": [
+            19.56069712814993,
+            -8.7544152031645,
+            67.82083826573499
+          ],
+          "velocity_xy": [
+            -0.00237226402928663,
+            0.021360777691861635
+          ]
+        },
+        {
+          "case": "soft-higher-grip-1",
+          "contact_profile": "soft-higher-grip",
+          "ball": {
+            "diameter_mm": 550,
+            "mass_kg": 1.104,
+            "inertia_factor": 0.63089,
+            "tire_friction": 0.77415,
+            "caster_friction": 0.40888,
+            "ground_friction": 0.83183,
+            "contact_time_s": 0.08768,
+            "contact_damping_ratio": 0.44116
+          },
+          "route_seed": 1542455578,
+          "noise_seed": 474790281,
+          "push_seed": 1422216857,
+          "motor_scale": 0.9925,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 550,
+              "mass_kg": 1.104,
+              "inertia_factor": 0.63089,
+              "tire_friction": 0.77415,
+              "caster_friction": 0.40888,
+              "ground_friction": 0.83183,
+              "contact_time_s": 0.08768,
+              "contact_damping_ratio": 0.44116,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.0017672710928922086,
+            "effective_restitution": 0.1880037814987884,
+            "loaded_floor_contact_compression_m": 0.0010681070197579579,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0119126730586037,
+            1.0,
+            0.988227568074035
+          ],
+          "phase_deg": [
+            -29.715968864072046,
+            11.686855148827268,
+            7.654910012877259
+          ],
+          "velocity_xy": [
+            0.0037821282435605455,
+            -0.00832647753251892
+          ]
+        },
+        {
+          "case": "soft-higher-grip-2",
+          "contact_profile": "soft-higher-grip",
+          "ball": {
+            "diameter_mm": 651,
+            "mass_kg": 1.6712,
+            "inertia_factor": 0.65286,
+            "tire_friction": 0.79245,
+            "caster_friction": 0.50119,
+            "ground_friction": 0.71128,
+            "contact_time_s": 0.08451,
+            "contact_damping_ratio": 0.5125
+          },
+          "route_seed": 135708149,
+          "noise_seed": 1271360799,
+          "push_seed": 515401697,
+          "motor_scale": 1.0129,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 651,
+              "mass_kg": 1.6712,
+              "inertia_factor": 0.65286,
+              "tire_friction": 0.79245,
+              "caster_friction": 0.50119,
+              "ground_friction": 0.71128,
+              "contact_time_s": 0.08451,
+              "contact_damping_ratio": 0.5125,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.0007822798174801915,
+            "effective_restitution": 0.12508235826687883,
+            "loaded_floor_contact_compression_m": 0.0011965656985938877,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0131447747765976,
+            1.0,
+            0.9870257685734045
+          ],
+          "phase_deg": [
+            136.28528634407974,
+            6.962358197221957,
+            -70.68738654228153
+          ],
+          "velocity_xy": [
+            0.0159778925228098,
+            -0.0179489859237479
+          ]
+        }
+      ],
+      "results": {
+        "oval-rest": {
+          "supported": 0,
+          "quiet_stops": 0,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-oval-rest",
+              "phase_deg": [
+                17.43835599572388,
+                -26.586181322333378,
+                -63.86570135477615
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.6069999999999885,
+                "hold_observed_s": 0.9639999999999492,
+                "displacement_xy_m": [
+                  0.10684018700983296,
+                  -0.003935741345163963
+                ],
+                "peak_displacement_m": 0.10691265416325661,
+                "displacement_before_first_loss_xy_m": [
+                  0.039882057777971124,
+                  -0.010214216705393924
+                ]
+              },
+              "native_hold_s": 1.131,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "firm-lower-grip-2-oval-rest",
+              "phase_deg": [
+                -21.42151607863497,
+                4.937260793303099,
+                -46.894900245588204
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.7429999999999736,
+                "hold_observed_s": 1.1369999999999303,
+                "displacement_xy_m": [
+                  -0.10191585755473764,
+                  -0.02726877689565984
+                ],
+                "peak_displacement_m": 0.10550084461511598,
+                "displacement_before_first_loss_xy_m": [
+                  -0.04000744243333865,
+                  -0.009515686328133289
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-1-oval-rest",
+              "phase_deg": [
+                -131.37446528813402,
+                27.1211230951807,
+                -84.62635848231221
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.7239999999999757,
+                "hold_observed_s": 1.0779999999999368,
+                "displacement_xy_m": [
+                  0.08939176306133918,
+                  -0.0018909393474029076
+                ],
+                "peak_displacement_m": 0.08941176071876765,
+                "displacement_before_first_loss_xy_m": [
+                  0.03494009076880496,
+                  0.011678447027753064
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-2-oval-rest",
+              "phase_deg": [
+                19.56069712814993,
+                -8.7544152031645,
+                67.82083826573499
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.9279999999999532,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.061824150372887056,
+                  0.0699566324879881
+                ],
+                "peak_displacement_m": 0.0933603556033758,
+                "displacement_before_first_loss_xy_m": [
+                  -0.030049062981995937,
+                  0.0387277133629412
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "soft-higher-grip-1-oval-rest",
+              "phase_deg": [
+                -29.715968864072046,
+                11.686855148827268,
+                7.654910012877259
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.8529999999999615,
+                "hold_observed_s": 1.1969999999999237,
+                "displacement_xy_m": [
+                  -0.08668946016993773,
+                  -0.062023501705073265
+                ],
+                "peak_displacement_m": 0.10659257604690134,
+                "displacement_before_first_loss_xy_m": [
+                  -0.03372350407079814,
+                  -0.025215643125156974
+                ]
+              },
+              "native_hold_s": 1.569,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "soft-higher-grip-2-oval-rest",
+              "phase_deg": [
+                136.28528634407974,
+                6.962358197221957,
+                -70.68738654228153
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.7309999999999749,
+                "hold_observed_s": 1.112999999999933,
+                "displacement_xy_m": [
+                  -0.11738544010099036,
+                  -0.0010599623764060608
+                ],
+                "peak_displacement_m": 0.11739022560648989,
+                "displacement_before_first_loss_xy_m": [
+                  -0.04367978566594221,
+                  5.3931206778996645e-05
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            }
+          ]
+        },
+        "oval-rolling": {
+          "supported": 0,
+          "quiet_stops": 0,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-oval-rolling",
+              "phase_deg": [
+                17.43835599572388,
+                -26.586181322333378,
+                -63.86570135477615
+              ],
+              "initial_velocity_xy_mps": [
+                0.000611504987463014,
+                0.006637688056464893
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.6059999999999887,
+                "hold_observed_s": 0.9629999999999493,
+                "displacement_xy_m": [
+                  0.10782209224060571,
+                  -0.001053773341154108
+                ],
+                "peak_displacement_m": 0.10782724151807006,
+                "displacement_before_first_loss_xy_m": [
+                  0.04032312927879536,
+                  -0.00827208764900301
+                ]
+              },
+              "native_hold_s": 1.164,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "firm-lower-grip-2-oval-rolling",
+              "phase_deg": [
+                -21.42151607863497,
+                4.937260793303099,
+                -46.894900245588204
+              ],
+              "initial_velocity_xy_mps": [
+                0.008456443107094527,
+                -0.004386336635760738
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.7719999999999704,
+                "hold_observed_s": 1.1689999999999268,
+                "displacement_xy_m": [
+                  -0.09941579422868817,
+                  -0.030870530771888668
+                ],
+                "peak_displacement_m": 0.10409846210323663,
+                "displacement_before_first_loss_xy_m": [
+                  -0.037301879511776166,
+                  -0.012352574440981522
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-1-oval-rolling",
+              "phase_deg": [
+                -131.37446528813402,
+                27.1211230951807,
+                -84.62635848231221
+              ],
+              "initial_velocity_xy_mps": [
+                -0.006666614207978785,
+                0.010782249066108883
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.7599999999999717,
+                "hold_observed_s": 1.112999999999933,
+                "displacement_xy_m": [
+                  0.08604685313476335,
+                  0.008729940037662708
+                ],
+                "peak_displacement_m": 0.08648857027062432,
+                "displacement_before_first_loss_xy_m": [
+                  0.03227551303188324,
+                  0.017449278093898866
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-2-oval-rolling",
+              "phase_deg": [
+                19.56069712814993,
+                -8.7544152031645,
+                67.82083826573499
+              ],
+              "initial_velocity_xy_mps": [
+                -0.00237226402928663,
+                0.021360777691861635
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.9069999999999555,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.06579303075620346,
+                  0.08506810657642999
+                ],
+                "peak_displacement_m": 0.1075421110662497,
+                "displacement_before_first_loss_xy_m": [
+                  -0.030960084965878473,
+                  0.05000164287948626
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "soft-higher-grip-1-oval-rolling",
+              "phase_deg": [
+                -29.715968864072046,
+                11.686855148827268,
+                7.654910012877259
+              ],
+              "initial_velocity_xy_mps": [
+                0.0037821282435605455,
+                -0.00832647753251892
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.8869999999999577,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.0799473594727103,
+                  -0.06794126259382657
+                ],
+                "peak_displacement_m": 0.10491708845322605,
+                "displacement_before_first_loss_xy_m": [
+                  -0.03251111304552564,
+                  -0.03196289955917076
+                ]
+              },
+              "native_hold_s": 1.546,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "soft-higher-grip-2-oval-rolling",
+              "phase_deg": [
+                136.28528634407974,
+                6.962358197221957,
+                -70.68738654228153
+              ],
+              "initial_velocity_xy_mps": [
+                0.0159778925228098,
+                -0.0179489859237479
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.7979999999999675,
+                "hold_observed_s": 1.1819999999999253,
+                "displacement_xy_m": [
+                  -0.11127248612370083,
+                  -0.014310851557495882
+                ],
+                "peak_displacement_m": 0.11218897735718014,
+                "displacement_before_first_loss_xy_m": [
+                  -0.03885272458390218,
+                  -0.009588651909865726
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            }
+          ]
+        },
+        "round-rest": {
+          "supported": 6,
+          "quiet_stops": 3,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  4.3554726818619345e-05,
+                  -5.441394205150554e-06
+                ],
+                "peak_displacement_m": 4.38933138318401e-05,
+                "displacement_before_first_loss_xy_m": [
+                  4.3554726818619345e-05,
+                  -5.441394205150554e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 13.22499999999811
+            },
+            {
+              "name": "firm-lower-grip-2-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.002630700217748745,
+                  -1.7681574231778141e-06
+                ],
+                "peak_displacement_m": 0.002630700811959423,
+                "displacement_before_first_loss_xy_m": [
+                  -0.002630700217748745,
+                  -1.7681574231778141e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 1.2769999999999702
+            },
+            {
+              "name": "medium-grip-1-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  6.734646814238423e-05,
+                  -6.316195093137588e-06
+                ],
+                "peak_displacement_m": 6.76420068574828e-05,
+                "displacement_before_first_loss_xy_m": [
+                  6.734646814238423e-05,
+                  -6.316195093137588e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 5.699000000000238
+            },
+            {
+              "name": "medium-grip-2-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.002390097434264282,
+                  -2.1021584488745835e-06
+                ],
+                "peak_displacement_m": 0.0023900983587180776,
+                "displacement_before_first_loss_xy_m": [
+                  -0.002390097434264282,
+                  -2.1021584488745835e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 5.807000000000274
+            },
+            {
+              "name": "soft-higher-grip-1-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.00014975232574322537,
+                  -9.34261573784325e-06
+                ],
+                "peak_displacement_m": 0.00015004347214834132,
+                "displacement_before_first_loss_xy_m": [
+                  0.00014975232574322537,
+                  -9.34261573784325e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.7610000000000006
+            },
+            {
+              "name": "soft-higher-grip-2-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.002872291609212474,
+                  -5.391288237623256e-06
+                ],
+                "peak_displacement_m": 0.0028722966689291073,
+                "displacement_before_first_loss_xy_m": [
+                  -0.002872291609212474,
+                  -5.391288237623256e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.0
+            }
+          ]
+        },
+        "round-rolling": {
+          "supported": 6,
+          "quiet_stops": 2,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.000611504987463014,
+                0.006637688056464893
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.0017586869686645101,
+                  0.007591346201120187
+                ],
+                "peak_displacement_m": 0.007792401234472738,
+                "displacement_before_first_loss_xy_m": [
+                  0.0017586869686645101,
+                  0.007591346201120187
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 13.053999999998204
+            },
+            {
+              "name": "firm-lower-grip-2-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.008456443107094527,
+                -0.004386336635760738
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.0999999999999344,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.029794117830671894,
+                  -0.006029823050356979
+                ],
+                "peak_displacement_m": 0.030398161512278622,
+                "displacement_before_first_loss_xy_m": [
+                  0.021395725335979242,
+                  -0.00445573813678557
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 1.814999999999911
+            },
+            {
+              "name": "medium-grip-1-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                -0.006666614207978785,
+                0.010782249066108883
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.0359999999999414,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.044608433585725325,
+                  0.008733632418966873
+                ],
+                "peak_displacement_m": 0.04545534822440256,
+                "displacement_before_first_loss_xy_m": [
+                  -0.0231684192705898,
+                  0.007720701702912729
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 13.811999999997784
+            },
+            {
+              "name": "medium-grip-2-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                -0.00237226402928663,
+                0.021360777691861635
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.007089235300637217,
+                  0.0223463295621272
+                ],
+                "peak_displacement_m": 0.02344388410752367,
+                "displacement_before_first_loss_xy_m": [
+                  -0.007089235300637217,
+                  0.0223463295621272
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 1.196999999999979
+            },
+            {
+              "name": "soft-higher-grip-1-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0037821282435605455,
+                -0.00832647753251892
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.011979002969722836,
+                  -0.007409893261694292
+                ],
+                "peak_displacement_m": 0.014085561057278869,
+                "displacement_before_first_loss_xy_m": [
+                  0.011979002969722836,
+                  -0.007409893261694292
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 1.6609999999999279
+            },
+            {
+              "name": "soft-higher-grip-2-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0159778925228098,
+                -0.0179489859237479
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.9829999999999471,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.05379329377262955,
+                  -0.022731256052718408
+                ],
+                "peak_displacement_m": 0.058398873761765925,
+                "displacement_before_first_loss_xy_m": [
+                  0.029302446346220548,
+                  -0.012744772305706102
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.0
+            }
+          ]
+        }
+      }
+    },
+    "mild_ovality": {
+      "seed": 748201,
+      "cases": [
+        {
+          "case": "firm-lower-grip-1",
+          "contact_profile": "firm-lower-grip",
+          "ball": {
+            "diameter_mm": 538,
+            "mass_kg": 1.2919,
+            "inertia_factor": 0.62749,
+            "tire_friction": 0.57159,
+            "caster_friction": 0.33811,
+            "ground_friction": 0.63593,
+            "contact_time_s": 0.06276,
+            "contact_damping_ratio": 0.33364
+          },
+          "route_seed": 990514301,
+          "noise_seed": 58424378,
+          "push_seed": 1069991056,
+          "motor_scale": 1.026,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 538,
+              "mass_kg": 1.2919,
+              "inertia_factor": 0.62749,
+              "tire_friction": 0.57159,
+              "caster_friction": 0.33811,
+              "ground_friction": 0.63593,
+              "contact_time_s": 0.06276,
+              "contact_damping_ratio": 0.33364,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.005055074230643053,
+            "effective_restitution": 0.3179645964771252,
+            "loaded_floor_contact_compression_m": 0.0004840469160936056,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0034074148640677,
+            1.0,
+            0.9966041561846248
+          ],
+          "phase_deg": [
+            17.43835599572388,
+            -26.586181322333378,
+            -63.86570135477615
+          ],
+          "velocity_xy": [
+            0.000611504987463014,
+            0.006637688056464893
+          ]
+        },
+        {
+          "case": "firm-lower-grip-2",
+          "contact_profile": "firm-lower-grip",
+          "ball": {
+            "diameter_mm": 647,
+            "mass_kg": 1.913,
+            "inertia_factor": 0.62434,
+            "tire_friction": 0.57595,
+            "caster_friction": 0.37364,
+            "ground_friction": 0.64051,
+            "contact_time_s": 0.06405,
+            "contact_damping_ratio": 0.35225
+          },
+          "route_seed": 1602198438,
+          "noise_seed": 1027626224,
+          "push_seed": 691303908,
+          "motor_scale": 1.0241,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 647,
+              "mass_kg": 1.913,
+              "inertia_factor": 0.62434,
+              "tire_friction": 0.57595,
+              "caster_friction": 0.37364,
+              "ground_friction": 0.64051,
+              "contact_time_s": 0.06405,
+              "contact_damping_ratio": 0.35225,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.004302228323582014,
+            "effective_restitution": 0.29333354133416156,
+            "loaded_floor_contact_compression_m": 0.0004992629841827911,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0051061416019833,
+            1.0,
+            0.994919798625601
+          ],
+          "phase_deg": [
+            -21.42151607863497,
+            4.937260793303099,
+            -46.894900245588204
+          ],
+          "velocity_xy": [
+            0.008456443107094527,
+            -0.004386336635760738
+          ]
+        },
+        {
+          "case": "medium-grip-1",
+          "contact_profile": "medium-grip",
+          "ball": {
+            "diameter_mm": 538,
+            "mass_kg": 1.1519,
+            "inertia_factor": 0.61877,
+            "tire_friction": 0.76114,
+            "caster_friction": 0.34939,
+            "ground_friction": 0.62265,
+            "contact_time_s": 0.06947,
+            "contact_damping_ratio": 0.35928
+          },
+          "route_seed": 242158341,
+          "noise_seed": 625204321,
+          "push_seed": 164402161,
+          "motor_scale": 0.9431,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 538,
+              "mass_kg": 1.1519,
+              "inertia_factor": 0.61877,
+              "tire_friction": 0.76114,
+              "caster_friction": 0.34939,
+              "ground_friction": 0.62265,
+              "contact_time_s": 0.06947,
+              "contact_damping_ratio": 0.35928,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.004037798413711491,
+            "effective_restitution": 0.2841759459810591,
+            "loaded_floor_contact_compression_m": 0.0005995698773854641,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0027365569915963,
+            1.0,
+            0.997270911315125
+          ],
+          "phase_deg": [
+            -131.37446528813402,
+            27.1211230951807,
+            -84.62635848231221
+          ],
+          "velocity_xy": [
+            -0.006666614207978785,
+            0.010782249066108883
+          ]
+        },
+        {
+          "case": "medium-grip-2",
+          "contact_profile": "medium-grip",
+          "ball": {
+            "diameter_mm": 662,
+            "mass_kg": 1.9396,
+            "inertia_factor": 0.63205,
+            "tire_friction": 0.63421,
+            "caster_friction": 0.33089,
+            "ground_friction": 0.69294,
+            "contact_time_s": 0.06875,
+            "contact_damping_ratio": 0.41734
+          },
+          "route_seed": 476683876,
+          "noise_seed": 525760563,
+          "push_seed": 1190853349,
+          "motor_scale": 0.9755,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 662,
+              "mass_kg": 1.9396,
+              "inertia_factor": 0.63205,
+              "tire_friction": 0.63421,
+              "caster_friction": 0.33089,
+              "ground_friction": 0.69294,
+              "contact_time_s": 0.06875,
+              "contact_damping_ratio": 0.41734,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.0023914707549201886,
+            "effective_restitution": 0.21869937150893637,
+            "loaded_floor_contact_compression_m": 0.0006497221383901519,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.004354380377268,
+            1.0,
+            0.9956644980473601
+          ],
+          "phase_deg": [
+            19.56069712814993,
+            -8.7544152031645,
+            67.82083826573499
+          ],
+          "velocity_xy": [
+            -0.00237226402928663,
+            0.021360777691861635
+          ]
+        },
+        {
+          "case": "soft-higher-grip-1",
+          "contact_profile": "soft-higher-grip",
+          "ball": {
+            "diameter_mm": 550,
+            "mass_kg": 1.104,
+            "inertia_factor": 0.63089,
+            "tire_friction": 0.77415,
+            "caster_friction": 0.40888,
+            "ground_friction": 0.83183,
+            "contact_time_s": 0.08768,
+            "contact_damping_ratio": 0.44116
+          },
+          "route_seed": 1542455578,
+          "noise_seed": 474790281,
+          "push_seed": 1422216857,
+          "motor_scale": 0.9925,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 550,
+              "mass_kg": 1.104,
+              "inertia_factor": 0.63089,
+              "tire_friction": 0.77415,
+              "caster_friction": 0.40888,
+              "ground_friction": 0.83183,
+              "contact_time_s": 0.08768,
+              "contact_damping_ratio": 0.44116,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.0017672710928922086,
+            "effective_restitution": 0.1880037814987884,
+            "loaded_floor_contact_compression_m": 0.0010681070197579579,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.002728168264651,
+            1.0,
+            0.9972792543871861
+          ],
+          "phase_deg": [
+            -29.715968864072046,
+            11.686855148827268,
+            7.654910012877259
+          ],
+          "velocity_xy": [
+            0.0037821282435605455,
+            -0.00832647753251892
+          ]
+        },
+        {
+          "case": "soft-higher-grip-2",
+          "contact_profile": "soft-higher-grip",
+          "ball": {
+            "diameter_mm": 651,
+            "mass_kg": 1.6712,
+            "inertia_factor": 0.65286,
+            "tire_friction": 0.79245,
+            "caster_friction": 0.50119,
+            "ground_friction": 0.71128,
+            "contact_time_s": 0.08451,
+            "contact_damping_ratio": 0.5125
+          },
+          "route_seed": 135708149,
+          "noise_seed": 1271360799,
+          "push_seed": 515401697,
+          "motor_scale": 1.0129,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 651,
+              "mass_kg": 1.6712,
+              "inertia_factor": 0.65286,
+              "tire_friction": 0.79245,
+              "caster_friction": 0.50119,
+              "ground_friction": 0.71128,
+              "contact_time_s": 0.08451,
+              "contact_damping_ratio": 0.5125,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.0007822798174801915,
+            "effective_restitution": 0.12508235826687883,
+            "loaded_floor_contact_compression_m": 0.0011965656985938877,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "axis_scale": [
+            1.0030361936941494,
+            1.0,
+            0.9969729968736549
+          ],
+          "phase_deg": [
+            136.28528634407974,
+            6.962358197221957,
+            -70.68738654228153
+          ],
+          "velocity_xy": [
+            0.0159778925228098,
+            -0.0179489859237479
+          ]
+        }
+      ],
+      "results": {
+        "oval-rest": {
+          "supported": 3,
+          "quiet_stops": 0,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-oval-rest",
+              "phase_deg": [
+                17.43835599572388,
+                -26.586181322333378,
+                -63.86570135477615
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.8719999999999594,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.07794597067660583,
+                  -0.00662848724029049
+                ],
+                "peak_displacement_m": 0.07822730461809987,
+                "displacement_before_first_loss_xy_m": [
+                  0.028207803890709062,
+                  -0.0057706382560485225
+                ]
+              },
+              "native_hold_s": 1.795,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "firm-lower-grip-2-oval-rest",
+              "phase_deg": [
+                -21.42151607863497,
+                4.937260793303099,
+                -46.894900245588204
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.0139999999999438,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.045434077970518585,
+                  -0.006464334254377076
+                ],
+                "peak_displacement_m": 0.04589164475570117,
+                "displacement_before_first_loss_xy_m": [
+                  -0.025372636089651505,
+                  -0.004264503783424609
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-1-oval-rest",
+              "phase_deg": [
+                -131.37446528813402,
+                27.1211230951807,
+                -84.62635848231221
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.9919999999999461,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.05745996517118921,
+                  0.006011621331964756
+                ],
+                "peak_displacement_m": 0.057773585560472275,
+                "displacement_before_first_loss_xy_m": [
+                  0.026562369568042334,
+                  0.006186611352762514
+                ]
+              },
+              "native_hold_s": 2.485,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-2-oval-rest",
+              "phase_deg": [
+                19.56069712814993,
+                -8.7544152031645,
+                67.82083826573499
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.1959999999999238,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.020804291057307304,
+                  0.0156404430299762
+                ],
+                "peak_displacement_m": 0.02602771570021249,
+                "displacement_before_first_loss_xy_m": [
+                  -0.02043928507158667,
+                  0.015477511376623407
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "soft-higher-grip-1-oval-rest",
+              "phase_deg": [
+                -29.715968864072046,
+                11.686855148827268,
+                7.654910012877259
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.1169999999999325,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.036258035535643565,
+                  -0.012909696658937354
+                ],
+                "peak_displacement_m": 0.038487730625873094,
+                "displacement_before_first_loss_xy_m": [
+                  -0.0256050874640484,
+                  -0.010423294870408112
+                ]
+              },
+              "native_hold_s": 8.018,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "soft-higher-grip-2-oval-rest",
+              "phase_deg": [
+                136.28528634407974,
+                6.962358197221957,
+                -70.68738654228153
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.0229999999999428,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.05093682177719248,
+                  6.0781978472619185e-05
+                ],
+                "peak_displacement_m": 0.05093685804219158,
+                "displacement_before_first_loss_xy_m": [
+                  -0.02886919925012594,
+                  1.5463726552028204e-05
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.0
+            }
+          ]
+        },
+        "oval-rolling": {
+          "supported": 1,
+          "quiet_stops": 0,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-oval-rolling",
+              "phase_deg": [
+                17.43835599572388,
+                -26.586181322333378,
+                -63.86570135477615
+              ],
+              "initial_velocity_xy_mps": [
+                0.000611504987463014,
+                0.006637688056464893
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.8649999999999601,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.0789622814571702,
+                  0.0021844985006012
+                ],
+                "peak_displacement_m": 0.07899249284976702,
+                "displacement_before_first_loss_xy_m": [
+                  0.02855783921234576,
+                  -0.0020004836964580383
+                ]
+              },
+              "native_hold_s": 1.931,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "firm-lower-grip-2-oval-rolling",
+              "phase_deg": [
+                -21.42151607863497,
+                4.937260793303099,
+                -46.894900245588204
+              ],
+              "initial_velocity_xy_mps": [
+                0.008456443107094527,
+                -0.004386336635760738
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.02137199563802079,
+                  -0.010157486308338655
+                ],
+                "peak_displacement_m": 0.023662982180098664,
+                "displacement_before_first_loss_xy_m": [
+                  -0.02137199563802079,
+                  -0.010157486308338655
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-1-oval-rolling",
+              "phase_deg": [
+                -131.37446528813402,
+                27.1211230951807,
+                -84.62635848231221
+              ],
+              "initial_velocity_xy_mps": [
+                -0.006666614207978785,
+                0.010782249066108883
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.021873436373938432,
+                  0.02464315117905615
+                ],
+                "peak_displacement_m": 0.032950449448202516,
+                "displacement_before_first_loss_xy_m": [
+                  0.021873436373938432,
+                  0.02464315117905615
+                ]
+              },
+              "native_hold_s": 2.291,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-2-oval-rolling",
+              "phase_deg": [
+                19.56069712814993,
+                -8.7544152031645,
+                67.82083826573499
+              ],
+              "initial_velocity_xy_mps": [
+                -0.00237226402928663,
+                0.021360777691861635
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.1449999999999294,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.025440028024027936,
+                  0.035627913382686296
+                ],
+                "peak_displacement_m": 0.04377834210962681,
+                "displacement_before_first_loss_xy_m": [
+                  -0.021069756015881885,
+                  0.033082870470206735
+                ]
+              },
+              "native_hold_s": 0.001,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "soft-higher-grip-1-oval-rolling",
+              "phase_deg": [
+                -29.715968864072046,
+                11.686855148827268,
+                7.654910012877259
+              ],
+              "initial_velocity_xy_mps": [
+                0.0037821282435605455,
+                -0.00832647753251892
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.01255967956167921,
+                  -0.018935666733212102
+                ],
+                "peak_displacement_m": 0.022722346386835537,
+                "displacement_before_first_loss_xy_m": [
+                  -0.01255967956167921,
+                  -0.018935666733212102
+                ]
+              },
+              "native_hold_s": 9.149000000000001,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "soft-higher-grip-2-oval-rolling",
+              "phase_deg": [
+                136.28528634407974,
+                6.962358197221957,
+                -70.68738654228153
+              ],
+              "initial_velocity_xy_mps": [
+                0.0159778925228098,
+                -0.0179489859237479
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.007575636662175695,
+                  -0.019646301261822086
+                ],
+                "peak_displacement_m": 0.02105629179384567,
+                "displacement_before_first_loss_xy_m": [
+                  0.007575636662175695,
+                  -0.019646301261822086
+                ]
+              },
+              "native_hold_s": 0.0,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            }
+          ]
+        },
+        "round-rest": {
+          "supported": 6,
+          "quiet_stops": 4,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  4.3554726818619345e-05,
+                  -5.441394205150554e-06
+                ],
+                "peak_displacement_m": 4.38933138318401e-05,
+                "displacement_before_first_loss_xy_m": [
+                  4.3554726818619345e-05,
+                  -5.441394205150554e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 9.803000000000006
+            },
+            {
+              "name": "firm-lower-grip-2-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.002630700217748745,
+                  -1.7681574231778141e-06
+                ],
+                "peak_displacement_m": 0.002630700811959423,
+                "displacement_before_first_loss_xy_m": [
+                  -0.002630700217748745,
+                  -1.7681574231778141e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 1.8259999999999097
+            },
+            {
+              "name": "medium-grip-1-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  6.734646814238423e-05,
+                  -6.316195093137588e-06
+                ],
+                "peak_displacement_m": 6.76420068574828e-05,
+                "displacement_before_first_loss_xy_m": [
+                  6.734646814238423e-05,
+                  -6.316195093137588e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 14.019999999997669
+            },
+            {
+              "name": "medium-grip-2-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.002390097434264282,
+                  -2.1021584488745835e-06
+                ],
+                "peak_displacement_m": 0.0023900983587180776,
+                "displacement_before_first_loss_xy_m": [
+                  -0.002390097434264282,
+                  -2.1021584488745835e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 5.807000000000274
+            },
+            {
+              "name": "soft-higher-grip-1-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.00014975232574322537,
+                  -9.34261573784325e-06
+                ],
+                "peak_displacement_m": 0.00015004347214834132,
+                "displacement_before_first_loss_xy_m": [
+                  0.00014975232574322537,
+                  -9.34261573784325e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 5.6950000000002365
+            },
+            {
+              "name": "soft-higher-grip-2-round-rest",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.002872291609212474,
+                  -5.391288237623256e-06
+                ],
+                "peak_displacement_m": 0.0028722966689291073,
+                "displacement_before_first_loss_xy_m": [
+                  -0.002872291609212474,
+                  -5.391288237623256e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.09500000000000007
+            }
+          ]
+        },
+        "round-rolling": {
+          "supported": 6,
+          "quiet_stops": 4,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.000611504987463014,
+                0.006637688056464893
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.0017586869686645101,
+                  0.007591346201120187
+                ],
+                "peak_displacement_m": 0.007792401234472738,
+                "displacement_before_first_loss_xy_m": [
+                  0.0017586869686645101,
+                  0.007591346201120187
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 13.336999999998048
+            },
+            {
+              "name": "firm-lower-grip-2-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.008456443107094527,
+                -0.004386336635760738
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.0999999999999344,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.029794117830671894,
+                  -0.006029823050356979
+                ],
+                "peak_displacement_m": 0.030398161512278622,
+                "displacement_before_first_loss_xy_m": [
+                  0.021395725335979242,
+                  -0.00445573813678557
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 5.419000000000144
+            },
+            {
+              "name": "medium-grip-1-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                -0.006666614207978785,
+                0.010782249066108883
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 1.0359999999999414,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.044608433585725325,
+                  0.008733632418966873
+                ],
+                "peak_displacement_m": 0.04545534822440256,
+                "displacement_before_first_loss_xy_m": [
+                  -0.0231684192705898,
+                  0.007720701702912729
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 13.89299999999774
+            },
+            {
+              "name": "medium-grip-2-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                -0.00237226402928663,
+                0.021360777691861635
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.007089235300637217,
+                  0.0223463295621272
+                ],
+                "peak_displacement_m": 0.02344388410752367,
+                "displacement_before_first_loss_xy_m": [
+                  -0.007089235300637217,
+                  0.0223463295621272
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 1.1449999999999847
+            },
+            {
+              "name": "soft-higher-grip-1-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0037821282435605455,
+                -0.00832647753251892
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.011979002969722836,
+                  -0.007409893261694292
+                ],
+                "peak_displacement_m": 0.014085561057278869,
+                "displacement_before_first_loss_xy_m": [
+                  0.011979002969722836,
+                  -0.007409893261694292
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 6.563000000000526
+            },
+            {
+              "name": "soft-higher-grip-2-round-rolling",
+              "phase_deg": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "initial_velocity_xy_mps": [
+                0.0159778925228098,
+                -0.0179489859237479
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": 0.9829999999999471,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.05379329377262955,
+                  -0.022731256052718408
+                ],
+                "peak_displacement_m": 0.058398873761765925,
+                "displacement_before_first_loss_xy_m": [
+                  0.029302446346220548,
+                  -0.012744772305706102
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.0
+            }
+          ]
+        }
+      }
+    },
+    "equal_axes_control": {
+      "seed": 748201,
+      "cases": null,
+      "results": {
+        "oval-rest": {
+          "supported": 5,
+          "quiet_stops": 3,
+          "trials": 6,
+          "runs": [
+            {
+              "name": "firm-lower-grip-1-oval-rest",
+              "phase_deg": [
+                17.43835599572388,
+                -26.586181322333378,
+                -63.86570135477615
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  3.8606136508174064e-05,
+                  -5.154325924177224e-06
+                ],
+                "peak_displacement_m": 3.89486951234623e-05,
+                "displacement_before_first_loss_xy_m": [
+                  3.8606136508174064e-05,
+                  -5.154325924177224e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 13.219999999998112
+            },
+            {
+              "name": "firm-lower-grip-2-oval-rest",
+              "phase_deg": [
+                -21.42151607863497,
+                4.937260793303099,
+                -46.894900245588204
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.0027161843542709892,
+                  4.903733664184027e-06
+                ],
+                "peak_displacement_m": 0.0027161887808085728,
+                "displacement_before_first_loss_xy_m": [
+                  -0.0027161843542709892,
+                  4.903733664184027e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 1.82299999999991
+            },
+            {
+              "name": "medium-grip-1-oval-rest",
+              "phase_deg": [
+                -131.37446528813402,
+                27.1211230951807,
+                -84.62635848231221
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  6.782439954493305e-05,
+                  -7.424113862151294e-06
+                ],
+                "peak_displacement_m": 6.822951443670767e-05,
+                "displacement_before_first_loss_xy_m": [
+                  6.782439954493305e-05,
+                  -7.424113862151294e-06
+                ]
+              },
+              "native_hold_s": 0.188,
+              "native_hold_reason": "driven_tire_liftoff",
+              "terminal_quiet_s": 0.0
+            },
+            {
+              "name": "medium-grip-2-oval-rest",
+              "phase_deg": [
+                19.56069712814993,
+                -8.7544152031645,
+                67.82083826573499
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.0019916030258579254,
+                  -1.979697004736516e-06
+                ],
+                "peak_displacement_m": 0.001991604009788762,
+                "displacement_before_first_loss_xy_m": [
+                  -0.0019916030258579254,
+                  -1.979697004736516e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 5.811000000000275
+            },
+            {
+              "name": "soft-higher-grip-1-oval-rest",
+              "phase_deg": [
+                -29.715968864072046,
+                11.686855148827268,
+                7.654910012877259
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  0.00015256473422349922,
+                  -8.729910479179159e-06
+                ],
+                "peak_displacement_m": 0.00015281429732083788,
+                "displacement_before_first_loss_xy_m": [
+                  0.00015256473422349922,
+                  -8.729910479179159e-06
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 6.561000000000526
+            },
+            {
+              "name": "soft-higher-grip-2-oval-rest",
+              "phase_deg": [
+                136.28528634407974,
+                6.962358197221957,
+                -70.68738654228153
+              ],
+              "initial_velocity_xy_mps": [
+                0.0,
+                0.0
+              ],
+              "passive": {
+                "first_two_tyre_or_clearance_loss_s": null,
+                "hold_observed_s": 1.1999999999999234,
+                "displacement_xy_m": [
+                  -0.0004353135609486607,
+                  1.1407687103872632e-05
+                ],
+                "peak_displacement_m": 0.0004354630083840224,
+                "displacement_before_first_loss_xy_m": [
+                  -0.0004353135609486607,
+                  1.1407687103872632e-05
+                ]
+              },
+              "native_hold_s": 30.0,
+              "native_hold_reason": "window_complete",
+              "terminal_quiet_s": 0.0
+            }
+          ]
+        }
+      }
+    },
+    "video_example_at_0_7_s": {
+      "round": {
+        "time_s": 0.6999999999999783,
+        "displacement_xy_m": [
+          -0.0002829075231762237,
+          -6.086359948598427e-07
+        ],
+        "support": 7
+      },
+      "oval": {
+        "time_s": 0.6999999999999783,
+        "displacement_xy_m": [
+          -0.035017535383092865,
+          -0.008241391888574727
+        ],
+        "support": 7
+      }
+    }
+  },
+  "mjx_rocm": {
+    "devices": [
+      "rocm:0"
+    ],
+    "coarse_native_replay_checks_passed": true,
+    "pilot": [
+      {
+        "worlds": 4,
+        "compile_s": 30.324513234896585,
+        "median_rollout_s": 30.71223335317336,
+        "policy_transitions_per_s": 13.024126099858178,
+        "physics_steps_per_s": 260.48252199716353
+      }
+    ],
+    "rolling_training": {
+      "max_placement_speed_mps": 0.025,
+      "worlds_per_generation": 36,
+      "generations": [
+        {
+          "generation": 0,
+          "best_score": 2.294402837753296,
+          "leader_support_s_by_material_and_release": [
+            [
+              2.200000047683716,
+              2.200000047683716,
+              2.200000047683716
+            ],
+            [
+              2.200000047683716,
+              2.200000047683716,
+              2.200000047683716
+            ],
+            [
+              2.200000047683716,
+              2.200000047683716,
+              2.200000047683716
+            ]
+          ]
+        },
+        {
+          "generation": 1,
+          "best_score": 2.2945196628570557,
+          "leader_support_s_by_material_and_release": [
+            [
+              2.200000047683716,
+              2.200000047683716,
+              2.200000047683716
+            ],
+            [
+              2.200000047683716,
+              2.200000047683716,
+              2.200000047683716
+            ],
+            [
+              2.200000047683716,
+              2.200000047683716,
+              2.200000047683716
+            ]
+          ]
+        }
+      ],
+      "ball_models": [
+        {
+          "case": "firm-lower-grip-1",
+          "contact_profile": "firm-lower-grip",
+          "ball": {
+            "diameter_mm": 557,
+            "mass_kg": 1.3293,
+            "inertia_factor": 0.63097,
+            "tire_friction": 0.53467,
+            "caster_friction": 0.36638,
+            "ground_friction": 0.6027,
+            "contact_time_s": 0.06753,
+            "contact_damping_ratio": 0.32861,
+            "tire_segments": 384
+          },
+          "route_seed": 1727874244,
+          "noise_seed": 1645692331,
+          "push_seed": 256779679,
+          "motor_scale": 0.9794,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 557,
+              "mass_kg": 1.3293,
+              "inertia_factor": 0.63097,
+              "tire_friction": 0.53467,
+              "caster_friction": 0.36638,
+              "ground_friction": 0.6027,
+              "contact_time_s": 0.06753,
+              "contact_damping_ratio": 0.32861,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.005219009052889911,
+            "effective_restitution": 0.3230792179292847,
+            "loaded_floor_contact_compression_m": 0.0005146954191224129,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "release_ball_velocities_xy_mps": [
+            [
+              -0.0,
+              -0.0
+            ],
+            [
+              0.01069315528560169,
+              -0.012572972294669867
+            ],
+            [
+              0.003657712467209102,
+              -0.020056714242773
+            ]
+          ]
+        },
+        {
+          "case": "medium-grip-2",
+          "contact_profile": "medium-grip",
+          "ball": {
+            "diameter_mm": 614,
+            "mass_kg": 1.421,
+            "inertia_factor": 0.65678,
+            "tire_friction": 0.67824,
+            "caster_friction": 0.37446,
+            "ground_friction": 0.66836,
+            "contact_time_s": 0.06921,
+            "contact_damping_ratio": 0.40864,
+            "tire_segments": 384
+          },
+          "route_seed": 1599393611,
+          "noise_seed": 2125925095,
+          "push_seed": 507313603,
+          "motor_scale": 0.9677,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 614,
+              "mass_kg": 1.421,
+              "inertia_factor": 0.65678,
+              "tire_friction": 0.67824,
+              "caster_friction": 0.37446,
+              "ground_friction": 0.66836,
+              "contact_time_s": 0.06921,
+              "contact_damping_ratio": 0.40864,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.0025945657786239917,
+            "effective_restitution": 0.2277966539975507,
+            "loaded_floor_contact_compression_m": 0.0006653829970997838,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "release_ball_velocities_xy_mps": [
+            [
+              0.0,
+              -0.0
+            ],
+            [
+              -0.01796451735313933,
+              -0.005891163906508545
+            ],
+            [
+              -0.006221399263909181,
+              -0.009140921550282522
+            ]
+          ]
+        },
+        {
+          "case": "soft-higher-grip-3",
+          "contact_profile": "soft-higher-grip",
+          "ball": {
+            "diameter_mm": 616,
+            "mass_kg": 1.7137,
+            "inertia_factor": 0.66343,
+            "tire_friction": 0.84889,
+            "caster_friction": 0.43758,
+            "ground_friction": 0.76384,
+            "contact_time_s": 0.08322,
+            "contact_damping_ratio": 0.42295,
+            "tire_segments": 384
+          },
+          "route_seed": 908837874,
+          "noise_seed": 1190444408,
+          "push_seed": 129096546,
+          "motor_scale": 0.9461,
+          "contact_measurement": {
+            "ball": {
+              "diameter_mm": 616,
+              "mass_kg": 1.7137,
+              "inertia_factor": 0.66343,
+              "tire_friction": 0.84889,
+              "caster_friction": 0.43758,
+              "ground_friction": 0.76384,
+              "contact_time_s": 0.08322,
+              "contact_damping_ratio": 0.42295,
+              "tire_segments": 384
+            },
+            "physics_step_s": 0.001,
+            "drop_height_m": 0.05,
+            "first_rebound_height_m": 0.0022000870511587056,
+            "effective_restitution": 0.2097659195941374,
+            "loaded_floor_contact_compression_m": 0.0008340682638934838,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false
+          },
+          "release_ball_velocities_xy_mps": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.003817366833692596,
+              0.010519417139123376
+            ],
+            [
+              -0.012903467772662302,
+              -0.00146271235029544
+            ]
+          ]
+        }
+      ],
+      "selected_native_policy": "initializer",
+      "held_out_release_velocities": {
+        "firm-lower-grip-1": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            -0.016213987395198897,
+            -0.01574031655756672
+          ],
+          [
+            0.009591137526470384,
+            0.0014650045650123674
+          ],
+          [
+            -0.013007484013887096,
+            -0.002624374210271237
+          ],
+          [
+            0.004510936163611675,
+            0.005768715185743141
+          ]
+        ],
+        "firm-lower-grip-2": [
+          [
+            0.0,
+            -0.0
+          ],
+          [
+            0.004948166379843568,
+            0.014614183369606473
+          ],
+          [
+            -0.0018094124359472428,
+            -0.02271883565688818
+          ],
+          [
+            0.01846624415006225,
+            -0.016621295977059893
+          ],
+          [
+            -0.006938091381192975,
+            0.01601622610364546
+          ]
+        ],
+        "medium-grip-1": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            -0.01809844539365994,
+            0.0072650804269813254
+          ],
+          [
+            -0.005874214520500992,
+            0.02327490479630433
+          ],
+          [
+            -0.0036165777899069213,
+            0.008753973926731124
+          ],
+          [
+            -0.0009406689474244443,
+            -0.017741524911645875
+          ]
+        ],
+        "medium-grip-2": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.006368790337495484,
+            0.00635565728318591
+          ],
+          [
+            -0.011490250097316548,
+            0.005940948304843738
+          ],
+          [
+            0.016266520823226063,
+            0.008207678610848129
+          ],
+          [
+            0.0008863904759159139,
+            0.018028523871404
+          ]
+        ],
+        "soft-higher-grip-1": [
+          [
+            -0.0,
+            0.0
+          ],
+          [
+            0.01051768325518001,
+            0.007030355365265379
+          ],
+          [
+            -0.014903797608532266,
+            -0.007639481646832039
+          ],
+          [
+            -0.008703677288436197,
+            -0.021127272586342973
+          ],
+          [
+            0.01123465849203647,
+            0.009834945335980295
+          ]
+        ],
+        "soft-higher-grip-2": [
+          [
+            0.0,
+            -0.0
+          ],
+          [
+            0.002124032886572056,
+            -0.01450629675190621
+          ],
+          [
+            -0.0030121900789838413,
+            0.009914080156349807
+          ],
+          [
+            0.01276894305081139,
+            -0.012162402594532521
+          ],
+          [
+            -0.001965978581208488,
+            0.02242999278840388
+          ]
+        ]
+      },
+      "held_out_trials": 30,
+      "held_out_completed": 7,
+      "held_out_completed_within_five_degrees": 0
+    },
+    "limit": "The MJX-JAX narrow-phase has no ellipsoid-to-mesh collision, so the GPU training randomizes rolling velocity on round balls. The ovality test uses native MuJoCo."
+  }
+}

@@ -8,7 +8,7 @@ Sonar and quad-colour contacts use their STEP envelopes. The caster is a free
 ball joint. Render meshes carry neither inertia nor contact. The flat floor
 and upright start are the same in every episode.
 
-Install NumPy, MuJoCo, Trimesh and SciPy in the optional simulation environment.
+Install NumPy, MuJoCo 4.2.0, Trimesh and SciPy in the optional simulation environment.
 Install Gymnasium for the RL adapter and ffmpeg for video export.
 
 ## Calibration and limits
@@ -360,6 +360,35 @@ simulated duty cap on both diameters. The 600 mm leader rose 2.48 mm and turned
 produce a qualifying launch in 1,080 rollouts. No full backward flip passed
 the screen.
 [Post-pulse search and launch refinement](../../docs/evidence/2026-12-18/stock-ball-flip-timing-followup.json)
+
+#### Placement drift and a deformable shell
+
+```sh
+python -m sim.mujoco.ball_course --out /tmp/mbot-placement \
+  --ball-axis-scale 1.02 1 .980392 --ball-phase-deg 21 56 123 \
+  --ball-velocity-xy .020 -.010 --trace
+```
+
+The native placement sweep pairs a round ball with a volume-preserving
+ellipsoid at the same mass and diameter. It samples a shape orientation and
+an independent horizontal rolling velocity. With zero velocity, the
+ellipsoid can still roll under gravity because its floor contact sits off
+its centerline. The gyro and encoder controller uses the round-ball
+reference for both shapes. The semiaxis range is an experimental parameter.
+[Unpowered placement replay](../../docs/evidence/2026-12-18/stock-gym-ball-placement-drift.mp4)
+
+The AMD MJX path supports randomized rolling velocity on round balls
+through `train_ball_domain_mjx.py --max-placement-speed`. The current
+MJX-JAX collision dispatcher lacks ellipsoid contact against the crowned
+tyre meshes. Run the ellipsoid sweep in native MuJoCo.
+
+The pressurized shell fixture in MuJoCo 4.2 resolves deformation under a
+50 mm drop and under a separately loaded stock tyre. IPC treats the static
+floor. The moving tyre uses the constraint contact solver. Material
+stiffness, wall thickness and gauge pressure are assumed for this probe.
+[Shell drop video](../../docs/evidence/2026-12-18/stock-pressurized-shell-drop.mp4)
+· [Tyre load video](../../docs/evidence/2026-12-18/stock-tyre-loaded-shell.mp4)
+· [Solver and placement results](../../docs/evidence/2026-12-18/stock-ball-mujoco-420-placement.json)
 
 ### Stationary balance on the inflatable sphere
 
@@ -744,13 +773,14 @@ feedback, two-tire capture and chassis strike. These are rollout timings for
 fixed commands. Training would additionally run inference, rewards, reset
 sampling and policy updates.
 
-The recorded Radeon 8060S (gfx1151) run used Python 3.13, MuJoCo/MJX 3.14.0,
-JAX/JAXlib 0.10.0 and ROCm 7.14.1 from an isolated Python environment.
+The recorded throughput figures below used MuJoCo/MJX 3.14.0. The current
+setup uses MuJoCo/MJX 4.2.0 with Python 3.13, JAX/JAXlib 0.10.0 and ROCm 7.14.1.
+Create a fresh environment for the split 4.2 packages.
 
 ```sh
 uv venv --python 3.13 /tmp/mbot-mjx
 uv pip install --python /tmp/mbot-mjx/bin/python \
-  'jax==0.10.0' 'jaxlib==0.10.0' 'mujoco==3.14.0' 'mujoco-mjx==3.14.0' \
+  'jax==0.10.0' 'jaxlib==0.10.0' 'mujoco==4.2.0' 'mujoco-mjx==4.2.0' \
   'trimesh==4.12.2' 'scipy==1.17.1'
 uv pip install --python /tmp/mbot-mjx/bin/python \
   --index https://repo.amd.com/rocm/whl-multi-arch/ \

@@ -34,6 +34,25 @@ def test_free_sphere_shares_stock_model_and_initial_support():
     assert bench.trace(np.zeros(2))["support"] == sorted(SUPPORTS)
 
 
+def test_out_of_round_release_uses_a_floor_consistent_rolling_velocity():
+    from scipy.spatial.transform import Rotation
+
+    ball = Ball(diameter_mm=600, axis_scale=(1.03, 1., 1/1.03))
+    bench = Trial(ball, ball_phase_deg=(21., 56., 123.))
+    assert bench.geometry()["valid"]
+    assert bench.model.geom("ball").type[0] == mujoco.mjtGeom.mjGEOM_ELLIPSOID
+    requested = (.024, -.012)
+    bench.reset(ball_velocity_xy=requested)
+    rate = bench.model.joint("sphere_free").dofadr[0]
+    velocity = bench.data.qvel[rate:rate+3]
+    attitude = Rotation.from_quat(bench.data.qpos[bench.ball_qpos+3:bench.ball_qpos+7], scalar_first=True)
+    omega = attitude.apply(bench.data.qvel[rate+3:rate+6])
+    assert velocity[:2] == pytest.approx(requested)
+    np.testing.assert_allclose(velocity + np.cross(omega, bench.floor_arm(attitude)), 0., atol=1e-12)
+    bench.reset()
+    np.testing.assert_array_equal(bench.data.qvel, 0.)
+
+
 def test_motor_pulse_sphere_motion_and_reset_reproduce(tmp_path):
     bench = Trial(Ball())
     request = np.array((.23, .23))

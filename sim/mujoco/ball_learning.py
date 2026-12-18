@@ -169,18 +169,26 @@ def make_rollout(trial, model, writes, *, hold_position=False, anchored_feedback
     return jax.jit(jax.vmap(jax.vmap(rollout, in_axes=(0, 0, None)), in_axes=(None, None, 0)))
 
 
-def starts(trial, angles):
+def reset_release(trial, angle, velocity):
+    kwargs = {"ball_velocity_xy": velocity} if any(velocity) else {}
+    trial.reset(roll_deg=angle[0], pitch_deg=angle[1], **kwargs)
+
+
+def starts(trial, angles, *, ball_velocities_xy=None):
     data, motors = [], []
-    for roll, pitch in angles:
-        trial.reset(roll_deg=roll, pitch_deg=pitch)
+    angles = tuple(angles)
+    if ball_velocities_xy is None:
+        ball_velocities_xy = [(0., 0.)] * len(angles)
+    for angle, velocity in zip(angles, ball_velocities_xy, strict=True):
+        reset_release(trial, angle, velocity)
         data.append(mjx.put_data(trial.model, trial.data, impl="jax"))
         motors.append(snapshot(trial.drive))
     return tuple(jax.tree.map(lambda *arrays: jnp.stack(arrays), *rows) for rows in (data, motors))
 
 
 def native_replay(trial, weights, angle, duration, *, feedback_offset=None, trace=None,
-                  anchored_feedback=False):
-    trial.reset(roll_deg=angle[0], pitch_deg=angle[1])
+                  anchored_feedback=False, ball_velocity_xy=(0., 0.)):
+    reset_release(trial, angle, ball_velocity_xy)
     data, model, drive = trial.data, trial.model, trial.drive
     pitch_target = float(imu_attitude_at_rest(trial)[1])
     last_encoder = np.rint(np.rad2deg(data.qpos[trial.wheel_angles]))
@@ -250,20 +258,29 @@ def checkpoint_weights(checkpoint):
     return weights
 
 
-def replay_suite(trial, weights, duration, *, anchored_feedback=False):
-    return [native_replay(trial, weights, angle, duration, anchored_feedback=anchored_feedback)
-            for angle in [(0., 0.), *HELD_OUT]]
+def replay_suite(trial, weights, duration, *, anchored_feedback=False, ball_velocities_xy=None):
+    angles = [(0., 0.), *HELD_OUT]
+    if ball_velocities_xy is None:
+        ball_velocities_xy = [(0., 0.)] * len(angles)
+    return [native_replay(trial, weights, angle, duration, anchored_feedback=anchored_feedback,
+                          ball_velocity_xy=velocity)
+            for angle, velocity in zip(angles, ball_velocities_xy, strict=True)]
 
 
-def select_by_native_replay(trial, candidates, angles, duration, *, anchored_feedback=False):
+def select_by_native_replay(trial, candidates, angles, duration, *, anchored_feedback=False,
+                            ball_velocities_xy=None):
     """Prefer complete native runs before scoring shorter support intervals."""
     results = []
     for source, weights in candidates:
-        rows = [
-            native_replay(trial, weights, angle, duration, anchored_feedback=True)
-            if anchored_feedback else native_replay(trial, weights, angle, duration)
-            for angle in angles
-        ]
+        if ball_velocities_xy is None and not anchored_feedback:
+            rows = [native_replay(trial, weights, angle, duration) for angle in angles]
+        else:
+            velocities = [(0., 0.)] * len(angles) if ball_velocities_xy is None else ball_velocities_xy
+            rows = [
+                native_replay(trial, weights, angle, duration, anchored_feedback=anchored_feedback,
+                              ball_velocity_xy=velocity)
+                for angle, velocity in zip(angles, velocities, strict=True)
+            ]
         holds = [row["hold_s"] for row in rows]
         completed = sum(row["reason"] == "window_complete" for row in rows)
         peak_heading = max(row["peak_abs_heading_change_deg"] for row in rows)
