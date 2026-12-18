@@ -353,7 +353,7 @@ def replay(
 
 
 def run_group(job):
-    scenario, dt, duration, out, labels, turn = job
+    scenario, dt, duration, out, labels, turn, brake_gains = job
     rig = ReleaseRig(dt, 2, pressure_pa=scenario.pressure_pa)
     prepared = prepared_release(rig, scenario)
     course = None
@@ -368,7 +368,16 @@ def run_group(job):
     for label in labels:
         filename = out / f"{scenario.name}-{dt:g}-{label}.jsonl"
         with filename.open("w") if out is not None else nullcontext() as trace:
-            row = replay(rig, prepared, scenario, label, duration, trace, course=course)
+            row = replay(
+                rig,
+                prepared,
+                scenario,
+                label,
+                duration,
+                trace,
+                course=course,
+                brake_gains=brake_gains,
+            )
         rows.append(row)
         print(json.dumps(row), flush=True)
     return rows
@@ -382,6 +391,11 @@ def main():
     parser.add_argument(
         "--course", action="store_true", help="compare left and right 12-degree routes"
     )
+    parser.add_argument(
+        "--stop-report",
+        type=Path,
+        help="use the first training finalist from a stop-gain search",
+    )
     args = parser.parse_args()
     if not np.isfinite(args.seconds) or args.seconds < 0.02:
         parser.error("Use a finite observation of at least one control period.")
@@ -389,6 +403,12 @@ def main():
         parser.error(
             "The course requires more than 22.5 seconds including the stop window."
         )
+    stop_profile = None
+    brake_gains = None
+    if args.stop_report:
+        stop_report = json.loads(args.stop_report.read_bytes())
+        stop_profile = stop_report["finalists"][0]
+        brake_gains = stop_report["training"][stop_profile]["gains"]
     args.out.mkdir(parents=True, exist_ok=False)
     variants = [
         Scenario("nominal", PRESSURE_PA, noise_seed=1),
@@ -400,7 +420,10 @@ def main():
     ]
     dt = 0.00025 if args.refined else 0.0005
     labels = MODELS
-    jobs = [(variant, dt, args.seconds, args.out, labels, 0.0) for variant in variants]
+    jobs = [
+        (variant, dt, args.seconds, args.out, labels, 0.0, brake_gains)
+        for variant in variants
+    ]
     if args.course:
         jobs = [
             (
@@ -410,6 +433,7 @@ def main():
                 args.out,
                 ("rigid",),
                 turn,
+                brake_gains,
             )
             for side, seed, turn in (("left", 730218, 12.0), ("right", 730219, -12.0))
         ]
@@ -425,7 +449,11 @@ def main():
     (args.out / "balance.json").write_text(
         json.dumps(
             dict(
-                mujoco=mujoco.__version__, dt_s=dt, seconds=args.seconds, results=rows
+                mujoco=mujoco.__version__,
+                dt_s=dt,
+                seconds=args.seconds,
+                stop_profile=stop_profile,
+                results=rows,
             ),
             indent=2,
         )

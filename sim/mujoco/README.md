@@ -475,6 +475,25 @@ MUJOCO_GL=egl PYTHONPATH=. python docs/evidence/2026-12-18/render_pressurized_re
 [Closed-loop measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-closed-loop.json)
 · [Matched steering replay](../../docs/evidence/2026-12-18/stock-pressurized-shell-steering.mp4)
 
+A parallel native search tuned the stopped controller's velocity filter,
+encoder smoothing, and steering corrections using three 8 s training
+releases. The first training finalist retained both tyres across all four
+30 s holdouts. Median total time within the speed, heading, and yaw-rate
+tolerances increased from 2.50 s to 26.84 s. Those periods were intermittent.
+The longest quiet interval at the end of a run was 2.49 s, and peak drift
+ranged from 6.3 to 6.9 cm. The required 10 s continuous quiet and 5 cm drift
+limits were missed in each holdout.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_stop.py \
+  --out /tmp/mbot-shell-stop
+PYTHONPATH=. python docs/evidence/2026-12-18/replay_pressurized_balance.py \
+  --course --seconds 45 --stop-report /tmp/mbot-shell-stop/stop.json \
+  --out /tmp/mbot-shell-course-tuned
+```
+
+[Gain search and holdouts](../../docs/evidence/2026-12-18/stock-pressurized-shell-stop-gain-search.json)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized

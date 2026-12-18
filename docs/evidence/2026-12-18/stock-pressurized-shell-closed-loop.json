@@ -1980,6 +1980,10 @@
         "post_release_fixture_force_n": 0.0,
         "warnings": 0,
         "commanded_heading_deg": 0.0015697551267718143,
+        "measured_forward_speed_mps": [
+          -0.004852729083683711,
+          null
+        ],
         "peak_path_error_m": 0.24091029399410027,
         "stop_drift_m": null
       },
@@ -2016,6 +2020,10 @@
         "post_release_fixture_force_n": 0.0,
         "warnings": 0,
         "commanded_heading_deg": -11.99999999999996,
+        "measured_forward_speed_mps": [
+          0.00039170892754327526,
+          0.0015664291011380754
+        ],
         "peak_path_error_m": 0.24751278043552155,
         "stop_drift_m": 0.0007722484085576979
       }
