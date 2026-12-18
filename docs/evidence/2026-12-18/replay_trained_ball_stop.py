@@ -15,6 +15,8 @@ For a longer randomized route on the 600 mm ball:
 Add --yaw-peak-guard --learned-wheel-rate to replay the experimental
 wheel-rate controller using only the stock sensor interface.
 Use --wheel-rate-common-fraction 0.25 for the low-drift configuration.
+Use --encoder-recentering to test a bounded symmetric duty correction
+based on the unmodified wheel encoders.
 
 The checkpoint applies during pauses and during the final hold. Simulator pose
 and velocity are retained by native MuJoCo for scoring. The optional
@@ -32,6 +34,9 @@ from pathlib import Path
 
 import numpy as np
 
+from encoder_recentering import DUTY_LIMIT as ENCODER_RECENTER_DUTY
+from encoder_recentering import GAIN_PER_M as ENCODER_RECENTER_GAIN
+from encoder_recentering import EncoderRecentering
 from learned_wheel_rate import LearnedWheelRate
 from replay_randomized_ball_course import RandomizedCourse, RandomizedPausedCourse
 from sim.mujoco import ball_course as course
@@ -460,6 +465,7 @@ def run(
     yaw_peak_guard=False,
     learned_wheel_rate=False,
     wheel_rate_common_fraction=1.0,
+    encoder_recentering=False,
     trace=None,
 ):
     base = course.CourseFeedback
@@ -484,6 +490,9 @@ def run(
                 LearnedWheelRate(wheel_rate_common_fraction)
                 if learned_wheel_rate
                 else None
+            )
+            self.encoder_recentering = (
+                EncoderRecentering() if encoder_recentering else None
             )
             self.original_brake = self.brake_gains.copy()
             self.tuned = config.get("tuned", {})
@@ -597,6 +606,9 @@ def run(
                 raw = guard.apply(
                     raw, self.last_tilt, self.last_gyro, self.stop_anchor is not None
                 )
+            recentering = getattr(self, "encoder_recentering", None)
+            if recentering is not None:
+                raw = recentering.apply(raw, encoder, self, drive.tick_ms)
             return raw
 
     course.CourseFeedback = EstimatedCourse if mode != "baseline" else base
@@ -693,6 +705,11 @@ def main():
         type=float,
         help="retain this fraction of the learned mean wheel-rate correction",
     )
+    options.add_argument(
+        "--encoder-recentering",
+        action="store_true",
+        help="use a bounded encoder-position correction during stopped holds",
+    )
     options.add_argument("--out", type=Path, required=True)
     args = options.parse_args()
     if args.turns < 2:
@@ -735,6 +752,10 @@ def main():
     if args.learned_wheel_rate and args.controller == "baseline":
         options.error(
             "the experimental wheel estimator requires a stopped-feedback checkpoint"
+        )
+    if args.encoder_recentering and args.controller == "baseline":
+        options.error(
+            "experimental encoder recentering requires a stopped-feedback checkpoint"
         )
     common_fraction = args.wheel_rate_common_fraction
     if common_fraction is None:
@@ -790,6 +811,7 @@ def main():
             yaw_peak_guard=args.yaw_peak_guard,
             learned_wheel_rate=args.learned_wheel_rate,
             wheel_rate_common_fraction=common_fraction,
+            encoder_recentering=args.encoder_recentering,
             trace=trace,
         )
     if args.route_seed is not None:
@@ -805,6 +827,11 @@ def main():
     if args.learned_wheel_rate:
         report["learned_wheel_rate"] = "wheel-smooth-free"
         report["wheel_rate_common_fraction"] = common_fraction
+    if args.encoder_recentering:
+        report["encoder_recentering"] = {
+            "gain_per_m": ENCODER_RECENTER_GAIN,
+            "duty_adjustment_cap": ENCODER_RECENTER_DUTY,
+        }
     if args.diagnostic_teacher:
         report["diagnostic_motor_teacher"] = {
             "action_gain": 0.5,

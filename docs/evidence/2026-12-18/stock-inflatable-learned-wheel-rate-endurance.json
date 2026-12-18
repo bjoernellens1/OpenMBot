@@ -7737,21 +7737,31 @@
           "case": "575",
           "matches": "new-soft-575mm",
           "route_seed": 723691,
-          "noise_seed": 723701
+          "noise_seed": 723701,
+          "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --encoder-recentering --diameter 575 --mass 1.38 --contact-time-s 0.078 --contact-damping-ratio 0.44 --motor-scale 0.96 --route-seed 723691 --noise-seed 723701 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./encoder-recenter-575"
         },
         {
           "case": "600-soft",
           "matches": "same-soft-600mm",
           "route_seed": 720187,
-          "noise_seed": 720193
+          "noise_seed": 720193,
+          "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --encoder-recentering --diameter 600 --mass 1.52 --contact-time-s 0.077 --contact-damping-ratio 0.36 --motor-scale 0.97 --route-seed 720187 --noise-seed 720193 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./encoder-recenter-600-soft"
         },
         {
           "case": "620",
           "matches": "same-620mm",
           "route_seed": 723307,
-          "noise_seed": 723329
+          "noise_seed": 723329,
+          "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --encoder-recentering --diameter 620 --mass 1.5 --contact-time-s 0.075 --contact-damping-ratio 0.4 --motor-scale 0.99 --route-seed 723307 --noise-seed 723329 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./encoder-recenter-620"
         }
-      ]
+      ],
+      "public_replay_first_pause": {
+        "case": "575",
+        "matching_trace_rows": 14810,
+        "last_matching_time_s": 296.181,
+        "first_pause_terminal_quiet_s": 5.079,
+        "scope": "Twenty-second first pause with the same noise seed and controller state as the corresponding endurance run."
+      }
     }
   }
 }
