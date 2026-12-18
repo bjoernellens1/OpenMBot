@@ -10546,6 +10546,274 @@
       "episodes": 18,
       "samples": 10800,
       "completed": 18
+    },
+    "fit": {
+      "device": "rocm:0",
+      "selected_on_training": "history lambda 0.02, blend 0.6",
+      "training_ranking": [
+        {
+          "source": "history lambda 0.02, blend 0.6",
+          "controlled_starts": 0,
+          "completed_starts": 27,
+          "min_hold_s": 10.0,
+          "mean_hold_s": 10.0,
+          "peak_abs_heading_change_deg": 670.5856738677953,
+          "worst_endpoint_displacement_m": 0.5026431850179144
+        },
+        {
+          "source": "history lambda 0.1, blend 0.6",
+          "controlled_starts": 0,
+          "completed_starts": 8,
+          "min_hold_s": 5.337,
+          "mean_hold_s": 8.418185185185186,
+          "peak_abs_heading_change_deg": 428.0811992380203,
+          "worst_endpoint_displacement_m": 0.6035915779193525
+        },
+        {
+          "source": "history lambda 0.02, blend 0.25",
+          "controlled_starts": 0,
+          "completed_starts": 0,
+          "min_hold_s": 3.608,
+          "mean_hold_s": 5.049703703703704,
+          "peak_abs_heading_change_deg": 225.60652701876276,
+          "worst_endpoint_displacement_m": 0.38708749954484534
+        },
+        {
+          "source": "linear teacher fit",
+          "controlled_starts": 0,
+          "completed_starts": 0,
+          "min_hold_s": 3.317,
+          "mean_hold_s": 5.338444444444445,
+          "peak_abs_heading_change_deg": 164.65398259913198,
+          "worst_endpoint_displacement_m": 0.361043647188117
+        },
+        {
+          "source": "history lambda 0.1, blend 0.25",
+          "controlled_starts": 0,
+          "completed_starts": 0,
+          "min_hold_s": 3.056,
+          "mean_hold_s": 4.160518518518519,
+          "peak_abs_heading_change_deg": 166.96465847322017,
+          "worst_endpoint_displacement_m": 0.35701425417182275
+        },
+        {
+          "source": "history lambda 0.3, blend 0.6",
+          "controlled_starts": 0,
+          "completed_starts": 0,
+          "min_hold_s": 3.001,
+          "mean_hold_s": 4.742111111111111,
+          "peak_abs_heading_change_deg": 191.26500214507357,
+          "worst_endpoint_displacement_m": 0.3849272237974776
+        },
+        {
+          "source": "history lambda 0.3, blend 0.25",
+          "controlled_starts": 0,
+          "completed_starts": 0,
+          "min_hold_s": 2.926,
+          "mean_hold_s": 3.642518518518519,
+          "peak_abs_heading_change_deg": 135.19458874063614,
+          "worst_endpoint_displacement_m": 0.28176089473407145
+        },
+        {
+          "source": "anchored seed",
+          "controlled_starts": 0,
+          "completed_starts": 0,
+          "min_hold_s": 2.795,
+          "mean_hold_s": 3.435888888888889,
+          "peak_abs_heading_change_deg": 107.77954039021516,
+          "worst_endpoint_displacement_m": 0.3211548555070085
+        }
+      ],
+      "native_holdout": {
+        "anchored seed": {
+          "trials": 30,
+          "controlled_starts": 0,
+          "completed_starts": 0,
+          "min_hold_s": 2.443,
+          "mean_hold_s": 3.392866666666666,
+          "peak_abs_heading_change_deg": 125.8973114742391,
+          "worst_endpoint_displacement_m": 0.3039519420266453
+        },
+        "linear teacher fit": {
+          "trials": 30,
+          "controlled_starts": 0,
+          "completed_starts": 0,
+          "min_hold_s": 3.368,
+          "mean_hold_s": 5.060366666666666,
+          "peak_abs_heading_change_deg": 174.27003173271459,
+          "worst_endpoint_displacement_m": 0.40495943884670266
+        },
+        "history lambda 0.02, blend 0.6": {
+          "trials": 30,
+          "controlled_starts": 0,
+          "completed_starts": 30,
+          "min_hold_s": 10.0,
+          "mean_hold_s": 10.0,
+          "peak_abs_heading_change_deg": 661.1884547797744,
+          "worst_endpoint_displacement_m": 0.3529169585869568
+        }
+      },
+      "finding": "The standalone history fit completed all 30 held-out ten-second releases. None kept heading within five degrees throughout, with accumulated heading change reaching 661 degrees."
+    },
+    "common_motor_residual": {
+      "protocol": "Six held-out material profiles, matched IMU noise and 0.17 N horizontal ball push at eight seconds, 384-segment tread, and a 30-second native stationary replay. Terminal quiet requires ball speed below 20 mm/s, heading within five degrees and absolute yaw rate below four degrees per second, checked at 1 kHz.",
+      "method": "Keep the native differential motor command and add 25% of the learned common-command difference, limited to 0.006 duty. Derive the inputs from the stock IMU and encoder observer and taper the residual during lean and heading excursions.",
+      "results": {
+        "baseline": {
+          "supported": 6,
+          "terminal_quiet_at_least_two_seconds": 4,
+          "mean_terminal_quiet_s": 5.330166666666518,
+          "worst_stop_drift_m": 0.026723987940729107,
+          "worst_absolute_terminal_heading_deg": 5.830810576554341,
+          "terminal_quiet_s_by_case": {
+            "firm-lower-grip-1": 9.794000000000011,
+            "firm-lower-grip-2": 1.885999999999903,
+            "medium-grip-1": 11.218999999999221,
+            "medium-grip-2": 3.3929999999997373,
+            "soft-higher-grip-1": 5.6890000000002345,
+            "soft-higher-grip-2": 0.0
+          },
+          "mean_quiet_coverage_after_push": 0.28654766071636917,
+          "worst_heading_excursion_deg": 21.382136139133827
+        },
+        "common-residual": {
+          "supported": 6,
+          "terminal_quiet_at_least_two_seconds": 4,
+          "mean_terminal_quiet_s": 6.70199999999953,
+          "worst_stop_drift_m": 0.02658102925860449,
+          "worst_absolute_terminal_heading_deg": 5.979582360709895,
+          "terminal_quiet_s_by_case": {
+            "firm-lower-grip-1": 12.835999999998325,
+            "firm-lower-grip-2": 7.087000000000701,
+            "medium-grip-1": 13.507999999997953,
+            "medium-grip-2": 1.142999999999985,
+            "soft-higher-grip-1": 5.6380000000002175,
+            "soft-higher-grip-2": 0.0
+          },
+          "mean_quiet_coverage_after_push": 0.35535110088837774,
+          "worst_heading_excursion_deg": 21.33375550284034
+        }
+      },
+      "finding": "The residual raised mean terminal quiet from 5.33 s to 6.70 s. One held-out case crossed the two-second quiet threshold and one fell below it. Both modes passed four of six."
     }
+  },
+  "cold_start_floor_twist": {
+    "protocol": "Six held-out material profiles, matched IMU noise and 0.17 N horizontal ball push at eight seconds, 384-segment tread, and a 30-second native stationary replay. Terminal quiet requires ball speed below 20 mm/s, heading within five degrees and absolute yaw rate below four degrees per second, checked at 1 kHz.",
+    "parameter": "Explicit ball-floor torsional friction coefficient. Tire and caster friction and other floor friction components stayed at their original material values.",
+    "results": {
+      "0.001": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 4,
+        "mean_terminal_quiet_s": 5.330166666666518,
+        "worst_stop_drift_m": 0.026723987940729107,
+        "worst_absolute_terminal_heading_deg": 5.830810576554341,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 9.794000000000011,
+          "firm-lower-grip-2": 1.885999999999903,
+          "medium-grip-1": 11.218999999999221,
+          "medium-grip-2": 3.3929999999997373,
+          "soft-higher-grip-1": 5.6890000000002345,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "0.0003": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 2,
+        "mean_terminal_quiet_s": 3.3139999999996568,
+        "worst_stop_drift_m": 0.026644956036828083,
+        "worst_absolute_terminal_heading_deg": 5.637798872417645,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 12.890999999998295,
+          "firm-lower-grip-2": 1.27899999999997,
+          "medium-grip-1": 3.8159999999996908,
+          "medium-grip-2": 1.1379999999999855,
+          "soft-higher-grip-1": 0.7600000000000006,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "0.003": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 3,
+        "mean_terminal_quiet_s": 3.4744999999999333,
+        "worst_stop_drift_m": 0.02672331800757844,
+        "worst_absolute_terminal_heading_deg": 5.712863571701536,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 9.79700000000001,
+          "firm-lower-grip-2": 1.2719999999999707,
+          "medium-grip-1": 3.8159999999996908,
+          "medium-grip-2": 1.1449999999999847,
+          "soft-higher-grip-1": 4.816999999999943,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "0.006": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 3,
+        "mean_terminal_quiet_s": 5.258333333332923,
+        "worst_stop_drift_m": 0.026612320116657616,
+        "worst_absolute_terminal_heading_deg": 5.877794196412047,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 9.798000000000009,
+          "firm-lower-grip-2": 1.82399999999991,
+          "medium-grip-1": 13.970999999997696,
+          "medium-grip-2": 1.142999999999985,
+          "soft-higher-grip-1": 4.813999999999942,
+          "soft-higher-grip-2": 0.0
+        }
+      }
+    },
+    "finding": "All 24 replays retained support. The existing 0.001 coefficient passed four quiet stops, versus two or three for each tested alternative."
+  },
+  "cold_start_yaw_command_smoothing": {
+    "protocol": "Six held-out material profiles, matched IMU noise and 0.17 N horizontal ball push at eight seconds, 384-segment tread, and a 30-second native stationary replay. Terminal quiet requires ball speed below 20 mm/s, heading within five degrees and absolute yaw rate below four degrees per second, checked at 1 kHz.",
+    "method": "Blend in 40 ms low-pass filtering or limit the differential duty change to 0.004 per 20 ms write. Reduce the blend under lean, heading error and yaw rate so the original recovery command can take over.",
+    "results": {
+      "immediate": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 4,
+        "mean_terminal_quiet_s": 5.330166666666518,
+        "worst_stop_drift_m": 0.026723987940729107,
+        "worst_absolute_terminal_heading_deg": 5.830810576554341,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 9.794000000000011,
+          "firm-lower-grip-2": 1.885999999999903,
+          "medium-grip-1": 11.218999999999221,
+          "medium-grip-2": 3.3929999999997373,
+          "soft-higher-grip-1": 5.6890000000002345,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "low-pass": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 3,
+        "mean_terminal_quiet_s": 4.207666666666728,
+        "worst_stop_drift_m": 0.02596234155204686,
+        "worst_absolute_terminal_heading_deg": 6.3689157369615,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 10.886999999999405,
+          "firm-lower-grip-2": 5.5570000000001905,
+          "medium-grip-1": 7.332000000000783,
+          "medium-grip-2": 1.1349999999999858,
+          "soft-higher-grip-1": 0.33500000000000024,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "slew": {
+        "supported": 6,
+        "terminal_quiet_at_least_two_seconds": 1,
+        "mean_terminal_quiet_s": 1.200333333333272,
+        "worst_stop_drift_m": 0.025794384823953284,
+        "worst_absolute_terminal_heading_deg": 6.94546931318444,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 1.7109999999999224,
+          "firm-lower-grip-2": 0.028000000000000018,
+          "medium-grip-1": 1.631999999999931,
+          "medium-grip-2": 0.8110000000000006,
+          "soft-higher-grip-1": 3.0199999999997784,
+          "soft-higher-grip-2": 0.0
+        }
+      }
+    },
+    "finding": "All 18 replays retained support. The baseline, low-pass and slew runs passed four, three and one quiet stop respectively."
   }
 }
