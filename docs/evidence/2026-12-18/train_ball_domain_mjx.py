@@ -137,6 +137,13 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=724711)
     parser.add_argument("--writes", type=int, default=120)
+    parser.add_argument("--population", type=int, default=8)
+    parser.add_argument(
+        "--tire-segments",
+        type=int,
+        default=Ball.tire_segments,
+        help="circumferential tyre collision segments in training and native verification",
+    )
     parser.add_argument(
         "--hold-position",
         action="store_true",
@@ -157,16 +164,24 @@ def main():
         parser.error("A GPU backend is required.")
     if args.writes < 1:
         parser.error("Use a positive number of motor writes per trial.")
+    if args.population < 4:
+        parser.error("Use at least four policies per generation.")
+    if args.tire_segments < Ball.tire_segments:
+        parser.error(f"Use at least {Ball.tire_segments} tyre collision segments.")
     domain = json.loads(args.domain.read_text())
     materials = list(
         dict.fromkeys(row["contact_profile"] for row in domain["training"])
     )
-    cases = [
+    sampled = [
         [row for row in domain["training"] if row["contact_profile"] == material][index]
         for index, material in enumerate(materials)
     ]
+    cases = [
+        dict(row, ball=dict(row["ball"], tire_segments=args.tire_segments))
+        for row in sampled
+    ]
     angles = [(0.0, 0.0), (-0.55, 0.0), (0.55, 0.0)]
-    population, writes, generations = 8, args.writes, 2
+    population, writes, generations = args.population, args.writes, 2
     worlds = []
     for row in cases:
         trial = Trial(Ball(**row["ball"]))
@@ -212,6 +227,7 @@ def main():
         "population": population,
         "world_evaluations_per_generation": population * len(angles) * len(worlds),
         "writes_per_world": writes,
+        "tire_segments": args.tire_segments,
         "hold_position_reward": args.hold_position,
         "batched_materials": args.batch_materials,
         "features": list(
@@ -313,11 +329,12 @@ def main():
     result["weights"] = best.tolist()
     result["native_holdout"] = []
     for row in domain["holdout"]:
-        trial = Trial(Ball(**row["ball"]))
+        ball = dict(row["ball"], tire_segments=args.tire_segments)
+        trial = Trial(Ball(**ball))
         result["native_holdout"].append(
             {
                 "case": row["case"],
-                "ball": row["ball"],
+                "ball": ball,
                 "replays": replay_suite(
                     trial, best, 3.0, anchored_feedback=args.anchored_feedback
                 ),
