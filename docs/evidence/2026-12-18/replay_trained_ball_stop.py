@@ -394,6 +394,10 @@ class Confidence:
 class YawPeakGuard:
     """Apply a bounded differential correction to rising yaw during holds."""
 
+    lookahead_s = 0.025
+    onset_rad_s = 0.053
+    gain = 0.32
+
     def __init__(self):
         self.rate = None
         self.acceleration = 0.0
@@ -409,12 +413,12 @@ class YawPeakGuard:
             self.correction = 0.0
             return target
 
-        forecast = self.rate + 0.025 * self.acceleration
+        forecast = self.rate + self.lookahead_s * self.acceleration
         bump = 0.0
         if (
             abs(self.rate) > 0.025
             and forecast * self.rate > 0.0
-            and abs(forecast) > 0.053
+            and abs(forecast) > self.onset_rad_s
         ):
             roll, pitch = tilt
             gx, gy, gz = gyro
@@ -423,8 +427,8 @@ class YawPeakGuard:
             authority = float(
                 np.clip((np.deg2rad(0.74) - lean) / np.deg2rad(0.35), 0.0, 1.0)
             )
-            excess = forecast - np.copysign(0.053, forecast)
-            bump = float(np.clip(0.32 * excess, -0.014, 0.014)) * authority
+            excess = forecast - np.copysign(self.onset_rad_s, forecast)
+            bump = float(np.clip(self.gain * excess, -0.014, 0.014)) * authority
         self.correction = 0.25 * self.correction + 0.75 * bump
         return target + self.correction * AXES[1]
 
