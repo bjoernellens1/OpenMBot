@@ -10554,6 +10554,88 @@
           }
         ],
         "native_reports_match": true
+      },
+      {
+        "mode": "common-0.25",
+        "score": [
+          {
+            "samples": 25000,
+            "settled_violation_fraction": [
+              0.02823809523809524,
+              0.019,
+              0.0
+            ],
+            "last_five_seconds_violation_count": [
+              0,
+              0,
+              0
+            ],
+            "body_yaw_abs_p99_deg_s": 4.627341871656654,
+            "heading_error_abs_p95_deg": 4.541231433108383,
+            "speed_p99_mps": 0.0034859317734123965,
+            "two_second_coverage": 0.4595714285714286,
+            "longest_quiet_s": 5.339,
+            "terminal_quiet_s": 5.257
+          },
+          {
+            "samples": 25000,
+            "settled_violation_fraction": [
+              0.027476190476190477,
+              0.0,
+              0.0
+            ],
+            "last_five_seconds_violation_count": [
+              9,
+              0,
+              0
+            ],
+            "body_yaw_abs_p99_deg_s": 4.7247782067720605,
+            "heading_error_abs_p95_deg": 3.6932795222806516,
+            "speed_p99_mps": 0.002334337903952749,
+            "two_second_coverage": 0.2210952380952381,
+            "longest_quiet_s": 3.998,
+            "terminal_quiet_s": 3.346
+          },
+          {
+            "samples": 25000,
+            "settled_violation_fraction": [
+              0.06657142857142857,
+              0.0,
+              0.0
+            ],
+            "last_five_seconds_violation_count": [
+              83,
+              0,
+              0
+            ],
+            "body_yaw_abs_p99_deg_s": 5.726138115874922,
+            "heading_error_abs_p95_deg": 4.604074965533105,
+            "speed_p99_mps": 0.0023392784385294894,
+            "two_second_coverage": 0.47695238095238096,
+            "longest_quiet_s": 11.001,
+            "terminal_quiet_s": 0.096
+          },
+          {
+            "samples": 180000,
+            "settled_violation_fraction": [
+              0.060136363636363634,
+              0.05294318181818182,
+              0.0
+            ],
+            "last_five_seconds_violation_count": [
+              0,
+              0,
+              0
+            ],
+            "body_yaw_abs_p99_deg_s": 12.724801052961698,
+            "heading_error_abs_p95_deg": 5.105162189569865,
+            "speed_p99_mps": 0.005129858276721102,
+            "two_second_coverage": 0.5361534090909091,
+            "longest_quiet_s": 19.412,
+            "terminal_quiet_s": 5.722
+          }
+        ],
+        "native_reports_match": true
       }
     ],
     "counterfactual-recenter-actions": [
