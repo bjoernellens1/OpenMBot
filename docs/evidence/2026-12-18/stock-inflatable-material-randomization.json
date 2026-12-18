@@ -686,7 +686,7 @@
   ],
   "reproduce": {
     "native": "PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_randomization.py --seed 724701 --holdout-seed 725113 --workers 12 --out ./ball-material-native",
-    "mjx": "XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_mjx.py --domain ./ball-material-native/domain-randomization.json --out ./ball-material-mjx"
+    "mjx": "XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_mjx.py --domain ./ball-material-native/domain-randomization.json --writes 40 --out ./ball-material-mjx"
   },
   "native_trials": {
     "training": [
@@ -1931,7 +1931,50 @@
       "iterations": 5,
       "line_search_iterations": 12
     },
-    "generations": [],
+    "generations": [
+      {
+        "generation": 0,
+        "best_score": 0.9592623710632324,
+        "leader_support_s_by_material_and_release": [
+          [
+            0.800000011920929,
+            0.800000011920929,
+            0.800000011920929
+          ],
+          [
+            0.800000011920929,
+            0.800000011920929,
+            0.800000011920929
+          ],
+          [
+            0.800000011920929,
+            0.800000011920929,
+            0.800000011920929
+          ]
+        ]
+      },
+      {
+        "generation": 1,
+        "best_score": 0.9592623710632324,
+        "leader_support_s_by_material_and_release": [
+          [
+            0.800000011920929,
+            0.800000011920929,
+            0.800000011920929
+          ],
+          [
+            0.800000011920929,
+            0.800000011920929,
+            0.800000011920929
+          ],
+          [
+            0.800000011920929,
+            0.800000011920929,
+            0.800000011920929
+          ]
+        ]
+      }
+    ],
     "training_cases": [
       "firm-lower-grip-1",
       "medium-grip-2",
@@ -1939,8 +1982,323 @@
     ],
     "verified_batch_output": [
       "0 firm-lower-grip-1 rocm:0 77.052",
-      "0 medium-grip-2 rocm:0 76.704"
-    ]
+      "0 medium-grip-2 rocm:0 76.704",
+      "0 soft-higher-grip-3 rocm:0 69.125",
+      "1 firm-lower-grip-1 rocm:0 2.965",
+      "1 medium-grip-2 rocm:0 2.962",
+      "1 soft-higher-grip-3 rocm:0 3.181"
+    ],
+    "replay_source_commit": "ad435f1c0a050505a9934ce648b8a717bf5f1870",
+    "mjx_best_weights": [
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    "native_holdout": [
+      {
+        "case": "firm-lower-grip-1",
+        "outcomes": {
+          "replays": {
+            "runs": 5,
+            "completed": 0,
+            "near_heading_completions": 0,
+            "min_hold_s": 0.592,
+            "peak_heading_deg": 33.18648862561713
+          },
+          "initializer": {
+            "runs": 5,
+            "completed": 1,
+            "near_heading_completions": 0,
+            "min_hold_s": 1.54,
+            "peak_heading_deg": 65.3710102009454
+          }
+        }
+      },
+      {
+        "case": "firm-lower-grip-2",
+        "outcomes": {
+          "replays": {
+            "runs": 5,
+            "completed": 0,
+            "near_heading_completions": 0,
+            "min_hold_s": 0.656,
+            "peak_heading_deg": 38.87799713870227
+          },
+          "initializer": {
+            "runs": 5,
+            "completed": 3,
+            "near_heading_completions": 1,
+            "min_hold_s": 2.181,
+            "peak_heading_deg": 93.27661651208248
+          }
+        }
+      },
+      {
+        "case": "medium-grip-1",
+        "outcomes": {
+          "replays": {
+            "runs": 5,
+            "completed": 0,
+            "near_heading_completions": 0,
+            "min_hold_s": 0.609,
+            "peak_heading_deg": 34.16986650537709
+          },
+          "initializer": {
+            "runs": 5,
+            "completed": 0,
+            "near_heading_completions": 0,
+            "min_hold_s": 1.499,
+            "peak_heading_deg": 65.25655935777286
+          }
+        }
+      },
+      {
+        "case": "medium-grip-2",
+        "outcomes": {
+          "replays": {
+            "runs": 5,
+            "completed": 0,
+            "near_heading_completions": 0,
+            "min_hold_s": 0.6880000000000001,
+            "peak_heading_deg": 40.50541622761089
+          },
+          "initializer": {
+            "runs": 5,
+            "completed": 3,
+            "near_heading_completions": 1,
+            "min_hold_s": 2.289,
+            "peak_heading_deg": 97.15988290347966
+          }
+        }
+      },
+      {
+        "case": "soft-higher-grip-1",
+        "outcomes": {
+          "replays": {
+            "runs": 5,
+            "completed": 0,
+            "near_heading_completions": 0,
+            "min_hold_s": 0.64,
+            "peak_heading_deg": 34.965158774618914
+          },
+          "initializer": {
+            "runs": 5,
+            "completed": 1,
+            "near_heading_completions": 0,
+            "min_hold_s": 1.499,
+            "peak_heading_deg": 64.55969656300269
+          }
+        }
+      },
+      {
+        "case": "soft-higher-grip-2",
+        "outcomes": {
+          "replays": {
+            "runs": 5,
+            "completed": 0,
+            "near_heading_completions": 0,
+            "min_hold_s": 0.721,
+            "peak_heading_deg": 41.723768204151895
+          },
+          "initializer": {
+            "runs": 5,
+            "completed": 3,
+            "near_heading_completions": 0,
+            "min_hold_s": 2.094,
+            "peak_heading_deg": 76.76464768145881
+          }
+        }
+      }
+    ],
+    "retrospective_selection_on_training_cases": {
+      "source": "initializer",
+      "aggregate": [
+        {
+          "source": "initializer",
+          "completed_starts": 8,
+          "min_hold_s": 2.749,
+          "mean_hold_s": 2.9721111111111114,
+          "peak_abs_heading_change_deg": 108.0896268791574
+        },
+        {
+          "source": "short_gpu_leader",
+          "completed_starts": 0,
+          "min_hold_s": 1.885,
+          "mean_hold_s": 2.155333333333333,
+          "peak_abs_heading_change_deg": 28.970826920318522
+        }
+      ]
+    },
+    "finding": "The leader completed the 0.8-second GPU windows in all three training profiles. It completed zero of 30 longer native held-out releases, while the initializer completed 11. Keep this result as a short-horizon transfer failure."
   },
-  "material_model_limit": "Contact time, damping and friction model local contact response. These profiles are not fits to specific commercial materials. The 50 mm simulated drop and loaded contact compression characterize each sampled model."
+  "material_model_limit": "Contact time, damping and friction model local contact response. These profiles are not fits to specific commercial materials. The 50 mm simulated drop and loaded contact compression characterize each sampled model.",
+  "followup_mjx": {
+    "command": "XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_mjx.py --domain ./ball-material-native/domain-randomization.json --writes 120 --out ./ball-material-mjx-long",
+    "scope": "Evaluate a 2.4-second GPU horizon and retain the initializer for comparison. Check generation leaders in native training cases before repeating the held-out comparison."
+  },
+  "followup_material_endurance": {
+    "command": "PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_randomization.py --seed 725177 --endurance --workers 6 --out ./ball-material-endurance",
+    "seed": 725177,
+    "cases": [
+      {
+        "case": "firm-lower-grip-1",
+        "contact_profile": "firm-lower-grip",
+        "ball": {
+          "diameter_mm": 541,
+          "mass_kg": 1.109,
+          "inertia_factor": 0.66449,
+          "tire_friction": 0.63072,
+          "caster_friction": 0.30191,
+          "ground_friction": 0.60516,
+          "contact_time_s": 0.06214,
+          "contact_damping_ratio": 0.38895
+        },
+        "route_seed": 655304041,
+        "noise_seed": 532924226,
+        "push_seed": 685253743,
+        "motor_scale": 1.0153,
+        "course": {
+          "turns": 24,
+          "pause_seconds": 20.0,
+          "pause_every": 4,
+          "hold_seconds": 180.0
+        },
+        "contact_measurement": {
+          "ball": {
+            "diameter_mm": 541,
+            "mass_kg": 1.109,
+            "inertia_factor": 0.66449,
+            "tire_friction": 0.63072,
+            "caster_friction": 0.30191,
+            "ground_friction": 0.60516,
+            "contact_time_s": 0.06214,
+            "contact_damping_ratio": 0.38895,
+            "tire_segments": 384
+          },
+          "physics_step_s": 0.001,
+          "drop_height_m": 0.05,
+          "first_rebound_height_m": 0.00312751688835472,
+          "effective_restitution": 0.25010065527122155,
+          "loaded_floor_contact_compression_m": 0.0005825304873234294,
+          "loaded_two_tyre_support_s": 0.7000000000000001,
+          "loaded_chassis_contact": false
+        }
+      },
+      {
+        "case": "medium-grip-2",
+        "contact_profile": "medium-grip",
+        "ball": {
+          "diameter_mm": 602,
+          "mass_kg": 1.4306,
+          "inertia_factor": 0.63838,
+          "tire_friction": 0.73557,
+          "caster_friction": 0.37981,
+          "ground_friction": 0.62319,
+          "contact_time_s": 0.07407,
+          "contact_damping_ratio": 0.38965
+        },
+        "route_seed": 1938160501,
+        "noise_seed": 1310423501,
+        "push_seed": 839419425,
+        "motor_scale": 1.0193,
+        "course": {
+          "turns": 24,
+          "pause_seconds": 20.0,
+          "pause_every": 4,
+          "hold_seconds": 180.0
+        },
+        "contact_measurement": {
+          "ball": {
+            "diameter_mm": 602,
+            "mass_kg": 1.4306,
+            "inertia_factor": 0.63838,
+            "tire_friction": 0.73557,
+            "caster_friction": 0.37981,
+            "ground_friction": 0.62319,
+            "contact_time_s": 0.07407,
+            "contact_damping_ratio": 0.38965,
+            "tire_segments": 384
+          },
+          "physics_step_s": 0.001,
+          "drop_height_m": 0.05,
+          "first_rebound_height_m": 0.0030692685100150996,
+          "effective_restitution": 0.24776071157530605,
+          "loaded_floor_contact_compression_m": 0.0006797377295751916,
+          "loaded_two_tyre_support_s": 0.7000000000000001,
+          "loaded_chassis_contact": false
+        }
+      },
+      {
+        "case": "soft-higher-grip-3",
+        "contact_profile": "soft-higher-grip",
+        "ball": {
+          "diameter_mm": 658,
+          "mass_kg": 1.561,
+          "inertia_factor": 0.6538,
+          "tire_friction": 0.83053,
+          "caster_friction": 0.48803,
+          "ground_friction": 0.75824,
+          "contact_time_s": 0.08023,
+          "contact_damping_ratio": 0.46849
+        },
+        "route_seed": 164602441,
+        "noise_seed": 1253664995,
+        "push_seed": 2081282678,
+        "motor_scale": 0.9735,
+        "course": {
+          "turns": 24,
+          "pause_seconds": 20.0,
+          "pause_every": 4,
+          "hold_seconds": 180.0
+        },
+        "contact_measurement": {
+          "ball": {
+            "diameter_mm": 658,
+            "mass_kg": 1.561,
+            "inertia_factor": 0.6538,
+            "tire_friction": 0.83053,
+            "caster_friction": 0.48803,
+            "ground_friction": 0.75824,
+            "contact_time_s": 0.08023,
+            "contact_damping_ratio": 0.46849,
+            "tire_segments": 384
+          },
+          "physics_step_s": 0.001,
+          "drop_height_m": 0.05,
+          "first_rebound_height_m": 0.001368075386535772,
+          "effective_restitution": 0.16541314255740214,
+          "loaded_floor_contact_compression_m": 0.0009264990761160274,
+          "loaded_two_tyre_support_s": 0.7000000000000001,
+          "loaded_chassis_contact": false
+        }
+      }
+    ],
+    "variants": {
+      "wheel-estimate": 0.0,
+      "recenter": -0.16
+    }
+  }
 }

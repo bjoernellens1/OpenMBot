@@ -87,8 +87,11 @@ def sample_cases(seed, *, holdout):
 
 def replay(task):
     case, candidate, gain, folder = task
-    base = RandomizedCourse(case["route_seed"], 2)
-    route = RandomizedPausedCourse(base, 14.0, 1)
+    schedule = case.get("course", {})
+    base = RandomizedCourse(case["route_seed"], schedule.get("turns", 2))
+    route = RandomizedPausedCourse(
+        base, schedule.get("pause_seconds", 14.0), schedule.get("pause_every", 1)
+    )
     rng = np.random.default_rng(case["push_seed"])
     turn = base.turns[0]
     push_times = [
@@ -137,7 +140,7 @@ def replay(task):
             config,
             route.turn_count,
             route=route,
-            hold_seconds=45.0,
+            hold_seconds=schedule.get("hold_seconds", 45.0),
             ball_properties=case["ball"],
             motor_scale=case["motor_scale"],
             yaw_peak_guard=True,
@@ -224,12 +227,37 @@ def save_ledger(path, result):
     temporary.replace(path)
 
 
+def endurance(seed, out, workers):
+    sampled = sample_cases(seed, holdout=False)
+    cases = [sampled[index] for index in (0, 4, 8)]
+    for case in cases:
+        case["course"] = {
+            "turns": 24,
+            "pause_seconds": 20.0,
+            "pause_every": 4,
+            "hold_seconds": 180.0,
+        }
+        case["contact_measurement"] = measure(Ball(**case["ball"], tire_segments=384))
+    controls = {key: CANDIDATES[key] for key in ("wheel-estimate", "recenter")}
+    result = dict(seed=seed, cases=cases, variants=controls)
+    ledger = out / "material-endurance.json"
+    save_ledger(ledger, result)
+    result["replays"] = evaluate(cases, controls, out / "replays", workers)
+    result["ranking"] = rank(result["replays"], controls)
+    save_ledger(ledger, result)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=724701)
     parser.add_argument("--holdout-seed", type=int, default=725113)
     parser.add_argument("--workers", type=int, default=10)
+    parser.add_argument(
+        "--endurance",
+        action="store_true",
+        help="compare two checkpoints on new 24-turn ball profiles",
+    )
     args = parser.parse_args()
     if (
         args.seed < 0
@@ -239,6 +267,9 @@ def main():
     ):
         parser.error("Use distinct nonnegative seeds and at least one worker.")
     args.out.mkdir(parents=True)
+    if args.endurance:
+        endurance(args.seed, args.out, args.workers)
+        return
     training = sample_cases(args.seed, holdout=False)
     holdout = sample_cases(args.holdout_seed, holdout=True)
     for case in [*training, *holdout]:
