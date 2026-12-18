@@ -494,6 +494,36 @@ PYTHONPATH=. python docs/evidence/2026-12-18/replay_pressurized_balance.py \
 
 [Gain search and holdouts](../../docs/evidence/2026-12-18/stock-pressurized-shell-stop-gain-search.json)
 
+With these stop gains, both nominal steering replays stayed supported for
+45 s at the 0.5 ms step. The left trial finished at +10.6° for a +12° command.
+The right trial finished at +3.3° for a −12° command. The magnitudes of the
+measured forward speeds on the two plateaus stayed below 1.4 mm/s, versus
+commands of 12 and 9 mm/s. Moving the stop controller's position target
+also retained support in the two launch screens and produced less than
+0.14 mm/s of signed forward speed. These runs did not qualify forward travel.
+[Tuned steering measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-tuned-steering.json)
+· [Tuned steering replay](../../docs/evidence/2026-12-18/stock-pressurized-shell-tuned-steering.mp4)
+· [Forward launch screens](../../docs/evidence/2026-12-18/stock-pressurized-shell-launch-screen.json)
+
+At a 0.25 ms step, both the original and the tuned controller fell in all
+four independent holdouts. Reusing the same loaded state at both timesteps
+still produced different nominal and firm outcomes, even with nearly the
+same contact loads on the first step after release. A separate preparation
+transferred the full robot weight to the shell before removing the position
+and attitude guide. The nominal and firm cases then retained support for
+eight seconds in all eight combinations of preparation and integration
+timestep. The soft, tilted case still fell at both integration timesteps.
+Drift in the surviving trials was 11.2–12.0 cm. The fixture applied zero
+force after release in every trial.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/compare_pressurized_timesteps.py \
+  --stop-report /tmp/mbot-shell-stop/stop.json --transfer-load \
+  --out /tmp/mbot-shell-load-transfer
+```
+
+[Timestep and placement comparison](../../docs/evidence/2026-12-18/stock-pressurized-shell-timestep-and-load-transfer.json)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized

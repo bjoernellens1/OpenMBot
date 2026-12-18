@@ -1,0 +1,88 @@
+{
+  "mujoco": "4.2.0",
+  "dt_s": 0.0005,
+  "seconds": 45.0,
+  "stop_profile": "soft-turn-0",
+  "results": [
+    {
+      "name": "rigid",
+      "scenario": "nominal-left",
+      "pressure_pa": 4000.0,
+      "damping_per_s": 0.0,
+      "roll_deg": 0.0,
+      "push_y_n": 0.0,
+      "reason": "window_complete",
+      "elapsed_s": 45.0,
+      "both_tyres_supported_s": 45.00000000003284,
+      "first_support_loss_s": null,
+      "terminal_quiet_s": 0.8859999999999578,
+      "quiet_total_s": 18.834500000001455,
+      "mean_hold_error": 3.3242959058170007,
+      "peak_drift_m": 0.0701507431053884,
+      "heading_deg": 10.596909919107798,
+      "peak_heading_error_deg": 16.458412813517864,
+      "accumulated_yaw_deg": 1302.8219160421968,
+      "command_reversals": 585,
+      "final_drift_m": 0.05416967906293037,
+      "final_ball_speed_mps": 0.0009533165049780955,
+      "final_yaw_rate_deg_s": 0.025102774106845097,
+      "peak_duty": 0.23,
+      "initial_loads_n": [
+        0.3977695395836316,
+        0.39832064711975845,
+        0.2654334668714917
+      ],
+      "initial_chassis_contact": false,
+      "support_work_j": -0.0052053410750276625,
+      "post_release_fixture_force_n": 0.0,
+      "warnings": 0,
+      "commanded_heading_deg": 11.99999999999996,
+      "measured_forward_speed_mps": [
+        0.0005377405042948088,
+        -0.0002211964539203812
+      ],
+      "peak_path_error_m": 0.2472855052705521,
+      "stop_drift_m": 0.0005728366892365906
+    },
+    {
+      "name": "rigid",
+      "scenario": "nominal-right",
+      "pressure_pa": 4000.0,
+      "damping_per_s": 0.0,
+      "roll_deg": 0.0,
+      "push_y_n": 0.0,
+      "reason": "window_complete",
+      "elapsed_s": 45.0,
+      "both_tyres_supported_s": 45.00000000003284,
+      "first_support_loss_s": null,
+      "terminal_quiet_s": 0.0,
+      "quiet_total_s": 0.0,
+      "mean_hold_error": 2.8509352987414567,
+      "peak_drift_m": 0.06892237760838325,
+      "heading_deg": 3.2959978792366798,
+      "peak_heading_error_deg": 27.91591205891601,
+      "accumulated_yaw_deg": 1288.2216009380584,
+      "command_reversals": 1064,
+      "final_drift_m": 0.054238395658328616,
+      "final_ball_speed_mps": 0.0004934100117706598,
+      "final_yaw_rate_deg_s": -1.4589953856601257,
+      "peak_duty": 0.23,
+      "initial_loads_n": [
+        0.3977695395836316,
+        0.39832064711975845,
+        0.2654334668714917
+      ],
+      "initial_chassis_contact": false,
+      "support_work_j": -0.0052053410750276625,
+      "post_release_fixture_force_n": 0.0,
+      "warnings": 0,
+      "commanded_heading_deg": -11.99999999999996,
+      "measured_forward_speed_mps": [
+        0.0011735924161425182,
+        -0.0013367955956580585
+      ],
+      "peak_path_error_m": 0.24734665548431656,
+      "stop_drift_m": 0.0007627001801406627
+    }
+  ]
+}

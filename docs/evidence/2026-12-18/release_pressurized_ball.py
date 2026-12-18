@@ -92,6 +92,7 @@ class ReleaseRig:
             g for g in range(m.ngeom) if m.geom_bodyid[g] and m.geom_contype[g]
         )
         self.fixture = np.zeros(m.nv)
+        self.guided_load_work_j = 0.0
         self.jacp = np.zeros((3, m.nv))
         self.jacr = np.zeros((3, m.nv))
         self.contact_force = np.zeros(6)
@@ -105,7 +106,7 @@ class ReleaseRig:
         self.data.qvel[: self.node_dof[0, 0]] = 0.0
         mujoco.mj_forward(self.model, self.data)
 
-    def support(self, position, attitude, scale):
+    def support(self, position, attitude, scale, vertical_scale=1.0):
         """Apply and return the wrench of a removable, instrumented support."""
         self.fixture.fill(0.0)
         if scale:
@@ -121,6 +122,7 @@ class ReleaseRig:
                 - 48.0 * velocity
                 - self.robot_mass * self.model.opt.gravity
             )
+            force[2] *= vertical_scale
             torque = scale * (
                 10.0 * (attitude * current.inv()).as_rotvec() - 0.28 * spin
             )
@@ -167,9 +169,10 @@ class ReleaseRig:
         *,
         audit=False,
         shell_push=None,
+        vertical_scale=1.0,
     ):
         d, m = self.data, self.model
-        self.support(position, attitude, support_fraction)
+        self.support(position, attitude, support_fraction, vertical_scale)
         volume, gauge = apply_pressure(
             d, self.nodes, self.faces, self.volume0, self.pressure_pa
         )
