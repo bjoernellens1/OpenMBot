@@ -5268,7 +5268,308 @@
           ]
         }
       }
-    ]
+    ],
+    "encoder_recentering_replay": {
+      "case": "heldout-610",
+      "mode": "encoder-recentering",
+      "route_seed": 724351,
+      "noise_seed": 724361,
+      "motor_scale": 0.96,
+      "sphere_pushes": [
+        {
+          "start_s": 29.396964229383183,
+          "duration_s": 0.15,
+          "force_xy_N": [
+            0.17,
+            -0.11
+          ]
+        },
+        {
+          "start_s": 161.4914583253141,
+          "duration_s": 0.15,
+          "force_xy_N": [
+            -0.12,
+            0.15
+          ]
+        },
+        {
+          "start_s": 284.6748503171288,
+          "duration_s": 0.17,
+          "force_xy_N": [
+            -0.15,
+            -0.12
+          ]
+        },
+        {
+          "start_s": 580.4312221214471,
+          "duration_s": 0.16,
+          "force_xy_N": [
+            0.11,
+            0.14
+          ]
+        },
+        {
+          "start_s": 754.2155315667297,
+          "duration_s": 0.15,
+          "force_xy_N": [
+            -0.12,
+            0.15
+          ]
+        },
+        {
+          "start_s": 863.2155315667297,
+          "duration_s": 0.14,
+          "force_xy_N": [
+            0.11,
+            -0.16
+          ]
+        }
+      ],
+      "chassis_torques": [
+        {
+          "start_s": 340.8277778387463,
+          "duration_s": 0.12,
+          "world_z_Nm": 0.004
+        },
+        {
+          "start_s": 526.5649326433354,
+          "duration_s": 0.13,
+          "world_z_Nm": -0.003
+        },
+        {
+          "start_s": 812.2155315667297,
+          "duration_s": 0.12,
+          "world_z_Nm": -0.004
+        }
+      ],
+      "report": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 610,
+          "mass_kg": 1.43,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.68,
+          "caster_friction": 0.37,
+          "ground_friction": 0.64,
+          "contact_time_s": 0.081,
+          "contact_damping_ratio": 0.41,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 918.2155315667297,
+        "hold_s": 918.216,
+        "reason": "window_complete",
+        "course_path_m": 6.688247855433945,
+        "turn_count": 12,
+        "target_heading_deg": 57.0,
+        "heading_deg": 58.4523425183351,
+        "distance_m": 7.005802200214797,
+        "signed_forward_m": 6.724263805694456,
+        "peak_path_error_m": 0.04790634598657993,
+        "brake_s": 732.2155315667297,
+        "stop_s": 738.2155315667297,
+        "terminal_quiet_s": 1.3099999999999665,
+        "stop_drift_m": 0.013414667581517919,
+        "max_applied_duty": 0.23,
+        "floor_slip_rms_mps": 2.2485575809820193e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.012122003355381616,
+          0.009118384091045617
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.03,
+          "gyro_sd_rad_s": 0.003,
+          "accel_sd_mps2": 0.012,
+          "seed": 724361
+        },
+        "pauses": [
+          {
+            "start_s": 151.4914583253141,
+            "resume_s": 176.4914583253141,
+            "target_heading_deg": 121.0,
+            "hold_s": 25.00000000000757,
+            "terminal_quiet_s": 9.869999999999969,
+            "drift_m": 0.009635403154458655
+          },
+          {
+            "start_s": 306.8277778387463,
+            "resume_s": 331.8277778387463,
+            "target_heading_deg": 82.0,
+            "hold_s": 25.00000000000757,
+            "terminal_quiet_s": 5.502000000000172,
+            "drift_m": 0.009317358825344606
+          },
+          {
+            "start_s": 515.5649326433354,
+            "resume_s": 540.5649326433354,
+            "target_heading_deg": 106.0,
+            "hold_s": 25.00000000000757,
+            "terminal_quiet_s": 0.08400000000000006,
+            "drift_m": 0.007366262942407219
+          }
+        ],
+        "sphere_pushes": [
+          {
+            "start_s": 29.396964229383183,
+            "duration_s": 0.15,
+            "force_xy_n": [
+              0.17,
+              -0.11
+            ]
+          },
+          {
+            "start_s": 161.4914583253141,
+            "duration_s": 0.15,
+            "force_xy_n": [
+              -0.12,
+              0.15
+            ]
+          },
+          {
+            "start_s": 284.6748503171288,
+            "duration_s": 0.17,
+            "force_xy_n": [
+              -0.15,
+              -0.12
+            ]
+          },
+          {
+            "start_s": 580.4312221214471,
+            "duration_s": 0.16,
+            "force_xy_n": [
+              0.11,
+              0.14
+            ]
+          },
+          {
+            "start_s": 754.2155315667297,
+            "duration_s": 0.15,
+            "force_xy_n": [
+              -0.12,
+              0.15
+            ]
+          },
+          {
+            "start_s": 863.2155315667297,
+            "duration_s": 0.14,
+            "force_xy_n": [
+              0.11,
+              -0.16
+            ]
+          }
+        ]
+      },
+      "summary": {
+        "reason": "window_complete",
+        "duration_s": 918.216,
+        "distance_m": 7.005802200214797,
+        "peak_path_error_m": 0.04790634598657993,
+        "passes": 2,
+        "terminal_quiet_s": [
+          9.869999999999969,
+          5.502000000000172,
+          0.08400000000000006,
+          1.3099999999999665
+        ],
+        "zero_speed_drift_m": [
+          0.009635403154458655,
+          0.009317358825344606,
+          0.007366262942407219,
+          0.013414667581517919
+        ]
+      },
+      "trajectory": {
+        "endpoint_displacement_m": 5.644473209075685,
+        "active_translation_fraction": 1.0,
+        "forward_heading_p95_deg": 8.148320295679733,
+        "velocity_window_s": 1.0,
+        "min_active_command_speed_mps": 0.006,
+        "min_measured_speed_mps": 0.002,
+        "phases_estimated_from_50hz_attitudes": [
+          {
+            "start_s": 151.4914583253141,
+            "end_s": 176.4914583253141,
+            "body_yaw_rms_deg_s": 1.7035899406158388,
+            "body_yaw_peak_spectral_frequency_hz": 1.0
+          },
+          {
+            "start_s": 306.8277778387463,
+            "end_s": 331.8277778387463,
+            "body_yaw_rms_deg_s": 1.8158875815928515,
+            "body_yaw_peak_spectral_frequency_hz": 1.2857142857142856
+          },
+          {
+            "start_s": 515.5649326433354,
+            "end_s": 540.5649326433354,
+            "body_yaw_rms_deg_s": 2.2540507408998423,
+            "body_yaw_peak_spectral_frequency_hz": 13.0
+          },
+          {
+            "start_s": 738.2155315667297,
+            "end_s": 918.201,
+            "body_yaw_rms_deg_s": 2.857065775251303,
+            "body_yaw_peak_spectral_frequency_hz": 1.0
+          }
+        ]
+      },
+      "final_hold_displacement": {
+        "net_forward_lateral_m": [
+          0.0031040117852771977,
+          -0.00239105017244547
+        ],
+        "forward_m_from_quantized_mean_encoder": 0.0022514747350726853
+      },
+      "matched_no_recentering": {
+        "reason": "window_complete",
+        "duration_s": 918.216,
+        "distance_m": 7.020602011354786,
+        "peak_path_error_m": 0.06480152385056484,
+        "passes": 3,
+        "terminal_quiet_s": [
+          5.25700000000009,
+          3.3459999999997425,
+          0.09600000000000007,
+          5.722000000000246
+        ],
+        "zero_speed_drift_m": [
+          0.01170844756411226,
+          0.00933272953112079,
+          0.010160542456863807,
+          0.0353971622535517
+        ]
+      }
+    },
+    "encoder_recentering_finding": "The controller with encoder recentering completed the matched six pushes and three body twists. Compared with bounded mean wheel correction alone, final drift fell from 35.4 mm to 13.4 mm, terminal quiet fell from 5.722 to 1.310 seconds, and quiet windows fell from three to two out of four."
   },
   "encoder_position_hold_screen": {
     "scope": "Native first-pause probes on the same 575 and 620 mm plants and route/noise seeds as the full endurance courses. The 575 mm first pause is extended to 90 seconds to observe creep, and the 620 mm first pause keeps its original 20 seconds.",
@@ -7763,5 +8064,1345 @@
         "scope": "Twenty-second first pause with the same noise seed and controller state as the corresponding endurance run."
       }
     }
+  },
+  "encoder_recentered_continuous_endurance": {
+    "public_replay_commit": "8b4260e5561b1742c93e59bbe9630ad050de120e",
+    "scope": "Three uninterrupted 24-turn native MuJoCo courses from one calibration per course, with 20-second stops every four turns and a 180-second final hold. The robot used the same stock sensor interface, speed schedule, actuator limits and ball and noise settings as the previous bounded-mean wheel estimate.",
+    "replays": [
+      {
+        "case": "575",
+        "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --encoder-recentering --diameter 575 --mass 1.38 --contact-time-s 0.078 --contact-damping-ratio 0.44 --motor-scale 0.96 --route-seed 723691 --noise-seed 723701 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./encoder-recenter-575",
+        "method": "encoder-recentering",
+        "summary": {
+          "reason": "window_complete",
+          "duration_s": 1720.56,
+          "distance_m": 15.500465806970146,
+          "peak_path_error_m": 0.10129392925156999,
+          "passes": 4,
+          "terminal_quiet_s": [
+            5.079000000000031,
+            1.5389999999999413,
+            3.678999999999706,
+            15.632999999996775,
+            1.2389999999999743,
+            14.193999999997573
+          ],
+          "zero_speed_drift_m": [
+            0.013151406512971938,
+            0.013738737711862016,
+            0.014026067403449203,
+            0.013220296936535108,
+            0.010196320290938516,
+            0.032060501430221905
+          ]
+        },
+        "trajectory": {
+          "endpoint_displacement_m": 7.620691329742539,
+          "active_translation_fraction": 1.0,
+          "forward_heading_p95_deg": 7.580464572621263,
+          "velocity_window_s": 1.0,
+          "min_active_command_speed_mps": 0.006,
+          "min_measured_speed_mps": 0.002,
+          "phases_estimated_from_50hz_attitudes": [
+            {
+              "start_s": 276.133265751176,
+              "end_s": 296.133265751176,
+              "body_yaw_rms_deg_s": 1.263417134624639,
+              "body_yaw_peak_spectral_frequency_hz": 2.142857142857143
+            },
+            {
+              "start_s": 517.1471357936445,
+              "end_s": 537.1471357936445,
+              "body_yaw_rms_deg_s": 1.625276497761277,
+              "body_yaw_peak_spectral_frequency_hz": 1.1428571428571428
+            },
+            {
+              "start_s": 758.9417687161307,
+              "end_s": 778.9417687161307,
+              "body_yaw_rms_deg_s": 1.5047379708814985,
+              "body_yaw_peak_spectral_frequency_hz": 1.7142857142857142
+            },
+            {
+              "start_s": 1023.5541813476021,
+              "end_s": 1043.554181347602,
+              "body_yaw_rms_deg_s": 1.4129983475537,
+              "body_yaw_peak_spectral_frequency_hz": 1.0
+            },
+            {
+              "start_s": 1264.2765291384292,
+              "end_s": 1284.2765291384292,
+              "body_yaw_rms_deg_s": 1.3793308227469456,
+              "body_yaw_peak_spectral_frequency_hz": 1.1428571428571428
+            },
+            {
+              "start_s": 1540.5595288338955,
+              "end_s": 1720.541,
+              "body_yaw_rms_deg_s": 1.3261785760193932,
+              "body_yaw_peak_spectral_frequency_hz": 1.0
+            }
+          ]
+        },
+        "final_hold_displacement": {
+          "net_forward_lateral_m": [
+            0.030743057412960777,
+            -8.263170024163013e-05
+          ],
+          "forward_m_from_quantized_mean_encoder": 0.030113474581597164
+        },
+        "report": {
+          "mujoco": "3.14.0",
+          "ball": {
+            "diameter_mm": 575,
+            "mass_kg": 1.38,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.078,
+            "contact_damping_ratio": 0.44,
+            "tire_segments": 384
+          },
+          "physics_step_s": 0.001,
+          "duration_s": 1720.5595288338955,
+          "hold_s": 1720.56,
+          "reason": "window_complete",
+          "course_path_m": 14.918151282437554,
+          "turn_count": 24,
+          "target_heading_deg": -62.0,
+          "heading_deg": -62.83116543169959,
+          "distance_m": 15.500465806970146,
+          "signed_forward_m": 15.228111348783308,
+          "peak_path_error_m": 0.10129392925156999,
+          "brake_s": 1534.5595288338955,
+          "stop_s": 1540.5595288338955,
+          "terminal_quiet_s": 14.193999999997573,
+          "stop_drift_m": 0.032060501430221905,
+          "max_applied_duty": 0.23,
+          "floor_slip_rms_mps": 2.3079779005029832e-05,
+          "commanded_speeds_mps": [
+            0.012,
+            0.009
+          ],
+          "measured_median_speeds_mps": [
+            0.012247300646111382,
+            0.009222354418573182
+          ],
+          "injected_accel_bias_mps2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "estimated_accel_bias_mps2": [
+            3.1049621879703095e-05,
+            6.128026578002155e-05,
+            5.663552924869485e-07
+          ],
+          "post_calibration_drift_mps2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "injected_gyro_bias_rad_s": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "estimated_gyro_bias_rad_s": [
+            2.402724175928526e-08,
+            -1.1326548412311405e-07,
+            1.707655521451008e-06
+          ],
+          "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+          "imu_noise": {
+            "tilt_sd_deg": 0.03,
+            "gyro_sd_rad_s": 0.003,
+            "accel_sd_mps2": 0.012,
+            "seed": 723701
+          },
+          "pauses": [
+            {
+              "start_s": 276.133265751176,
+              "resume_s": 296.133265751176,
+              "target_heading_deg": 13.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 5.079000000000031,
+              "drift_m": 0.013151406512971938
+            },
+            {
+              "start_s": 517.1471357936445,
+              "resume_s": 537.1471357936445,
+              "target_heading_deg": 36.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 1.5389999999999413,
+              "drift_m": 0.013738737711862016
+            },
+            {
+              "start_s": 758.9417687161307,
+              "resume_s": 778.9417687161307,
+              "target_heading_deg": -59.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 3.678999999999706,
+              "drift_m": 0.014026067403449203
+            },
+            {
+              "start_s": 1023.5541813476021,
+              "resume_s": 1043.554181347602,
+              "target_heading_deg": 75.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 15.632999999996775,
+              "drift_m": 0.013220296936535108
+            },
+            {
+              "start_s": 1264.2765291384292,
+              "resume_s": 1284.2765291384292,
+              "target_heading_deg": -7.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 1.2389999999999743,
+              "drift_m": 0.010196320290938516
+            }
+          ],
+          "route_seed": 723691,
+          "segments": [
+            {
+              "start_s": 16.0,
+              "angle_deg": -80,
+              "yaw_rate_deg_s": -1.392743668505692,
+              "span_s": 60.44057704877877
+            },
+            {
+              "start_s": 91.06153410476165,
+              "angle_deg": -31,
+              "yaw_rate_deg_s": -1.2495228744235614,
+              "span_s": 27.809469786058248
+            },
+            {
+              "start_s": 131.14966279747838,
+              "angle_deg": 74,
+              "yaw_rate_deg_s": 1.111521092731614,
+              "span_s": 69.57543476583213
+            },
+            {
+              "start_s": 219.20170394751685,
+              "angle_deg": 50,
+              "yaw_rate_deg_s": 1.1381339052652437,
+              "span_s": 46.93156180365915
+            },
+            {
+              "start_s": 277.9669581441899,
+              "angle_deg": -43,
+              "yaw_rate_deg_s": -1.5882805287178425,
+              "span_s": 30.073302998124795
+            },
+            {
+              "start_s": 322.259443946261,
+              "angle_deg": 50,
+              "yaw_rate_deg_s": 1.32627220284626,
+              "span_s": 40.69965161955215
+            },
+            {
+              "start_s": 381.4970605568457,
+              "angle_deg": 58,
+              "yaw_rate_deg_s": 1.5323691652797105,
+              "span_s": 40.849887164372035
+            },
+            {
+              "start_s": 439.1659094952301,
+              "angle_deg": -42,
+              "yaw_rate_deg_s": -1.0774417325528949,
+              "span_s": 41.98122629841433
+            },
+            {
+              "start_s": 490.2501741321387,
+              "angle_deg": -32,
+              "yaw_rate_deg_s": -1.3231053069637313,
+              "span_s": 27.185527661009658
+            },
+            {
+              "start_s": 533.7047055375946,
+              "angle_deg": -67,
+              "yaw_rate_deg_s": -1.4576105151843768,
+              "span_s": 48.96563986197987
+            },
+            {
+              "start_s": 597.8637709103642,
+              "angle_deg": 49,
+              "yaw_rate_deg_s": 1.315260178126354,
+              "span_s": 40.25498636308039
+            },
+            {
+              "start_s": 652.4331861885263,
+              "angle_deg": -45,
+              "yaw_rate_deg_s": -1.08411314624087,
+              "span_s": 44.50858252760439
+            },
+            {
+              "start_s": 708.6032695069573,
+              "angle_deg": 75,
+              "yaw_rate_deg_s": 1.1361494640795944,
+              "span_s": 69.01244147112125
+            },
+            {
+              "start_s": 792.1614512772004,
+              "angle_deg": 34,
+              "yaw_rate_deg_s": 1.477123224614068,
+              "span_s": 26.017714049471582
+            },
+            {
+              "start_s": 827.8036381232527,
+              "angle_deg": 77,
+              "yaw_rate_deg_s": 1.491553599095536,
+              "span_s": 54.624024806545386
+            },
+            {
+              "start_s": 895.7670729812925,
+              "angle_deg": -52,
+              "yaw_rate_deg_s": -1.4135386636592113,
+              "span_s": 39.787108366309695
+            },
+            {
+              "start_s": 948.1791350400443,
+              "angle_deg": 56,
+              "yaw_rate_deg_s": 1.026193564546482,
+              "span_s": 57.57060142912585
+            },
+            {
+              "start_s": 1015.0258887351496,
+              "angle_deg": -81,
+              "yaw_rate_deg_s": -1.4316985266974787,
+              "span_s": 59.57615656477901
+            },
+            {
+              "start_s": 1090.3594453016995,
+              "angle_deg": -28,
+              "yaw_rate_deg_s": -1.3934712720602453,
+              "span_s": 23.093704521516283
+            },
+            {
+              "start_s": 1124.412082777361,
+              "angle_deg": -29,
+              "yaw_rate_deg_s": -1.2683447279694016,
+              "span_s": 25.864446361068186
+            },
+            {
+              "start_s": 1168.558183700551,
+              "angle_deg": -63,
+              "yaw_rate_deg_s": -1.1541160233376329,
+              "span_s": 57.587232761752894
+            },
+            {
+              "start_s": 1239.2799089744349,
+              "angle_deg": 32,
+              "yaw_rate_deg_s": 1.4608876738785237,
+              "span_s": 24.904490380867486
+            },
+            {
+              "start_s": 1275.118656863257,
+              "angle_deg": -70,
+              "yaw_rate_deg_s": -1.2134128956186045,
+              "span_s": 60.6885248646658
+            },
+            {
+              "start_s": 1352.4155759482921,
+              "angle_deg": 46,
+              "yaw_rate_deg_s": 1.4354221560671956,
+              "span_s": 35.04632156858433
+            }
+          ],
+          "segment_speed_mps": [
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009
+          ],
+          "yaw_peak_guard": "peak-early",
+          "learned_wheel_rate": "wheel-smooth-free",
+          "wheel_rate_common_fraction": 0.25
+        },
+        "matched_no_recentering": {
+          "reason": "window_complete",
+          "duration_s": 1720.56,
+          "distance_m": 15.514178500731568,
+          "peak_path_error_m": 0.10718828757344058,
+          "passes": 3,
+          "terminal_quiet_s": [
+            19.613000000000987,
+            1.5349999999999417,
+            0.9960000000000008,
+            5.313000000000109,
+            1.2529999999999728,
+            7.988000000001002
+          ],
+          "zero_speed_drift_m": [
+            0.01539722598198709,
+            0.016782410154875485,
+            0.016721399172098732,
+            0.015844266098290056,
+            0.011778976589566198,
+            0.09148537835964042
+          ]
+        }
+      },
+      {
+        "case": "600-soft",
+        "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --encoder-recentering --diameter 600 --mass 1.52 --contact-time-s 0.077 --contact-damping-ratio 0.36 --motor-scale 0.97 --route-seed 720187 --noise-seed 720193 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./encoder-recenter-600-soft",
+        "method": "encoder-recentering",
+        "summary": {
+          "reason": "window_complete",
+          "duration_s": 1884.7930000000001,
+          "distance_m": 16.93181747600271,
+          "peak_path_error_m": 0.12990464080512176,
+          "passes": 4,
+          "terminal_quiet_s": [
+            4.201999999999738,
+            5.869000000000295,
+            18.07599999999911,
+            0.6320000000000005,
+            9.840999999999985,
+            0.001
+          ],
+          "zero_speed_drift_m": [
+            0.0030164987461910923,
+            0.0016492981561402411,
+            0.0025636183858233105,
+            0.0030655411260991743,
+            0.002481987690452209,
+            0.005385616295483182
+          ]
+        },
+        "trajectory": {
+          "endpoint_displacement_m": 9.338012957392602,
+          "active_translation_fraction": 1.0,
+          "forward_heading_p95_deg": 8.258405987737065,
+          "velocity_window_s": 1.0,
+          "min_active_command_speed_mps": 0.006,
+          "min_measured_speed_mps": 0.002,
+          "phases_estimated_from_50hz_attitudes": [
+            {
+              "start_s": 261.42189769927444,
+              "end_s": 281.42189769927444,
+              "body_yaw_rms_deg_s": 1.2332969507080571,
+              "body_yaw_peak_spectral_frequency_hz": 1.0
+            },
+            {
+              "start_s": 566.9246218932051,
+              "end_s": 586.9246218932051,
+              "body_yaw_rms_deg_s": 1.26105702317976,
+              "body_yaw_peak_spectral_frequency_hz": 1.1428571428571428
+            },
+            {
+              "start_s": 796.5886434513925,
+              "end_s": 816.5886434513925,
+              "body_yaw_rms_deg_s": 1.2212082537755267,
+              "body_yaw_peak_spectral_frequency_hz": 1.4285714285714284
+            },
+            {
+              "start_s": 1066.1012876855295,
+              "end_s": 1086.1012876855295,
+              "body_yaw_rms_deg_s": 1.3613226131585405,
+              "body_yaw_peak_spectral_frequency_hz": 1.0
+            },
+            {
+              "start_s": 1376.9205305012852,
+              "end_s": 1396.9205305012852,
+              "body_yaw_rms_deg_s": 1.3178686117685567,
+              "body_yaw_peak_spectral_frequency_hz": 1.0
+            },
+            {
+              "start_s": 1704.7925445901628,
+              "end_s": 1884.781,
+              "body_yaw_rms_deg_s": 1.270859294894288,
+              "body_yaw_peak_spectral_frequency_hz": 1.0
+            }
+          ]
+        },
+        "final_hold_displacement": {
+          "net_forward_lateral_m": [
+            0.004608723435881328,
+            -0.0004888934969941449
+          ],
+          "forward_m_from_quantized_mean_encoder": 0.0045029494701453706
+        },
+        "report": {
+          "mujoco": "3.14.0",
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.52,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.077,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 384
+          },
+          "physics_step_s": 0.001,
+          "duration_s": 1884.7925445901628,
+          "hold_s": 1884.7930000000001,
+          "reason": "window_complete",
+          "course_path_m": 16.37281533579086,
+          "turn_count": 24,
+          "target_heading_deg": -72.0,
+          "heading_deg": -70.3141660466063,
+          "distance_m": 16.93181747600271,
+          "signed_forward_m": 16.577597005187094,
+          "peak_path_error_m": 0.12990464080512176,
+          "brake_s": 1698.7925445901628,
+          "stop_s": 1704.7925445901628,
+          "terminal_quiet_s": 0.001,
+          "stop_drift_m": 0.005385616295483182,
+          "max_applied_duty": 0.23,
+          "floor_slip_rms_mps": 2.4942553547558288e-05,
+          "commanded_speeds_mps": [
+            0.012,
+            0.009
+          ],
+          "measured_median_speeds_mps": [
+            0.012096951978627904,
+            0.009230033109088976
+          ],
+          "injected_accel_bias_mps2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "estimated_accel_bias_mps2": [
+            3.1049621879703095e-05,
+            6.128026578002155e-05,
+            5.663552924869485e-07
+          ],
+          "post_calibration_drift_mps2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "injected_gyro_bias_rad_s": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "estimated_gyro_bias_rad_s": [
+            2.402724175928526e-08,
+            -1.1326548412311405e-07,
+            1.707655521451008e-06
+          ],
+          "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+          "imu_noise": {
+            "tilt_sd_deg": 0.03,
+            "gyro_sd_rad_s": 0.003,
+            "accel_sd_mps2": 0.012,
+            "seed": 720193
+          },
+          "pauses": [
+            {
+              "start_s": 261.42189769927444,
+              "resume_s": 281.42189769927444,
+              "target_heading_deg": 126.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 4.201999999999738,
+              "drift_m": 0.0030164987461910923
+            },
+            {
+              "start_s": 566.9246218932051,
+              "resume_s": 586.9246218932051,
+              "target_heading_deg": 131.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 5.869000000000295,
+              "drift_m": 0.0016492981561402411
+            },
+            {
+              "start_s": 796.5886434513925,
+              "resume_s": 816.5886434513925,
+              "target_heading_deg": 33.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 18.07599999999911,
+              "drift_m": 0.0025636183858233105
+            },
+            {
+              "start_s": 1066.1012876855295,
+              "resume_s": 1086.1012876855295,
+              "target_heading_deg": 52.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 0.6320000000000005,
+              "drift_m": 0.0030655411260991743
+            },
+            {
+              "start_s": 1376.9205305012852,
+              "resume_s": 1396.9205305012852,
+              "target_heading_deg": 33.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 9.840999999999985,
+              "drift_m": 0.002481987690452209
+            }
+          ],
+          "route_seed": 720187,
+          "segments": [
+            {
+              "start_s": 16.0,
+              "angle_deg": -59,
+              "yaw_rate_deg_s": -1.3572944379704395,
+              "span_s": 46.468829127615535
+            },
+            {
+              "start_s": 78.92259073305752,
+              "angle_deg": 41,
+              "yaw_rate_deg_s": 1.1437624845321865,
+              "span_s": 38.84660325414461
+            },
+            {
+              "start_s": 134.29534428794545,
+              "angle_deg": 78,
+              "yaw_rate_deg_s": 1.3659454694805964,
+              "span_s": 60.10330444571822
+            },
+            {
+              "start_s": 204.90746580861395,
+              "angle_deg": 66,
+              "yaw_rate_deg_s": 1.5167381747241793,
+              "span_s": 46.51443189066048
+            },
+            {
+              "start_s": 264.67780508358965,
+              "angle_deg": -81,
+              "yaw_rate_deg_s": -1.0465066850620346,
+              "span_s": 80.40036557453858
+            },
+            {
+              "start_s": 357.520632870699,
+              "angle_deg": 76,
+              "yaw_rate_deg_s": 1.067282816293255,
+              "span_s": 74.20886689055213
+            },
+            {
+              "start_s": 442.1368637649801,
+              "angle_deg": -37,
+              "yaw_rate_deg_s": -1.01462286546314,
+              "span_s": 39.46675159751184
+            },
+            {
+              "start_s": 491.10184639147553,
+              "angle_deg": 47,
+              "yaw_rate_deg_s": 1.276383959644552,
+              "span_s": 39.82277550172957
+            },
+            {
+              "start_s": 548.1010725610219,
+              "angle_deg": -56,
+              "yaw_rate_deg_s": -1.2918945541028493,
+              "span_s": 46.347191008858275
+            },
+            {
+              "start_s": 607.5304170864244,
+              "angle_deg": -29,
+              "yaw_rate_deg_s": -1.427091261605792,
+              "span_s": 23.321054988010097
+            },
+            {
+              "start_s": 640.5988500993108,
+              "angle_deg": -56,
+              "yaw_rate_deg_s": -1.2686343845175718,
+              "span_s": 47.14195349221543
+            },
+            {
+              "start_s": 703.550901915437,
+              "angle_deg": 43,
+              "yaw_rate_deg_s": 1.5336470644348017,
+              "span_s": 31.03774153595559
+            },
+            {
+              "start_s": 745.1702032539637,
+              "angle_deg": 60,
+              "yaw_rate_deg_s": 1.2744270387911187,
+              "span_s": 50.07998039410252
+            },
+            {
+              "start_s": 807.9557687339501,
+              "angle_deg": -50,
+              "yaw_rate_deg_s": -1.3536614884559661,
+              "span_s": 39.93685639016868
+            },
+            {
+              "start_s": 862.7498595755369,
+              "angle_deg": 66,
+              "yaw_rate_deg_s": 1.2252415493717794,
+              "span_s": 56.866929369021406
+            },
+            {
+              "start_s": 934.3160218411253,
+              "angle_deg": -57,
+              "yaw_rate_deg_s": -1.3975635274134302,
+              "span_s": 43.78526584440418
+            },
+            {
+              "start_s": 993.8851887562298,
+              "angle_deg": 50,
+              "yaw_rate_deg_s": 1.0568257959762317,
+              "span_s": 50.31148708743717
+            },
+            {
+              "start_s": 1055.96136982886,
+              "angle_deg": -82,
+              "yaw_rate_deg_s": -1.0521305445326052,
+              "span_s": 80.93709670925617
+            },
+            {
+              "start_s": 1149.7213032935604,
+              "angle_deg": 64,
+              "yaw_rate_deg_s": 1.0117946215763467,
+              "span_s": 66.2539436711868
+            },
+            {
+              "start_s": 1226.4206915557318,
+              "angle_deg": -51,
+              "yaw_rate_deg_s": -1.522395378762544,
+              "span_s": 36.49983894555341
+            },
+            {
+              "start_s": 1275.7296524942008,
+              "angle_deg": -61,
+              "yaw_rate_deg_s": -1.3571126736672143,
+              "span_s": 47.94836809324365
+            },
+            {
+              "start_s": 1332.938185881305,
+              "angle_deg": -57,
+              "yaw_rate_deg_s": -1.0407463483123827,
+              "span_s": 57.768388178760446
+            },
+            {
+              "start_s": 1401.9893938158875,
+              "angle_deg": 75,
+              "yaw_rate_deg_s": 1.081235273462555,
+              "span_s": 72.36510659684595
+            },
+            {
+              "start_s": 1485.4947121195762,
+              "angle_deg": -62,
+              "yaw_rate_deg_s": -1.1394234855363072,
+              "span_s": 57.41348259626021
+            }
+          ],
+          "segment_speed_mps": [
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012
+          ],
+          "yaw_peak_guard": "peak-early",
+          "learned_wheel_rate": "wheel-smooth-free",
+          "wheel_rate_common_fraction": 0.25
+        },
+        "matched_no_recentering": {
+          "reason": "window_complete",
+          "duration_s": 1884.7930000000001,
+          "distance_m": 16.97180103211204,
+          "peak_path_error_m": 0.13232716558536928,
+          "passes": 5,
+          "terminal_quiet_s": [
+            4.197999999999737,
+            2.6359999999998207,
+            2.8379999999997985,
+            3.476999999999728,
+            16.372999999997027,
+            0.07000000000000005
+          ],
+          "zero_speed_drift_m": [
+            0.0029694527542638467,
+            0.0008625210323919858,
+            0.002864157726132472,
+            0.003530693435082416,
+            0.002586234686867531,
+            0.005208049351030765
+          ]
+        }
+      },
+      {
+        "case": "620",
+        "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --encoder-recentering --diameter 620 --mass 1.5 --contact-time-s 0.075 --contact-damping-ratio 0.4 --motor-scale 0.99 --route-seed 723307 --noise-seed 723329 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./encoder-recenter-620",
+        "method": "encoder-recentering",
+        "summary": {
+          "reason": "window_complete",
+          "duration_s": 1757.453,
+          "distance_m": 15.513072719137805,
+          "peak_path_error_m": 0.0423584641585336,
+          "passes": 4,
+          "terminal_quiet_s": [
+            2.088999999999881,
+            11.286999999999184,
+            0.0,
+            2.496999999999836,
+            1.6939999999999242,
+            2.576999999999827
+          ],
+          "zero_speed_drift_m": [
+            0.0017532220371196427,
+            0.0031301859983975224,
+            0.0018459720390714748,
+            0.004330674486629029,
+            0.0023939298682609947,
+            0.005957655164460867
+          ]
+        },
+        "trajectory": {
+          "endpoint_displacement_m": 9.823332949536393,
+          "active_translation_fraction": 1.0,
+          "forward_heading_p95_deg": 8.36083066006243,
+          "velocity_window_s": 1.0,
+          "min_active_command_speed_mps": 0.006,
+          "min_measured_speed_mps": 0.002,
+          "phases_estimated_from_50hz_attitudes": [
+            {
+              "start_s": 222.45043464493003,
+              "end_s": 242.45043464493003,
+              "body_yaw_rms_deg_s": 1.352363606252426,
+              "body_yaw_peak_spectral_frequency_hz": 2.0
+            },
+            {
+              "start_s": 470.8455739934444,
+              "end_s": 490.8455739934444,
+              "body_yaw_rms_deg_s": 1.3165984115244476,
+              "body_yaw_peak_spectral_frequency_hz": 1.0
+            },
+            {
+              "start_s": 713.9532291727304,
+              "end_s": 733.9532291727304,
+              "body_yaw_rms_deg_s": 1.3174886578831437,
+              "body_yaw_peak_spectral_frequency_hz": 1.5714285714285714
+            },
+            {
+              "start_s": 1038.8058331324892,
+              "end_s": 1058.8058331324892,
+              "body_yaw_rms_deg_s": 1.6010457121697856,
+              "body_yaw_peak_spectral_frequency_hz": 1.1428571428571428
+            },
+            {
+              "start_s": 1310.2381601798031,
+              "end_s": 1330.2381601798031,
+              "body_yaw_rms_deg_s": 1.517370886081237,
+              "body_yaw_peak_spectral_frequency_hz": 2.2857142857142856
+            },
+            {
+              "start_s": 1577.4533071177484,
+              "end_s": 1757.441,
+              "body_yaw_rms_deg_s": 1.3483639727447454,
+              "body_yaw_peak_spectral_frequency_hz": 1.0
+            }
+          ]
+        },
+        "final_hold_displacement": {
+          "net_forward_lateral_m": [
+            0.0033371200739804097,
+            -0.0006851450620230272
+          ],
+          "forward_m_from_quantized_mean_encoder": 0.003095777760724942
+        },
+        "report": {
+          "mujoco": "3.14.0",
+          "ball": {
+            "diameter_mm": 620,
+            "mass_kg": 1.5,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.075,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 384
+          },
+          "physics_step_s": 0.001,
+          "duration_s": 1757.4533071177484,
+          "hold_s": 1757.453,
+          "reason": "window_complete",
+          "course_path_m": 15.056756013098898,
+          "turn_count": 24,
+          "target_heading_deg": 42.0,
+          "heading_deg": 42.8925532162214,
+          "distance_m": 15.513072719137805,
+          "signed_forward_m": 15.121684983788077,
+          "peak_path_error_m": 0.0423584641585336,
+          "brake_s": 1571.4533071177484,
+          "stop_s": 1577.4533071177484,
+          "terminal_quiet_s": 2.576999999999827,
+          "stop_drift_m": 0.005957655164460867,
+          "max_applied_duty": 0.23,
+          "floor_slip_rms_mps": 2.448070182571966e-05,
+          "commanded_speeds_mps": [
+            0.012,
+            0.009
+          ],
+          "measured_median_speeds_mps": [
+            0.012073548754463636,
+            0.00916928029585999
+          ],
+          "injected_accel_bias_mps2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "estimated_accel_bias_mps2": [
+            3.1049621879703095e-05,
+            6.128026578002155e-05,
+            5.663552924869485e-07
+          ],
+          "post_calibration_drift_mps2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "injected_gyro_bias_rad_s": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "estimated_gyro_bias_rad_s": [
+            2.402724175928526e-08,
+            -1.1326548412311405e-07,
+            1.707655521451008e-06
+          ],
+          "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+          "imu_noise": {
+            "tilt_sd_deg": 0.03,
+            "gyro_sd_rad_s": 0.003,
+            "accel_sd_mps2": 0.012,
+            "seed": 723329
+          },
+          "pauses": [
+            {
+              "start_s": 222.45043464493003,
+              "resume_s": 242.45043464493003,
+              "target_heading_deg": -22.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 2.088999999999881,
+              "drift_m": 0.0017532220371196427
+            },
+            {
+              "start_s": 470.8455739934444,
+              "resume_s": 490.8455739934444,
+              "target_heading_deg": -23.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 11.286999999999184,
+              "drift_m": 0.0031301859983975224
+            },
+            {
+              "start_s": 713.9532291727304,
+              "resume_s": 733.9532291727304,
+              "target_heading_deg": -128.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 0.0,
+              "drift_m": 0.0018459720390714748
+            },
+            {
+              "start_s": 1038.8058331324892,
+              "resume_s": 1058.8058331324892,
+              "target_heading_deg": -134.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 2.496999999999836,
+              "drift_m": 0.004330674486629029
+            },
+            {
+              "start_s": 1310.2381601798031,
+              "resume_s": 1330.2381601798031,
+              "target_heading_deg": -69.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 1.6939999999999242,
+              "drift_m": 0.0023939298682609947
+            }
+          ],
+          "route_seed": 723307,
+          "segments": [
+            {
+              "start_s": 16.0,
+              "angle_deg": -28,
+              "yaw_rate_deg_s": -1.4203652078975477,
+              "span_s": 22.71323983741206
+            },
+            {
+              "start_s": 50.7485348870143,
+              "angle_deg": 35,
+              "yaw_rate_deg_s": 1.3881615050869165,
+              "span_s": 28.213204567150534
+            },
+            {
+              "start_s": 97.3950392137701,
+              "angle_deg": 37,
+              "yaw_rate_deg_s": 1.3613047963214,
+              "span_s": 30.179805801010644
+            },
+            {
+              "start_s": 144.88717451776893,
+              "angle_deg": -66,
+              "yaw_rate_deg_s": -1.022253211346657,
+              "span_s": 67.5632601271611
+            },
+            {
+              "start_s": 222.65535263915552,
+              "angle_deg": 65,
+              "yaw_rate_deg_s": 1.429501748226742,
+              "span_s": 48.470388602623764
+            },
+            {
+              "start_s": 285.17111083356673,
+              "angle_deg": -71,
+              "yaw_rate_deg_s": -1.1933910759098316,
+              "span_s": 62.49432791415017
+            },
+            {
+              "start_s": 357.8258733627559,
+              "angle_deg": 39,
+              "yaw_rate_deg_s": 1.1039042273606026,
+              "span_s": 38.32915178090012
+            },
+            {
+              "start_s": 406.6687542528475,
+              "angle_deg": -34,
+              "yaw_rate_deg_s": -1.35044856142716,
+              "span_s": 28.176819740596894
+            },
+            {
+              "start_s": 444.6438340673877,
+              "angle_deg": -33,
+              "yaw_rate_deg_s": -1.378811715668472,
+              "span_s": 26.93365216221783
+            },
+            {
+              "start_s": 486.98728151832097,
+              "angle_deg": -68,
+              "yaw_rate_deg_s": -1.5988326273202516,
+              "span_s": 45.53103097725274
+            },
+            {
+              "start_s": 545.6085091598217,
+              "angle_deg": 54,
+              "yaw_rate_deg_s": 1.165563968975474,
+              "span_s": 49.32950351705345
+            },
+            {
+              "start_s": 608.8620029207824,
+              "angle_deg": -58,
+              "yaw_rate_deg_s": -1.446700573225341,
+              "span_s": 43.091226251947994
+            },
+            {
+              "start_s": 667.0229066416,
+              "angle_deg": 54,
+              "yaw_rate_deg_s": 1.3564764382036467,
+              "span_s": 42.80902172654843
+            },
+            {
+              "start_s": 726.4632707992696,
+              "angle_deg": 76,
+              "yaw_rate_deg_s": 1.2572995093902153,
+              "span_s": 63.44701316781684
+            },
+            {
+              "start_s": 802.1207542610858,
+              "angle_deg": -77,
+              "yaw_rate_deg_s": -1.0928552974006511,
+              "span_s": 73.45763531836646
+            },
+            {
+              "start_s": 892.7316966983909,
+              "angle_deg": -59,
+              "yaw_rate_deg_s": -1.071283252359291,
+              "span_s": 58.07413643409816
+            },
+            {
+              "start_s": 964.1372298557668,
+              "angle_deg": 51,
+              "yaw_rate_deg_s": 1.0365585801954196,
+              "span_s": 52.20127137473032
+            },
+            {
+              "start_s": 1033.8839437467668,
+              "angle_deg": -38,
+              "yaw_rate_deg_s": -1.2796394160701117,
+              "span_s": 32.69586550928654
+            },
+            {
+              "start_s": 1084.0099593465009,
+              "angle_deg": 81,
+              "yaw_rate_deg_s": 1.1880037266973265,
+              "span_s": 71.18160429949288
+            },
+            {
+              "start_s": 1172.460038862506,
+              "angle_deg": -29,
+              "yaw_rate_deg_s": -1.395698848666285,
+              "span_s": 23.778121317297135
+            },
+            {
+              "start_s": 1209.715620039515,
+              "angle_deg": 43,
+              "yaw_rate_deg_s": 1.1923962137509903,
+              "span_s": 39.06183876140666
+            },
+            {
+              "start_s": 1261.745264161039,
+              "angle_deg": 55,
+              "yaw_rate_deg_s": 1.031450153847887,
+              "span_s": 56.3229839511092
+            },
+            {
+              "start_s": 1332.7989099799709,
+              "angle_deg": -28,
+              "yaw_rate_deg_s": -1.2534146990389177,
+              "span_s": 25.33897529801557
+            },
+            {
+              "start_s": 1372.3836646531383,
+              "angle_deg": 41,
+              "yaw_rate_deg_s": 1.0421057196303871,
+              "span_s": 42.34341710987042
+            }
+          ],
+          "segment_speed_mps": [
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009,
+            0.012,
+            0.009
+          ],
+          "yaw_peak_guard": "peak-early",
+          "learned_wheel_rate": "wheel-smooth-free",
+          "wheel_rate_common_fraction": 0.25
+        },
+        "matched_no_recentering": {
+          "reason": "window_complete",
+          "duration_s": 1757.453,
+          "distance_m": 15.513702986494808,
+          "peak_path_error_m": 0.04638754793326078,
+          "passes": 2,
+          "terminal_quiet_s": [
+            1.286999999999969,
+            3.0099999999997795,
+            0.0,
+            2.505999999999835,
+            1.6939999999999242,
+            1.2479999999999734
+          ],
+          "zero_speed_drift_m": [
+            0.001766868642363874,
+            0.0028851877585183722,
+            0.0018436190574362132,
+            0.004238530337436989,
+            0.002705176064926375,
+            0.004123683751747889
+          ]
+        }
+      }
+    ],
+    "matched_summary": {
+      "completed_routes": 3,
+      "terminal_quiet_windows": 12,
+      "terminal_quiet_windows_without_recentering": 10,
+      "total_stop_windows": 18,
+      "passing_final_holds": 2,
+      "passing_final_holds_without_recentering": 1
+    },
+    "finding": "All three runs completed. On the 575 mm route the final drift fell from 91.5 mm to 32.1 mm and terminal quiet grew from 7.988 to 14.194 seconds. The 620 mm final hold crossed the quiet gate with 2.577 seconds and 6.0 mm of drift. The 600 mm soft-load route retained support but still missed the final quiet gate."
+  },
+  "yaw_feedback_overlap_screen": {
+    "scope": "Paired first-pause probes on the same 575 and 620 mm balls. All runs keep the same stock IMU and encoders, baseline feedback, learned wheel-rate estimate and bounded encoder recentering. The 575 mm route holds its first stop for 90 seconds; the 620 mm route holds for 20 seconds.",
+    "modes": {
+      "guard-only": "Use the early gyro peak guard with the short-horizon gyro-history feedforward suppressed.",
+      "filter-only": "Use the short-horizon gyro-history feedforward with the early peak guard suppressed.",
+      "shared-cap": "Use both yaw corrections with their total differential contribution limited to 0.014 duty.",
+      "both-existing": "Use both yaw corrections with their original separate bounds."
+    },
+    "cases": [
+      {
+        "case": "575",
+        "route_seed": 723691,
+        "rows": [
+          {
+            "mode": "both-existing",
+            "pause": {
+              "start_s": 276.133265751176,
+              "resume_s": 366.133265751176,
+              "target_heading_deg": 13.0,
+              "hold_s": 90.00000000006568,
+              "terminal_quiet_s": 9.18300000000035,
+              "drift_m": 0.017144217207191406
+            }
+          },
+          {
+            "mode": "guard-only",
+            "reason": "window_complete",
+            "pause": {
+              "start_s": 276.133265751176,
+              "resume_s": 366.133265751176,
+              "target_heading_deg": 13.0,
+              "hold_s": 90.00000000006568,
+              "terminal_quiet_s": 6.919000000000645,
+              "drift_m": 0.017122646936438744
+            }
+          },
+          {
+            "mode": "filter-only",
+            "reason": "window_complete",
+            "pause": {
+              "start_s": 276.133265751176,
+              "resume_s": 366.133265751176,
+              "target_heading_deg": 13.0,
+              "hold_s": 90.00000000006568,
+              "terminal_quiet_s": 0.0,
+              "drift_m": 0.017069086368505855
+            }
+          },
+          {
+            "mode": "shared-cap",
+            "reason": "window_complete",
+            "pause": {
+              "start_s": 276.133265751176,
+              "resume_s": 366.133265751176,
+              "target_heading_deg": 13.0,
+              "hold_s": 90.00000000006568,
+              "terminal_quiet_s": 9.192000000000345,
+              "drift_m": 0.017144217207191406
+            }
+          }
+        ]
+      },
+      {
+        "case": "620",
+        "route_seed": 723307,
+        "rows": [
+          {
+            "mode": "both-existing",
+            "pause": {
+              "start_s": 222.45043464493003,
+              "resume_s": 242.45043464493003,
+              "target_heading_deg": -22.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 2.088999999999881,
+              "drift_m": 0.0017532220371196427
+            }
+          },
+          {
+            "mode": "guard-only",
+            "reason": "window_complete",
+            "pause": {
+              "start_s": 222.45043464493003,
+              "resume_s": 242.45043464493003,
+              "target_heading_deg": -22.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 2.0279999999998877,
+              "drift_m": 0.0018398507794286786
+            }
+          },
+          {
+            "mode": "filter-only",
+            "reason": "window_complete",
+            "pause": {
+              "start_s": 222.45043464493003,
+              "resume_s": 242.45043464493003,
+              "target_heading_deg": -22.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 9.405000000000227,
+              "drift_m": 0.001842952619183112
+            }
+          },
+          {
+            "mode": "shared-cap",
+            "reason": "window_complete",
+            "pause": {
+              "start_s": 222.45043464493003,
+              "resume_s": 242.45043464493003,
+              "target_heading_deg": -22.0,
+              "hold_s": 20.00000000000146,
+              "terminal_quiet_s": 2.0849999999998814,
+              "drift_m": 0.00174132981376499
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "encoder_recentering_priority_followup": {
+    "scope": "Paired variants use the original 610 mm repeated perturbation schedule. Transfer the yaw-prioritized variant to the existing 575 mm 24-turn course.",
+    "yaw_priority": "Scale the symmetric recentering trim using the existing yaw guard's rate and 25 ms forecast. Ramp authority down from one to zero between 0.045 and 0.080 rad/s, with a 0.10 second low-pass time constant.",
+    "displacement_priority": "Scale the symmetric recentering trim by the absolute filtered encoder displacement. Ramp authority up from zero to one between 4 and 14 mm, with a 0.10 second low-pass time constant.",
+    "registered_followups": [
+      {
+        "case": "heldout-610",
+        "wheel_rate_common_fraction": 0.25,
+        "modes": [
+          "yaw-priority",
+          "displacement-priority"
+        ],
+        "route_seed": 724351,
+        "noise_seed": 724361
+      },
+      {
+        "case": "575",
+        "wheel_rate_common_fraction": 0.25,
+        "modes": [
+          "yaw-priority"
+        ],
+        "route_seed": 723691,
+        "noise_seed": 723701
+      }
+    ]
   }
 }
