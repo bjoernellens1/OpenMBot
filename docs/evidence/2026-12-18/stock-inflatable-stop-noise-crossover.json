@@ -1,0 +1,735 @@
+{
+  "scope": "Native MuJoCo replay on the stock 600 mm hollow-ball model. No physical trials.",
+  "source_commit": "f9a53c4a58db89048ae3905bb4ce31f301893c47",
+  "noise_standard_deviations": {
+    "tilt_deg": 0.03,
+    "gyro_rad_s": 0.003,
+    "accel_mps2": 0.012
+  },
+  "quiet_gate": {
+    "terminal_window_s": 2.0,
+    "max_ball_speed_mps": 0.02,
+    "max_heading_error_deg": 5.0,
+    "max_body_yaw_rate_deg_s": 4.0
+  },
+  "crossover": {
+    "setup": "Left-first seed 576527 and right-first seed 576561, single 90 degree turn, 1 ms native step, 30 s terminal hold, recovery turns enabled. The seeded IMU draws are advanced throughout every run. Each pair applies or withholds those draws before and after the stop boundary at 126.278 s. This intervention uses ideal readout in the noise-withheld phase for diagnosis.",
+    "run_order_for_failure_fractions": [
+      "ball speed",
+      "heading error",
+      "body yaw rate"
+    ],
+    "failure_fractions_exclude_first_s_of_hold": 5.0,
+    "replays": [
+      {
+        "key": "576527-00",
+        "noise_drive": false,
+        "noise_stop": false,
+        "fraction_failed_each": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_quiet_after_settling_s": 25.0,
+        "terminal_quiet_after_settling_s": 25.0,
+        "yaw_rate_p99_degs": 1.6110188348140118,
+        "yaw_rate_peak_degs": 3.1748177866649665,
+        "applied_differential_duty_rms": 0.003093608373038963,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "peak_path_error_m": 0.027400581343539336,
+        "stop_drift_m": 0.0023962051203043106,
+        "terminal_quiet_s": 29.903000000013563
+      },
+      {
+        "key": "576527-01",
+        "noise_drive": false,
+        "noise_stop": true,
+        "fraction_failed_each": [
+          0.0,
+          0.06616,
+          0.54788
+        ],
+        "max_quiet_after_settling_s": 0.23800000000000002,
+        "terminal_quiet_after_settling_s": 0.013000000000000001,
+        "yaw_rate_p99_degs": 17.658539847311822,
+        "yaw_rate_peak_degs": 22.864665591928183,
+        "applied_differential_duty_rms": 0.0441836277263382,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "peak_path_error_m": 0.027400581343539336,
+        "stop_drift_m": 0.00486902691516835,
+        "terminal_quiet_s": 0.013000000000000005
+      },
+      {
+        "key": "576527-10",
+        "noise_drive": true,
+        "noise_stop": false,
+        "fraction_failed_each": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_quiet_after_settling_s": 25.0,
+        "terminal_quiet_after_settling_s": 25.0,
+        "yaw_rate_p99_degs": 2.512903950345803,
+        "yaw_rate_peak_degs": 3.5431296876807346,
+        "applied_differential_duty_rms": 0.003429421304460049,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "peak_path_error_m": 0.034645613498636166,
+        "stop_drift_m": 0.0016157427606562716,
+        "terminal_quiet_s": 25.321000000007963
+      },
+      {
+        "key": "576527-11",
+        "noise_drive": true,
+        "noise_stop": true,
+        "fraction_failed_each": [
+          0.0,
+          0.053,
+          0.54184
+        ],
+        "max_quiet_after_settling_s": 0.41500000000000004,
+        "terminal_quiet_after_settling_s": 0.01,
+        "yaw_rate_p99_degs": 17.703032866842616,
+        "yaw_rate_peak_degs": 24.283160492867484,
+        "applied_differential_duty_rms": 0.044686172663616984,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "peak_path_error_m": 0.034645613498636166,
+        "stop_drift_m": 0.0038851398839330146,
+        "terminal_quiet_s": 0.010000000000000002
+      },
+      {
+        "key": "576561-00",
+        "noise_drive": false,
+        "noise_stop": false,
+        "fraction_failed_each": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_quiet_after_settling_s": 25.0,
+        "terminal_quiet_after_settling_s": 25.0,
+        "yaw_rate_p99_degs": 1.6057305731098221,
+        "yaw_rate_peak_degs": 2.34096161929613,
+        "applied_differential_duty_rms": 0.003221139261139072,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "peak_path_error_m": 0.033482646088698845,
+        "stop_drift_m": 0.002664253497728997,
+        "terminal_quiet_s": 29.9320000000136
+      },
+      {
+        "key": "576561-01",
+        "noise_drive": false,
+        "noise_stop": true,
+        "fraction_failed_each": [
+          0.0,
+          0.0,
+          0.49136
+        ],
+        "max_quiet_after_settling_s": 0.392,
+        "terminal_quiet_after_settling_s": 0.0,
+        "yaw_rate_p99_degs": 15.535037718981522,
+        "yaw_rate_peak_degs": 21.74197841439942,
+        "applied_differential_duty_rms": 0.036389515319771075,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "peak_path_error_m": 0.033482646088698845,
+        "stop_drift_m": 0.003134006428747729,
+        "terminal_quiet_s": 0.0
+      },
+      {
+        "key": "576561-10",
+        "noise_drive": true,
+        "noise_stop": false,
+        "fraction_failed_each": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_quiet_after_settling_s": 25.0,
+        "terminal_quiet_after_settling_s": 25.0,
+        "yaw_rate_p99_degs": 2.435600061449084,
+        "yaw_rate_peak_degs": 3.263540743197127,
+        "applied_differential_duty_rms": 0.003569873387027287,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "peak_path_error_m": 0.028797611130827752,
+        "stop_drift_m": 0.001130191957588951,
+        "terminal_quiet_s": 29.463000000013025
+      },
+      {
+        "key": "576561-11",
+        "noise_drive": true,
+        "noise_stop": true,
+        "fraction_failed_each": [
+          0.0,
+          0.0,
+          0.5114
+        ],
+        "max_quiet_after_settling_s": 0.253,
+        "terminal_quiet_after_settling_s": 0.0,
+        "yaw_rate_p99_degs": 15.81500626955926,
+        "yaw_rate_peak_degs": 22.064269275235553,
+        "applied_differential_duty_rms": 0.03660033850866686,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "peak_path_error_m": 0.028797611130827752,
+        "stop_drift_m": 0.002390075207197141,
+        "terminal_quiet_s": 0.0
+      }
+    ]
+  },
+  "warm_filter_probe": {
+    "setup": "Four warm starts from an unmodified noisy course at the first stopped 50 Hz command boundary. The snapshots retain native integration state, controller history, motor state and RNG stream. These are selection replays from saved states.",
+    "seed_and_dt_pairs": [
+      [
+        576527,
+        0.001
+      ],
+      [
+        576561,
+        0.001
+      ],
+      [
+        576562,
+        0.0005
+      ],
+      [
+        576563,
+        0.0005
+      ]
+    ],
+    "duration_s": 12.0,
+    "methods": [
+      "Propagate prior tilt observations to the current time with integrated gyro before averaging.",
+      "Use a causal linear fit of recent gyro samples to estimate instantaneous rate.",
+      "In the alternate velocity update, subtract the change in IMU lever-arm velocity instead of differentiating measured gyro into angular acceleration."
+    ],
+    "parameter_order": [
+      "tilt_history_samples",
+      "gyro_history_samples",
+      "accel_history_samples",
+      "lever_velocity_update"
+    ],
+    "profiles": [
+      {
+        "parameters": [
+          0,
+          0,
+          0,
+          false
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.025,
+        "best_continuous_quiet_s": 0.26,
+        "mean_failed_fraction_when_complete": 0.55
+      },
+      {
+        "parameters": [
+          0,
+          0,
+          0,
+          true
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.03,
+        "best_continuous_quiet_s": 0.41100000000000003,
+        "mean_failed_fraction_when_complete": 0.49236363636363634
+      },
+      {
+        "parameters": [
+          0,
+          4,
+          8,
+          true
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.0,
+        "best_continuous_quiet_s": 0.068,
+        "mean_failed_fraction_when_complete": 0.8587727272727272
+      },
+      {
+        "parameters": [
+          10,
+          0,
+          0,
+          false
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.253,
+        "best_continuous_quiet_s": 0.884,
+        "mean_failed_fraction_when_complete": 0.3527727272727273
+      },
+      {
+        "parameters": [
+          25,
+          0,
+          0,
+          false
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.995,
+        "best_continuous_quiet_s": 0.995,
+        "mean_failed_fraction_when_complete": 0.33388636363636365
+      },
+      {
+        "parameters": [
+          25,
+          0,
+          6,
+          true
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.036000000000000004,
+        "best_continuous_quiet_s": 0.083,
+        "mean_failed_fraction_when_complete": 0.7661136363636364
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          0,
+          false
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.811,
+        "best_continuous_quiet_s": 0.8310000000000001,
+        "mean_failed_fraction_when_complete": 0.2886590909090909
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          0,
+          true
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 1.02,
+        "best_continuous_quiet_s": 1.044,
+        "mean_failed_fraction_when_complete": 0.2630681818181818
+      },
+      {
+        "parameters": [
+          50,
+          0,
+          0,
+          false
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.879,
+        "best_continuous_quiet_s": 0.879,
+        "mean_failed_fraction_when_complete": 0.33854545454545454
+      },
+      {
+        "parameters": [
+          50,
+          4,
+          10,
+          true
+        ],
+        "completed": 2,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.027,
+        "best_continuous_quiet_s": 0.066,
+        "mean_failed_fraction_when_complete": 0.8432727272727273
+      },
+      {
+        "parameters": [
+          50,
+          6,
+          0,
+          false
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.456,
+        "best_continuous_quiet_s": 0.866,
+        "mean_failed_fraction_when_complete": 0.45802272727272725
+      },
+      {
+        "parameters": [
+          50,
+          6,
+          0,
+          true
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.999,
+        "best_continuous_quiet_s": 1.091,
+        "mean_failed_fraction_when_complete": 0.36822727272727274
+      },
+      {
+        "parameters": [
+          80,
+          0,
+          0,
+          false
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.754,
+        "best_continuous_quiet_s": 1.0110000000000001,
+        "mean_failed_fraction_when_complete": 0.3630909090909091
+      },
+      {
+        "parameters": [
+          80,
+          6,
+          14,
+          true
+        ],
+        "completed": 2,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.0,
+        "best_continuous_quiet_s": 0.063,
+        "mean_failed_fraction_when_complete": 0.9246363636363636
+      },
+      {
+        "parameters": [
+          80,
+          10,
+          0,
+          false
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.002,
+        "best_continuous_quiet_s": 0.008,
+        "mean_failed_fraction_when_complete": 0.9294318181818182
+      }
+    ]
+  },
+  "split_stop_probe": {
+    "setup": "Use the same four noisy warm starts. Preserve common duty from the stock unsmoothed observer. Estimate differential duty from a separate filtered observer with adjustable damping and slew, and increase the original duty share when the predicted lean grows.",
+    "duration_s": 9.0,
+    "parameter_order": [
+      "tilt_history_samples",
+      "gyro_history_samples",
+      "lever_velocity_update",
+      "differential_floor",
+      "differential_scale",
+      "yaw_damping",
+      "differential_slew_per_write"
+    ],
+    "profiles": [
+      {
+        "parameters": [
+          0,
+          0,
+          false,
+          0.458,
+          1.0,
+          0.0,
+          1.0
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.0,
+        "best_continuous_quiet_s": 0.26,
+        "mean_failed_fraction_when_complete": 0.54953125
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.2,
+          0.63,
+          0.08,
+          0.019
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.13,
+        "best_continuous_quiet_s": 1.756,
+        "mean_failed_fraction_when_complete": 0.3756875
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.22,
+          0.85,
+          0.1,
+          0.018
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.11800000000000001,
+        "best_continuous_quiet_s": 1.641,
+        "mean_failed_fraction_when_complete": 0.329875
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.26,
+          0.56,
+          0.11,
+          0.015
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 1.571,
+        "best_continuous_quiet_s": 2.771,
+        "mean_failed_fraction_when_complete": 0.3931875
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.3,
+          0.8,
+          0.06,
+          0.016
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.097,
+        "best_continuous_quiet_s": 1.217,
+        "mean_failed_fraction_when_complete": 0.29775
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.34,
+          0.72,
+          0.1,
+          0.021
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.115,
+        "best_continuous_quiet_s": 1.671,
+        "mean_failed_fraction_when_complete": 0.30459375
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.34,
+          0.9,
+          -0.05,
+          0.021
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.001,
+        "best_terminal_quiet_s": 0.329,
+        "best_continuous_quiet_s": 1.161,
+        "mean_failed_fraction_when_complete": 0.264625
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.34,
+          0.9,
+          0.0,
+          0.021
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.091,
+        "best_continuous_quiet_s": 1.24,
+        "mean_failed_fraction_when_complete": 0.273375
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.34,
+          0.9,
+          0.1,
+          0.012
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.043000000000000003,
+        "best_continuous_quiet_s": 1.621,
+        "mean_failed_fraction_when_complete": 0.32884375
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.36,
+          0.83,
+          0.14,
+          0.02
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.123,
+        "best_continuous_quiet_s": 1.478,
+        "mean_failed_fraction_when_complete": 0.3305625
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.36,
+          1.0,
+          0.04,
+          0.024
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.5720000000000001,
+        "best_continuous_quiet_s": 1.2570000000000001,
+        "mean_failed_fraction_when_complete": 0.29390625
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.38,
+          1.08,
+          0.12,
+          0.021
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.11,
+        "best_continuous_quiet_s": 0.912,
+        "mean_failed_fraction_when_complete": 0.33484375
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.42,
+          0.65,
+          0.14,
+          0.024
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.124,
+        "best_continuous_quiet_s": 1.166,
+        "mean_failed_fraction_when_complete": 0.34134375
+      },
+      {
+        "parameters": [
+          25,
+          4,
+          true,
+          0.458,
+          1.0,
+          0.0,
+          1.0
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.106,
+        "best_continuous_quiet_s": 1.219,
+        "mean_failed_fraction_when_complete": 0.2844375
+      },
+      {
+        "parameters": [
+          32,
+          3,
+          false,
+          0.38,
+          0.76,
+          0.1,
+          0.022
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.127,
+        "best_continuous_quiet_s": 2.656,
+        "mean_failed_fraction_when_complete": 0.2960625
+      },
+      {
+        "parameters": [
+          40,
+          0,
+          false,
+          0.29,
+          0.72,
+          0.13,
+          0.021
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.26,
+        "best_continuous_quiet_s": 2.142,
+        "mean_failed_fraction_when_complete": 0.3603125
+      },
+      {
+        "parameters": [
+          50,
+          0,
+          false,
+          0.35,
+          0.85,
+          0.11,
+          0.017
+        ],
+        "completed": 4,
+        "terminal_quiet_passes": 0,
+        "minimum_terminal_quiet_s": 0.0,
+        "best_terminal_quiet_s": 0.031,
+        "best_continuous_quiet_s": 1.44,
+        "mean_failed_fraction_when_complete": 0.31990625
+      }
+    ]
+  }
+}
