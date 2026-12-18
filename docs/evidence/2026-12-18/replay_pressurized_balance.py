@@ -82,9 +82,15 @@ def matched_course(turn):
 class AnchoredCourseFeedback(CourseFeedback):
     """Follow a moving position reference with the tuned stop feedback."""
 
-    def __init__(self, trial, checkpoint, course, lead_s):
+    def __init__(self, trial, checkpoint, course, lead_s, velocity_fraction):
         super().__init__(trial, checkpoint, course)
         self.lead_s = lead_s
+        gain = 0.5 * (self.gain + self.rest["k"])
+        # Both velocity errors are in the path frame. Shift their common-duty
+        # reference together while retaining the tuned differential correction.
+        self.forward_velocity_gain = velocity_fraction * np.mean(
+            gain[:, self.nv] + gain[:, self.nv + self.sphere_rate]
+        )
         self.anchor_origin = None
 
     def command_on_course(self, encoder, drive, elapsed):
@@ -112,7 +118,7 @@ class AnchoredCourseFeedback(CourseFeedback):
         )
         if self.anchor_origin is None:
             self.anchor_origin = self.stop_anchor.copy()
-        return duty
+        return duty + self.forward_velocity_gain * speed
 
 
 class LearnedBalance:
@@ -203,6 +209,7 @@ def replay(
     course=None,
     transfer_load=False,
     anchor_lead=None,
+    velocity_fraction=0.0,
 ):
     m, d = rig.model, rig.data
     state, target, attitude, initial_loads, initial_collision = prepared
@@ -219,7 +226,9 @@ def replay(
         if anchor_lead is None:
             policy = CourseFeedback(nominal, checkpoint, course=course or Stop())
         else:
-            policy = AnchoredCourseFeedback(nominal, checkpoint, course, anchor_lead)
+            policy = AnchoredCourseFeedback(
+                nominal, checkpoint, course, anchor_lead, velocity_fraction
+            )
     elif label == "learned_mjx":
         weights = json.loads(LEARNED.read_bytes())["pose_weighted_gpu"][
             "selected_weights"
@@ -458,7 +467,17 @@ def replay(
 
 
 def run_group(job):
-    scenario, dt, duration, out, labels, turn, brake_gains, anchor_lead = job
+    (
+        scenario,
+        dt,
+        duration,
+        out,
+        labels,
+        turn,
+        brake_gains,
+        anchor_lead,
+        velocity_fraction,
+    ) = job
     rig = ReleaseRig(dt, 2, pressure_pa=scenario.pressure_pa)
     prepared = prepared_release(rig, scenario)
     course = matched_course(turn) if turn else None
@@ -476,6 +495,7 @@ def run_group(job):
                 course=course,
                 brake_gains=brake_gains,
                 anchor_lead=anchor_lead,
+                velocity_fraction=velocity_fraction,
             )
         rows.append(row)
         print(json.dumps(row), flush=True)
@@ -500,6 +520,12 @@ def main():
         type=float,
         help="move the stop target instead of switching controllers",
     )
+    parser.add_argument(
+        "--anchor-velocity-fraction",
+        type=float,
+        default=0.0,
+        help="signed fraction of the stopped controller's common velocity gains used for tracking",
+    )
     args = parser.parse_args()
     if not np.isfinite(args.seconds) or args.seconds < 0.02:
         parser.error("Use a finite observation of at least one control period.")
@@ -512,6 +538,12 @@ def main():
     ):
         parser.error(
             "The moving stop target needs a course and a finite nonnegative lead."
+        )
+    if not -1.0 <= args.anchor_velocity_fraction <= 1.0 or (
+        args.anchor_velocity_fraction and args.anchor_lead is None
+    ):
+        parser.error(
+            "The velocity fraction must be in [-1, 1] and needs a moving stop target."
         )
     stop_profile = None
     brake_gains = None
@@ -531,7 +563,7 @@ def main():
     dt = 0.00025 if args.refined else 0.0005
     labels = MODELS
     jobs = [
-        (variant, dt, args.seconds, args.out, labels, 0.0, brake_gains, None)
+        (variant, dt, args.seconds, args.out, labels, 0.0, brake_gains, None, 0.0)
         for variant in variants
     ]
     if args.course:
@@ -545,6 +577,7 @@ def main():
                 turn,
                 brake_gains,
                 args.anchor_lead,
+                args.anchor_velocity_fraction,
             )
             for side, seed, turn in (("left", 730218, 12.0), ("right", 730219, -12.0))
         ]
@@ -565,6 +598,7 @@ def main():
                 seconds=args.seconds,
                 stop_profile=stop_profile,
                 anchor_lead_s=args.anchor_lead,
+                anchor_velocity_fraction=args.anchor_velocity_fraction,
                 results=rows,
             ),
             indent=2,

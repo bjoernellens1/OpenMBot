@@ -15,7 +15,8 @@ from sim.mujoco.ball_course import FIRST_SPEED
 
 
 def run_trial(job):
-    scenario, lead, brake_gains, seconds = job
+    scenario, profile, brake_gains, seconds = job
+    lead, velocity_fraction = profile
     rig, prepared = rig_state(scenario, 0.0005)
     row = replay(
         rig,
@@ -27,8 +28,9 @@ def run_trial(job):
         course=matched_course(12.0),
         brake_gains=brake_gains,
         anchor_lead=lead,
+        velocity_fraction=velocity_fraction,
     )
-    return row | {"anchor_lead_s": lead}
+    return row | {"anchor_lead_s": lead, "velocity_fraction": velocity_fraction}
 
 
 def main():
@@ -36,11 +38,20 @@ def main():
     parser.add_argument("--stop-report", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--workers", default=4, type=int)
+    parser.add_argument(
+        "--velocity",
+        action="store_true",
+        help="screen velocity feedback with a 1.5 s position lead",
+    )
     args = parser.parse_args()
     stop = json.loads(args.stop_report.read_bytes())
     finalist = stop["finalists"][0]
     gains = stop["training"][finalist]["gains"]
-    profiles = (None, 0.0, 0.5, 1.5, 3.0)
+    profiles = [(None, 0.0)]
+    if args.velocity:
+        profiles.extend((1.5, fraction) for fraction in (-0.75, -0.40, 0.0, 0.40, 0.75))
+    else:
+        profiles.extend((lead, 0.0) for lead in (0.0, 0.5, 1.5, 3.0))
     seconds = 9.0
     args.out.mkdir(parents=True, exist_ok=False)
     jobs = product(TRAIN[:2], profiles, (gains,), (seconds,))
@@ -51,13 +62,18 @@ def main():
             print(
                 row["scenario"],
                 row["anchor_lead_s"],
+                row["velocity_fraction"],
                 row["reason"],
                 row["measured_forward_speed_mps"][0],
                 flush=True,
             )
     scores = []
-    for lead in profiles:
-        rows = [r for r in results if r["anchor_lead_s"] == lead]
+    for lead, fraction in profiles:
+        rows = [
+            r
+            for r in results
+            if (r["anchor_lead_s"], r["velocity_fraction"]) == (lead, fraction)
+        ]
         kept = sum(
             r["both_tyres_supported_s"] >= 0.99 * seconds
             and r["reason"] == "window_complete"
@@ -69,7 +85,9 @@ def main():
             -max(abs(v - FIRST_SPEED) for v in rates),
             -float(np.mean([r["peak_path_error_m"] for r in rows])),
         ]
-        scores.append({"anchor_lead_s": lead, "score": score})
+        scores.append(
+            {"anchor_lead_s": lead, "velocity_fraction": fraction, "score": score}
+        )
     report = dict(
         mujoco=mujoco.__version__,
         timestep_s=0.0005,

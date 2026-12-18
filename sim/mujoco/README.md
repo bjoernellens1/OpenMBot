@@ -524,6 +524,22 @@ PYTHONPATH=. python docs/evidence/2026-12-18/compare_pressurized_timesteps.py \
 
 [Timestep and placement comparison](../../docs/evidence/2026-12-18/stock-pressurized-shell-timestep-and-load-transfer.json)
 
+After guided weight transfer at nominal pressure, the ball moved about
+10.7 cm forward during the release and capture. The signed common-duty
+pulses changed the final displacement by at most 0.15 mm relative to the
+zero-pulse control at the same timestep. The position-target screen also
+showed little movement under a continuing command. In the 600 mm nominal
+reference, the common-duty gains on chassis and ball position sum to
+0.125 duty per metre. The gains on their forward velocities sum to 12.945
+duty per m/s. The next launch screen retains the stopped controller's
+steering correction and searches a signed common-duty velocity reference.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_course.py \
+  --velocity --stop-report /tmp/mbot-shell-stop/stop.json \
+  --out /tmp/mbot-shell-velocity-launch
+```
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized
