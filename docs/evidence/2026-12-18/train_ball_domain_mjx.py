@@ -26,7 +26,8 @@ from sim.mujoco.ball_learning import (
 )
 
 
-def material_batch(worlds, writes, *, hold_position, anchored_feedback=False):
+def material_batch(worlds, writes, *, hold_position, anchored_feedback=False,
+                   pose_reward_fraction=0.):
     models = [model for _, model, _, _ in worlds]
     if any(model.nhfield for model in models):
         raise ValueError(
@@ -57,6 +58,7 @@ def material_batch(worlds, writes, *, hold_position, anchored_feedback=False):
         writes,
         hold_position=hold_position,
         anchored_feedback=anchored_feedback,
+        pose_reward_fraction=pose_reward_fraction,
     )
     releases = jax.vmap(episode, in_axes=(None, 0, 0, None, None))
     candidates = jax.vmap(releases, in_axes=(None, None, None, 0, None))

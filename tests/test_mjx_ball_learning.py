@@ -194,6 +194,15 @@ def test_raw_tick_preserves_delay_slew_and_braking():
             np.testing.assert_allclose(state[2], drive.duty, atol=2e-8)
 
 
+def test_stationary_pose_quality_penalizes_motion_and_heading():
+    quality = ball_learning.stationary_pose_quality
+    zero = np.zeros(2)
+    assert quality(np, 0., zero, zero, 0.) == pytest.approx(1.)
+    assert quality(np, 0., zero, np.array((0., -.02)), 0.) == pytest.approx(.5)
+    assert quality(np, np.deg2rad(5.), zero, zero, 0.) == pytest.approx(.5)
+    assert quality(np, 0., np.array((.05, 0.)), zero, np.deg2rad(4.)) == pytest.approx(1./3.)
+
+
 def test_policy_observation_ignores_ball_and_world_translation():
     qpos = np.zeros(20)
     qpos[3], qpos[9], qpos[16] = 1., 1., 1.

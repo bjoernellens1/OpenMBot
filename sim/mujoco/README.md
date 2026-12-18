@@ -399,6 +399,18 @@ tyre support from 1.69 s to 1.79 s while increasing heading error. All
 [First native transfer and contact measurements](../../docs/evidence/2026-12-18/stock-oval-mjx-first-transfer.json)
 · [Matched rolling-release replay](../../docs/evidence/2026-12-18/stock-oval-mjx-first-transfer.mp4)
 
+The five-generation survival-weighted run evaluated 720 GPU rollouts. Its
+native finalist lost support in every 30 s holdout. Scoring the same native
+candidate trajectories with position, heading and low motion selected a
+different controller. Its median peak heading excursion was 27.8° versus
+37.4° for the survival-selected controller. All holdouts lost support in
+both arms. Use `--pose-reward-fraction .85` to apply the stronger pose score
+to GPU training. A 288-rollout continuation with that score reduced the
+median native heading excursion from 41.8° to 23.9° relative to the original
+initializer. All 12 holdouts lost support before 30 s.
+[Reward comparison](../../docs/evidence/2026-12-18/stock-oval-hold-reward-followup.json)
+· [Paired GPU policy replay](../../docs/evidence/2026-12-18/stock-oval-mjx-pose-reward.mp4)
+
 The pressurized shell fixture in MuJoCo 4.2 resolves deformation under a
 50 mm drop and under a separately loaded stock tyre. IPC treats the static
 floor. The moving tyre uses the constraint contact solver. Material

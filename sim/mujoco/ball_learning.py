@@ -77,13 +77,25 @@ def _anchor_observation(xp, features, qpos, qvel, encoder, origin, yaw, previous
     return xp.concatenate((features, xp.stack((10. * yaw, travel)))), yaw, rate
 
 
-def make_balance_episode(trial, writes, *, hold_position=False, anchored_feedback=False):
+def stationary_pose_quality(xp, yaw, displacement, ball_velocity, yaw_rate):
+    """Score the stopped task by the ball and chassis motion in floor coordinates."""
+    cost = ((yaw / xp.deg2rad(5.))**2 + xp.sum((displacement / .05)**2) +
+            xp.sum((ball_velocity / .02)**2) + (yaw_rate / xp.deg2rad(4.))**2)
+    return 1. / (1. + cost)
+
+
+def make_balance_episode(trial, writes, *, hold_position=False, anchored_feedback=False,
+                         pose_reward_fraction=0.):
     """Build a single episode using a model with the trial's robot topology."""
     addresses = jnp.asarray(trial.wheel_angles)
     rates = jnp.asarray(trial.wheel_rates)
     advance = raw_tick(trial.drive)
     cap = trial.plant.duty_limit
     left, right, caster = trial.supports
+    sphere_rate = int(trial.model.joint("sphere_free").dofadr[0])
+    score_pose = pose_reward_fraction > 0.
+    if not 0. <= pose_reward_fraction <= 1. or (score_pose and not hold_position):
+        raise ValueError("A pose reward fraction must be in [0, 1] and needs hold_position.")
 
     def support(data):
         contact = data._impl.contact
@@ -136,7 +148,14 @@ def make_balance_episode(trial, writes, *, hold_position=False, anchored_feedbac
                 )
                 displacement = data.qpos[trial.ball_qpos:trial.ball_qpos+2] - origin
                 cost += (yaw_error / jnp.deg2rad(5.))**2 + jnp.sum((displacement / .05)**2)
-            reward += jnp.where(live, .2*jnp.exp(-cost) - .01*jnp.sum(command**2), 0.)
+            quality = .2*jnp.exp(-cost)
+            if score_pose:
+                pose = stationary_pose_quality(
+                    jnp, yaw_error, displacement, data.qvel[sphere_rate:sphere_rate+2],
+                    data.qvel[5],
+                )
+                quality = (1.-pose_reward_fraction)*quality + pose_reward_fraction*pose
+            reward += jnp.where(live, quality - .01*jnp.sum(command**2), 0.)
             return data, motor, encoder, live, ticks, reward, yaw, previous_rate
 
         def pending(state):
@@ -152,7 +171,8 @@ def make_balance_episode(trial, writes, *, hold_position=False, anchored_feedbac
         # Account for the final post-integration pose in the hold duration.
         valid_end = support(mjx.forward(model, data))
         ticks = jnp.maximum(0, ticks - (live & ~valid_end))
-        return ticks * SHIELD_DT, (ticks + reward*TICKS_PER_WRITE) * SHIELD_DT
+        return (ticks * SHIELD_DT,
+                ((1.-pose_reward_fraction)*ticks + reward*TICKS_PER_WRITE) * SHIELD_DT)
 
     return rollout
 
@@ -216,7 +236,7 @@ def native_replay(trial, weights, angle, duration, *, feedback_offset=None, trac
     ball_start = data.xpos[trial.sphere, :2].copy()
     chassis_frame = data.xmat[trial.chassis]
     previous_yaw = atan2(chassis_frame[3], chassis_frame[0])
-    heading = peak_heading = quiet = peak_drift = 0.
+    heading = peak_heading = quiet = peak_drift = pose_quality_s = posture_quality_s = duty_cost_s = 0.
     sphere_rate = int(model.joint("sphere_free").dofadr[0])
     displacement = np.zeros(2)
     for tick in range(round(duration / SHIELD_DT)):
@@ -259,13 +279,23 @@ def native_replay(trial, weights, angle, duration, *, feedback_offset=None, trac
         calm = (np.linalg.norm(data.qvel[sphere_rate:sphere_rate+2]) < .02 and
                 abs(degrees(heading)) < 5. and abs(degrees(data.qvel[5])) < 4.)
         quiet = quiet+SHIELD_DT if calm else 0.
+        if tick % TICKS_PER_WRITE == TICKS_PER_WRITE-1:
+            pose_quality_s += WRITE_DT * stationary_pose_quality(
+                np, heading, displacement, data.qvel[sphere_rate:sphere_rate+2], data.qvel[5],
+            )
+            posture_cost = .2*features[1]**2 + .07*features[2]**2 + .02*np.sum(features[3:6]**2)
+            posture_cost += (heading / np.deg2rad(5.))**2 + np.sum((displacement / .05)**2)
+            posture_quality_s += WRITE_DT * .2*np.exp(-posture_cost)
+            duty_cost_s += WRITE_DT * .01*np.sum(command**2)
         count += 1
     return {"start_deg": list(angle), "hold_s": count * SHIELD_DT, "reason": reason,
             "peak_abs_roll_deg": np.rad2deg(peak),
             "heading_change_deg": degrees(heading),
             "peak_abs_heading_change_deg": degrees(peak_heading),
             "sphere_displacement_m": float(np.linalg.norm(displacement)),
-            "peak_drift_m": peak_drift, "terminal_quiet_s": quiet}
+            "peak_drift_m": peak_drift, "terminal_quiet_s": quiet,
+            "pose_quality_s": pose_quality_s, "posture_quality_s": posture_quality_s,
+            "duty_cost_s": duty_cost_s}
 
 
 def write_report(path, report):

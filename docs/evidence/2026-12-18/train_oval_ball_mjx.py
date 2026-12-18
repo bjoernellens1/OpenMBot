@@ -67,10 +67,28 @@ def make_worlds(materials, rng, releases):
     return cases, worlds
 
 
-def train(batch, report, out, *, rng, population, generations):
+def robust_fitness(values, axis=-1):
+    return (
+        0.4 * np.mean(values, axis=axis)
+        + 0.4 * np.quantile(values, 0.25, axis=axis)
+        + 0.2 * np.min(values, axis=axis)
+    )
+
+
+def native_fitness(row, pose_fraction):
+    return (
+        (1 - pose_fraction) * (row["hold_s"] + row["posture_quality_s"])
+        + pose_fraction * row["pose_quality_s"]
+        - row["duty_cost_s"]
+    )
+
+
+def train(batch, report, out, *, rng, population, generations, initializer=None):
     baseline = np.pad(seeded_weights(300), ((0, 0), (0, len(ANCHOR_FEATURES))))
     anchor = baseline.copy()
     anchor[0, -1], anchor[1, -2] = 0.005, -0.012
+    if initializer is not None:
+        anchor = np.asarray(initializer, dtype=np.float32)
     mean = anchor.copy()
     spread = np.full_like(mean, 0.06)
     spread[:, 0] = 0.012
@@ -87,11 +105,7 @@ def train(batch, report, out, *, rng, population, generations):
         hold, fitness = (np.asarray(value) for value in batch(proposals))
         hold = hold.transpose((1, 0, 2)).reshape(population, -1)
         fitness = fitness.transpose((1, 0, 2)).reshape(population, -1)
-        score = (
-            0.4 * fitness.mean(axis=1)
-            + 0.4 * np.quantile(fitness, 0.25, axis=1)
-            + 0.2 * fitness.min(axis=1)
-        )
+        score = robust_fitness(fitness, axis=1)
         order = np.argsort(-score, kind="stable")
         leader = order[0]
         if score[leader] > best_score:
@@ -163,7 +177,9 @@ def rank(rows, duration):
     ]
 
 
-def verify_all(training, heldout, candidates, out, *, workers):
+def verify_all(
+    training, heldout, candidates, out, *, workers, pose_reward_fraction=0.0
+):
     # Rank candidate changes on the training shapes at a finer solver step.
     train_jobs = []
     for (name, weights), case in product(candidates.items(), training):
@@ -181,11 +197,28 @@ def verify_all(training, heldout, candidates, out, *, workers):
         max_workers=workers, mp_context=multiprocessing.get_context("spawn")
     ) as pool:
         native = list(pool.map(verify, train_jobs))
-        scores = {
-            name: rank([row for row in native if row["name"] == name], 4.0)
-            for name in candidates
+        groups = {
+            name: [row for row in native if row["name"] == name] for name in candidates
         }
-        winner = max(scores, key=scores.get)
+        scores = {name: rank(rows, 4.0) for name, rows in groups.items()}
+        pose_scores = {}
+        if pose_reward_fraction:
+            pose_scores = {
+                name: float(
+                    robust_fitness(
+                        [native_fitness(row, pose_reward_fraction) for row in rows]
+                    )
+                )
+                for name, rows in groups.items()
+            }
+        winner = max(
+            scores,
+            key=lambda name: (
+                *scores[name][:2],
+                pose_scores.get(name, 0.0),
+                *scores[name][2:],
+            ),
+        )
         trace_dir = out / "holdout-traces"
         trace_dir.mkdir()
         long_jobs = []
@@ -211,6 +244,7 @@ def verify_all(training, heldout, candidates, out, *, workers):
         held = list(pool.map(verify, long_jobs))
     result = dict(
         training_rank=scores,
+        training_pose_fitness=pose_scores,
         selected=winner,
         native_training=native,
         heldout_summary={
@@ -243,6 +277,17 @@ def main():
     parser.add_argument("--writes", type=int, default=120)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=728815)
+    parser.add_argument(
+        "--pose-reward-fraction",
+        type=float,
+        default=0.0,
+        help="trade survival credit for floor position, heading and motion credit",
+    )
+    parser.add_argument(
+        "--initializer",
+        type=Path,
+        help="JSON file containing a 2-by-13 policy weight array",
+    )
     args = parser.parse_args()
     if (
         args.population < 4
@@ -252,6 +297,18 @@ def main():
         parser.error(
             "Use a positive run length, at least four policies, and two releases."
         )
+    if not 0.0 <= args.pose_reward_fraction <= 1.0:
+        parser.error("Use a pose reward fraction in [0, 1].")
+    initializer = None
+    if args.initializer:
+        initializer = np.asarray(
+            json.loads(args.initializer.read_bytes()), dtype=np.float32
+        )
+        if (
+            initializer.shape != (2, len(FEATURE_NAMES) + len(ANCHOR_FEATURES))
+            or not np.isfinite(initializer).all()
+        ):
+            parser.error("Use a finite 2-by-13 policy weight array.")
     if jax.default_backend() not in ("rocm", "gpu", "cuda"):
         parser.error("A GPU backend is required.")
     args.out.mkdir(parents=True, exist_ok=False)
@@ -261,7 +318,11 @@ def main():
     register_ellipsoid_contacts()
     cases, worlds = make_worlds(domain["training"], rng, args.releases)
     batch = material_batch(
-        worlds, args.writes, hold_position=True, anchored_feedback=True
+        worlds,
+        args.writes,
+        hold_position=True,
+        anchored_feedback=True,
+        pose_reward_fraction=args.pose_reward_fraction,
     )
     report = dict(
         backend=jax.default_backend(),
@@ -272,6 +333,8 @@ def main():
         population=args.population,
         episodes_per_generation=args.population * len(worlds) * args.releases,
         horizon_s=args.writes * WRITE_DT,
+        pose_reward_fraction=args.pose_reward_fraction,
+        search_initializer=initializer.tolist() if initializer is not None else None,
         cases=cases,
         generations=[],
     )
@@ -286,8 +349,16 @@ def main():
         rng=rng,
         population=args.population,
         generations=args.generations,
+        initializer=initializer,
     )
-    verify_all(cases, heldout, candidates, args.out, workers=args.workers)
+    verify_all(
+        cases,
+        heldout,
+        candidates,
+        args.out,
+        workers=args.workers,
+        pose_reward_fraction=args.pose_reward_fraction,
+    )
 
 
 if __name__ == "__main__":

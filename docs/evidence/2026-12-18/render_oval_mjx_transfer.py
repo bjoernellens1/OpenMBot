@@ -14,10 +14,15 @@ from sim.mujoco.ball_balance import Ball, sphere_model
 
 
 def render(results, holdout, output):
-    report = json.loads((results / "native.json").read_bytes())
+    native_report = results / "native.json"
+    if native_report.is_file():
+        report = json.loads(native_report.read_bytes())
+    else:
+        report = json.loads((results / "comparison.json").read_bytes())
     cases = json.loads(holdout.read_bytes())["cases"]
     rows = report["native_holdout"]
-    selected = report["selected"]
+    selected = report.get("selected", "pose")
+    baseline = "survival" if "selected_candidates" in report else "initializer"
     moving_rows = [row for row in rows if any(row["release_velocity_xy_mps"])]
     if selected == "initializer":
         title = "Oval-ball release with the retained controller"
@@ -30,17 +35,29 @@ def render(results, holdout, output):
         pair = ((rest, "Released from rest"), (moving, "Released while rolling"))
     else:
         title = "Native replay of oval-ball recovery"
-        ready = {
-            row["case"]: row for row in moving_rows if row["name"] == "initializer"
-        }
-        learned = max(
-            (row for row in moving_rows if row["name"] == selected),
-            key=lambda row: abs(row["hold_s"] - ready[row["case"]]["hold_s"]),
-        )
-        pair = (
-            (ready[learned["case"]], "Initial controller"),
-            (learned, "MJX-trained controller"),
-        )
+        ready = {row["case"]: row for row in moving_rows if row["name"] == baseline}
+        comparisons = [row for row in moving_rows if row["name"] == selected]
+        if baseline == "survival":
+            title = "What the reward changes on a rolling ball"
+            metric = "peak_abs_heading_change_deg"
+            comparisons.sort(key=lambda row: ready[row["case"]][metric] - row[metric])
+            learned = comparisons[len(comparisons) // 2]
+            labels = ("Survival-weighted selection", "Position and heading selection")
+        else:
+            if report.get("training_pose_fitness"):
+                title = "After training for heading and position"
+                metric = "peak_abs_heading_change_deg"
+                comparisons.sort(
+                    key=lambda row: ready[row["case"]][metric] - row[metric]
+                )
+                learned = comparisons[len(comparisons) // 2]
+            else:
+                learned = max(
+                    comparisons,
+                    key=lambda row: abs(row["hold_s"] - ready[row["case"]]["hold_s"]),
+                )
+            labels = ("Initial controller", "MJX-trained controller")
+        pair = ((ready[learned["case"]], labels[0]), (learned, labels[1]))
     case = next(row for row in cases if row["case"] == pair[0][0]["case"])
     ball = Ball(**case["ball"], axis_scale=case["axis_scale"])
     model = sphere_model(ball, 0.0005, visuals=True, paint_ribs=True)
@@ -130,6 +147,7 @@ def render(results, holdout, output):
                     14 + column * 624,
                     now,
                     label,
+                    show_heading=True,
                 )
             draw.line((0, 616, SIZE[0], 616), fill="#445b71", width=2)
             draw.text(

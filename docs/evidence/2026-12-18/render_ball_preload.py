@@ -45,7 +45,20 @@ def connector(scene, start, end, radius, rgba):
     scene.ngeom += 1
 
 
-def panel(draw, frame, renderer, model, data, camera, trace, x, now, label):
+def panel(
+    draw,
+    frame,
+    renderer,
+    model,
+    data,
+    camera,
+    trace,
+    x,
+    now,
+    label,
+    *,
+    show_heading=False,
+):
     t, xy, rows = trace
     idx = np.clip(np.searchsorted(t, now, side="right") - 1, 0, len(t) - 1)
     row = rows[idx]
@@ -77,12 +90,17 @@ def panel(draw, frame, renderer, model, data, camera, trace, x, now, label):
     draw.text(
         (x + 10, 554), status, font=fonts(19, True), fill=MINT if supported else RED
     )
-    draw.text(
-        (x + 10, 581),
-        f"Ball center {np.linalg.norm(xy[idx]) * 100:.1f} cm from start",
-        font=fonts(18),
-        fill=DIM,
-    )
+    distance_text = f"Ball center {np.linalg.norm(xy[idx]) * 100:.1f} cm from start"
+    if show_heading:
+        w, qx, qy, qz = rows[0]["qpos"][3:7]
+        first_heading = np.arctan2(2 * (qx * qy + w * qz), 1 - 2 * (qy * qy + qz * qz))
+        heading = np.arctan2(
+            data.xmat[model.body("chassis").id, 3],
+            data.xmat[model.body("chassis").id, 0],
+        )
+        delta = (np.rad2deg(heading - first_heading) + 180.0) % 360.0 - 180.0
+        distance_text += f" · heading {delta:+.0f}°"
+    draw.text((x + 10, 581), distance_text, font=fonts(18), fill=DIM)
 
 
 def render(directory, output):
