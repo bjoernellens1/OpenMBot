@@ -429,6 +429,28 @@ stiffness, wall thickness and gauge pressure are assumed for this probe.
 · [Tyre load video](../../docs/evidence/2026-12-18/stock-tyre-loaded-shell.mp4)
 · [Solver and placement results](../../docs/evidence/2026-12-18/stock-ball-mujoco-420-placement.json)
 
+The coupled release fixture uses the stock robot and a 600 mm nominal
+pressurized shell. It fits the initial support against the settled surface
+and removes a virtual placement wrench over 320 ms. At nominal pressure,
+both driven tyres and the caster carried load before the release. Both
+tyres then stayed supported for the 0.78 s observation with zero fixture
+force. Added deformation damping reduced positive shell-to-robot contact
+work by 23% at both timesteps in the nominal pulse runs. Net interface work
+on the robot remained negative. The soft profile showed greater timestep
+sensitivity, and the caster did not carry initial load in every pressure
+profile. The pressure and membrane properties are simulated assumptions.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/release_pressurized_ball.py \
+  --pressure-pa 4000 --out /tmp/mbot-shell-release
+```
+
+The six-onset pulse screen compares each action against its unpowered
+release baseline in both damping arms. The damping-dependent change in
+chassis travel stayed below 0.1 mm at both timesteps in this screen.
+[Matched releases and timing screen](../../docs/evidence/2026-12-18/stock-pressurized-shell-robot-release.json)
+· [Coupled release video](../../docs/evidence/2026-12-18/stock-pressurized-shell-robot-release.mp4)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized

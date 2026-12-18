@@ -55,39 +55,79 @@ def add_tyre_probe(root, world):
     return {tyre.get("file"): assets[tyre.get("file")]}
 
 
-def shell(dt, subdivision, gauge_pressure_pa, ipc, wheel_load=False):
-    mesh = trimesh.creation.icosphere(subdivisions=subdivision, radius=RADIUS_M)
-    # Thin spherical membrane estimate for the prestretched starting pose.
-    strain = (
-        gauge_pressure_pa * RADIUS_M * (1.0 - POISSON) / (2.0 * THICKNESS_M * YOUNG_PA)
+def shell(
+    dt,
+    subdivision,
+    gauge_pressure_pa,
+    ipc,
+    wheel_load=False,
+    *,
+    robot=False,
+    visuals=False,
+    radius=RADIUS_M,
+    reference_gauge_pa=None,
+):
+    # Reuse the same relaxed mesh across pressure arms. The thin-membrane
+    # estimate initializes prestretch before the numerical settling phase.
+    nominal_gauge = (
+        gauge_pressure_pa if reference_gauge_pa is None else reference_gauge_pa
     )
+    strain_per_pa_m = (1.0 - POISSON) / (2.0 * THICKNESS_M * YOUNG_PA)
+    relaxed_radius = radius / (1.0 + nominal_gauge * radius * strain_per_pa_m)
+    prestretch = 1.0 - gauge_pressure_pa * relaxed_radius * strain_per_pa_m
+    if not np.isfinite(prestretch) or prestretch <= 0.0:
+        raise ValueError(
+            "The thin-membrane initialization needs positive prestretch factor."
+        )
+    inflated_radius = relaxed_radius / prestretch
+    mesh = trimesh.creation.icosphere(subdivisions=subdivision, radius=inflated_radius)
     inflated = np.asarray(mesh.vertices)
-    relaxed = inflated / (1.0 + strain)
+    relaxed = inflated * (relaxed_radius / inflated_radius)
     faces = np.asarray(mesh.faces)
     assert mesh.is_watertight and mesh.is_winding_consistent and mesh.volume > 0.0
 
-    root = ET.Element("mujoco", model="Pressurized shell drop")
-    ET.SubElement(
-        root,
-        "option",
-        timestep=str(dt),
-        gravity="0 0 0",
-        integrator="discrete",
-        solver="CG",
-        jacobian="sparse",
-        iterations="60",
-        tolerance="1e-10",
-    )
-    world = ET.SubElement(root, "worldbody")
-    ET.SubElement(
-        world,
-        "geom",
-        name="floor",
-        type="plane",
-        size="2 2 .3",
-        friction=".70 .001 .00005",
-        solref=".01 1",
-    )
+    if robot:
+        from sim.mujoco.robot_model import stock_model
+
+        if wheel_load:
+            raise ValueError("Choose the stock robot or the isolated tyre fixture.")
+        xml, assets = stock_model(dt=dt, visuals=visuals, tire_segments=192)
+        root = ET.fromstring(xml)
+        world = root.find("worldbody")
+        option = root.find("option")
+        # Ground and robot collide with the shell through separate masks.
+        option.attrib.update(
+            gravity="0 0 0",
+            integrator="discrete",
+            solver="CG",
+            jacobian="sparse",
+            iterations="60",
+            tolerance="1e-10",
+        )
+    else:
+        root = ET.Element("mujoco", model="Pressurized shell drop")
+        ET.SubElement(
+            root,
+            "option",
+            timestep=str(dt),
+            gravity="0 0 0",
+            integrator="discrete",
+            solver="CG",
+            jacobian="sparse",
+            iterations="60",
+            tolerance="1e-10",
+        )
+        world = ET.SubElement(root, "worldbody")
+        ET.SubElement(
+            world,
+            "geom",
+            name="floor",
+            type="plane",
+            size="2 2 .3",
+            friction=".70 .001 .00005",
+            solref=".01 1",
+        )
+        assets = add_tyre_probe(root, world) if wheel_load else {}
     flex = ET.SubElement(
         world,
         "flexcomp",
@@ -121,7 +161,6 @@ def shell(dt, subdivision, gauge_pressure_pa, ipc, wheel_load=False):
         contype="4",
         conaffinity="3",
     )
-    assets = add_tyre_probe(root, world) if wheel_load else {}
     model = mujoco.MjModel.from_xml_string(
         ET.tostring(root, encoding="unicode"), assets
     )
@@ -147,7 +186,7 @@ def volumes_and_areas(points, faces):
     return volume, area_vectors
 
 
-def pressurized_step(model, data, bodies, faces, inflated_volume, gauge_pressure_pa):
+def apply_pressure(data, bodies, faces, inflated_volume, gauge_pressure_pa):
     volume, areas = volumes_and_areas(data.flexvert_xpos, faces)
     if not np.isfinite(volume) or volume <= 0.0:
         raise FloatingPointError(
@@ -159,6 +198,11 @@ def pressurized_step(model, data, bodies, faces, inflated_volume, gauge_pressure
     pressure_forces = np.zeros((len(bodies), 3))
     np.add.at(pressure_forces, faces.ravel(), np.repeat(gauge * areas / 3.0, 3, axis=0))
     data.xfrc_applied[bodies, :3] = pressure_forces
+    return volume, gauge
+
+
+def pressurized_step(model, data, bodies, faces, inflated_volume, gauge_pressure_pa):
+    apply_pressure(data, bodies, faces, inflated_volume, gauge_pressure_pa)
     mujoco.mj_step(model, data)
     mujoco.mj_fwdPosition(model, data)
 
