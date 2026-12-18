@@ -5,6 +5,13 @@ From the OpenMBot repository root, with the MuJoCo environment activated:
     PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py \
         --turn left --dt .001 --noise-seed 576644 --out /tmp/ball-stop-replay
 
+For a longer randomized route on the 600 mm ball:
+
+    PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py \
+        --controller fast-roll-yaw --diameter 600 --mass 1.45 --dt .0005 \
+        --turns 24 --route-seed 714223 --pause-every 4 --pause-seconds 20 \
+        --hold-seconds 180 --noise-seed 714229 --out /tmp/ball-stop-endurance
+
 The checkpoint applies during pauses and during the final hold. Simulator pose
 and velocity are retained by native MuJoCo for scoring. The optional
 --diagnostic-teacher flag also uses simulator velocity for action labels.
@@ -13,6 +20,7 @@ That diagnostic cannot run on stock sensors alone.
 
 import argparse
 from collections import deque
+from contextlib import nullcontext
 from copy import copy
 import json
 import math
@@ -20,8 +28,10 @@ from pathlib import Path
 
 import numpy as np
 
+from replay_randomized_ball_course import RandomizedCourse, RandomizedPausedCourse
 from sim.mujoco import ball_course as course
 from sim.mujoco.ball_balance import SHIELD_DT
+from sim.mujoco.ball_compliance import INFLATABLE
 from sim.mujoco.ball_navigation import IMU_OFFSET
 from sim.mujoco.ball_stationary import WRITE_DT
 
@@ -399,11 +409,17 @@ def run(
     turns,
     first_pause_only=False,
     diagnostic_teacher=False,
+    *,
+    route=None,
+    hold_seconds=30.0,
+    ball_properties=None,
+    trace=None,
 ):
     base = course.CourseFeedback
-    route = course.PausedCourse(course.AlternatingCourse(turns, angle), 10.0)
+    if route is None:
+        route = course.PausedCourse(course.AlternatingCourse(turns, angle), 10.0)
     spans = [(s, e) for s, e, _ in route.pause_windows] + [
-        (route.stop_s, route.stop_s + 30.01)
+        (route.stop_s, route.stop_s + (hold_seconds + 0.01))
     ]
     checkpoint = json.loads(course.COURSE_CHECKPOINT.read_text())
 
@@ -523,9 +539,11 @@ def run(
             dt=dt,
             stop_window_s=spans[0][1] + 0.05 - route.stop_s
             if first_pause_only
-            else 30.0,
+            else hold_seconds,
             imu_noise=NOISE if noisy else (0.0, 0.0, 0.0),
             noise_seed=seed,
+            ball_properties=ball_properties,
+            trace=trace,
         )
     finally:
         course.CourseFeedback = base
@@ -537,12 +555,35 @@ def main():
     options.add_argument("--turn", choices=("left", "right"), default="left")
     options.add_argument("--turns", type=int, default=3)
     options.add_argument("--dt", type=float, choices=(0.001, 0.0005), default=0.001)
+    options.add_argument("--route-seed", type=int, help="use a seeded randomized route")
+    options.add_argument(
+        "--pause-every",
+        type=int,
+        default=1,
+        help="stop after this many randomized turns",
+    )
+    options.add_argument("--pause-seconds", type=float, default=10.0)
+    options.add_argument("--hold-seconds", type=float, default=30.0)
+    options.add_argument(
+        "--diameter",
+        type=int,
+        default=INFLATABLE.diameter_mm,
+        help="ball diameter in mm",
+    )
+    options.add_argument(
+        "--mass", type=float, default=INFLATABLE.mass_kg, help="ball mass in kg"
+    )
     options.add_argument("--noise-seed", type=int, default=576644)
     options.add_argument("--clean", action="store_true")
     options.add_argument(
+        "--trace",
+        action="store_true",
+        help="save the trajectory at motor write timestamps",
+    )
+    options.add_argument(
         "--first-pause-only",
         action="store_true",
-        help="end this diagnostic after the first ten-second pause",
+        help="end this diagnostic after the first pause",
     )
     options.add_argument(
         "--controller",
@@ -565,6 +606,24 @@ def main():
     args = options.parse_args()
     if args.turns < 2:
         options.error("replay requires at least two turns")
+    if args.pause_every < 1:
+        options.error("pause frequency must be positive")
+    if (
+        any(
+            not math.isfinite(value) or value <= 0.0
+            for value in (args.pause_seconds, args.hold_seconds, args.mass)
+        )
+        or args.diameter <= 0
+    ):
+        options.error("hold durations and ball dimensions must be finite and positive")
+    if args.route_seed is not None and args.route_seed < 0:
+        options.error("route seed must be nonnegative")
+    if (
+        args.route_seed is not None
+        and args.first_pause_only
+        and args.pause_every >= args.turns
+    ):
+        options.error("first-pause diagnostic requires an intermediate pause")
     if args.diagnostic_teacher and args.controller == "baseline":
         options.error(
             "the motor teacher diagnostic requires a stopped-feedback checkpoint"
@@ -581,20 +640,39 @@ def main():
     if tuning is not None:
         config = dict(config, tuned=tuning)
     angle = 90.0 if args.turn == "left" else -90.0
+    if args.route_seed is None:
+        route = course.PausedCourse(
+            course.AlternatingCourse(args.turns, angle), args.pause_seconds
+        )
+    else:
+        commands = RandomizedCourse(args.route_seed, args.turns)
+        route = RandomizedPausedCourse(commands, args.pause_seconds, args.pause_every)
     args.out.mkdir(parents=True, exist_ok=False)
-    report = run(
-        weights["lateral_velocity"],
-        weights["lateral_velocity_gain"],
-        angle,
-        args.dt,
-        args.noise_seed,
-        not args.clean,
-        args.controller,
-        config,
-        args.turns,
-        args.first_pause_only,
-        args.diagnostic_teacher,
-    )
+    trace_file = (args.out / "trace.jsonl").open("w") if args.trace else nullcontext()
+    with trace_file as trace:
+        report = run(
+            weights["lateral_velocity"],
+            weights["lateral_velocity_gain"],
+            angle,
+            args.dt,
+            args.noise_seed,
+            not args.clean,
+            args.controller,
+            config,
+            args.turns,
+            args.first_pause_only,
+            args.diagnostic_teacher,
+            route=route,
+            hold_seconds=args.hold_seconds,
+            ball_properties=dict(diameter_mm=args.diameter, mass_kg=args.mass),
+            trace=trace,
+        )
+    if args.route_seed is not None:
+        report.update(
+            route_seed=args.route_seed,
+            segments=commands.turns,
+            segment_speed_mps=commands.speeds,
+        )
     if args.first_pause_only:
         report["scope"] = "first_pause_diagnostic"
     if args.diagnostic_teacher:
