@@ -66,20 +66,22 @@ def summary(rows):
 
 
 def validation(job):
-    label, policy, cases = job
+    label, policy, cases, duration = job
     scores = summary(
-        [row for case in cases for row in native_rows(case, policy, TRAIN_ANGLES)]
+        [
+            row
+            for case in cases
+            for row in native_rows(case, policy, TRAIN_ANGLES, duration)
+        ]
     )
     return dict(source=label, **scores)
 
 
-def fit_grid(x, y, base):
-    sample = x.reshape(-1, 150, x.shape[-1])
-    i = np.arange(150)
+def fit_grid(x, y, base, lengths):
+    indices = np.arange(len(x))
+    starts = np.repeat(np.cumsum(lengths) - lengths, lengths)
     history = jnp.asarray(
-        np.concatenate(
-            [sample[:, np.maximum(0, i - lag), :] for lag in TAPS], axis=-1
-        ).reshape(len(x), -1)
+        np.concatenate([x[np.maximum(starts, indices - lag)] for lag in TAPS], axis=-1)
     )
     scale = jnp.maximum(jnp.sqrt(jnp.mean(history**2, axis=0)), 0.025)
     values = history / scale
@@ -105,15 +107,34 @@ if __name__ == "__main__":
     parser.add_argument("--linear-fit", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--verify-seconds", type=float, default=3.0)
+    parser.add_argument("--tire-segments", type=int, default=Ball.tire_segments)
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("Use at least one worker.")
+    if not np.isfinite(args.verify_seconds) or args.verify_seconds <= 0.0:
+        parser.error("Use a finite positive hold duration.")
+    if args.tire_segments < Ball.tire_segments:
+        parser.error(f"Use at least {Ball.tire_segments} tyre collision segments.")
     if jax.default_backend() not in ("rocm", "gpu", "cuda"):
         parser.error(f"GPU required, got {jax.devices()}")
     args.out.mkdir(parents=True)
     domains = json.loads(args.domain.read_text())
+    for split in ("training", "holdout"):
+        domains[split] = [
+            dict(case, ball=dict(case["ball"], tire_segments=args.tire_segments))
+            for case in domains[split]
+        ]
     with np.load(args.data / "training-stock-feedback.npz") as samples:
         x, y = samples["features"], samples["targets"]
+        if "episode_lengths" in samples:
+            lengths = samples["episode_lengths"]
+        else:
+            lengths = np.full(len(x) // 150, 150, dtype=int)
+    if np.any(lengths <= 0) or lengths.sum() != len(x) or len(y) != len(x):
+        parser.error(
+            "Training episode lengths must partition the feature and target rows."
+        )
     seed = np.pad(seeded_weights(300), ((0, 0), (0, 2)))
     seed[1, -2] = -0.012
     seed[0, -1] = 0.005
@@ -126,9 +147,10 @@ if __name__ == "__main__":
         "anchored seed": (seed, empty),
         "linear teacher fit": (previous_best, empty),
     }
-    candidates.update(fit_grid(x, y, seed))
+    candidates.update(fit_grid(x, y, seed, lengths))
     jobs = [
-        (label, weights, domains["training"]) for label, weights in candidates.items()
+        (label, weights, domains["training"], args.verify_seconds)
+        for label, weights in candidates.items()
     ]
     with ProcessPoolExecutor(
         max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")
@@ -142,7 +164,7 @@ if __name__ == "__main__":
         rows = [
             row
             for case in domains["holdout"]
-            for row in native_rows(case, policy, HOLDOUT_ANGLES)
+            for row in native_rows(case, policy, HOLDOUT_ANGLES, args.verify_seconds)
         ]
         holdout[name] = dict(
             weights=policy[0].tolist(),
@@ -154,6 +176,10 @@ if __name__ == "__main__":
         args.out / "native-teacher-history-fit.json",
         {
             "devices": [str(d) for d in jax.devices()],
+            "verify_seconds": args.verify_seconds,
+            "tire_segments": args.tire_segments,
+            "training_episodes": len(lengths),
+            "training_samples": len(x),
             "taps_motor_writes": TAPS,
             "training_ranking": compared,
             "selected_on_training": winner,

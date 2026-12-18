@@ -10451,6 +10451,101 @@
   },
   "mjx_fine_tread_followup": {
     "command": "XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONPATH=. python docs/evidence/2026-12-18/train_ball_domain_mjx.py --domain ./ball-material-native/domain-randomization.json --writes 120 --population 4 --hold-position --batch-materials --anchored-feedback --tire-segments 384 --out ./ball-material-mjx-fine-tread",
-    "scope": "Use the steering benchmark's 384-segment collision mesh in both the GPU search and the native verifier."
+    "scope": "Use the steering benchmark's 384-segment collision mesh in both the GPU search and the native verifier.",
+    "generations": [
+      {
+        "generation": 0,
+        "best_score": 2.4894583225250244,
+        "leader_support_s_by_material_and_release": [
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ],
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ],
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ]
+        ]
+      },
+      {
+        "generation": 1,
+        "best_score": 2.4897468090057373,
+        "leader_support_s_by_material_and_release": [
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ],
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ],
+          [
+            2.4000000953674316,
+            2.4000000953674316,
+            2.4000000953674316
+          ]
+        ]
+      }
+    ],
+    "selection": "initializer",
+    "native_training_ranking": [
+      {
+        "source": "initializer",
+        "controlled_starts": 0,
+        "completed_starts": 9,
+        "min_hold_s": 3.0,
+        "mean_hold_s": 3.0,
+        "peak_abs_heading_change_deg": 100.50615358563516,
+        "worst_endpoint_displacement_m": 0.12744266181422692
+      },
+      {
+        "source": "anchored seed",
+        "controlled_starts": 0,
+        "completed_starts": 8,
+        "min_hold_s": 2.879,
+        "mean_hold_s": 2.986555555555556,
+        "peak_abs_heading_change_deg": 101.59167962945737,
+        "worst_endpoint_displacement_m": 0.1961143950995297
+      }
+    ],
+    "native_holdout": {
+      "replays": {
+        "trials": 30,
+        "completed": 12,
+        "completed_with_heading_within_five_degrees": 4,
+        "worst_heading_change_deg": 94.85753194440534
+      },
+      "initializer": {
+        "trials": 30,
+        "completed": 12,
+        "completed_with_heading_within_five_degrees": 4,
+        "worst_heading_change_deg": 94.85753194440534
+      }
+    },
+    "finding": "The 384-segment GPU search selected the initializer under native heading-aware verification. It completed 12 of 30 native holdouts, including four whose heading stayed within five degrees."
+  },
+  "fine_tread_teacher_history": {
+    "scope": "Collect 12-second native feedback with the 384-segment mesh and two horizontal pushes per episode. Fit history taps without mixing observations across episode boundaries. Evaluate on ten-second native releases on the same mesh.",
+    "collect_command": "JAX_PLATFORMS=cpu PYTHONPATH=. python docs/evidence/2026-12-18/collect_ball_domain_teacher.py --domain ./ball-material-native/domain-randomization.json --workers 10 --hold-seconds 12 --tire-segments 384 --out ./ball-material-fine-corpus",
+    "fit_command": "XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONPATH=. python docs/evidence/2026-12-18/fit_ball_domain_teacher_history.py --domain ./ball-material-native/domain-randomization.json --data ./ball-material-fine-corpus --linear-fit ./ball-material-teacher-fit/native-teacher-fit.json --tire-segments 384 --verify-seconds 10 --out ./ball-material-fine-history",
+    "training": {
+      "episodes": 27,
+      "samples": 16200,
+      "completed": 27
+    },
+    "holdout": {
+      "episodes": 18,
+      "samples": 10800,
+      "completed": 18
+    }
   }
 }
