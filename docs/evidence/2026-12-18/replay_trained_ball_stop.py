@@ -6,11 +6,14 @@ From the OpenMBot repository root, with the MuJoCo environment activated:
         --turn left --dt .001 --noise-seed 576644 --out /tmp/ball-stop-replay
 
 The checkpoint applies during pauses and during the final hold. Simulator pose
-and velocity are retained by native MuJoCo for scoring.
+and velocity are retained by native MuJoCo for scoring. The optional
+--diagnostic-teacher flag also uses simulator velocity for action labels.
+That diagnostic cannot run on stock sensors alone.
 """
 
 import argparse
 from collections import deque
+from copy import copy
 import json
 import math
 from pathlib import Path
@@ -20,6 +23,7 @@ import numpy as np
 from sim.mujoco import ball_course as course
 from sim.mujoco.ball_balance import SHIELD_DT
 from sim.mujoco.ball_navigation import IMU_OFFSET
+from sim.mujoco.ball_stationary import WRITE_DT
 
 CHECKPOINT_PATH = Path(__file__).with_name(
     "stock-inflatable-stop-replay-checkpoint.json"
@@ -367,8 +371,34 @@ class Confidence:
         return float(np.clip((math.sqrt(self.var) - 0.00024) / 0.00034, 0.0, 1.0))
 
 
+def oracle_motor_duty(controller, raw_duty, delta, limit):
+    """Apply half of the ideal motor *change*, preserving the live observer state."""
+    shadow = copy(controller)
+    shadow.state = controller.state.copy()
+    original_request = shadow._stop_command()
+    entered = controller.alpha * delta
+    shadow.velocity = controller.velocity + entered
+    shadow.last_ball_velocity = controller.last_ball_velocity + entered
+    shadow.position = controller.position + 0.5 * WRITE_DT * entered
+    correction = 0.5 * ((shadow._stop_command() - original_request) @ AXES)
+    bounded_teacher = np.clip(raw_duty + correction @ AXES, -limit, limit)
+    bounded_original = np.clip(raw_duty, -limit, limit)
+    bounded_components = 0.5 * ((bounded_teacher - bounded_original) @ AXES)
+    return raw_duty + 0.5 * (bounded_components @ AXES)
+
+
 def run(
-    params, gain, angle, dt, seed, noisy, mode, config, turns, first_pause_only=False
+    params,
+    gain,
+    angle,
+    dt,
+    seed,
+    noisy,
+    mode,
+    config,
+    turns,
+    first_pause_only=False,
+    diagnostic_teacher=False,
 ):
     base = course.CourseFeedback
     route = course.PausedCourse(course.AlternatingCourse(turns, angle), 10.0)
@@ -457,6 +487,12 @@ def run(
                 self.velocity_estimator.correct(self, age, enabled=self.confidence)
             else:
                 self.velocity_estimator.correct(self, 0.0, enabled=0.0)
+            delta = None
+            if diagnostic_teacher and age is not None and age >= 0.80:
+                lateral = np.array(
+                    (-math.sin(self.heading), math.cos(self.heading), 0.0)
+                )
+                delta = ((self.trial.data.qvel[:3] - self.velocity) @ lateral) * lateral
             raw = super().command_on_course(encoder, drive, elapsed)
             self.velocity_estimator.committed(self)
             if self.trim is not None:
@@ -475,6 +511,8 @@ def run(
                     age or 0.0,
                     enabled=self.confidence if age is not None else 0.0,
                 )
+            if delta is not None:
+                raw = oracle_motor_duty(self, raw, delta, drive.duty_limit)
             return raw
 
     course.CourseFeedback = EstimatedCourse if mode != "baseline" else base
@@ -518,10 +556,19 @@ def main():
         ),
         default="fit-1-19",
     )
+    options.add_argument(
+        "--diagnostic-teacher",
+        action="store_true",
+        help="apply half the motor correction computed from simulator lateral velocity",
+    )
     options.add_argument("--out", type=Path, required=True)
     args = options.parse_args()
     if args.turns < 2:
         options.error("replay requires at least two turns")
+    if args.diagnostic_teacher and args.controller == "baseline":
+        options.error(
+            "the motor teacher diagnostic requires a stopped-feedback checkpoint"
+        )
     weights = json.loads(CHECKPOINT_PATH.read_text())
     config = dict(weights["configuration"], early_filter=weights["early_filter"])
     fast = weights.get("fast_profiles", {}).get(args.controller)
@@ -546,9 +593,15 @@ def main():
         config,
         args.turns,
         args.first_pause_only,
+        args.diagnostic_teacher,
     )
     if args.first_pause_only:
         report["scope"] = "first_pause_diagnostic"
+    if args.diagnostic_teacher:
+        report["diagnostic_motor_teacher"] = {
+            "action_gain": 0.5,
+            "requires_simulator_lateral_velocity": True,
+        }
     course.write_report(args.out / "course.json", report)
     print(json.dumps(report, indent=2))
 
