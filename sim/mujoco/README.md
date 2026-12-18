@@ -411,6 +411,16 @@ initializer. All 12 holdouts lost support before 30 s.
 [Reward comparison](../../docs/evidence/2026-12-18/stock-oval-hold-reward-followup.json)
 · [Paired GPU policy replay](../../docs/evidence/2026-12-18/stock-oval-mjx-pose-reward.mp4)
 
+A six-second MJX curriculum on 0.05–0.25% semiaxis variation still lost
+tyre support on all full-ovality native holdouts. The turn-and-return
+controller with pitch duty during the turn retained support in 3 of 12
+full-ovality releases for 30 s. All three missed the quiet-stop criterion.
+In the matched rolling witness, the ball's median speed over the final
+10 s was 0.74 mm/s and final heading was −2.5°, after a peak excursion
+of 15.5 cm.
+[Curriculum and capture measurements](../../docs/evidence/2026-12-18/stock-oval-curriculum-and-capture.json)
+· [Rolling-release recovery replay](../../docs/evidence/2026-12-18/stock-oval-rolling-turn-recovery.mp4)
+
 The pressurized shell fixture in MuJoCo 4.2 resolves deformation under a
 50 mm drop and under a separately loaded stock tyre. IPC treats the static
 floor. The moving tyre uses the constraint contact solver. Material

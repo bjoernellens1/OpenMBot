@@ -30,7 +30,7 @@ OVALITY = (0.005, 0.025)
 TILT_DEG = (0.44, -0.33)
 
 
-def make_worlds(materials, rng, releases):
+def make_worlds(materials, rng, releases, *, ovality_range=OVALITY):
     material_names = tuple(dict.fromkeys(row["contact_profile"] for row in materials))
     cases = []
     worlds = []
@@ -38,8 +38,8 @@ def make_worlds(materials, rng, releases):
         material_row = [row for row in materials if row["contact_profile"] == material][
             i
         ]
-        first = sample(material_row, rng, OVALITY)
-        others = [sample(material_row, rng, OVALITY) for _ in range(releases - 1)]
+        first = sample(material_row, rng, ovality_range)
+        others = [sample(material_row, rng, ovality_range) for _ in range(releases - 1)]
         ball = Ball(**first["ball"], axis_scale=first["axis_scale"])
         trial = Trial(ball)
         phases = [row["phase_deg"] for row in (first, *others)]
@@ -178,7 +178,14 @@ def rank(rows, duration):
 
 
 def verify_all(
-    training, heldout, candidates, out, *, workers, pose_reward_fraction=0.0
+    training,
+    heldout,
+    candidates,
+    out,
+    *,
+    workers,
+    pose_reward_fraction=0.0,
+    validation_duration=4.0,
 ):
     # Rank candidate changes on the training shapes at a finer solver step.
     train_jobs = []
@@ -190,7 +197,7 @@ def verify_all(
             strict=True,
         )
         train_jobs.extend(
-            (name, weights, case, phase, speed, angle, 4.0, 192, None)
+            (name, weights, case, phase, speed, angle, validation_duration, 192, None)
             for phase, speed, angle in releases
         )
     with ProcessPoolExecutor(
@@ -200,7 +207,9 @@ def verify_all(
         groups = {
             name: [row for row in native if row["name"] == name] for name in candidates
         }
-        scores = {name: rank(rows, 4.0) for name, rows in groups.items()}
+        scores = {
+            name: rank(rows, validation_duration) for name, rows in groups.items()
+        }
         pose_scores = {}
         if pose_reward_fraction:
             pose_scores = {
@@ -245,6 +254,7 @@ def verify_all(
     result = dict(
         training_rank=scores,
         training_pose_fitness=pose_scores,
+        native_selection_duration_s=validation_duration,
         selected=winner,
         native_training=native,
         heldout_summary={
@@ -278,6 +288,12 @@ def main():
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=728815)
     parser.add_argument(
+        "--training-ovality-scale",
+        type=float,
+        default=1.0,
+        help="scale the training semiaxis variation while keeping the held-out shapes",
+    )
+    parser.add_argument(
         "--pose-reward-fraction",
         type=float,
         default=0.0,
@@ -297,6 +313,8 @@ def main():
         parser.error(
             "Use a positive run length, at least four policies, and two releases."
         )
+    if not np.isfinite(args.training_ovality_scale) or args.training_ovality_scale < 0:
+        parser.error("Use a finite nonnegative training ovality scale.")
     if not 0.0 <= args.pose_reward_fraction <= 1.0:
         parser.error("Use a pose reward fraction in [0, 1].")
     initializer = None
@@ -316,7 +334,10 @@ def main():
     heldout = json.loads(args.holdout.read_bytes())["cases"]
     rng = np.random.default_rng(args.seed)
     register_ellipsoid_contacts()
-    cases, worlds = make_worlds(domain["training"], rng, args.releases)
+    ovality_range = tuple(bound * args.training_ovality_scale for bound in OVALITY)
+    cases, worlds = make_worlds(
+        domain["training"], rng, args.releases, ovality_range=ovality_range
+    )
     batch = material_batch(
         worlds,
         args.writes,
@@ -334,6 +355,7 @@ def main():
         episodes_per_generation=args.population * len(worlds) * args.releases,
         horizon_s=args.writes * WRITE_DT,
         pose_reward_fraction=args.pose_reward_fraction,
+        training_ovality_range=ovality_range,
         search_initializer=initializer.tolist() if initializer is not None else None,
         cases=cases,
         generations=[],
@@ -358,6 +380,7 @@ def main():
         args.out,
         workers=args.workers,
         pose_reward_fraction=args.pose_reward_fraction,
+        validation_duration=max(4.0, args.writes * WRITE_DT),
     )
 
 

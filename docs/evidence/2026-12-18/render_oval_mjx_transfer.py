@@ -22,7 +22,9 @@ def render(results, holdout, output):
     cases = json.loads(holdout.read_bytes())["cases"]
     rows = report["native_holdout"]
     selected = report.get("selected", "pose")
-    baseline = "survival" if "selected_candidates" in report else "initializer"
+    baseline = report.get(
+        "baseline", "survival" if "selected_candidates" in report else "initializer"
+    )
     moving_rows = [row for row in rows if any(row["release_velocity_xy_mps"])]
     if selected == "initializer":
         title = "Oval-ball release with the retained controller"
@@ -37,7 +39,13 @@ def render(results, holdout, output):
         title = "Native replay of oval-ball recovery"
         ready = {row["case"]: row for row in moving_rows if row["name"] == baseline}
         comparisons = [row for row in moving_rows if row["name"] == selected]
-        if baseline == "survival":
+        if "capture_witness" in report:
+            title = "Turning and settling on a rolling oval ball"
+            learned = next(
+                row for row in comparisons if row["case"] == report["capture_witness"]
+            )
+            labels = ("Original turn recovery", "Slow turn with pitch control")
+        elif baseline == "survival":
             title = "What the reward changes on a rolling ball"
             metric = "peak_abs_heading_change_deg"
             comparisons.sort(key=lambda row: ready[row["case"]][metric] - row[metric])
@@ -85,7 +93,12 @@ def render(results, holdout, output):
         )
     stop = max(trace[0][-1] for trace in traces)
     rate = np.clip(stop / 8.0, 0.4, 3.0)
-    times = np.r_[np.arange(0.0, stop, rate / FPS), np.full(40, stop)]
+    slow_until = min(3.2, stop) if "capture_witness" in report else 0.0
+    times = np.r_[
+        np.arange(0.0, slow_until, 0.70 / FPS),
+        np.arange(slow_until, stop, rate / FPS),
+        np.full(40, stop),
+    ]
     command = [
         "ffmpeg",
         "-v",
@@ -150,9 +163,10 @@ def render(results, holdout, output):
                     show_heading=True,
                 )
             draw.line((0, 616, SIZE[0], 616), fill="#445b71", width=2)
+            playback = 0.70 if now < slow_until else rate
             draw.text(
                 (22, 627),
-                f"{now:05.2f} s simulated · {rate:.2f}× playback · 10 cm floor grid · traces end at loss of support",
+                f"{now:05.2f} s simulated · {playback:.2f}× playback · 10 cm floor grid · traces end at loss of support",
                 font=fonts(17),
                 fill=DIM,
             )
