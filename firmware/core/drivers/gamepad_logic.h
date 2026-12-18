@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
-/* Pure DualShock 4 teleoperation logic: stick-to-twist mapping and the arm/disarm
+/* Pure gamepad teleoperation logic: stick-to-twist mapping and the arm/disarm
  * state machine. No ESP-IDF, Bluepad32 or heap dependency, so the host test compiles this
  * header with gcc and checks it against a Python mirror (tests/test_gamepad.py). */
 #pragma once
@@ -18,6 +18,9 @@
 #define GP_ARM_HOLD_MS 1000
 #define GP_STALE_MS 250
 #define GP_LEASE_MS 300           /* renewed at the controller report rate */
+#define GP_PRECISION_PERCENT 25
+#define GP_STANDARD_PERCENT 50
+#define GP_FULL_PERCENT 100
 
 /* Bluetooth airtime switches (docs/GAMEPAD.md "Cost and coexistence"); each is one constant. */
 #define GP_DS4_POLL_MS 10          /* DS4 input report interval; 0 keeps Bluepad32's 4 ms (250 Hz) */
@@ -38,11 +41,17 @@ static inline uint8_t gp_ds4_poll_flags(uint32_t interval_ms) {
 typedef enum { GP_DISCONNECTED, GP_DISARMED, GP_ARMED } gp_mode_t;
 typedef enum { GP_ACT_NONE, GP_ACT_ARMED, GP_ACT_DRIVE, GP_ACT_STOP, GP_ACT_DISARM } gp_action_t;
 
+static inline uint32_t gp_lightbar_rgb(gp_mode_t mode) {
+    return mode == GP_ARMED ? 0x00ff00 : (mode == GP_DISARMED ? 0xff7800 : 0);
+}
+
 typedef struct {
     gp_mode_t mode;
     bool holding;       /* L1+R1 held since hold_start_ms */
     bool need_release;  /* L1+R1 must be released before a new arm hold counts */
     bool driving;       /* the previous step requested a nonzero twist */
+    bool speed_held;    /* one speed change per D-pad press */
+    uint8_t speed_percent;
     uint32_t hold_start_ms;
     uint32_t last_report_ms;
 } gp_machine_t;
@@ -51,6 +60,7 @@ typedef struct {
     uint32_t now_ms;
     int32_t ly, rx, r2;  /* left stick Y (up is negative), right stick X, R2 analog */
     bool l1, r1, circle, ps;
+    bool speed_up, speed_down;
 } gp_input_t;
 
 typedef struct {
@@ -89,6 +99,8 @@ static inline void gp_connect(gp_machine_t *m, uint32_t now_ms) {
     m->holding = false;
     m->need_release = true;  /* buttons held while connecting never arm */
     m->driving = false;
+    m->speed_held = true;  /* ignore direction held during reconnect */
+    m->speed_percent = GP_STANDARD_PERCENT;
     m->last_report_ms = now_ms;
 }
 
@@ -113,6 +125,9 @@ static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
         return out;
     }
     m->last_report_ms = in->now_ms;
+    bool speed_pressed = in->speed_up || in->speed_down;
+    bool speed_edge = speed_pressed && !m->speed_held;
+    m->speed_held = speed_pressed;
     if (in->circle || in->ps) {
         if (m->mode == GP_ARMED) {
             out.action = GP_ACT_DISARM;
@@ -121,6 +136,13 @@ static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
         return out;
     }
     if (m->mode == GP_DISARMED) {
+        if (speed_edge && !in->l1 && !in->r1 && in->speed_up != in->speed_down) {
+            if (in->speed_up && m->speed_percent < GP_FULL_PERCENT) {
+                m->speed_percent *= 2;
+            } else if (in->speed_down && m->speed_percent > GP_PRECISION_PERCENT) {
+                m->speed_percent /= 2;
+            }
+        }
         if (!(in->l1 && in->r1)) {
             m->holding = false;
             m->need_release = false;
@@ -142,6 +164,8 @@ static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
         return out;
     }
     gp_twist(in->ly, in->rx, in->r2, &out.linear_mm_s, &out.angular_mrad_s);
+    out.linear_mm_s = out.linear_mm_s * m->speed_percent / 100;
+    out.angular_mrad_s = out.angular_mrad_s * m->speed_percent / 100;
     if (out.linear_mm_s == 0 && out.angular_mrad_s == 0) {
         out.action = m->driving ? GP_ACT_STOP : GP_ACT_NONE;
         m->driving = false;

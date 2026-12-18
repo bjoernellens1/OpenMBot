@@ -208,6 +208,12 @@ class LedFrameTests(unittest.TestCase):
     def frame(self, st, car=None, t=0, booting=False):
         return self.m.led_frame(st, car, t, booting)
 
+    def test_center_led_matches_gamepad_lightbar(self):
+        for rgb in [(255, 120, 0), (0, 255, 0)]:
+            self.assertEqual(self.frame(dict(self.net, pad_rgb=rgb)), self.lit(3, rgb))
+            self.assertEqual(self.frame(dict(self.net, pad_rgb=rgb), "BRAKE")[6:9], rgb)
+            self.assertEqual(self.frame(dict(self.net, pad_rgb=rgb, level="critical")), (255, 0, 0) * 5)
+
     def test_booting_white_sweep(self):
         white = (255, 255, 255)
         for t, led in ((0, 1), (150, 2), (300, 3), (450, 4), (600, 5), (900, 1), (1050, 2)):
@@ -416,7 +422,7 @@ class GuidanceTests(unittest.TestCase):
         return self.m.guidance(st)
 
     def test_pairing_card(self):
-        want = ["PAIR PAD", "HOLD", "SHARE+PS"]
+        want = ["PAIR PAD", "SHR/CRT", "+ PS"]
         self.assertEqual(self.g({"gamepad_pairing": True}), want + [""])  # no countdown yet
         self.assertEqual(self.g({"gamepad_pairing": True, "pair_s": 7}), want + ["7s"])
         # the pairing window outranks everything else
@@ -440,6 +446,10 @@ class GuidanceTests(unittest.TestCase):
         self.assertEqual(self.g(dict(armed, owner=3)), ["PAD OK", "HOLD", "L1+R1", "TO ARM"])
         # a TCP/driving state without pad_connected never triggers the pad rows
         self.assertIsNone(self.g({"driving": True, "owner": 2}))
+
+    def test_pad_guidance_shows_selected_limit(self):
+        self.assertEqual(self.g({"pad_connected": True, "pad_speed": 25})[0], "PAD 25%")
+        self.assertEqual(self.g({"pad_connected": True, "pad_speed": 50, "pad_armed": True})[-1], "LIM 50%")
 
     def test_maintenance_card(self):
         self.assertEqual(self.g({"maintenance": True, "maint_s": 12}),
@@ -530,7 +540,7 @@ class CollectGuidanceTests(unittest.TestCase):
         )
         self.assertTrue(st["gamepad_pairing"] is True)
         self.assertEqual(st["pair_s"], 7)
-        self.assertEqual(self.m.guidance(st), ["PAIR PAD", "HOLD", "SHARE+PS", "7s"])
+        self.assertEqual(self.m.guidance(st), ["PAIR PAD", "SHR/CRT", "+ PS", "7s"])
 
     def test_collect_pairs_from_gamepad_and_ota(self):
         def gamepad_pairing():
@@ -552,7 +562,7 @@ class CollectGuidanceTests(unittest.TestCase):
         self.assertTrue(st["ota_pending"])
         self.assertEqual(st["modules"], ["imu"])
         # pairing wins over the armed-pad and OTA rows
-        self.assertEqual(self.m.guidance(st), ["PAIR PAD", "HOLD", "SHARE+PS", "4s"])
+        self.assertEqual(self.m.guidance(st), ["PAIR PAD", "SHR/CRT", "+ PS", "4s"])
 
     def test_collect_survives_raising_optional_hooks(self):
         def boom():

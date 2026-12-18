@@ -8,6 +8,8 @@
 typedef struct {
     bool connected;
     uint8_t mode;       /* gp_mode_t: 0 disconnected, 1 disarmed, 2 armed */
+    uint8_t speed_percent;
+    uint32_t lightbar_rgb;
     uint8_t dpad;
     uint8_t misc;
     uint16_t buttons;

@@ -36,11 +36,15 @@ int main(void) {
             gp_disconnect(&m); printf("-\n");
         } else if (!strcmp(cmd, "timeout")) {
             unsigned t; scanf("%u", &t); int fired = gp_timeout(&m, t); printf("%d %d\n", fired, m.mode);
+        } else if (!strcmp(cmd, "speed")) {
+            printf("%d\n", m.speed_percent);
         } else if (!strcmp(cmd, "step")) {
             gp_input_t in = {0};
-            int l1, r1, c, ps;
-            scanf("%u %d %d %d %d %d %d %d", &in.now_ms, &in.ly, &in.rx, &in.r2, &l1, &r1, &c, &ps);
+            int l1, r1, c, ps, up, down;
+            scanf("%u %d %d %d %d %d %d %d %d %d", &in.now_ms, &in.ly, &in.rx, &in.r2,
+                   &l1, &r1, &c, &ps, &up, &down);
             in.l1 = l1; in.r1 = r1; in.circle = c; in.ps = ps;
+            in.speed_up = up; in.speed_down = down;
             gp_output_t o = gp_step(&m, &in);
             printf("%d %d %d %d\n", o.action, o.linear_mm_s, o.angular_mrad_s, m.mode);
         }
@@ -97,7 +101,8 @@ class Mirror:
             return True
         return False
 
-    def step(self, t, ly, rx, r2, l1, r1, circle, ps):
+    def step(self, t, ly, rx, r2, l1, r1, circle, ps, up, down):
+        assert not up and not down  # dedicated tests below exercise speed selection
         if self.mode == DISCONNECTED:
             return NONE, 0, 0
         self.last = t
@@ -116,6 +121,7 @@ class Mirror:
                     return ARMED, 0, 0
             return NONE, 0, 0
         lin, ang = twist(ly, rx, r2)
+        lin, ang = cdiv(lin, 2), cdiv(ang, 2)
         if lin == 0 and ang == 0:
             act = STOP if self.driving else NONE
             self.driving = False
@@ -177,8 +183,21 @@ def run_sequence(harness, events):
     return harness("\n".join(script) + "\n"), expected
 
 
-def step(t, ly=0, rx=0, r2=0, l1=0, r1=0, circle=0, ps=0):
-    return ("step", t, ly, rx, r2, l1, r1, circle, ps)
+def step(t, ly=0, rx=0, r2=0, l1=0, r1=0, circle=0, ps=0, up=0, down=0):
+    return ("step", t, ly, rx, r2, l1, r1, circle, ps, up, down)
+
+
+def test_speed_limits_apply_to_both_axes_and_boost(harness):
+    events = [("connect", 0), step(1, up=1), ("speed",), step(2), step(3, down=1),
+              ("speed",), step(4, down=1), step(5), step(6, down=1), ("speed",),
+              step(10, l1=1, r1=1), step(1010, l1=1, r1=1),
+              step(1020, ly=-512, rx=-512, r2=1023, up=1), ("speed",),
+              step(1030, circle=1), step(1040), step(1050, up=1), ("speed",),
+              step(1060), step(1070, up=1), ("speed",), step(1080), step(1090, up=1),
+              ("speed",), ("disconnect",), ("connect", 1100), ("speed",)]
+    result = harness("".join(" ".join(map(str, event)) + "\n" for event in events))
+    assert [row[0] for row in result if len(row) == 1] == [50, 25, 25, 25, 50, 100, 100, 50]
+    assert result[12] == (DRIVE, 212, 1000, ARMED_MODE)
 
 
 def test_arm_requires_one_second_hold_and_centred_sticks(harness):

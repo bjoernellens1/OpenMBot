@@ -17,6 +17,7 @@
 #include <btstack_run_loop.h>
 #include <esp_coexist.h>
 #include <gap.h>
+#include <bt/uni_bt_service.h>
 #include <bt/uni_bt_setup.h>
 #include <uni.h>
 #include <uni_utils.h>
@@ -81,6 +82,8 @@ static uint32_t now_ms(void) {
 static void publish_mode(void) {
     portENTER_CRITICAL(&state_lock);
     latest.mode = machine.mode;
+    latest.speed_percent = machine.speed_percent;
+    latest.lightbar_rgb = gp_lightbar_rgb(machine.mode);
     latest.connected = machine.mode != GP_DISCONNECTED;
     portEXIT_CRITICAL(&state_lock);
 }
@@ -115,11 +118,8 @@ static void update_lightbar(void) {
     if (active == NULL || active->report_parser.set_lightbar_color == NULL) {
         return;
     }
-    if (machine.mode == GP_ARMED) {
-        active->report_parser.set_lightbar_color(active, 0, 255, 0);
-    } else {
-        active->report_parser.set_lightbar_color(active, 255, 120, 0);
-    }
+    uint32_t color = gp_lightbar_rgb(machine.mode);
+    active->report_parser.set_lightbar_color(active, color >> 16, (color >> 8) & 0xff, color & 0xff);
     ds4_set_poll_rate();
 }
 
@@ -174,12 +174,16 @@ static void on_controller_data(uni_hid_device_t *d, uni_controller_t *ctl) {
         .r1 = (gp->buttons & BUTTON_SHOULDER_R) != 0,
         .circle = (gp->buttons & BUTTON_B) != 0,
         .ps = (gp->misc_buttons & MISC_BUTTON_SYSTEM) != 0,
+        .speed_up = (gp->dpad & DPAD_UP) != 0,
+        .speed_down = (gp->dpad & DPAD_DOWN) != 0,
     };
     gp_output_t out = gp_step(&machine, &in);
     apply_output(&out);
 
     portENTER_CRITICAL(&state_lock);
     latest.mode = machine.mode;
+    latest.speed_percent = machine.speed_percent;
+    latest.lightbar_rgb = gp_lightbar_rgb(machine.mode);
     latest.connected = true;
     latest.dpad = gp->dpad;
     latest.misc = gp->misc_buttons;
@@ -406,6 +410,8 @@ static void hci_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, ui
 static void platform_init(int argc, const char **argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
+    // The local USB API owns pairing and configuration. Keep the BLE service off.
+    uni_bt_service_set_enabled(false);
 }
 
 static void platform_on_init_complete(void) {

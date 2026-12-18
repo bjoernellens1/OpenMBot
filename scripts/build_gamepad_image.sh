@@ -14,6 +14,7 @@ set -euo pipefail
 
 # ---- pinned facts (do not change without updating docs/GAMEPAD.md and tests) ----
 BLUEPAD32_URL="https://gitlab.com/ricardoquesada/bluepad32.git"
+BLUEPAD32_MIRROR="https://github.com/ricardoquesada/bluepad32.git"
 BLUEPAD32_COMMIT="d49ff7afb30ea29317d913b1fdea4434515cfe6e"
 BTSTACK_COMMIT="9edb5d82ea6ec4466a393415d65030929330acdf"
 
@@ -84,6 +85,9 @@ fetch_bluepad32() {
   }
   note "checking out Bluepad32 $BLUEPAD32_COMMIT"
   git -C "$BLUEPAD32_DIR" fetch origin "$BLUEPAD32_COMMIT" 2>/dev/null || true
+  if ! git -C "$BLUEPAD32_DIR" cat-file -e "$BLUEPAD32_COMMIT^{commit}" 2>/dev/null; then
+    git -C "$BLUEPAD32_DIR" fetch --no-tags "$BLUEPAD32_MIRROR" "$BLUEPAD32_COMMIT"
+  fi
   git -C "$BLUEPAD32_DIR" checkout --force "$BLUEPAD32_COMMIT"
   local actual
   actual="$(git -C "$BLUEPAD32_DIR" rev-parse HEAD)"

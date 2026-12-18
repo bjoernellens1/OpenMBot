@@ -14,8 +14,8 @@
 #define HAVE_HAL_UART_BUFFERS
 #define HAVE_MALLOC
 
-/* VHCI needs controller-to-host flow control. */
-#define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
+/* Enabling host flow control on the original ESP32 prevented L2CAP replies on the CyberPi.
+ * Leave it disabled, matching the effective settings of the upstream ESP32 build. */
 
 #define ENABLE_LOG_ERROR
 #define ENABLE_PRINTF_HEXDUMP  /* hci_dump_embedded_stdout.c is compiled by the port and requires it */
