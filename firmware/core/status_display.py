@@ -891,7 +891,9 @@ def _poll_selftest():
     try:
         import selftest
 
-        selftest.poll()
+        poll = getattr(selftest, "poll", None)
+        if poll is not None:
+            poll()
     except ImportError:
         pass
     except Exception as e:
