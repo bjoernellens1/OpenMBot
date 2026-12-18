@@ -10,11 +10,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from sim.mujoco.ball_balance import Ball, Trial
-from sim.mujoco.ball_controls import imu_attitude_at_rest
 from sim.mujoco.ball_learning import (
     ANCHOR_FEATURES,
     FEATURE_NAMES,
     HELD_OUT,
+    balance_pitch_target,
     make_balance_episode,
     make_rollout,
     make_training_model,
@@ -67,7 +67,7 @@ def material_batch(worlds, writes, *, hold_position, anchored_feedback=False):
     motors = jax.tree.map(
         lambda *arrays: jnp.stack(arrays), *(world[3] for world in worlds)
     )
-    pitch = jnp.asarray([float(imu_attitude_at_rest(world[0])[1]) for world in worlds])
+    pitch = jnp.asarray([balance_pitch_target(world[0]) for world in worlds])
 
     @jax.jit
     def batch(weights):

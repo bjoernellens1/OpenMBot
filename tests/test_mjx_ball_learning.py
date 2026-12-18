@@ -131,6 +131,53 @@ def test_static_roll_launch_recovers_and_holds_from_zero_inward_rate(roll_deg):
     assert report["terminal_quiet_s"] >= 2.
 
 
+@pytest.mark.parametrize("kind", ("box", "mesh"))
+def test_mjx_oval_ball_convex_contact_matches_native(kind, monkeypatch):
+    from mujoco import MjData, MjModel, mj_forward
+    from mujoco import mjx
+    from mujoco.mjx._src import collision_driver
+    from scipy.spatial.transform import Rotation
+
+    from sim.mujoco.mjx_ellipsoid import register_ellipsoid_contacts
+
+    monkeypatch.setattr(collision_driver, "_COLLISION_FUNC", collision_driver._COLLISION_FUNC.copy())
+    register_ellipsoid_contacts()
+    size = (.30, .28, .26)
+    rotation = Rotation.from_euler("yz", (27., -13.), degrees=True)
+    orientation = " ".join(map(str, rotation.as_quat(scalar_first=True)))
+    extent = np.linalg.norm(np.asarray(size) * rotation.as_matrix()[0])
+    x = extent - .001 + .025
+    if kind == "box":
+        obstacle = f'<geom name="obstacle" type="box" pos="{x} 0 0" size=".025 .4 .4"/>'
+    else:
+        obstacle = f'<geom name="obstacle" type="mesh" pos="{x} 0 0" mesh="wall"/>'
+    native = MjModel.from_xml_string(f"""
+      <mujoco>
+        <asset>
+          <mesh name="wall" vertex="-.025 -.4 -.4 -.025 -.4 .4 -.025 .4 -.4 -.025 .4 .4
+                                   .025 -.4 -.4 .025 -.4 .4 .025 .4 -.4 .025 .4 .4"/>
+        </asset>
+        <worldbody>
+          {obstacle}
+          <body quat="{orientation}">
+            <freejoint/>
+            <geom name="ball" type="ellipsoid" size=".30 .28 .26"/>
+          </body>
+        </worldbody>
+        <contact><pair geom1="ball" geom2="obstacle"/></contact>
+      </mujoco>""")
+    raw = MjData(native)
+    mj_forward(native, raw)
+    model = mjx.put_model(native, impl="jax")
+    data = mjx.put_data(native, raw, impl="jax")
+    result = jax.jit(mjx.forward)(model, data)._impl.contact
+    assert raw.ncon == 1
+    assert float(result.dist[0]) == pytest.approx(raw.contact[0].dist, abs=1e-5)
+    np.testing.assert_allclose(result.frame[0, 0], np.asarray(raw.contact[0].frame).reshape(3, 3)[0],
+                               atol=1e-4)
+    np.testing.assert_allclose(result.pos[0], raw.contact[0].pos, atol=1e-4)
+
+
 def test_raw_tick_preserves_delay_slew_and_braking():
     drive = ShieldDrive(MotorPlant(duty_limit=.23))
     state = snapshot(drive)

@@ -68,7 +68,12 @@ def panel(draw, frame, renderer, model, data, camera, trace, x, now, label):
     frame.paste(Image.fromarray(renderer.render()), (x, 118))
     draw.text((x + 10, 87), label, font=fonts(21, True), fill=WHITE)
     supported = row["support"] >= 0 and row["support"] & 3 == 3
-    status = "Both tyres loaded" if supported else f"Tyre liftoff at {t[idx]:.3f} s"
+    if supported:
+        status = "Both tyres loaded"
+    elif row["support"] < 0:
+        status = f"Chassis contact at {t[idx]:.3f} s"
+    else:
+        status = f"Tyre liftoff at {t[idx]:.3f} s"
     draw.text(
         (x + 10, 554), status, font=fonts(19, True), fill=MINT if supported else RED
     )

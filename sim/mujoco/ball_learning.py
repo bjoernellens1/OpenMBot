@@ -1,7 +1,7 @@
 """Learn a sensor-feedback policy in parallel MJX ball rollouts; replay it in MuJoCo."""
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from math import atan2, degrees, isfinite, remainder, tau
 from pathlib import Path
@@ -14,7 +14,7 @@ from mujoco import mjx
 import numpy as np
 
 from sim.mujoco.ball_balance import Ball, SHIELD_DT, Trial, WRITE_DT
-from sim.mujoco.ball_controls import HELD_OUT, imu_attitude_at_rest, support_signature
+from sim.mujoco.ball_controls import HELD_OUT, imu_attitude_at_rest, preload_placement, support_signature
 from sim.mujoco.mjx_drive import raw_tick, snapshot
 
 
@@ -157,11 +157,19 @@ def make_balance_episode(trial, writes, *, hold_position=False, anchored_feedbac
     return rollout
 
 
+def balance_pitch_target(trial):
+    """Use a round-ball reference so a policy cannot infer the current ball phase."""
+    reference = trial
+    if trial.ball.axis_scale is not None:
+        reference = Trial(replace(trial.ball, axis_scale=None), trial.model.opt.timestep)
+    return float(imu_attitude_at_rest(reference)[1])
+
+
 def make_rollout(trial, model, writes, *, hold_position=False, anchored_feedback=False):
     episode = make_balance_episode(
         trial, writes, hold_position=hold_position, anchored_feedback=anchored_feedback
     )
-    pitch_target = float(imu_attitude_at_rest(trial)[1])
+    pitch_target = balance_pitch_target(trial)
 
     def rollout(data, motor, weights):
         return episode(model, data, motor, weights, pitch_target)
@@ -174,23 +182,30 @@ def reset_release(trial, angle, velocity):
     trial.reset(roll_deg=angle[0], pitch_deg=angle[1], **kwargs)
 
 
-def starts(trial, angles, *, ball_velocities_xy=None):
+def starts(trial, angles, *, ball_velocities_xy=None, ball_phases_deg=None, preload=False):
     data, motors = [], []
     angles = tuple(angles)
     if ball_velocities_xy is None:
         ball_velocities_xy = [(0., 0.)] * len(angles)
-    for angle, velocity in zip(angles, ball_velocities_xy, strict=True):
-        reset_release(trial, angle, velocity)
-        data.append(mjx.put_data(trial.model, trial.data, impl="jax"))
-        motors.append(snapshot(trial.drive))
+    if ball_phases_deg is None:
+        ball_phases_deg = [None] * len(angles)
+    for angle, velocity, phase in zip(angles, ball_velocities_xy, ball_phases_deg, strict=True):
+        release = trial if phase is None else Trial(trial.ball, trial.model.opt.timestep, ball_phase_deg=phase)
+        reset_release(release, angle, velocity)
+        if preload:
+            preload_placement(release)
+        data.append(mjx.put_data(release.model, release.data, impl="jax"))
+        motors.append(snapshot(release.drive))
     return tuple(jax.tree.map(lambda *arrays: jnp.stack(arrays), *rows) for rows in (data, motors))
 
 
 def native_replay(trial, weights, angle, duration, *, feedback_offset=None, trace=None,
-                  anchored_feedback=False, ball_velocity_xy=(0., 0.)):
+                  anchored_feedback=False, ball_velocity_xy=(0., 0.), preload=False):
     reset_release(trial, angle, ball_velocity_xy)
+    if preload:
+        preload_placement(trial)
     data, model, drive = trial.data, trial.model, trial.drive
-    pitch_target = float(imu_attitude_at_rest(trial)[1])
+    pitch_target = balance_pitch_target(trial)
     last_encoder = np.rint(np.rad2deg(data.qpos[trial.wheel_angles]))
     origin_encoder = last_encoder.copy()
     sensed_yaw = previous_rate = 0.
@@ -201,7 +216,9 @@ def native_replay(trial, weights, angle, duration, *, feedback_offset=None, trac
     ball_start = data.xpos[trial.sphere, :2].copy()
     chassis_frame = data.xmat[trial.chassis]
     previous_yaw = atan2(chassis_frame[3], chassis_frame[0])
-    heading = peak_heading = 0.
+    heading = peak_heading = quiet = peak_drift = 0.
+    sphere_rate = int(model.joint("sphere_free").dofadr[0])
+    displacement = np.zeros(2)
     for tick in range(round(duration / SHIELD_DT)):
         if tick % TICKS_PER_WRITE == 0:
             features, last_encoder = observation(
@@ -225,22 +242,30 @@ def native_replay(trial, weights, angle, duration, *, feedback_offset=None, trac
         roll, _ = attitude(np, data.qpos)
         peak = max(peak, abs(float(roll)))
         supported = mask >= 0 and mask & 3 == 3
+        displacement = data.xpos[trial.sphere, :2] - ball_start
+        peak_drift = max(peak_drift, float(np.linalg.norm(displacement)))
         if trace is not None and (tick % TICKS_PER_WRITE == 0 or not supported):
             trace.write(json.dumps({"time_s": (tick+1)*SHIELD_DT, "qpos": data.qpos.tolist(),
+                                    "sphere_xy_m": displacement.tolist(),
                                     "duty": drive.duty.tolist(), "support": mask}) + "\n")
         if not supported:
+            quiet = 0.
             reason = "chassis_contact" if mask < 0 else "driven_tire_liftoff"
             break
         yaw = atan2(chassis_frame[3], chassis_frame[0])
         heading += remainder(yaw - previous_yaw, tau)
         previous_yaw = yaw
         peak_heading = max(peak_heading, abs(heading))
+        calm = (np.linalg.norm(data.qvel[sphere_rate:sphere_rate+2]) < .02 and
+                abs(degrees(heading)) < 5. and abs(degrees(data.qvel[5])) < 4.)
+        quiet = quiet+SHIELD_DT if calm else 0.
         count += 1
     return {"start_deg": list(angle), "hold_s": count * SHIELD_DT, "reason": reason,
             "peak_abs_roll_deg": np.rad2deg(peak),
             "heading_change_deg": degrees(heading),
             "peak_abs_heading_change_deg": degrees(peak_heading),
-            "sphere_displacement_m": float(np.linalg.norm(data.xpos[trial.sphere, :2] - ball_start))}
+            "sphere_displacement_m": float(np.linalg.norm(displacement)),
+            "peak_drift_m": peak_drift, "terminal_quiet_s": quiet}
 
 
 def write_report(path, report):

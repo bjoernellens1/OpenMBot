@@ -377,10 +377,27 @@ its centerline. The gyro and encoder controller uses the round-ball
 reference for both shapes. The semiaxis range is an experimental parameter.
 [Unpowered placement replay](../../docs/evidence/2026-12-18/stock-gym-ball-placement-drift.mp4)
 
-The AMD MJX path supports randomized rolling velocity on round balls
-through `train_ball_domain_mjx.py --max-placement-speed`. The current
-MJX-JAX collision dispatcher lacks ellipsoid contact against the crowned
-tyre meshes. Run the ellipsoid sweep in native MuJoCo.
+The parallel MJX oval-ball experiment uses the same ellipsoid, tyre meshes,
+mass and compliant contacts as the native bench. Its convex contact extension
+uses a single contact point and a local estimate of the penetration distance.
+The native verifier uses MuJoCo's standard collision solver. Both runs
+preload contact compression before release and sample ball phase, chassis
+lean and rolling speed independently of the policy's observations.
+
+```sh
+JAX_PLATFORMS=rocm XLA_PYTHON_CLIENT_PREALLOCATE=false python \
+  docs/evidence/2026-12-18/train_oval_ball_mjx.py \
+  --domain docs/evidence/2026-12-18/stock-inflatable-material-randomization.json \
+  --holdout docs/evidence/2026-12-18/stock-gym-ball-loaded-placement.json \
+  --out /tmp/mbot-oval-mjx
+```
+
+In six unpowered releases, the MJX and native ball centers agreed within
+0.35 mm at 200 ms. The first GPU-trained candidate extended median native
+tyre support from 1.69 s to 1.79 s while increasing heading error. All
+12 holdouts lost support before the 30 s mark.
+[First native transfer and contact measurements](../../docs/evidence/2026-12-18/stock-oval-mjx-first-transfer.json)
+· [Matched rolling-release replay](../../docs/evidence/2026-12-18/stock-oval-mjx-first-transfer.mp4)
 
 The pressurized shell fixture in MuJoCo 4.2 resolves deformation under a
 50 mm drop and under a separately loaded stock tyre. IPC treats the static
