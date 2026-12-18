@@ -38,6 +38,7 @@ class Course:
     """Two forward speeds joined by a ninety-degree turn and a smooth brake."""
 
     turn_count = 1
+    pause_windows = ()
 
     def __init__(self, path_m, turn_deg):
         self.path_m = path_m
@@ -67,6 +68,7 @@ class AlternatingCourse(Course):
     def __init__(self, turns, first_turn_deg):
         super().__init__(1.18, first_turn_deg)
         self.turn_count = turns
+        self.first_turn_deg = first_turn_deg
         self.turn_period_s = 90.
         self.turn_start_s = 18.5
         self.turn_span_s = abs(first_turn_deg)/abs(self.turn_rate)+3.
@@ -97,6 +99,47 @@ class AlternatingCourse(Course):
         speed *= (cosine_window((elapsed-1.5)/self.ramp_s)*
                   (1.-cosine_window((elapsed-self.brake_s)/self.ramp_s)))
         return speed, yaw_rate
+
+
+class PausedCourse:
+    """Insert a stopped hold on each straight leg between turns."""
+
+    def __init__(self, base, pause_seconds):
+        self.base = base
+        self.ramp_s = base.ramp_s
+        self.extra_s = pause_seconds + self.ramp_s
+        first_hold = base.turn_start_s + base.turn_span_s + 4. + self.ramp_s
+        starts = (first_hold + i*(base.turn_period_s+self.extra_s)
+                  for i in range(base.turn_count-1))
+        self.pause_windows = tuple((start, start+pause_seconds, base.first_turn_deg if i%2 == 0 else 0.)
+                                   for i, start in enumerate(starts))
+        total_pause = len(self.pause_windows)*self.extra_s
+        self.brake_s = base.brake_s + total_pause
+        self.stop_s = base.stop_s + total_pause
+        self.turn_count = base.turn_count
+        self.turn_deg = base.turn_deg
+        self.path_m = base.path_m
+
+    def reference(self, elapsed):
+        # Scale the course clock and its derivative together to preserve the spatial path.
+        offset = 0.
+        for hold, resume, _ in self.pause_windows:
+            brake = hold-self.ramp_s
+            if elapsed < brake:
+                break
+            if hold <= elapsed < resume:
+                return 0., 0.
+            if elapsed < resume+self.ramp_s:
+                braking = elapsed < hold
+                phase_start = brake if braking else resume
+                fraction = (elapsed-phase_start)/self.ramp_s
+                ramp_area = math.sin(math.pi*fraction)/math.pi
+                travelled = .5*(fraction+ramp_area if braking else 1.+fraction-ramp_area)
+                speed, yaw_rate = self.base.reference(brake-offset+self.ramp_s*travelled)
+                scale = .5*(1.+math.cos(math.pi*fraction) if braking else 1.-math.cos(math.pi*fraction))
+                return scale*speed, scale*yaw_rate
+            offset += self.extra_s
+        return self.base.reference(elapsed-offset)
 
 
 def _transfer_geometry(trial, stationary, references):
@@ -176,8 +219,13 @@ class CourseFeedback(StationaryFeedback):
         return rate
 
     def command_on_course(self, encoder, drive, elapsed):
-        if self.stop_anchor is not None or elapsed >= self.course.stop_s:
+        if elapsed >= self.course.stop_s or any(start <= elapsed < end for start, end, _ in self.course.pause_windows):
+            self.previous_reference = 0., 0.
             return self.command_stopped(encoder, drive.voltage, drive.commands, drive.tick_ms)
+        if self.stop_anchor is not None:
+            # Resume the same observer and planned pose with the moving velocity filter.
+            self.stop_anchor = None
+            self.alpha = self.rolling_alpha
         super().command(encoder, drive.voltage, drive.commands, drive.tick_ms)
 
         speed, yaw_rate = self.course.reference(elapsed)
@@ -375,6 +423,10 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
     slip_squared = 0.
     slip_count = 0
     stop_origin = None
+    pauses = [dict(start_s=start, resume_s=end, target_heading_deg=target, hold_s=0.,
+                   terminal_quiet_s=0., drift_m=0.) for start, end, target in course.pause_windows]
+    pause_index = 0
+    pause_origin = None
     plateau_samples = {FIRST_SPEED: [], SECOND_SPEED: []}
     duration = course.stop_s+stop_window_s
     reason = "window_complete"
@@ -437,6 +489,19 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
             calm = (np.linalg.norm(d.qvel[s:s+2]) < .02 and abs(heading-course.turn_deg) < 5. and
                     abs(np.rad2deg(d.qvel[5])) < 4.)
             quiet = quiet+SHIELD_DT if calm else 0.
+        elif pause_index < len(pauses):
+            pause = pauses[pause_index]
+            if elapsed >= pause["resume_s"]:
+                pause_index += 1
+                pause_origin = None
+            elif elapsed >= pause["start_s"]:
+                if pause_origin is None:
+                    pause_origin = xy.copy()
+                pause["hold_s"] += SHIELD_DT
+                pause["drift_m"] = max(pause["drift_m"], float(np.linalg.norm(xy-pause_origin)))
+                calm = (np.linalg.norm(d.qvel[s:s+2]) < .02 and abs(heading-pause["target_heading_deg"]) < 5.
+                        and abs(np.rad2deg(d.qvel[5])) < 4.)
+                pause["terminal_quiet_s"] = pause["terminal_quiet_s"]+SHIELD_DT if calm else 0.
     report = {
         "mujoco": mujoco.__version__, "ball": asdict(ball), "physics_step_s": dt,
         "duration_s": duration, "hold_s": count*SHIELD_DT, "reason": reason,
@@ -458,6 +523,8 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
     }
     if recover_turns:
         report["turn_recovery_starts_s"] = controller.recovery_starts
+    if pauses:
+        report["pauses"] = pauses
     if pulses:
         report["sphere_pushes"] = [
             {"start_s": start, "duration_s": width, "force_xy_n": force_xy.tolist()}
@@ -471,6 +538,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--turn", choices=("left", "right"), default="left")
     parser.add_argument("--turns", type=int, default=1, help="number of alternating 90 degree turns")
+    parser.add_argument("--pause-between-turns", type=float, default=0.,
+                        help="seconds of stationary balance between consecutive turns")
     parser.add_argument("--hold-seconds", type=float, default=STOP_WINDOW,
                         help="balance time after the last brake")
     parser.add_argument("--dt", type=float, choices=(.001, .0005), default=.001)
@@ -494,6 +563,10 @@ def main():
     args = parser.parse_args()
     if args.turns < 1:
         parser.error("use at least one turn")
+    if not math.isfinite(args.pause_between_turns) or args.pause_between_turns < 0.:
+        parser.error("use a finite, nonnegative pause duration")
+    if args.pause_between_turns and args.turns < 2:
+        parser.error("pauses require at least two turns")
     if not math.isfinite(args.hold_seconds) or args.hold_seconds <= 0.:
         parser.error("use a finite, positive stopped duration")
     if not all(map(math.isfinite, (*args.accel_bias, *args.gyro_bias))):
@@ -514,6 +587,8 @@ def main():
     checkpoint = json.loads(COURSE_CHECKPOINT.read_text())
     turn_deg = 90. if args.turn == "left" else -90.
     course = AlternatingCourse(args.turns, turn_deg) if args.turns > 1 else Course(1.18, turn_deg)
+    if args.pause_between_turns:
+        course = PausedCourse(course, args.pause_between_turns)
     args.out.mkdir(parents=True, exist_ok=False)
     with (args.out/"trace.jsonl").open("w") if args.trace else nullcontext() as trace:
         result = replay(course, checkpoint, dt=args.dt, accel_bias=args.accel_bias,
