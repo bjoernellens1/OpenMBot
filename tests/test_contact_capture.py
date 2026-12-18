@@ -289,9 +289,9 @@ def _window_reply(seq, n, t0_us, index, first=0):
 
 def _fake_info(seq, count=40):
     import struct
-    head = struct.pack("<BBBBIIIIIIIIIQ16s", 2, 40, 4, 1, 9000, 5000, 200, 200, 0, 1, 0, 0, 0, 1_000_000, bytes(16))
+    head = struct.pack("<BBBBIIIIIIIIIQ16s", 3, 40, 4, 1, 9000, 5000, 200, 200, 0, 1, 0, 0, 0, 1_000_000, bytes(16))
     slots = struct.pack("<BBHIIII", 2, 1, count, seq, 100, 19, 0) + struct.pack("<BBHIIII", 0, 0, 0, 0, 0, 0, 0) * 3
-    return head + slots + struct.pack("<IIIIIIIIIiiIII", *([0] * 14))
+    return head + slots + struct.pack("<IIIIIIIIIiiIII", *([0] * 14)) + bytes(cc.INFO_BYTES - 200)
 
 
 def test_a_recycled_slot_between_chunks_is_discarded_not_spliced():

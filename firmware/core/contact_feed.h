@@ -51,8 +51,16 @@ void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, 
     uint32_t cmd_word);
 // IMU task, per sample of the burst, in order. Raw chip counts.
 void contact_feed_sample(const int16_t a[3], const int16_t g[3]);
+// IMU task, direct (non-FIFO) register read mode, one call per read. t_us = the ACTUAL acquisition time of that read on the device clock (esp_timer,
+// not a grid): the detector uses the real interval between reads (contact_step takes dt from the stamps) and the capture record carries
+// CAP_F_DIRECT. Late or lost reads show as gaps in contact_feed_source(); nothing is interpolated or resampled. A change between FIFO and direct
+// restarts the detector and counts a mode switch. Raw chip counts.
+void contact_feed_direct_sample(int64_t t_us, float accel_lsb_per_g, float gyro_lsb_per_dps, uint32_t cmd_word, const int16_t a[3],
+    const int16_t g[3]);
 // MAVLink task: copy of the latest event; false when none or the producer overwrote it on every try.
 bool contact_feed_event_read(contact_wire_event_t *out);
 contact_feed_stats_t contact_feed_stats(void);
 // Burst timing evidence for the capture info (arrival interval and stamp error against the sample grid, microseconds).
 void contact_feed_timing(cap_timing_t *t);
+// Acquisition source evidence for the capture info (docs/CONTACT.md "Direct mode").
+void contact_feed_source(cap_source_t *s);

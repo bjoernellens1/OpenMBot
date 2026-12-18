@@ -7,7 +7,9 @@ Labels are rows of a CSV: `kind` (contact or negative), `group` (contact, seam, 
 """
 
 import csv
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -28,8 +30,14 @@ def infer_accel_lsb(acc_counts):
     return min((16384.0, 8192.0, 4096.0, 2048.0), key=lambda v: abs(math.log(v / max(norm, 1.0))))
 
 
-def clip_from_records(recs, name="capture", accel_lsb=None):
-    """Structured records (contact_capture.RECORD) -> Clip. Time starts at 0 at the first record."""
+def clip_from_records(recs, name="capture", accel_lsb=None, source="all"):
+    """Structured records (contact_capture.RECORD) -> Clip. Time starts at 0 at the first record.
+
+    The samples keep their own device times (a direct-mode capture is irregular at about 100 Hz, a FIFO capture sits on a 200 Hz grid); nothing is
+    resampled. `source` keeps only the FIFO or only the direct records of a mixed capture. clip.meta["acquisition"] says what resolution that is."""
+    if source in ("fifo", "direct"):
+        recs = recs[((recs["flags"] & cc.F_DIRECT) != 0) == (source == "direct")]
+    split = {name: cc.source_split(recs)}
     recs = recs[np.argsort(recs["t_us"], kind="stable")]
     t = (recs["t_us"] - recs["t_us"][0]).astype(np.float64) * 1e-6
     lsb = accel_lsb or infer_accel_lsb(recs["a"])
@@ -39,13 +47,46 @@ def clip_from_records(recs, name="capture", accel_lsb=None):
     fresh = (recs["flags"] & cc.F_WHEEL_FRESH) != 0
     clip = Clip(name, "capture", "negative", t, acc, gyro, f("cmd_v", 1e-3), f("cmd_w", 1e-3), f("wheel_v", 1e-3) * fresh,
                 f("wheel_w", 1e-3) * fresh, f("sonar_mm", 1e-3), f("sonar_age_ms", 1e-3))
-    clip.meta = {"accel_lsb_per_g": lsb, "t0_device_us": int(recs["t_us"][0])}
+    clip.meta = {"accel_lsb_per_g": lsb, "t0_device_us": int(recs["t_us"][0]), "source_filter": source,
+                 "acquisition": {"per_buffer": split, **cc.resolution(split)}}
     return clip
 
 
-def load_capture(path, buffer="ring", accel_lsb=None):
+def load_capture(path, buffer="ring", accel_lsb=None, source="all"):
     data = np.load(path)
-    return clip_from_records(data[buffer], f"{buffer}", accel_lsb)
+    clip = clip_from_records(data[buffer], f"{buffer}", accel_lsb, source)
+    manifest = Path(str(path)[:-4] if str(path).endswith(".npz") else str(path)).with_suffix(".manifest.json")
+    if manifest.exists():                      # the robot's own account of the mode, rates and gaps (scripts/contact_capture_read.py)
+        m = json.loads(manifest.read_text())
+        clip.meta["manifest"] = {"path": str(manifest), "acquisition": m.get("acquisition"), "imu": m.get("imu"), "source": m.get("source")}
+    return clip
+
+
+def resolution_report(clip):
+    """Lines the scorer prints first: the capture's real mode/rate/source and what that means for the onset resolution. Never claims 200 Hz
+    unless the records are FIFO at about that rate."""
+    acq = clip.meta["acquisition"]
+    lines = [f"capture resolution: {acq['resolution_text']}"]
+    if clip.meta.get("source_filter", "all") != "all":
+        lines.append(f"scored source: {clip.meta['source_filter']} records only")
+    m = (clip.meta.get("manifest") or {}).get("acquisition")
+    if m:
+        lines.append(f"manifest: device mode {m.get('device_mode')} ({m.get('device_read_mode')}), configured {m.get('configured_rate_hz')} Hz, measured "
+                     f"fifo {m.get('measured_rate_hz', {}).get('fifo')} / direct {m.get('measured_rate_hz', {}).get('direct')} Hz, "
+                     f"mode switches {m.get('feed', {}).get('mode_switches')}, direct gaps {m.get('feed', {}).get('direct_gaps')}")
+    else:
+        lines.append("manifest: none found next to the capture; the mode is taken from the records' source flags")
+    if acq["degraded"]:
+        lines.append("DEGRADED: results are not comparable to the 200 Hz FIFO qualification; contact_logic sample-count thresholds (3 samples persistence) "
+                     "and the host IMPACT rule see this rate, not 200 Hz")
+    return lines
+
+
+def rate_labels(clip):
+    """(label for the full-rate host IMPACT column, label for the 1/4-rate column) at the capture's own rate."""
+    rates = [v["rate_hz"] for sp in clip.meta["acquisition"]["per_buffer"].values() for v in (sp["fifo"], sp["direct"]) if v.get("rate_hz")]
+    hz = float(np.median(rates)) if rates else None
+    return (f"{hz:.0f} Hz native", f"{hz / 4:.0f} Hz (every 4th)") if hz else ("native rate", "every 4th sample")
 
 
 def candidates(clip, confirm_s=0.0, merge_s=0.4):

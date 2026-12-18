@@ -188,10 +188,11 @@ static void put64(uint8_t *p, uint64_t v) {
     put32(p + 4, (uint32_t)(v >> 32));
 }
 
-uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], const cap_timing_t *ft) {
+uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], const cap_timing_t *ft, const cap_source_t *src,
+    const cap_imu_info_t *imu) {
     const cap_stats_t st = contact_capture_stats();
     uint8_t *p = out;
-    *p++ = 2;                      // version
+    *p++ = 3;                      // version
     *p++ = CAP_REC_BYTES;
     *p++ = CAP_SLOTS;
     *p++ = cap.status;
@@ -243,6 +244,35 @@ uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[
     for (unsigned i = 0; i < 14; ++i) {
         put32(p, tv[i]); p += 4;
     }
+    cap_source_t zs;
+    memset(&zs, 0, sizeof(zs));
+    const cap_source_t *sv = src ? src : &zs;
+    const uint32_t sw[CAP_SRC_WORDS] = {sv->current, sv->fifo_samples, sv->direct_samples, sv->mode_switches, sv->last_switch_ms, sv->direct_gaps,
+        sv->direct_big_gaps, sv->direct_nonmonotonic, sv->direct_dt_min_us, sv->direct_dt_max_us, sv->direct_dt_mean_us, sv->direct_rate_mhz,
+        sv->fifo_rate_mhz};
+    for (unsigned i = 0; i < CAP_SRC_WORDS; ++i) {
+        put32(p, sw[i]); p += 4;
+    }
+    cap_imu_info_t zi;
+    memset(&zi, 0, sizeof(zi));
+    const cap_imu_info_t *iv = imu ? imu : &zi;
+    const uint8_t b8[16] = {iv->mode, iv->fifo_stage, iv->check_verdict, iv->check_reason, iv->burst_packets, iv->read_mode_req, iv->gyro_valid,
+        iv->retry_state, iv->who_am_i, iv->gyro_cfg, iv->accel_cfg, iv->low_power, iv->direct_burst_regs, iv->head_valid, 0, 0};
+    memcpy(p, b8, 16); p += 16;
+    *p++ = (uint8_t)iv->fifo_stage_count; *p++ = (uint8_t)(iv->fifo_stage_count >> 8);
+    *p++ = (uint8_t)iv->fifo_count_max; *p++ = (uint8_t)(iv->fifo_count_max >> 8);
+    const uint32_t w32[12] = {iv->fifo_attempts, iv->fifo_retries, iv->fifo_deferrals, iv->retry_in_ms, iv->last_attempt_age_ms, iv->i2c_errors,
+        iv->reinits, iv->configure_failures, (uint32_t)iv->last_i2c_error, iv->last_i2c_reg, iv->configured_rate_mhz, iv->driver_rate_mhz};
+    for (unsigned i = 0; i < 12; ++i) {
+        put32(p, w32[i]); p += 4;
+    }
+    for (unsigned i = 0; i < CAP_IMU_SNAPS; ++i) {
+        *p++ = (uint8_t)iv->snap[i].attempt; *p++ = (uint8_t)(iv->snap[i].attempt >> 8);
+        *p++ = (uint8_t)iv->snap[i].ok_mask; *p++ = (uint8_t)(iv->snap[i].ok_mask >> 8);
+        put32(p, iv->snap[i].t_ms); p += 4;
+        memcpy(p, iv->snap[i].reg, CAP_IMU_REGS); p += CAP_IMU_REGS;
+    }
+    memcpy(p, iv->head, 16); p += 16;
     return (uint32_t)(p - out);
 }
 

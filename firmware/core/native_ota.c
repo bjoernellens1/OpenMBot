@@ -20,6 +20,7 @@
 #if OPENMBOT_CONTACT
 #include "contact_capture.h"
 #include "contact_feed.h"
+#include "drivers/imu.h"
 #endif
 #include "native_ota.h"
 #include "native_link.h"
@@ -269,7 +270,11 @@ static uint8_t handle_capture(const uint8_t *payload, size_t length) {
         }
         cap_timing_t timing;
         contact_feed_timing(&timing);
-        const uint32_t n = contact_capture_info(extra, esp_timer_get_time(), sha, &timing);
+        cap_source_t source;
+        contact_feed_source(&source);
+        cap_imu_info_t imu;
+        const bool have_imu = openmbot_imu_diag_read(&imu);  // false before the IMU task published: zeros, mode 0
+        const uint32_t n = contact_capture_info(extra, esp_timer_get_time(), sha, &timing, &source, have_imu ? &imu : NULL);
         return reply(ST_OK, extra, n) ? 0xFF : ST_FLASH;
     }
     if (length != 11 || payload[6] == 0) {  // op, buffer, index u32, count, slot identity u32

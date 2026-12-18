@@ -53,6 +53,11 @@ typedef struct {
 } openmbot_imu_t;
 
 void openmbot_imu_start(void);
+#if OPENMBOT_CONTACT
+#include "../contact_capture.h"
+// Read-only diagnostics for the capture info (docs/CONTACT.md "Direct mode and IMU diagnostics"); false while the IMU task has not published yet.
+bool openmbot_imu_diag_read(cap_imu_info_t *out);
+#endif
 // Bring-up probe: pause the IMU task (true) and access registers; resume with false.
 // Read-mode override (0 auto, 1 byte-wise, 2 burst unvalidated, -1 read only); returns the requested mode.
 int openmbot_imu_read_mode(int mode);

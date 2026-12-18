@@ -93,8 +93,147 @@ static bool reset_req;               // next configure() soft-resets the chip fi
 #define GYRO_RECOVER_AFTER_US 1000000   // gyro invalid this long while delivering: reset + reconfigure
 #define GYRO_RECOVER_GAP_US 5000000     // at most one recovery attempt per this interval
 
+#if OPENMBOT_CONTACT
+// docs/CONTACT.md "Direct mode and IMU diagnostics": read-only status for the capture info (mode, bring-up outcome, retry/deferral state, a register
+// snapshot before the FIFO probe and after the last one). The IMU task owns `diag` and publishes a copy through a seqlock; the Link task only reads.
+// Nothing here writes a register, changes a decision of the driver or runs outside bring-up and the existing cycle.
+static const uint8_t diag_regs[CAP_IMU_REGS] = {0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x23, 0x37, 0x38, 0x69, 0x6A, 0x6B, 0x6C, 0x72, 0x73, 0x75};
+static cap_imu_info_t diag;
+static cap_imu_info_t diag_pub;
+static uint32_t diag_seq;
+static int64_t diag_pub_us;
+static bool diag_force;
+
+static void diag_note_error(esp_err_t error, uint8_t reg) {
+    if (error != ESP_OK) {
+        diag.last_i2c_error = (int32_t)error;
+        diag.last_i2c_reg = reg;
+    }
+}
+
+static void diag_snapshot(unsigned slot, uint32_t attempt) {
+    cap_imu_snap_t *snap = &diag.snap[slot];
+    snap->attempt = (uint16_t)(attempt > 0xFFFFu ? 0xFFFFu : attempt);
+    snap->ok_mask = 0;
+    snap->t_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    for (unsigned i = 0; i < CAP_IMU_REGS; ++i) {
+        uint8_t value = 0;
+        const uint8_t reg = diag_regs[i];
+        if (i2c_master_transmit_receive(dev, &reg, 1, &value, 1, I2C_TIMEOUT_MS) == ESP_OK) {
+            snap->ok_mask |= (uint16_t)(1u << i);
+        }
+        snap->reg[i] = value;
+    }
+    diag_force = true;
+}
+
+// After the FIFO probe: slot 1 = the last probe, slot 2 = the first probe since boot that failed (kept, never overwritten).
+static void diag_snapshot_post(uint32_t attempt, bool failed) {
+    diag_snapshot(1, attempt);
+    if (failed && diag.snap[2].attempt == 0) {
+        diag.snap[2] = diag.snap[1];
+    }
+}
+
+static void diag_head(const uint8_t *head) {
+    memcpy(diag.head, head, 14);
+    diag.head_valid = 1;
+}
+
+// Background FIFO retry state of this cycle; a deferral for an attached pose consumer stays until its recheck time.
+static void diag_retry_base(bool fifo, bool low, bool held, int64_t now_us, int64_t not_before_us) {
+    if (fifo) {
+        diag.retry_state = CAP_RETRY_NONE;
+    } else if (low) {
+        diag.retry_state = CAP_RETRY_LOW_POWER;
+    } else if (held) {
+        diag.retry_state = CAP_RETRY_HELD;
+    } else if (diag.retry_state != CAP_RETRY_DEFERRED_PEER || now_us >= not_before_us) {
+        diag.retry_state = CAP_RETRY_WAITING;
+    }
+}
+
+static void diag_deferred(void) {
+    ++diag.fifo_deferrals;
+    diag.retry_state = CAP_RETRY_DEFERRED_PEER;
+    diag_force = true;
+}
+
+static void diag_publish(const openmbot_imu_t *s, bool low, int64_t last_attempt_us, int64_t not_before_us) {
+    const int64_t now = esp_timer_get_time();
+    if (!diag_force && now - diag_pub_us < 250000) {
+        return;
+    }
+    diag_force = false;
+    diag_pub_us = now;
+    diag.mode = s->ok ? s->mode : 0;
+    diag.fifo_stage = s->fifo_stage;
+    diag.check_verdict = s->burst_verdict;
+    diag.check_reason = s->burst_reason;
+    diag.burst_packets = s->burst_packets;
+    diag.read_mode_req = s->read_mode_req;
+    diag.gyro_valid = s->gyro_valid;
+    diag.who_am_i = s->who_am_i;
+    diag.gyro_cfg = s->gyro_cfg;
+    diag.accel_cfg = s->accel_cfg;
+    diag.low_power = low;
+    diag.fifo_stage_count = s->fifo_stage_count;
+    diag.fifo_count_max = (uint16_t)(s->fifo_count_max > 0xFFFFu ? 0xFFFFu : s->fifo_count_max);
+    diag.fifo_attempts = s->fifo_attempts;
+    diag.fifo_retries = s->fifo_retries;
+    diag.i2c_errors = s->i2c_errors;
+    diag.reinits = s->reinits;
+    diag.configured_rate_mhz = diag.mode == IMU_MODE_FIFO ? 200000u : (diag.mode == IMU_MODE_DIRECT ? 100000u : 0u);
+    diag.driver_rate_mhz = (uint32_t)(s->rate_hz * 1000.0f);
+    diag.last_attempt_age_ms = last_attempt_us > 0 && now > last_attempt_us ? (uint32_t)((now - last_attempt_us) / 1000) : 0;
+    int64_t next = last_attempt_us + imu_fifo_retry_interval_us(s->fifo_retries);
+    next = not_before_us > next ? not_before_us : next;
+    diag.retry_in_ms = diag.mode == IMU_MODE_DIRECT && next > now ? (uint32_t)((next - now) / 1000) : 0;
+    __atomic_store_n(&diag_seq, diag_seq + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    diag_pub = diag;
+    __atomic_store_n(&diag_seq, diag_seq + 1, __ATOMIC_RELEASE);
+}
+
+bool openmbot_imu_diag_read(cap_imu_info_t *out) {
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t s0 = __atomic_load_n(&diag_seq, __ATOMIC_ACQUIRE);
+        if (s0 & 1u) {
+            continue;
+        }
+        *out = diag_pub;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&diag_seq, __ATOMIC_RELAXED) == s0) {
+            return s0 != 0;
+        }
+    }
+    return false;
+}
+#define IMU_DIAG_ERR(error, reg) diag_note_error((error), (reg))
+#define IMU_DIAG_SNAP_PRE() diag_snapshot(0, fifo_attempts)
+#define IMU_DIAG_SNAP_POST(failed) diag_snapshot_post(fifo_attempts, (failed))
+#define IMU_DIAG_HEAD(head) diag_head(head)
+#define IMU_DIAG_CONFIG_FAILED() (++diag.configure_failures, diag_force = true)
+#define IMU_DIAG_DEFERRED() diag_deferred()
+#define IMU_DIAG_RETRY_BASE(fifo, low, held, now, not_before) diag_retry_base((fifo), (low), (held), (now), (not_before))
+#define IMU_DIAG_RETRY_NOW() (diag.retry_state = CAP_RETRY_NOW)
+#define IMU_DIAG_PUBLISH(state, low, last, not_before) diag_publish(&(state), (low), (last), (not_before))
+#else
+#define IMU_DIAG_ERR(error, reg) ((void)0)
+#define IMU_DIAG_SNAP_PRE() ((void)0)
+#define IMU_DIAG_SNAP_POST(failed) ((void)0)
+#define IMU_DIAG_HEAD(head) ((void)0)
+#define IMU_DIAG_CONFIG_FAILED() ((void)0)
+#define IMU_DIAG_DEFERRED() ((void)0)
+#define IMU_DIAG_RETRY_BASE(fifo, low, held, now, not_before) ((void)0)
+#define IMU_DIAG_RETRY_NOW() ((void)0)
+#define IMU_DIAG_PUBLISH(state, low, last, not_before) ((void)0)
+#endif
+
 static esp_err_t read_raw(uint8_t reg, uint8_t *out, size_t length) {
-    return i2c_master_transmit_receive(dev, &reg, 1, out, length, I2C_TIMEOUT_MS);
+    const esp_err_t error = i2c_master_transmit_receive(dev, &reg, 1, out, length, I2C_TIMEOUT_MS);
+    IMU_DIAG_ERR(error, reg);
+    return error;
 }
 
 // Multi-byte read. Bursts are unreliable on this clone (docs/DRIVERS.md), so the default is byte-wise (one I2C
@@ -132,7 +271,9 @@ static esp_err_t read_regs(uint8_t reg, uint8_t *out, size_t length, bool fifo_p
 
 static esp_err_t write_reg(uint8_t reg, uint8_t value) {
     const uint8_t frame[2] = {reg, value};
-    return i2c_master_transmit(dev, frame, sizeof(frame), I2C_TIMEOUT_MS);
+    const esp_err_t error = i2c_master_transmit(dev, frame, sizeof(frame), I2C_TIMEOUT_MS);
+    IMU_DIAG_ERR(error, reg);
+    return error;
 }
 
 static inline int16_t be16(const uint8_t *p) {
@@ -310,6 +451,7 @@ static void fifo_bring_up(void) {
         fifo_stage = IMU_FIFO_HEAD_READ_FAILED;
         return;
     }
+    IMU_DIAG_HEAD(head);
     decode(head, true, &s);
     if (one_g(&s, accel_lsb)) {
         accel_first = true;
@@ -387,7 +529,9 @@ static esp_err_t bring_up(bool reset) {
     }
     burst_regs = read_mode_req == IMU_BURST_MODE_BURST || (read_mode_req == IMU_BURST_MODE_AUTO && regs_match);
     imu_gyro_check_reset(&gyro_chk);
+    IMU_DIAG_SNAP_PRE();
     fifo_bring_up();
+    IMU_DIAG_SNAP_POST(fifo_stage != IMU_FIFO_OK);
     return ESP_OK;
 }
 
@@ -480,9 +624,11 @@ static void imu_task(void *arg) {
             ++state.i2c_errors;
             state.ok = false;
             state.gyro_valid = false;
+            IMU_DIAG_CONFIG_FAILED();
             portENTER_CRITICAL(&lock);
             published = state;
             portEXIT_CRITICAL(&lock);
+            IMU_DIAG_PUBLISH(state, low_power, last_fifo_attempt_us, retry_not_before_us);
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
@@ -510,6 +656,7 @@ static void imu_task(void *arg) {
         state.fifo_retries = fifo_retries;
         window_start = esp_timer_get_time();
         window_count = state.count;
+        IMU_DIAG_PUBLISH(state, low_power, last_fifo_attempt_us, retry_not_before_us);
         imu_clock_gap(&clock);
         errors_in_row = 0;
         TickType_t release = xTaskGetTickCount();
@@ -552,6 +699,7 @@ static void imu_task(void *arg) {
                 }
             }
             const int64_t retry_now_us = esp_timer_get_time();
+            IMU_DIAG_RETRY_BASE(mode == IMU_MODE_FIFO, low_power, hold_request, retry_now_us, retry_not_before_us);
             if (imu_fifo_background_retry_due(mode == IMU_MODE_FIFO, low_power, hold_request, retry_now_us,
                                               last_fifo_attempt_us, fifo_retries, retry_not_before_us)) {
                 #if OPENMBOT_MAVLINK
@@ -563,7 +711,9 @@ static void imu_task(void *arg) {
                 #endif
                 if (preserve_stream) {
                     retry_not_before_us = retry_now_us + IMU_FIFO_PEER_RECHECK_US;
+                    IMU_DIAG_DEFERRED();
                 } else {
+                    IMU_DIAG_RETRY_NOW();
                     ++fifo_retries;
                     reset_req = true;
                     soft_retry = true;
@@ -655,6 +805,10 @@ static void imu_task(void *arg) {
                         s.g[i] = be16(raw + 8 + 2 * i);
                     }
                     add(&batch, &s);
+                    #if OPENMBOT_CONTACT
+                    // docs/CONTACT.md "Direct mode": the real time of this read, not a grid.
+                    contact_feed_direct_sample(batch.newest_ns / 1000, accel_lsb, gyro_lsb, openmbot_motion_command_word(), s.a, s.g);
+                    #endif
                 }
             }
             // WOM: one single-byte INT_STATUS read per cycle. Reading it clears the WOM bits whether
@@ -738,6 +892,7 @@ static void imu_task(void *arg) {
             portENTER_CRITICAL(&lock);
             published = state;
             portEXIT_CRITICAL(&lock);
+            IMU_DIAG_PUBLISH(state, low_power, last_fifo_attempt_us, retry_not_before_us);
         }
         if (soft_retry) {  // a planned FIFO retry, not an error: reconfigure at once
             soft_retry = false;

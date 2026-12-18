@@ -53,6 +53,10 @@ def main(argv=None):
         save(args.out, manifest, buffers, args.jsonl)
         print(json.dumps({k: manifest[k] for k in ("buffers", "sample_rate_hz", "clipped_samples_in_ring", "gaps", "read_overwritten_chunks",
                                                    "trigger_dropped", "image_sha16", "slots_overwritten_during_export", "timing")}, sort_keys=True))
+        imu, acq = manifest["imu"], manifest["acquisition"]
+        print(json.dumps({"imu_mode": imu["mode"], "read_mode": imu["read_mode"], "fifo_stage": imu["fifo_stage"], "fifo_stage_meaning": imu["fifo_stage_meaning"],
+                          "retry_state": imu["retry_state"], "fifo_attempts": imu["fifo_attempts"], "fifo_retries": imu["fifo_retries"],
+                          "fifo_deferrals": imu["fifo_deferrals"], "configured_rate_hz": imu["configured_rate_hz"], "resolution": acq["resolution_text"]}, sort_keys=True))
     finally:
         session.close()
     return 0

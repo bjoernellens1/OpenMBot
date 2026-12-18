@@ -3,7 +3,8 @@
 
     contact_label.py template CAP.npz LABELS.csv            candidate windows (detector events, host IMPACT pulses) as an empty CSV
     contact_label.py label    CAP.npz LABELS.csv            interactive: plots each candidate, keys c/s/b/h/r/t/p/o label it (c: click the onset)
-    contact_label.py score    CAP.npz LABELS.csv [--json]   run contact_logic and the host IMPACT rule over the capture, print the contact_qualify table
+    contact_label.py score    CAP.npz LABELS.csv [--json]   run contact_logic and the host IMPACT rule over the capture, print the capture's mode/rate/resolution
+                                           (from CAP.manifest.json and the records' source flags), then the contact_qualify table; --source fifo|direct
     contact_label.py candidates CAP.npz                     list candidates, no files
 
 CSV columns: buffer, kind (contact|negative), group (contact, seam, cable, hard_stop, reversal, turn, pickup, other), t0, t1 (s on the capture clock),
@@ -26,11 +27,13 @@ def main(argv=None):
     ap.add_argument("capture")
     ap.add_argument("labels", nargs="?")
     ap.add_argument("--buffer", default="ring", help="ring or slot0..slot3")
+    ap.add_argument("--source", choices=("all", "fifo", "direct"), default="all", help="score only the FIFO or only the direct-read records of a mixed capture")
     ap.add_argument("--accel-lsb", type=float, default=None, help="LSB per g (default: inferred from the rest norm)")
     ap.add_argument("--confirm", type=float, default=0.0)
     ap.add_argument("--json", default=None)
     args = ap.parse_args(argv)
-    clip = L.load_capture(args.capture, args.buffer, args.accel_lsb)
+    clip = L.load_capture(args.capture, args.buffer, args.accel_lsb, args.source)
+    print("\n".join(L.resolution_report(clip)), file=sys.stderr if args.command == "label" else sys.stdout)
     if args.command == "candidates":
         for c in L.candidates(clip, args.confirm):
             print(f"{c['t']:8.3f} s  detector={bool(c.get('detector'))}  impact200={bool(c.get('impact200'))}")
@@ -47,9 +50,13 @@ def main(argv=None):
     else:
         from contact_qualify import table
         results, summary = L.score(clip, L.read_labels(args.labels), args.confirm)
-        print(table(summary))
+        text = table(summary)
+        if clip.meta["acquisition"]["degraded"]:   # the host IMPACT columns run on the capture's own samples: do not label them 200 / 50 Hz
+            full, quarter = L.rate_labels(clip)
+            text = text.replace("IMPACT 200 Hz", f"IMPACT {full}").replace("IMPACT 50 Hz", f"IMPACT {quarter}")
+        print(text)
         if args.json:
-            pathlib.Path(args.json).write_text(json.dumps({"results": results, "summary": summary}, indent=1, sort_keys=True, default=float) + "\n")
+            pathlib.Path(args.json).write_text(json.dumps({"acquisition": clip.meta["acquisition"], "manifest": clip.meta.get("manifest"), "results": results, "summary": summary}, indent=1, sort_keys=True, default=float) + "\n")
     return 0
 
 

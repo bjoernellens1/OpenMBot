@@ -13,6 +13,9 @@
 #define SEQ_TRIES 4
 #define CLOCK_JUMP_US 2500         // half a sample period: a larger disagreement means samples were lost
 #define SLEW_MAX_US 250
+#define DIRECT_GAP_US 15000        // a direct interval above this is a late or lost read (nominal 10 ms)
+#define DIRECT_BIG_GAP_US 50000    // contact_logic.c MAX_GAP_S: the detector restarts
+#define RATE_WINDOW_US 1000000
 
 typedef struct {
     uint32_t seq;
@@ -40,6 +43,12 @@ typedef struct {
     uint64_t dt_sum, err_abs_sum;
     uint32_t dt_min, dt_max, dt_n;
     int32_t err_min, err_max;
+    cap_source_t src;              // acquisition source evidence (counters; rates and the direct interval stats are derived on read)
+    int64_t d_last_us;             // previous direct read (0 = none since the last switch)
+    uint64_t d_dt_sum;
+    uint32_t d_dt_n;
+    int64_t rate_t0[3];            // per source (CAP_SRC_*): start of the current rate window and the samples counted in it
+    uint32_t rate_n[3];
 } feed_t;
 
 static ctx_slot_t ctx_slot;
@@ -121,14 +130,7 @@ static void detector_reset(feed_t *f) {
     contact_set_range(&f->c, f->range_ms2);
 }
 
-void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, float accel_lsb_per_g, float gyro_lsb_per_dps,
-    uint32_t cmd_word) {
-    feed_t *f = &feed;
-    if (!(accel_lsb_per_g > 0.0f) || !(gyro_lsb_per_dps > 0.0f) || samples == 0) {
-        f->clock_ok = false;
-        f->up_valid = false;
-        return;
-    }
+static void set_scales(feed_t *f, float accel_lsb_per_g, float gyro_lsb_per_dps) {
     f->a_scale = G_MS2 / accel_lsb_per_g;
     f->g_scale = DEG_TO_RAD / gyro_lsb_per_dps;
     const float range = 32768.0f * f->a_scale;
@@ -136,6 +138,10 @@ void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, 
         f->range_ms2 = range;
         contact_set_range(&f->c, range);
     }
+}
+
+// Detector context for the samples that follow (shared by the FIFO burst and the direct read).
+static void load_ctx(feed_t *f, int64_t newest_us, uint32_t cmd_word) {
     if (!ctx_read(&f->ctx)) {
         ++f->stats.ctx_misses;  // keep the previous copy (zero before the first publish: up_valid false)
     }
@@ -162,6 +168,52 @@ void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, 
     f->proto.up[2] = to_i16(x->up[2] * 16384.0f);
     f->cmd_v = (float)(int16_t)(cmd_word & 0xFFFFu) * 0.001f;
     f->cmd_w = (float)(int16_t)(cmd_word >> 16) * 0.001f;
+}
+
+// A change of acquisition source (FIFO grid <-> direct reads) restarts the detector and the FIFO sample clock: the two streams are never joined.
+static void source_switch(feed_t *f, uint32_t to, int64_t t_us) {
+    if (f->src.current == to) {
+        return;
+    }
+    if (f->src.current != CAP_SRC_NONE) {
+        ++f->src.mode_switches;
+        f->src.last_switch_ms = (uint32_t)(t_us / 1000);
+    }
+    f->src.current = to;
+    detector_reset(f);
+    f->clock_ok = false;
+    f->last_newest_us = 0;
+    f->d_last_us = 0;
+    f->rate_t0[to] = 0;
+    f->rate_n[to] = 0;
+}
+
+static void rate_note(feed_t *f, uint32_t source, int64_t t_us, uint32_t *rate_mhz) {
+    if (f->rate_t0[source] == 0) {
+        f->rate_t0[source] = t_us;
+        f->rate_n[source] = 0;
+        return;
+    }
+    ++f->rate_n[source];
+    const int64_t span = t_us - f->rate_t0[source];
+    if (span >= RATE_WINDOW_US) {
+        *rate_mhz = (uint32_t)((uint64_t)f->rate_n[source] * 1000000000ull / (uint64_t)span);
+        f->rate_t0[source] = t_us;
+        f->rate_n[source] = 0;
+    }
+}
+
+void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, float accel_lsb_per_g, float gyro_lsb_per_dps,
+    uint32_t cmd_word) {
+    feed_t *f = &feed;
+    if (!(accel_lsb_per_g > 0.0f) || !(gyro_lsb_per_dps > 0.0f) || samples == 0) {
+        f->clock_ok = false;
+        f->up_valid = false;
+        return;
+    }
+    source_switch(f, CAP_SRC_FIFO, newest_us);
+    set_scales(f, accel_lsb_per_g, gyro_lsb_per_dps);
+    load_ctx(f, newest_us, cmd_word);
 
     // Sample clock: a uniform, monotonic grid slewed toward the batch times. The detector integrates over dt and resets on a step back,
     // so the raw per-batch times (which carry the stamp jitter) are not used directly.
@@ -202,13 +254,8 @@ void contact_feed_begin(int64_t newest_us, int32_t period_ns, uint32_t samples, 
     }
 }
 
-void contact_feed_sample(const int16_t a[3], const int16_t g[3]) {
-    feed_t *f = &feed;
-    if (!f->clock_ok) {
-        return;
-    }
-    const int64_t t = f->t_next;
-    f->t_next += f->period_us;
+// One sample into the detector and the capture ring at device time t. src_flag = CAP_F_DIRECT for a direct read, 0 for the FIFO.
+static void feed_one(feed_t *f, int64_t t, const int16_t a[3], const int16_t g[3], uint8_t src_flag) {
     ++f->stats.samples;
     const bool clipped = a[0] >= 32767 || a[0] <= -32768 || a[1] >= 32767 || a[1] <= -32768 || a[2] >= 32767 || a[2] <= -32768;
     f->stats.clipped += clipped;
@@ -241,7 +288,51 @@ void contact_feed_sample(const int16_t a[3], const int16_t g[3]) {
         }
     }
     contact_capture_push(&f->proto, t, a, g,
-        (uint8_t)((f->up_valid ? CAP_F_UP_VALID : 0) | (f->wheel_fresh ? CAP_F_WHEEL_FRESH : 0) | (clipped ? CAP_F_CLIPPED : 0)), trigger);
+        (uint8_t)((f->up_valid ? CAP_F_UP_VALID : 0) | (f->wheel_fresh ? CAP_F_WHEEL_FRESH : 0) | (clipped ? CAP_F_CLIPPED : 0) | src_flag), trigger);
+}
+
+void contact_feed_sample(const int16_t a[3], const int16_t g[3]) {
+    feed_t *f = &feed;
+    if (!f->clock_ok) {
+        return;
+    }
+    const int64_t t = f->t_next;
+    f->t_next += f->period_us;
+    ++f->src.fifo_samples;
+    rate_note(f, CAP_SRC_FIFO, t, &f->src.fifo_rate_mhz);
+    feed_one(f, t, a, g, 0);
+}
+
+void contact_feed_direct_sample(int64_t t_us, float accel_lsb_per_g, float gyro_lsb_per_dps, uint32_t cmd_word, const int16_t a[3],
+    const int16_t g[3]) {
+    feed_t *f = &feed;
+    if (!(accel_lsb_per_g > 0.0f) || !(gyro_lsb_per_dps > 0.0f)) {
+        return;
+    }
+    source_switch(f, CAP_SRC_DIRECT, t_us);
+    set_scales(f, accel_lsb_per_g, gyro_lsb_per_dps);
+    load_ctx(f, t_us, cmd_word);
+    if (f->d_last_us != 0) {  // the interval between two reads on the device clock; the detector takes its dt from the same stamps
+        const int64_t dt = t_us - f->d_last_us;
+        if (dt <= 0) {
+            ++f->src.direct_nonmonotonic;
+        } else {
+            const uint32_t d = dt > 0xFFFFFFFFll ? 0xFFFFFFFFu : (uint32_t)dt;
+            f->src.direct_dt_min_us = f->d_dt_n == 0 || d < f->src.direct_dt_min_us ? d : f->src.direct_dt_min_us;
+            f->src.direct_dt_max_us = d > f->src.direct_dt_max_us ? d : f->src.direct_dt_max_us;
+            f->d_dt_sum += d;
+            ++f->d_dt_n;
+            f->src.direct_gaps += dt > DIRECT_GAP_US;
+            if (dt > DIRECT_BIG_GAP_US) {
+                ++f->src.direct_big_gaps;
+                ++f->stats.resyncs;
+            }
+        }
+    }
+    f->d_last_us = t_us;
+    ++f->src.direct_samples;
+    rate_note(f, CAP_SRC_DIRECT, t_us, &f->src.direct_rate_mhz);
+    feed_one(f, t_us, a, g, CAP_F_DIRECT);
 }
 
 contact_feed_stats_t contact_feed_stats(void) {
@@ -260,6 +351,11 @@ void contact_feed_timing(cap_timing_t *t) {
     t->stamp_err_abs_mean_us = f->dt_n ? (uint32_t)(f->err_abs_sum / f->dt_n) : 0;
     t->samples = f->stats.samples;
     t->resyncs = f->stats.resyncs;
+}
+
+void contact_feed_source(cap_source_t *out) {
+    *out = feed.src;
+    out->direct_dt_mean_us = feed.d_dt_n ? (uint32_t)(feed.d_dt_sum / feed.d_dt_n) : 0;
 }
 
 #ifdef CONTACT_FEED_TEST

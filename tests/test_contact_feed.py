@@ -180,20 +180,23 @@ FORBIDDEN = (r"\b(malloc|calloc|realloc|free|heap_caps_\w+|printf|fprintf|snprin
 def test_imu_hook_and_the_per_sample_path_call_nothing_forbidden():
     imu = (CORE / "drivers/imu.c").read_text()
     blocks = re.findall(r"#if OPENMBOT_CONTACT\n(.*?)#endif", imu, re.S)
-    assert len(blocks) == 5, "include, begin, sample hooks, the cycle counter and the capture storage in openmbot_imu_start"
-    hook = re.sub(r"//[^\n]*", "", "\n".join(blocks[1:3]))
+    assert len(blocks) == 7, "include, read-only diagnostics, FIFO begin and sample hooks, the direct hook, the cycle counter, the capture storage"
+    hook = re.sub(r"//[^\n]*", "", "\n".join(blocks[2:5]))
     calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", hook))
-    assert calls == {"contact_feed_begin", "contact_feed_sample", "openmbot_motion_command_word"}, calls
+    assert calls == {"contact_feed_begin", "contact_feed_sample", "contact_feed_direct_sample", "openmbot_motion_command_word"}, calls
     assert not re.search(FORBIDDEN, hook)
     feed = _code(CORE / "contact_feed.c")
-    for fn in ("contact_feed_begin", "contact_feed_sample"):
+    for fn in ("contact_feed_begin", "contact_feed_sample", "contact_feed_direct_sample"):
         body = feed[feed.index(f"void {fn}("):]
         body = body[:body.index("\n}\n")]
         assert not re.search(FORBIDDEN, body), (fn, re.search(FORBIDDEN, body).group(0))
         assert not re.search(r"\b(for|while|do)\b", body.replace("for (int", "FOR")) or fn == "contact_feed_begin"
     sample = feed[feed.index("void contact_feed_sample("):]
     sample = sample[:sample.index("\n}\n")]
-    assert not re.search(r"\b(for|while)\b", sample) and set(re.findall(r"\b([a-z_]\w*)\s*\(", sample)) <= {"contact_feed_sample", "contact_step", "publish_event", "contact_capture_push", "if", "sizeof"}
+    assert not re.search(r"\b(for|while)\b", sample) and set(re.findall(r"\b([a-z_]\w*)\s*\(", sample)) <= {"contact_feed_sample", "rate_note", "feed_one", "if", "sizeof"}
+    one = feed[feed.index("static void feed_one("):]
+    one = one[:one.index("\n}\n")]
+    assert not re.search(r"\b(for|while)\b", one) and set(re.findall(r"\b([a-z_]\w*)\s*\(", one)) <= {"feed_one", "contact_step", "publish_event", "contact_capture_push", "if", "sizeof"}
     # the whole file: no allocation, logging, blocking or ESP-IDF include; init is the only memset user
     assert not re.search(FORBIDDEN.replace("|memset", ""), feed.replace("memset(", "MEMSET("))
     assert sorted(re.findall(r'#include\s+[<"]([^>"]+)[>"]', feed)) == ["contact_capture.h", "contact_feed.h", "string.h"]

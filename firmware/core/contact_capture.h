@@ -22,11 +22,16 @@ enum {
     CAP_READ_HEADER = 10,          // reply header: flags u8, n u8, index u32, slot identity (trigger seq) u32
     CAP_COPY_PER_SAMPLE = 8,       // at most this many records of a frozen window's pre-trigger part are copied per IMU sample
     CAP_MARGIN = 64,               // a ring read must stay this many records behind the writer
-    CAP_INFO_BYTES = 4 + 4 * 4 + 5 * 4 + 8 + 16 + CAP_SLOTS * 20 + 14 * 4,
+    CAP_SRC_WORDS = 13,            // cap_source_t as u32 words in the info
+    CAP_IMU_SNAPS = 3,             // cap_imu_info_t snapshots: before the FIFO probe, after the last probe, after the first failed probe since boot
+    CAP_IMU_REGS = 16,             // registers per snapshot (imu.c diag_regs)
+    CAP_IMU_BYTES = 16 + 2 * 2 + 12 * 4 + CAP_IMU_SNAPS * (8 + CAP_IMU_REGS) + 16,
+    CAP_INFO_BYTES = 4 + 4 * 4 + 5 * 4 + 8 + 16 + CAP_SLOTS * 20 + 14 * 4 + CAP_SRC_WORDS * 4 + CAP_IMU_BYTES,
 };
 
 // cap_rec_t.flags
-enum { CAP_F_UP_VALID = 1, CAP_F_WHEEL_FRESH = 2, CAP_F_CLIPPED = 4, CAP_F_EVENT = 8, CAP_F_MARK = 16 };
+enum { CAP_F_UP_VALID = 1, CAP_F_WHEEL_FRESH = 2, CAP_F_CLIPPED = 4, CAP_F_EVENT = 8, CAP_F_MARK = 16,
+    CAP_F_DIRECT = 32 };  // CAP_F_DIRECT: the sample came from a direct register read (device time of that read), not from the FIFO; absent = FIFO
 // trigger kinds
 enum { CAP_KIND_EVENT = 1, CAP_KIND_MARK = 2 };
 // read status flags
@@ -64,6 +69,41 @@ typedef struct {
     uint32_t stamp_err_abs_mean_us, samples, resyncs;
 } cap_timing_t;
 
+// Acquisition source evidence of the feed (docs/CONTACT.md "Direct mode"). Rates are millihertz measured on the device clock over the last full
+// second of that source's samples; 0 = none yet. Gaps are intervals between direct reads, never interpolated.
+enum { CAP_SRC_NONE = 0, CAP_SRC_FIFO = 1, CAP_SRC_DIRECT = 2 };
+typedef struct {
+    uint32_t current;              // CAP_SRC_*
+    uint32_t fifo_samples, direct_samples, mode_switches;
+    uint32_t last_switch_ms;       // device time (ms, low 32 bits) of the first sample after the last switch; 0 = none
+    uint32_t direct_gaps;          // direct intervals above 15 ms (a read was late or lost)
+    uint32_t direct_big_gaps;      // direct intervals above 50 ms (the detector restarts)
+    uint32_t direct_nonmonotonic;  // direct reads stamped at or before the previous one
+    uint32_t direct_dt_min_us, direct_dt_max_us, direct_dt_mean_us;
+    uint32_t direct_rate_mhz, fifo_rate_mhz;
+} cap_source_t;
+
+// Retry state of the driver's background FIFO retry (cap_imu_info_t.retry_state).
+enum { CAP_RETRY_NONE = 0, CAP_RETRY_LOW_POWER, CAP_RETRY_HELD, CAP_RETRY_DEFERRED_PEER, CAP_RETRY_NOW, CAP_RETRY_WAITING };
+
+typedef struct {
+    uint16_t attempt, ok_mask;     // FIFO bring-up attempt number (0 = empty slot) and the bit of every register whose read succeeded
+    uint32_t t_ms;                 // device time (ms) the snapshot was taken at
+    uint8_t reg[CAP_IMU_REGS];
+} cap_imu_snap_t;
+
+// IMU bring-up and mode status (read-only diagnostics, filled by drivers/imu.c). mode: 0 none, 1 FIFO, 2 direct register reads.
+typedef struct {
+    uint8_t mode, fifo_stage, check_verdict, check_reason, burst_packets, read_mode_req, gyro_valid, retry_state;
+    uint8_t who_am_i, gyro_cfg, accel_cfg, low_power, direct_burst_regs, head_valid, rsv[2];
+    uint16_t fifo_stage_count, fifo_count_max;
+    uint32_t fifo_attempts, fifo_retries, fifo_deferrals, retry_in_ms, last_attempt_age_ms, i2c_errors, reinits, configure_failures;
+    int32_t last_i2c_error;
+    uint32_t last_i2c_reg, configured_rate_mhz, driver_rate_mhz;
+    cap_imu_snap_t snap[CAP_IMU_SNAPS];
+    uint8_t head[16];              // first FIFO packet of the last probe that read one (14 bytes + 2 pad)
+} cap_imu_info_t;
+
 // Platform: hand over the storage once, before the IMU task runs. ring: capacity records, slots: CAP_SLOTS * CAP_WIN records. Either NULL (an allocation
 // failed) or too small a ring leaves the capture detached with a status in the info; the caller then frees what it allocated. tick: monotonic counter
 // read around each push (the CPU cycle counter on the robot), tick_hz its rate; NULL = no timing.
@@ -78,7 +118,8 @@ void contact_capture_request_mark(void);
 cap_stats_t contact_capture_stats(void);
 
 // Reader (Link task), only while disarmed. Fills CAP_INFO_BYTES, little endian; returns the length.
-uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], const cap_timing_t *feed_timing);
+uint32_t contact_capture_info(uint8_t *out, int64_t now_us, const uint8_t sha16[16], const cap_timing_t *feed_timing, const cap_source_t *source,
+    const cap_imu_info_t *imu);
 // buffer 0 = the ring (index = absolute record index), 1..CAP_SLOTS = a frozen window (index within the window).
 // Copies up to max_n records into out (n * CAP_REC_BYTES) and returns the number copied; *flags gets CAP_R_*. For a window, expect_seq must be the
 // identity (trigger sequence) the reader saw in the info: a window that was reused since reads as CAP_R_OVERWRITTEN, and *seq returns the identity

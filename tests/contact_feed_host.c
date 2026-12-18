@@ -27,8 +27,43 @@ int h_info(uint8_t *out) {
     const uint8_t sha[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
     cap_timing_t t;
     contact_feed_timing(&t);
-    return (int)contact_capture_info(out, 123456789, sha, &t);
+    cap_source_t src;
+    contact_feed_source(&src);
+    return (int)contact_capture_info(out, 123456789, sha, &t, &src, 0);
 }
+// Info with a fixed, recognisable IMU block (every field a different value) so the host decoder is checked field by field.
+int h_info_imu(uint8_t *out) {
+    const uint8_t sha[16] = {0};
+    cap_timing_t t;
+    contact_feed_timing(&t);
+    cap_source_t src;
+    contact_feed_source(&src);
+    cap_imu_info_t m;
+    memset(&m, 0, sizeof(m));
+    m.mode = 2; m.fifo_stage = 3; m.check_verdict = 2; m.check_reason = 5; m.burst_packets = 0; m.read_mode_req = 0; m.gyro_valid = 1;
+    m.retry_state = CAP_RETRY_DEFERRED_PEER; m.who_am_i = 0x2E; m.gyro_cfg = 0x08; m.accel_cfg = 0x00; m.low_power = 0; m.direct_burst_regs = 1; m.head_valid = 1;
+    m.fifo_stage_count = 7; m.fifo_count_max = 280;
+    m.fifo_attempts = 2; m.fifo_retries = 4; m.fifo_deferrals = 9; m.retry_in_ms = 800; m.last_attempt_age_ms = 61000; m.i2c_errors = 3; m.reinits = 1;
+    m.configure_failures = 1; m.last_i2c_error = -263; m.last_i2c_reg = 0x72; m.configured_rate_mhz = 100000; m.driver_rate_mhz = 99500;
+    for (int s = 0; s < CAP_IMU_SNAPS; ++s) {
+        m.snap[s].attempt = (uint16_t)(s == 2 ? 0 : s + 1);
+        m.snap[s].ok_mask = 0xFFFE;
+        m.snap[s].t_ms = 1000u * (unsigned)(s + 1);
+        for (int r = 0; r < CAP_IMU_REGS; ++r) {
+            m.snap[s].reg[r] = (uint8_t)(0x10 * s + r);
+        }
+    }
+    for (int i = 0; i < 14; ++i) {
+        m.head[i] = (uint8_t)(0xA0 + i);
+    }
+    return (int)contact_capture_info(out, 123456789, sha, &t, &src, &m);
+}
+void h_direct(int64_t t_us, float alsb, float glsb, uint32_t cmd, int a0, int a1, int a2, int g2) {
+    const int16_t a[3] = {(int16_t)a0, (int16_t)a1, (int16_t)a2}, g[3] = {0, 0, (int16_t)g2};
+    contact_feed_direct_sample(t_us, alsb, glsb, cmd, a, g);
+}
+void h_source(cap_source_t *s) { contact_feed_source(s); }
+int h_source_size(void) { return (int)sizeof(cap_source_t); }
 int h_read(int buffer, uint32_t index, int n, uint32_t expect, uint8_t *out, uint8_t *flags, uint32_t *seq) {
     return (int)contact_capture_read((uint8_t)buffer, index, (uint32_t)n, expect, out, flags, seq);
 }
