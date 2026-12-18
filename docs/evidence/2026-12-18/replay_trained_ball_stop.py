@@ -408,12 +408,15 @@ class YawPeakGuard:
         self.rate = previous + 0.38 * (yaw_rate - previous)
         self.acceleration += 0.35 * ((self.rate - previous) / DT - self.acceleration)
 
+    def forecast(self, target, tilt, gyro):
+        return self.rate + self.lookahead_s * self.acceleration
+
     def apply(self, target, tilt, gyro, holding):
         if not holding or self.rate is None:
             self.correction = 0.0
             return target
 
-        forecast = self.rate + self.lookahead_s * self.acceleration
+        forecast = self.forecast(target, tilt, gyro)
         bump = 0.0
         if (
             abs(self.rate) > 0.025
@@ -467,6 +470,7 @@ def run(
     ball_properties=None,
     motor_scale=1.0,
     yaw_peak_guard=False,
+    yaw_guard_factory=None,
     learned_wheel_rate=False,
     wheel_rate_common_fraction=1.0,
     encoder_recentering=False,
@@ -489,7 +493,11 @@ def run(
             self.velocity_estimator = LearnedVelocity(params, gain)
             self.confidence = 0.0
             self.fast_trim = FastTrim(config["fast"]) if "fast" in config else None
-            self.yaw_peak_guard = YawPeakGuard() if yaw_peak_guard else None
+            self.yaw_peak_guard = (
+                yaw_guard_factory(trial)
+                if yaw_guard_factory
+                else (YawPeakGuard() if yaw_peak_guard else None)
+            )
             self.wheel_estimator = (
                 LearnedWheelRate(wheel_rate_common_fraction)
                 if learned_wheel_rate
