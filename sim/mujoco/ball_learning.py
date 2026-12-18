@@ -62,10 +62,15 @@ def seeded_weights(diameter):
     return weights
 
 
-def make_rollout(trial, model, writes):
+def _planar_front(qpos):
+    w, x, y, z = qpos[3:7]
+    return jnp.array((1 - 2 * (y * y + z * z), 2 * (x * y + w * z)))
+
+
+def make_balance_episode(trial, writes, *, hold_position=False):
+    """Build a single episode using a model with the trial's robot topology."""
     addresses = jnp.asarray(trial.wheel_angles)
     rates = jnp.asarray(trial.wheel_rates)
-    pitch_target = float(imu_attitude_at_rest(trial)[1])
     advance = raw_tick(trial.drive)
     cap = trial.plant.duty_limit
     left, right, caster = trial.supports
@@ -86,8 +91,11 @@ def make_rollout(trial, model, writes):
         return (~chassis & jnp.any(loaded & sphere & (other == left))
                          & jnp.any(loaded & sphere & (other == right)))
 
-    def rollout(data, motor, weights):
+    def rollout(model, data, motor, weights, pitch_target):
         encoder = jnp.rint(jnp.rad2deg(data.qpos[addresses]))
+        if hold_position:
+            front = _planar_front(data.qpos)
+            origin = data.qpos[trial.ball_qpos:trial.ball_qpos+2]
         initial = (data, motor, encoder, jnp.bool_(True), jnp.int32(0), jnp.float32(0.))
 
         def write(carry):
@@ -106,6 +114,13 @@ def make_rollout(trial, model, writes):
             (data, motor, live, ticks), _ = jax.lax.scan(
                 tick, (data, motor, live, ticks), None, length=TICKS_PER_WRITE)
             cost = .2*features[1]**2 + .07*features[2]**2 + .02*jnp.sum(features[3:6]**2)
+            if hold_position:
+                heading = _planar_front(data.qpos)
+                yaw_error = jnp.arctan2(
+                    front[0] * heading[1] - front[1] * heading[0], front @ heading
+                )
+                displacement = data.qpos[trial.ball_qpos:trial.ball_qpos+2] - origin
+                cost += (yaw_error / jnp.deg2rad(5.))**2 + jnp.sum((displacement / .05)**2)
             reward += jnp.where(live, .2*jnp.exp(-cost) - .01*jnp.sum(command**2), 0.)
             return data, motor, encoder, live, ticks, reward
 
@@ -123,6 +138,16 @@ def make_rollout(trial, model, writes):
         valid_end = support(mjx.forward(model, data))
         ticks = jnp.maximum(0, ticks - (live & ~valid_end))
         return ticks * SHIELD_DT, (ticks + reward*TICKS_PER_WRITE) * SHIELD_DT
+
+    return rollout
+
+
+def make_rollout(trial, model, writes, *, hold_position=False):
+    episode = make_balance_episode(trial, writes, hold_position=hold_position)
+    pitch_target = float(imu_attitude_at_rest(trial)[1])
+
+    def rollout(data, motor, weights):
+        return episode(model, data, motor, weights, pitch_target)
 
     return jax.jit(jax.vmap(jax.vmap(rollout, in_axes=(0, 0, None)), in_axes=(None, None, 0)))
 

@@ -6,17 +6,66 @@ from pathlib import Path
 from time import perf_counter
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from sim.mujoco.ball_balance import Ball, Trial
+from sim.mujoco.ball_controls import imu_attitude_at_rest
 from sim.mujoco.ball_learning import (
+    make_balance_episode,
     make_rollout,
     make_training_model,
     replay_suite,
     seeded_weights,
     select_by_native_replay,
     starts,
+    write_report,
 )
+
+
+def material_batch(worlds, writes, *, hold_position):
+    models = [model for _, model, _, _ in worlds]
+    if any(model.nhfield for model in models):
+        raise ValueError(
+            "Material batching requires a plane floor without heightfields."
+        )
+    # This static radius table is used for heightfield collision patches only.
+    # The dynamic geom_rbound and the rest of each ball model remain per world.
+    radius_table = models[0]._impl.geom_rbound_hfield
+    models = [
+        model.replace(_impl=model._impl.replace(geom_rbound_hfield=radius_table))
+        for model in models
+    ]
+    flattened = [jax.tree.flatten(model) for model in models]
+    topology = flattened[0][1]
+    if any(tree != topology for _, tree in flattened):
+        raise ValueError(
+            "Material batching requires the same robot and contact topology."
+        )
+    packed, axes = [], []
+    for leaves in zip(*(leaves for leaves, _ in flattened), strict=True):
+        same = all(np.array_equal(leaves[0], leaf) for leaf in leaves[1:])
+        packed.append(leaves[0] if same else jnp.stack(leaves))
+        axes.append(None if same else 0)
+    batched = jax.tree.unflatten(topology, packed)
+    model_axes = jax.tree.unflatten(topology, axes)
+    episode = make_balance_episode(worlds[0][0], writes, hold_position=hold_position)
+    releases = jax.vmap(episode, in_axes=(None, 0, 0, None, None))
+    candidates = jax.vmap(releases, in_axes=(None, None, None, 0, None))
+    evaluate = jax.vmap(candidates, in_axes=(model_axes, 0, 0, None, 0))
+    data = jax.tree.map(
+        lambda *arrays: jnp.stack(arrays), *(world[2] for world in worlds)
+    )
+    motors = jax.tree.map(
+        lambda *arrays: jnp.stack(arrays), *(world[3] for world in worlds)
+    )
+    pitch = jnp.asarray([float(imu_attitude_at_rest(world[0])[1]) for world in worlds])
+
+    @jax.jit
+    def batch(weights):
+        return evaluate(batched, data, motors, weights, pitch)
+
+    return batch
 
 
 def select_across_models(cases, candidates, angles):
@@ -45,6 +94,9 @@ def select_across_models(cases, candidates, angles):
                 "peak_abs_heading_change_deg": max(
                     row["peak_abs_heading_change_deg"] for row in column
                 ),
+                "worst_endpoint_displacement_m": max(
+                    trial["sphere_displacement_m"] for trial in trials
+                ),
             }
         )
     index = max(
@@ -55,6 +107,7 @@ def select_across_models(cases, candidates, angles):
             ranking[i]["min_hold_s"],
             ranking[i]["mean_hold_s"],
             -ranking[i]["peak_abs_heading_change_deg"],
+            -ranking[i]["worst_endpoint_displacement_m"],
         ),
     )
     return candidates[index][1], {
@@ -72,6 +125,16 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=724711)
     parser.add_argument("--writes", type=int, default=120)
+    parser.add_argument(
+        "--hold-position",
+        action="store_true",
+        help="score ball displacement and heading departure alongside balance",
+    )
+    parser.add_argument(
+        "--batch-materials",
+        action="store_true",
+        help="evaluate all ball models together on the GPU",
+    )
     args = parser.parse_args()
     if jax.default_backend() not in ("gpu", "rocm", "cuda"):
         parser.error("A GPU backend is required.")
@@ -96,12 +159,23 @@ def main():
             )
         model = make_training_model(trial.model, fast_solver=True)
         data, motors = starts(trial, angles)
-        worlds.append((make_rollout(trial, model, writes), data, motors))
+        worlds.append((trial, model, data, motors))
+    if args.batch_materials:
+        batch = material_batch(worlds, writes, hold_position=args.hold_position)
+    else:
+        runners = [
+            (
+                make_rollout(trial, model, writes, hold_position=args.hold_position),
+                data,
+                motors,
+            )
+            for trial, model, data, motors in worlds
+        ]
 
     args.out.mkdir(parents=True)
     target = args.out / "mjx-material-policy.json"
     result = {
-        "scope": "Short-horizon balance training using separate MJX batches per ball model. Each candidate is evaluated on all training models.",
+        "scope": "Short-horizon balance training. Each candidate is evaluated on all training ball models.",
         "devices": [str(device) for device in jax.devices()],
         "seed": args.seed,
         "sample_seed": domain["seed"],
@@ -110,12 +184,14 @@ def main():
         "population": population,
         "world_evaluations_per_generation": population * len(angles) * len(worlds),
         "writes_per_world": writes,
+        "hold_position_reward": args.hold_position,
+        "batched_materials": args.batch_materials,
         "solver": {"iterations": 5, "line_search_iterations": 12},
         "generations": [],
     }
 
     def save():
-        target.write_text(json.dumps(result, indent=2) + "\n")
+        write_report(target, result)
 
     save()
     rng = np.random.default_rng(args.seed)
@@ -130,22 +206,34 @@ def main():
         ).astype(np.float32)
         proposals[0] = best
         proposals[1] = 0.0
-        holds, scores = [], []
-        for row, (rollout, data, motors) in zip(cases, worlds, strict=True):
+        if args.batch_materials:
             start = perf_counter()
-            hold, score = (
-                np.asarray(part) for part in rollout(data, motors, proposals)
-            )
-            holds.append(hold)
-            scores.append(score)
+            holds, score_rows = (np.asarray(part) for part in batch(proposals))
             print(
                 generation,
-                row["case"],
+                "material-batch",
                 jax.devices()[0],
                 round(perf_counter() - start, 3),
                 flush=True,
             )
-        scores = np.concatenate(scores, axis=1)
+            scores = score_rows.transpose((1, 0, 2)).reshape(population, -1)
+        else:
+            holds, score_rows = [], []
+            for row, (rollout, data, motors) in zip(cases, runners, strict=True):
+                start = perf_counter()
+                hold, score = (
+                    np.asarray(part) for part in rollout(data, motors, proposals)
+                )
+                holds.append(hold)
+                score_rows.append(score)
+                print(
+                    generation,
+                    row["case"],
+                    jax.devices()[0],
+                    round(perf_counter() - start, 3),
+                    flush=True,
+                )
+            scores = np.concatenate(score_rows, axis=1)
         robust = 0.6 * scores.min(axis=1) + 0.4 * scores.mean(axis=1)
         order = np.argsort(robust)[::-1]
         for rank, index in enumerate(order[:2], start=1):
