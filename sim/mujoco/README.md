@@ -574,6 +574,33 @@ PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_longitudinal.py 
 [Floor and motor-pulse measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-floor-and-duty-probes.json)
 · [Traction plots](../../docs/evidence/2026-12-18/stock-pressurized-shell-traction-probes.png)
 
+A speed-scaled lean command tested sustained weight shift with the stock
+sensors. A 6° pitch reference reached 2.15 mm/s at a 0.5 ms step. At a
+0.25 ms step, that reference caused reverse travel and a fall. The remaining
+lean references stayed supported with little forward movement. On the
+642-node shell, all six lateral feedback profiles fell in both training
+conditions. [Lean screen](../../docs/evidence/2026-12-18/stock-pressurized-shell-launch-screen.json)
+· [Fine-mesh feedback search](../../docs/evidence/2026-12-18/stock-pressurized-shell-fine-capture.json)
+
+To improve the fast model, 732 batched MJX rollouts on ROCm fitted rolling
+friction and angular damping to the unloaded 642-node shell responses at
+0.2 N and 1.8 N. At the held-out 0.8 N force, the rigid proxy's displacement
+error dropped from 87.8 to 9.8 mm. Native MuJoCo replayed the same fitted
+rigid model within 0.002 mm at that force. The selected rolling coefficient
+reached the upper grid boundary. The fit covers unloaded floor motion and
+has yet to establish transfer under the robot. The optional `--floor-fit`
+argument on the oval-ball learner applies the rolling resistance and angular
+damping in both training and native replay, scaled by radius and inertia.
+
+```sh
+JAX_PLATFORMS=rocm XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONPATH=. python \
+  docs/evidence/2026-12-18/fit_pressurized_floor_mjx.py \
+  --fixture docs/evidence/2026-12-18/stock-pressurized-shell-floor-and-duty-probes.json \
+  --out /tmp/mbot-shell-mjx-floor-fit
+```
+
+[MJX floor calibration and holdout](../../docs/evidence/2026-12-18/stock-pressurized-mjx-floor-fit.json)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized

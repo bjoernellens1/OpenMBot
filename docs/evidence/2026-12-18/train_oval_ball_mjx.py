@@ -30,7 +30,24 @@ OVALITY = (0.005, 0.025)
 TILT_DEG = (0.44, -0.33)
 
 
-def make_worlds(materials, rng, releases, *, ovality_range=OVALITY):
+def apply_floor_fit(trial, fit):
+    """Preserve the reference rolling-resistance ratio and angular decay time."""
+    model = trial.model
+    ball, floor = trial.ball_geom, trial.floor
+    matched = ((model.pair_geom1 == ball) & (model.pair_geom2 == floor)) | (
+        (model.pair_geom1 == floor) & (model.pair_geom2 == ball)
+    )
+    rolling, damping = fit["fitted_parameters"]
+    model.pair_friction[matched, 3:5] = (
+        rolling * trial.ball.radius / fit["reference_radius_m"]
+    )
+    spin = int(model.joint("sphere_free").dofadr[0]) + 3
+    model.dof_damping[spin : spin + 3] = (
+        damping * model.body_inertia[trial.sphere] / fit["reference_inertia_kg_m2"]
+    )
+
+
+def make_worlds(materials, rng, releases, *, ovality_range=OVALITY, floor_fit=None):
     material_names = tuple(dict.fromkeys(row["contact_profile"] for row in materials))
     cases = []
     worlds = []
@@ -42,6 +59,8 @@ def make_worlds(materials, rng, releases, *, ovality_range=OVALITY):
         others = [sample(material_row, rng, ovality_range) for _ in range(releases - 1)]
         ball = Ball(**first["ball"], axis_scale=first["axis_scale"])
         trial = Trial(ball)
+        if floor_fit is not None:
+            apply_floor_fit(trial, floor_fit)
         phases = [row["phase_deg"] for row in (first, *others)]
         velocities = [(0.0, 0.0), *(row["velocity_xy"] for row in others)]
         angles = np.r_[np.zeros((1, 2)), rng.uniform(-0.6, 0.6, (releases - 1, 2))]
@@ -64,6 +83,8 @@ def make_worlds(materials, rng, releases, *, ovality_range=OVALITY):
                 "lean_deg": angles.tolist(),
             }
         )
+        if floor_fit is not None:
+            cases[-1]["floor_fit"] = floor_fit
     return cases, worlds
 
 
@@ -142,6 +163,8 @@ def verify(job):
     name, weights, case, phase, speed, angle, duration, tread, trace_path = job
     ball = Ball(**case["ball"], axis_scale=case["axis_scale"], tire_segments=tread)
     trial = Trial(ball, dt=0.0005, ball_phase_deg=phase)
+    if "floor_fit" in case:
+        apply_floor_fit(trial, case["floor_fit"])
     kwargs = dict(preload=True, anchored_feedback=True, ball_velocity_xy=speed)
     if trace_path is None:
         replay = native_replay(trial, weights, angle, duration, **kwargs)
@@ -288,6 +311,11 @@ def main():
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=728815)
     parser.add_argument(
+        "--floor-fit",
+        type=Path,
+        help="use a measured shell rolling fit in the reduced contact model",
+    )
+    parser.add_argument(
         "--training-ovality-scale",
         type=float,
         default=1.0,
@@ -332,11 +360,27 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     domain = json.loads(args.domain.read_bytes())
     heldout = json.loads(args.holdout.read_bytes())["cases"]
+    floor_fit = None
+    if args.floor_fit:
+        source = json.loads(args.floor_fit.read_bytes())
+        floor_fit = {
+            key: source[key]
+            for key in (
+                "fitted_parameters",
+                "reference_radius_m",
+                "reference_inertia_kg_m2",
+            )
+        }
+        heldout = [dict(case, floor_fit=floor_fit) for case in heldout]
     rng = np.random.default_rng(args.seed)
     register_ellipsoid_contacts()
     ovality_range = tuple(bound * args.training_ovality_scale for bound in OVALITY)
     cases, worlds = make_worlds(
-        domain["training"], rng, args.releases, ovality_range=ovality_range
+        domain["training"],
+        rng,
+        args.releases,
+        ovality_range=ovality_range,
+        floor_fit=floor_fit,
     )
     batch = material_batch(
         worlds,
@@ -356,6 +400,7 @@ def main():
         horizon_s=args.writes * WRITE_DT,
         pose_reward_fraction=args.pose_reward_fraction,
         training_ovality_range=ovality_range,
+        floor_fit=floor_fit,
         search_initializer=initializer.tolist() if initializer is not None else None,
         cases=cases,
         generations=[],
