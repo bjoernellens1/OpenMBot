@@ -309,6 +309,45 @@ class Trim:
         return request + addition @ AXES
 
 
+class FastTrim:
+    def __init__(self, profile):
+        self.coefficients = np.asarray(profile["coeff"])
+        self.samples = deque(maxlen=self.coefficients.shape[-1])
+        self.cap = np.asarray(profile["cap"])
+        self.strength = profile["strength"]
+        self.neutral = profile["neutral"]
+        self.min_yaw = profile["min_yaw"]
+
+    def store(self, gyro):
+        self.samples.appendleft(np.asarray(gyro) / RATE_SCALE)
+
+    def apply(self, target, gyro, tilt, age, enabled=1.0):
+        if age < 0.60 or len(self.samples) < self.samples.maxlen or enabled == 0.0:
+            return target
+        roll, pitch = tilt
+        gx, gy, gz = gyro
+        rate = gx - (gy * math.sin(roll) + gz * math.cos(roll)) * math.tan(pitch)
+        projected = max(abs(roll), abs(roll + 0.09 * rate))
+        margin = float(
+            np.clip(
+                (math.radians(self.neutral) - projected) / math.radians(0.34), 0.0, 1.0
+            )
+        )
+        if margin <= 0.0:
+            return target
+        history = np.asarray(self.samples)
+        # The short RMS gate can leave this correction inactive during a quiet interval.
+        intensity = float(np.sqrt(np.mean(history[:8, 2] ** 2))) * RATE_SCALE[2]
+        yaw_factor = (
+            float(np.clip((intensity - self.min_yaw) / 0.027, 0.0, 1.0))
+            if self.min_yaw
+            else 1.0
+        )
+        out = np.einsum("ast,ts->a", self.coefficients, history) * self.strength
+        out = np.clip(out, -self.cap, self.cap) * enabled * margin * yaw_factor
+        return target + out @ AXES
+
+
 class Confidence:
     """Track rapid tilt innovation to preserve quiet noise-free measurements."""
 
@@ -328,7 +367,9 @@ class Confidence:
         return float(np.clip((math.sqrt(self.var) - 0.00024) / 0.00034, 0.0, 1.0))
 
 
-def run(params, gain, angle, dt, seed, noisy, mode, config, turns):
+def run(
+    params, gain, angle, dt, seed, noisy, mode, config, turns, first_pause_only=False
+):
     base = course.CourseFeedback
     route = course.PausedCourse(course.AlternatingCourse(turns, angle), 10.0)
     spans = [(s, e) for s, e, _ in route.pause_windows] + [
@@ -344,6 +385,7 @@ def run(params, gain, angle, dt, seed, noisy, mode, config, turns):
             self.gate = Confidence()
             self.velocity_estimator = LearnedVelocity(params, gain)
             self.confidence = 0.0
+            self.fast_trim = FastTrim(config["fast"]) if "fast" in config else None
             self.original_brake = self.brake_gains.copy()
             self.tuned = config.get("tuned", {})
             self.tuned_brake = self.tuned.get("brake", {})
@@ -383,6 +425,8 @@ def run(params, gain, angle, dt, seed, noisy, mode, config, turns):
                         config["imu_mix"] * self.confidence * delta[[0, 2]]
                     )
                     selected = (combined[:2], combined[2:5], combined[5:])
+            if self.fast_trim is not None:
+                self.fast_trim.store(selected[1])
             return super().sample(*selected)
 
         def command_on_course(self, encoder, drive, elapsed):
@@ -423,6 +467,14 @@ def run(params, gain, angle, dt, seed, noisy, mode, config, turns):
                     age or 0.0,
                     enabled=self.confidence if age is not None else 0.0,
                 )
+            if self.fast_trim is not None:
+                raw = self.fast_trim.apply(
+                    raw,
+                    self.last_gyro,
+                    self.last_tilt,
+                    age or 0.0,
+                    enabled=self.confidence if age is not None else 0.0,
+                )
             return raw
 
     course.CourseFeedback = EstimatedCourse if mode != "baseline" else base
@@ -431,7 +483,9 @@ def run(params, gain, angle, dt, seed, noisy, mode, config, turns):
             route,
             checkpoint,
             dt=dt,
-            stop_window_s=30.0,
+            stop_window_s=spans[0][1] + 0.05 - route.stop_s
+            if first_pause_only
+            else 30.0,
             imu_noise=NOISE if noisy else (0.0, 0.0, 0.0),
             noise_seed=seed,
         )
@@ -448,8 +502,20 @@ def main():
     options.add_argument("--noise-seed", type=int, default=576644)
     options.add_argument("--clean", action="store_true")
     options.add_argument(
+        "--first-pause-only",
+        action="store_true",
+        help="end this diagnostic after the first ten-second pause",
+    )
+    options.add_argument(
         "--controller",
-        choices=("fit-1-19", "combined-center", "fuse-shape", "baseline"),
+        choices=(
+            "fit-1-19",
+            "combined-center",
+            "fuse-shape",
+            "baseline",
+            "fast-yaw",
+            "fast-roll-yaw",
+        ),
         default="fit-1-19",
     )
     options.add_argument("--out", type=Path, required=True)
@@ -458,9 +524,13 @@ def main():
         options.error("replay requires at least two turns")
     weights = json.loads(CHECKPOINT_PATH.read_text())
     config = dict(weights["configuration"], early_filter=weights["early_filter"])
+    fast = weights.get("fast_profiles", {}).get(args.controller)
+    tuning_name = "combined-center" if fast is not None else args.controller
     tuning = next(
-        (x for x in weights["tuned_candidates"] if x["name"] == args.controller), None
+        (x for x in weights["tuned_candidates"] if x["name"] == tuning_name), None
     )
+    if fast is not None:
+        config = dict(config, fast=fast)
     if tuning is not None:
         config = dict(config, tuned=tuning)
     angle = 90.0 if args.turn == "left" else -90.0
@@ -475,7 +545,10 @@ def main():
         args.controller,
         config,
         args.turns,
+        args.first_pause_only,
     )
+    if args.first_pause_only:
+        report["scope"] = "first_pause_diagnostic"
     course.write_report(args.out / "course.json", report)
     print(json.dumps(report, indent=2))
 
