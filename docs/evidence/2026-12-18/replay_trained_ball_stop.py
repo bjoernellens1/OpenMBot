@@ -381,6 +381,44 @@ class Confidence:
         return float(np.clip((math.sqrt(self.var) - 0.00024) / 0.00034, 0.0, 1.0))
 
 
+class YawPeakGuard:
+    """Apply a bounded differential correction to rising yaw during holds."""
+
+    def __init__(self):
+        self.rate = None
+        self.acceleration = 0.0
+        self.correction = 0.0
+
+    def sample(self, yaw_rate):
+        previous = yaw_rate if self.rate is None else self.rate
+        self.rate = previous + 0.38 * (yaw_rate - previous)
+        self.acceleration += 0.35 * ((self.rate - previous) / DT - self.acceleration)
+
+    def apply(self, target, tilt, gyro, holding):
+        if not holding or self.rate is None:
+            self.correction = 0.0
+            return target
+
+        forecast = self.rate + 0.025 * self.acceleration
+        bump = 0.0
+        if (
+            abs(self.rate) > 0.025
+            and forecast * self.rate > 0.0
+            and abs(forecast) > 0.053
+        ):
+            roll, pitch = tilt
+            gx, gy, gz = gyro
+            roll_rate = gx - (gy * np.sin(roll) + gz * np.cos(roll)) * np.tan(pitch)
+            lean = abs(roll + 0.09 * roll_rate)
+            authority = float(
+                np.clip((np.deg2rad(0.74) - lean) / np.deg2rad(0.35), 0.0, 1.0)
+            )
+            excess = forecast - np.copysign(0.053, forecast)
+            bump = float(np.clip(0.32 * excess, -0.014, 0.014)) * authority
+        self.correction = 0.25 * self.correction + 0.75 * bump
+        return target + self.correction * AXES[1]
+
+
 def oracle_motor_duty(controller, raw_duty, delta, limit):
     """Apply half of the ideal motor *change*, preserving the live observer state."""
     shadow = copy(controller)
@@ -413,6 +451,8 @@ def run(
     route=None,
     hold_seconds=30.0,
     ball_properties=None,
+    motor_scale=1.0,
+    yaw_peak_guard=False,
     trace=None,
 ):
     base = course.CourseFeedback
@@ -432,6 +472,7 @@ def run(
             self.velocity_estimator = LearnedVelocity(params, gain)
             self.confidence = 0.0
             self.fast_trim = FastTrim(config["fast"]) if "fast" in config else None
+            self.yaw_peak_guard = YawPeakGuard() if yaw_peak_guard else None
             self.original_brake = self.brake_gains.copy()
             self.tuned = config.get("tuned", {})
             self.tuned_brake = self.tuned.get("brake", {})
@@ -445,6 +486,9 @@ def run(
                 self.trim = None
 
         def sample(self, tilt, gyro, accel):
+            guard = getattr(self, "yaw_peak_guard", None)
+            if guard is not None:
+                guard.sample(gyro[2])
             t = self.trial.drive.tick_ms * SHIELD_DT
             self.confidence = self.gate.update(tilt, gyro)
             hold = any(s <= t < e for s, e in spans)
@@ -529,6 +573,11 @@ def run(
                 )
             if delta is not None:
                 raw = oracle_motor_duty(self, raw, delta, drive.duty_limit)
+            guard = getattr(self, "yaw_peak_guard", None)
+            if guard is not None:
+                raw = guard.apply(
+                    raw, self.last_tilt, self.last_gyro, self.stop_anchor is not None
+                )
             return raw
 
     course.CourseFeedback = EstimatedCourse if mode != "baseline" else base
@@ -543,6 +592,7 @@ def run(
             imu_noise=NOISE if noisy else (0.0, 0.0, 0.0),
             noise_seed=seed,
             ball_properties=ball_properties,
+            motor_scale=motor_scale,
             trace=trace,
         )
     finally:
@@ -574,6 +624,13 @@ def main():
         "--mass", type=float, default=INFLATABLE.mass_kg, help="ball mass in kg"
     )
     options.add_argument("--noise-seed", type=int, default=576644)
+    options.add_argument(
+        "--contact-time-s", type=float, default=INFLATABLE.contact_time_s
+    )
+    options.add_argument(
+        "--contact-damping-ratio", type=float, default=INFLATABLE.contact_damping_ratio
+    )
+    options.add_argument("--motor-scale", type=float, default=1.0)
     options.add_argument("--clean", action="store_true")
     options.add_argument(
         "--trace",
@@ -602,6 +659,11 @@ def main():
         action="store_true",
         help="apply half the motor correction computed from simulator lateral velocity",
     )
+    options.add_argument(
+        "--yaw-peak-guard",
+        action="store_true",
+        help="apply the experimental stock-gyro peak correction during stopped holds",
+    )
     options.add_argument("--out", type=Path, required=True)
     args = options.parse_args()
     if args.turns < 2:
@@ -611,11 +673,20 @@ def main():
     if (
         any(
             not math.isfinite(value) or value <= 0.0
-            for value in (args.pause_seconds, args.hold_seconds, args.mass)
+            for value in (
+                args.pause_seconds,
+                args.hold_seconds,
+                args.mass,
+                args.contact_time_s,
+                args.contact_damping_ratio,
+                args.motor_scale,
+            )
         )
         or args.diameter <= 0
     ):
-        options.error("hold durations and ball dimensions must be finite and positive")
+        options.error(
+            "durations, ball properties and motor scale must be finite and positive"
+        )
     if args.route_seed is not None and args.route_seed < 0:
         options.error("route seed must be nonnegative")
     if (
@@ -627,6 +698,10 @@ def main():
     if args.diagnostic_teacher and args.controller == "baseline":
         options.error(
             "the motor teacher diagnostic requires a stopped-feedback checkpoint"
+        )
+    if args.yaw_peak_guard and args.controller == "baseline":
+        options.error(
+            "the experimental yaw guard requires a stopped-feedback checkpoint"
         )
     weights = json.loads(CHECKPOINT_PATH.read_text())
     config = dict(weights["configuration"], early_filter=weights["early_filter"])
@@ -664,7 +739,14 @@ def main():
             args.diagnostic_teacher,
             route=route,
             hold_seconds=args.hold_seconds,
-            ball_properties=dict(diameter_mm=args.diameter, mass_kg=args.mass),
+            ball_properties=dict(
+                diameter_mm=args.diameter,
+                mass_kg=args.mass,
+                contact_time_s=args.contact_time_s,
+                contact_damping_ratio=args.contact_damping_ratio,
+            ),
+            motor_scale=args.motor_scale,
+            yaw_peak_guard=args.yaw_peak_guard,
             trace=trace,
         )
     if args.route_seed is not None:
@@ -675,6 +757,8 @@ def main():
         )
     if args.first_pause_only:
         report["scope"] = "first_pause_diagnostic"
+    if args.yaw_peak_guard:
+        report["yaw_peak_guard"] = "peak-early"
     if args.diagnostic_teacher:
         report["diagnostic_motor_teacher"] = {
             "action_gain": 0.5,
