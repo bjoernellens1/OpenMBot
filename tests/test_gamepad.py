@@ -38,13 +38,24 @@ int main(void) {
             unsigned t; scanf("%u", &t); int fired = gp_timeout(&m, t); printf("%d %d\n", fired, m.mode);
         } else if (!strcmp(cmd, "speed")) {
             printf("%d\n", m.speed_percent);
-        } else if (!strcmp(cmd, "step")) {
+        } else if (!strcmp(cmd, "panel")) {
+            static gp_panel_t panel;
+            unsigned t, buttons, valid;
+            scanf("%u %u %u", &t, &buttons, &valid);
+            printf("%d\n", gp_panel_step(&panel, valid, buttons, t));
+        } else if (!strcmp(cmd, "step") || !strcmp(cmd, "steer")) {
             gp_input_t in = {0};
             int l1, r1, c, ps, up, down;
             scanf("%u %d %d %d %d %d %d %d %d %d", &in.now_ms, &in.ly, &in.rx, &in.r2,
                    &l1, &r1, &c, &ps, &up, &down);
             in.l1 = l1; in.r1 = r1; in.circle = c; in.ps = ps;
             in.speed_up = up; in.speed_down = down;
+            in.lx = in.rx;
+            if (!strcmp(cmd, "steer")) {
+                int one, two;
+                scanf("%d %d %d", &in.lx, &one, &two);
+                in.one_stick = one; in.two_sticks = two;
+            }
             gp_output_t o = gp_step(&m, &in);
             printf("%d %d %d %d\n", o.action, o.linear_mm_s, o.angular_mrad_s, m.mode);
         }
@@ -76,8 +87,9 @@ def axis_pm(axis):
 def twist(ly, rx, r2):
     boost = min(max(r2, 0), TRIGGER) * 1000 // TRIGGER
     lin_cap = 400 + 450 * boost // 1000
-    ang_cap = 1600 + 2400 * boost // 1000
-    return cdiv(-axis_pm(ly) * lin_cap, 1000), cdiv(-axis_pm(rx) * ang_cap, 1000)
+    ang_cap = 3200 + 800 * boost // 1000
+    travel = 1000 - 300 * abs(axis_pm(rx)) // 1000
+    return cdiv(cdiv(-axis_pm(ly) * lin_cap, 1000) * travel, 1000), cdiv(-axis_pm(rx) * ang_cap, 1000)
 
 
 class Mirror:
@@ -163,6 +175,8 @@ def test_twist_contract():
     assert twist(60, 0, 0) == (0, 0)               # inside the 0.12 deadzone (61 of 512)
     assert twist(70, 0, 0)[0] < 0                  # just outside: reverse
     assert twist(0, 0, 1023) == (0, 0)             # boost alone never moves
+    assert twist(-512, -512, 0) == (280, 3200)
+    assert twist(-512, -512, 1023) == (595, 4000)
 
 
 def run_sequence(harness, events):
@@ -197,7 +211,37 @@ def test_speed_limits_apply_to_both_axes_and_boost(harness):
               ("speed",), ("disconnect",), ("connect", 1100), ("speed",)]
     result = harness("".join(" ".join(map(str, event)) + "\n" for event in events))
     assert [row[0] for row in result if len(row) == 1] == [50, 25, 25, 25, 50, 100, 100, 50]
-    assert result[12] == (DRIVE, 212, 1000, ARMED_MODE)
+    assert result[12] == (DRIVE, 148, 1000, ARMED_MODE)
+
+
+def test_armed_limit_and_layout_change_requires_neutral(harness):
+    def steer(t, *, lx=0, rx=0, r2=0, up=0, one=0, two=0):
+        return ("steer", t, 0, rx, r2, 0, 0, 0, 0, up, 0, lx, one, two)
+
+    events = [("connect", 0), step(1), step(2, l1=1, r1=1), step(1002, l1=1, r1=1),
+              steer(1010, lx=-512, two=1), steer(1020, rx=-512),
+              steer(1030, r2=50, up=1), ("speed",), steer(1040),
+              steer(1050, up=1), ("speed",), steer(1060), steer(1070, two=1),
+              steer(1080, lx=-512), steer(1090, rx=-512)]
+    result = harness("".join(" ".join(map(str, event)) + "\n" for event in events))
+    assert result[4] == (DRIVE, 0, 1600, ARMED_MODE)  # left stick turns by default
+    assert result[5][2] == 0                       # right stick was ignored in one-stick mode
+    assert result[7] == (50,)                      # R2 was held
+    assert result[10] == (100,)                    # armed and neutral: limit changes
+    assert result[13][2] == 0                      # left horizontal is ignored in two-stick mode
+    assert result[14] == (DRIVE, 0, 3200, ARMED_MODE)
+
+
+def test_panel_buttons_debounce_and_act_once_on_release(harness):
+    # Columns are clock, active button bits, sample validity. Actions are on/pair/off (1/2/3).
+    samples = [(100, 2, 1), (150, 2, 1), (200, 0, 1), (250, 0, 1),  # held at startup, ignored
+               (300, 2, 1), (350, 2, 1), (450, 0, 1), (500, 0, 1),
+               (550, 2, 1), (600, 2, 1), (2100, 2, 1), (2150, 0, 1), (2200, 0, 1), (2250, 0, 1),
+               (2300, 3, 1), (2350, 3, 1), (2400, 1, 1), (2450, 1, 1), (4000, 0, 1), (4050, 0, 1),
+               (4100, 1, 1), (4150, 1, 1), (4200, 0, 0), (6000, 0, 1), (6050, 0, 1),
+               (6100, 1, 1), (6150, 1, 1), (7650, 0, 1), (7700, 0, 1)]
+    got = harness("".join(f"panel {t} {bits} {valid}\n" for t, bits, valid in samples))
+    assert [(i, action) for i, (action,) in enumerate(got) if action] == [(7, 1), (12, 2), (28, 3)]
 
 
 def test_arm_requires_one_second_hold_and_centred_sticks(harness):
@@ -364,7 +408,7 @@ def test_gamepad_mode_powers_bluetooth_off_by_default():
     assert "hci_power_control(HCI_POWER_ON)" in _function(source, "static void mode_power_on(void) {")
     # Default off: the stored value starts at 0 and boot powers off when the mode is off.
     start = _function(source, "void openmbot_gamepad_start(")
-    assert "uint8_t stored = 0" in start and "mode_on = stored != 0" in start
+    assert "uint8_t stored = 0" in start and "mode_on = stored != MODE_SAVED_OFF" in start
     assert "NVS_KEY_MODE" in start and re.search(r'#define NVS_KEY_MODE "gpmode"', source)
     assert re.search(r'#define NVS_NAMESPACE "openmbot"', source)
     init = _function(source, "static void platform_on_init_complete(")
@@ -379,7 +423,10 @@ def test_pairing_turns_gamepad_mode_on_and_persists():
     source = _strip(SOURCE.read_text())
     pairing = _function(source, "static void set_pairing(")
     assert "mode_on = true" in pairing and "mode_save()" in pairing and "mode_power_on()" in pairing
-    assert "nvs_set_u8(handle, NVS_KEY_MODE" in _function(source, "static void mode_save(void) {")
+    assert "save_mode_value(mode_on ? MODE_SAVED_ON : MODE_SAVED_OFF)" in _function(source, "static void mode_save(void) {")
+    assert "nvs_set_u8(handle, NVS_KEY_MODE" in _function(source, "static bool save_mode_value(")
+    start = _function(source, "void openmbot_gamepad_start(")
+    assert "pair_request = stored == MODE_SAVED_PAIR_ON_BOOT && save_mode_value(MODE_SAVED_ON)" in start
     assert "mode_set(mode_request, true)" in _function(source, "static void mode_callback(")
 
 

@@ -451,6 +451,31 @@ class GuidanceTests(unittest.TestCase):
         self.assertEqual(self.g({"pad_connected": True, "pad_speed": 25})[0], "PAD 25%")
         self.assertEqual(self.g({"pad_connected": True, "pad_speed": 50, "pad_armed": True})[-1], "LIM 50%")
 
+    def test_compact_pad_indicators_and_stop_shortcuts(self):
+        class CaptureCanvas:
+            def __init__(self):
+                self.labels = []
+
+            def clear(self):
+                pass
+
+            def rect(self, *args):
+                pass
+
+            def text(self, word, x, y, scale, color):
+                self.labels.append((word, x, y, scale))
+
+        canvas = CaptureCanvas()
+        self.m.render(canvas, {"pad_connected": True, "pad_armed": True, "pad_sticks": 2,
+                               "pad_speed": 100, "pad_cue": 3})
+        labels = {word: scale for word, x, y, scale in canvas.labels}
+        for word in ("PAD ARMED", "2 STICKS  100%", "SONAR"):
+            self.assertEqual(labels[word], 1)
+        for word in ("O=STOP", "PS=STOP"):
+            self.assertEqual(labels[word], 2)
+        self.assertTrue(all(x >= 0 and x + len(word) * 8 * scale <= 128
+                            for word, x, y, scale in canvas.labels))
+
     def test_maintenance_card(self):
         self.assertEqual(self.g({"maintenance": True, "maint_s": 12}),
                          ["MAINT", "USB REPL", "EXIT IN", "12s"])
@@ -551,7 +576,8 @@ class CollectGuidanceTests(unittest.TestCase):
             health=lambda: {"gamepad_connected": True},
             battery=lambda: (3900, 0, 0.0, "fresh"),
             gamepad_pairing=gamepad_pairing,
-            gamepad=lambda: {"owner": 3},
+            gamepad=lambda: {"owner": 3, "steering_sticks": 1, "cue": 2},
+            gamepad_mode=lambda: True,
             ota_state=lambda: ("fw 1.2", True),
             modules=lambda: {"imu": 1},
         )
@@ -559,6 +585,9 @@ class CollectGuidanceTests(unittest.TestCase):
         self.assertEqual(st["pair_s"], 4)
         self.assertTrue(st["pad_connected"])
         self.assertEqual(st["pad_owner"], 3)
+        self.assertEqual(st["pad_sticks"], 1)
+        self.assertEqual(st["pad_cue"], 2)
+        self.assertTrue(st["pad_mode"])
         self.assertTrue(st["ota_pending"])
         self.assertEqual(st["modules"], ["imu"])
         # pairing wins over the armed-pad and OTA rows

@@ -15,6 +15,10 @@
 //  - Task priority 4: below acquisition (5) and control (6).
 #include "board_io.h"
 #include "drivers.h"
+#if OPENMBOT_GAMEPAD
+#include "gamepad.h"
+#include "gamepad_logic.h"
+#endif
 
 #include <string.h>
 
@@ -47,7 +51,18 @@
 #define LED_MODE_MASK 0x7FFFu  // channels 0..14 go to LED mode; channel 15 stays in GPIO mode
 // 0x58 LED channels exclude the LCD and amplifier GPIO outputs on port 1.
 #define RAIL_GPIO_MASK (LCD_MASK | AMP_MASK)
-#define RAIL_MASK (0xFFFFu & ~(RAIL_GPIO_MASK << 8))
+#if OPENMBOT_GAMEPAD
+// Makeblock's CyberPi pin map: 0x58 P0_6 is A and P0_5 is B (active low).
+#define RAIL_BUTTON_A (1u << 6)
+#define RAIL_BUTTON_B (1u << 5)
+#define RAIL_BUTTONS (RAIL_BUTTON_A | RAIL_BUTTON_B)
+#define BUTTON_POLL_MS 50
+#define BOARD_WAIT_MS BUTTON_POLL_MS
+#else
+#define RAIL_BUTTONS 0u
+#define BOARD_WAIT_MS 500
+#endif
+#define RAIL_MASK (0xFFFFu & ~((RAIL_GPIO_MASK << 8) | RAIL_BUTTONS))
 
 // (R, G, B) sink channels of LED1..LED5 (matches status_display._DIE); channel n = P0_n, n<8, else P1_(n-8).
 static const uint8_t die[BOARD_IO_LEDS][3] = {
@@ -189,6 +204,12 @@ static esp_err_t configure_regs(bool use_preset, uint8_t preset) {
         || (error = rmw(dev_rail, 0x13, rail >> 8, false)) != ESP_OK) {
         return error;
     }
+#if OPENMBOT_GAMEPAD
+    if ((error = rmw(dev_rail, 0x04, RAIL_BUTTONS, true)) != ESP_OK
+        || (error = rmw(dev_rail, 0x12, RAIL_BUTTONS, true)) != ESP_OK) {
+        return error;
+    }
+#endif
     for (size_t i = 0; i < sizeof(rail_dim); ++i) {
         if ((error = write_reg(dev_rail, rail_dim[i], 0xFF)) != ESP_OK) {
             return error;
@@ -229,8 +250,11 @@ static void dim_task(void *arg) {
     }
     uint32_t window_writes = 0;
     int64_t window_start = esp_timer_get_time();
+    #if OPENMBOT_GAMEPAD
+    int64_t next_buttons_us = window_start;
+    #endif
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BOARD_WAIT_MS));
         bool adopt;
         uint8_t values[LED_CHANNELS];
         uint8_t lcd;
@@ -348,6 +372,22 @@ static void dim_task(void *arg) {
             xSemaphoreGive(inputs_done);
         }
         int64_t now = esp_timer_get_time();
+        #if OPENMBOT_GAMEPAD
+        if (now >= next_buttons_us) {
+            next_buttons_us = now + BUTTON_POLL_MS * 1000;
+            uint8_t input = UINT8_MAX;
+            #ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_acquire(pm_lock);
+            #endif
+            bool valid = read_reg(dev_rail, 0x00, &input) == ESP_OK;
+            #ifdef CONFIG_PM_ENABLE
+            esp_pm_lock_release(pm_lock);
+            #endif
+            uint8_t buttons = ((input & RAIL_BUTTON_A) ? 0 : GP_PANEL_A)
+                | ((input & RAIL_BUTTON_B) ? 0 : GP_PANEL_B);
+            openmbot_gamepad_panel(valid, buttons, (uint32_t)(now / 1000));
+        }
+        #endif
         if (now - window_start >= STATS_WINDOW_US) {
             stat_frame_hz = (uint32_t)((uint64_t)(stat_dim_writes - window_writes) * 1000000u
                 / (uint64_t)(now - window_start));

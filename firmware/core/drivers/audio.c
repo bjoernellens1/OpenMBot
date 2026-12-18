@@ -669,6 +669,19 @@ static bool producer_take(void) {
     return xSemaphoreTake(producer_lock, pdMS_TO_TICKS(100)) == pdTRUE;
 }
 
+void openmbot_audio_cue(uint16_t from_hz, uint16_t to_hz, uint16_t ms) {
+    if (power_blocked_tx || !ensure() || xSemaphoreTake(producer_lock, 0) != pdTRUE) {
+        return;
+    }
+    const audio_note_t note = {.hz0 = from_hz, .hz1 = to_hz, .ms = ms, .amp = 35};
+    bool queued = audio_notes_push(&engine.notes, &note);
+    xSemaphoreGive(producer_lock);
+    if (queued) {
+        openmbot_presentation_sound(1, note.hz0, note.ms);
+        wake();
+    }
+}
+
 /* ---- producers shared with the stream ---- */
 
 // True between the first PCM chunk of a sound and its end; only the first chunk counts as a sound event

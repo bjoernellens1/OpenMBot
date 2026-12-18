@@ -12,15 +12,18 @@
 #define GP_TRIGGER_FULL 1023      /* Bluepad32 trigger range 0..1023 */
 #define GP_DEADZONE_PM 120        /* 0.12 of full deflection, in per mille */
 #define GP_NORMAL_LINEAR_MM_S 400
-#define GP_NORMAL_ANGULAR_MRAD_S 1600
+#define GP_NORMAL_ANGULAR_MRAD_S 3200
 #define GP_MAX_LINEAR_MM_S 850    /* equals MAX_LINEAR_MM_S in motion.c */
 #define GP_MAX_ANGULAR_MRAD_S 4000
+#define GP_TURN_SLOWDOWN_PM 300
 #define GP_ARM_HOLD_MS 1000
 #define GP_STALE_MS 250
 #define GP_LEASE_MS 300           /* renewed at the controller report rate */
 #define GP_PRECISION_PERCENT 25
 #define GP_STANDARD_PERCENT 50
 #define GP_FULL_PERCENT 100
+#define GP_PANEL_DEBOUNCE_MS 35
+#define GP_PANEL_HOLD_MS 1500
 
 /* Bluetooth airtime switches (docs/GAMEPAD.md "Cost and coexistence"); each is one constant. */
 #define GP_DS4_POLL_MS 10          /* DS4 input report interval; 0 keeps Bluepad32's 4 ms (250 Hz) */
@@ -40,6 +43,52 @@ static inline uint8_t gp_ds4_poll_flags(uint32_t interval_ms) {
 
 typedef enum { GP_DISCONNECTED, GP_DISARMED, GP_ARMED } gp_mode_t;
 typedef enum { GP_ACT_NONE, GP_ACT_ARMED, GP_ACT_DRIVE, GP_ACT_STOP, GP_ACT_DISARM } gp_action_t;
+enum { GP_ONE_STICK = 1, GP_TWO_STICKS = 2 };
+enum { GP_PANEL_A = 1, GP_PANEL_B = 2 };
+typedef enum { GP_PANEL_NONE, GP_PANEL_ON, GP_PANEL_PAIR, GP_PANEL_OFF } gp_panel_action_t;
+typedef struct {
+    uint8_t sample, held;
+    bool ready;
+    uint32_t sample_ms, press_ms;
+} gp_panel_t;
+
+/* Wait for a released panel after boot, read failure or a chord. Act once on release so a
+ * cold-start pairing reboot cannot repeat while the button is still down. */
+static inline gp_panel_action_t gp_panel_step(gp_panel_t *p, bool valid, uint8_t buttons, uint32_t now_ms) {
+    if (!valid) {
+        p->sample = UINT8_MAX;
+        p->held = 0;
+        p->ready = false;
+        return GP_PANEL_NONE;
+    }
+    if (p->sample != buttons) {
+        p->sample = buttons;
+        p->sample_ms = now_ms;
+        return GP_PANEL_NONE;
+    }
+    if (now_ms - p->sample_ms < GP_PANEL_DEBOUNCE_MS) {
+        return GP_PANEL_NONE;
+    }
+    if (!p->ready || (buttons && p->held && buttons != p->held) || buttons == (GP_PANEL_A | GP_PANEL_B)) {
+        p->ready = buttons == 0;
+        p->held = 0;
+        return GP_PANEL_NONE;
+    }
+    if (buttons) {
+        if (!p->held) {
+            p->held = buttons;
+            p->press_ms = p->sample_ms;
+        }
+        return GP_PANEL_NONE;
+    }
+    uint8_t released = p->held;
+    p->held = 0;
+    bool long_press = p->sample_ms - p->press_ms >= GP_PANEL_HOLD_MS;
+    if (released == GP_PANEL_B) {
+        return long_press ? GP_PANEL_PAIR : GP_PANEL_ON;
+    }
+    return released == GP_PANEL_A && long_press ? GP_PANEL_OFF : GP_PANEL_NONE;
+}
 
 static inline uint32_t gp_lightbar_rgb(gp_mode_t mode) {
     return mode == GP_ARMED ? 0x00ff00 : (mode == GP_DISARMED ? 0xff7800 : 0);
@@ -50,17 +99,19 @@ typedef struct {
     bool holding;       /* L1+R1 held since hold_start_ms */
     bool need_release;  /* L1+R1 must be released before a new arm hold counts */
     bool driving;       /* the previous step requested a nonzero twist */
-    bool speed_held;    /* one speed change per D-pad press */
+    bool select_held;   /* one settings change per D-pad press */
     uint8_t speed_percent;
+    uint8_t steering_sticks;
     uint32_t hold_start_ms;
     uint32_t last_report_ms;
 } gp_machine_t;
 
 typedef struct {
     uint32_t now_ms;
-    int32_t ly, rx, r2;  /* left stick Y (up is negative), right stick X, R2 analog */
+    int32_t lx, ly, rx, r2;  /* left stick X/Y (up is negative), right stick X, R2 analog */
     bool l1, r1, circle, ps;
     bool speed_up, speed_down;
+    bool one_stick, two_sticks;
 } gp_input_t;
 
 typedef struct {
@@ -90,8 +141,11 @@ static inline void gp_twist(int32_t ly, int32_t rx, int32_t r2, int32_t *linear,
         + (GP_MAX_LINEAR_MM_S - GP_NORMAL_LINEAR_MM_S) * boost_pm / 1000;
     int32_t angular_cap = GP_NORMAL_ANGULAR_MRAD_S
         + (GP_MAX_ANGULAR_MRAD_S - GP_NORMAL_ANGULAR_MRAD_S) * boost_pm / 1000;
-    *linear = -gp_axis_pm(ly) * linear_cap / 1000;
-    *angular = -gp_axis_pm(rx) * angular_cap / 1000;
+    int32_t turn = -gp_axis_pm(rx);
+    const int32_t magnitude = turn < 0 ? -turn : turn;
+    const int32_t travel_pm = 1000 - GP_TURN_SLOWDOWN_PM * magnitude / 1000;
+    *linear = (-gp_axis_pm(ly) * linear_cap / 1000) * travel_pm / 1000;
+    *angular = turn * angular_cap / 1000;
 }
 
 static inline void gp_connect(gp_machine_t *m, uint32_t now_ms) {
@@ -99,8 +153,9 @@ static inline void gp_connect(gp_machine_t *m, uint32_t now_ms) {
     m->holding = false;
     m->need_release = true;  /* buttons held while connecting never arm */
     m->driving = false;
-    m->speed_held = true;  /* ignore direction held during reconnect */
+    m->select_held = true;  /* ignore direction held during reconnect */
     m->speed_percent = GP_STANDARD_PERCENT;
+    m->steering_sticks = GP_ONE_STICK;
     m->last_report_ms = now_ms;
 }
 
@@ -125,9 +180,11 @@ static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
         return out;
     }
     m->last_report_ms = in->now_ms;
-    bool speed_pressed = in->speed_up || in->speed_down;
-    bool speed_edge = speed_pressed && !m->speed_held;
-    m->speed_held = speed_pressed;
+    enum { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8 };
+    unsigned direction = (in->speed_up ? UP : 0) | (in->speed_down ? DOWN : 0)
+        | (in->one_stick ? LEFT : 0) | (in->two_sticks ? RIGHT : 0);
+    bool select_edge = direction != 0 && !m->select_held;
+    m->select_held = direction != 0;
     if (in->circle || in->ps) {
         if (m->mode == GP_ARMED) {
             out.action = GP_ACT_DISARM;
@@ -135,14 +192,20 @@ static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
         gp_disarm(m);
         return out;
     }
-    if (m->mode == GP_DISARMED) {
-        if (speed_edge && !in->l1 && !in->r1 && in->speed_up != in->speed_down) {
-            if (in->speed_up && m->speed_percent < GP_FULL_PERCENT) {
-                m->speed_percent *= 2;
-            } else if (in->speed_down && m->speed_percent > GP_PRECISION_PERCENT) {
-                m->speed_percent /= 2;
-            }
+    const bool centred = gp_axis_pm(in->ly) == 0 && gp_axis_pm(in->lx) == 0 && gp_axis_pm(in->rx) == 0;
+    if (select_edge && !in->l1 && !in->r1
+            && (m->mode == GP_DISARMED || (centred && in->r2 <= 0))) {
+        if (direction == UP && m->speed_percent < GP_FULL_PERCENT) {
+            m->speed_percent *= 2;
+        } else if (direction == DOWN && m->speed_percent > GP_PRECISION_PERCENT) {
+            m->speed_percent /= 2;
+        } else if (direction == LEFT) {
+            m->steering_sticks = GP_ONE_STICK;
+        } else if (direction == RIGHT) {
+            m->steering_sticks = GP_TWO_STICKS;
         }
+    }
+    if (m->mode == GP_DISARMED) {
         if (!(in->l1 && in->r1)) {
             m->holding = false;
             m->need_release = false;
@@ -151,10 +214,8 @@ static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
                 m->holding = true;
                 m->hold_start_ms = in->now_ms;
             } else if (in->now_ms - m->hold_start_ms >= GP_ARM_HOLD_MS) {
-                int32_t linear, angular;
-                gp_twist(in->ly, in->rx, 0, &linear, &angular);
                 /* Arm only with centred sticks so the robot never starts moving on arming. */
-                if (linear == 0 && angular == 0) {
+                if (centred) {
                     m->mode = GP_ARMED;
                     m->holding = false;
                     out.action = GP_ACT_ARMED;
@@ -163,7 +224,8 @@ static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
         }
         return out;
     }
-    gp_twist(in->ly, in->rx, in->r2, &out.linear_mm_s, &out.angular_mrad_s);
+    const int32_t steering = m->steering_sticks == GP_ONE_STICK ? in->lx : in->rx;
+    gp_twist(in->ly, steering, in->r2, &out.linear_mm_s, &out.angular_mrad_s);
     out.linear_mm_s = out.linear_mm_s * m->speed_percent / 100;
     out.angular_mrad_s = out.angular_mrad_s * m->speed_percent / 100;
     if (out.linear_mm_s == 0 && out.angular_mrad_s == 0) {
