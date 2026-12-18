@@ -265,28 +265,6 @@ intervals in right turns. Relating these settings to inflation pressure
 requires measurements on a physical ball.
 [Drop, load and paired course results](../../docs/evidence/2026-12-17/stock-inflatable-contact-envelope.json)
 
-#### Ribbed gym ball and smaller spheres
-
-```sh
-python -m sim.mujoco.ball_course --out /tmp/mbot-ribbed-course --turn right \
-  --rib-grip-variation .15 --rib-axis-deg 35 --trace
-```
-
-In native MuJoCo, the 24 latitude bands vary local sliding friction at the two
-tyres, caster and floor. The sphere keeps its smooth collision shape and
-compliant contact settings. The 15% variation is an experimental parameter.
-The smooth and two rib orientations each traveled 1.17 m along the sonar heading,
-turned right and ended with over 29.9 seconds of quiet balance.
-[Ribbed course video](../../docs/evidence/2026-12-18/stock-ribbed-gym-ball-course.mp4)
-
-The 160 mm sphere cleared the deck at initialization and touched it within
-34 ms of release. In the 350 g passive screen, 161 mm with firm contact and
-170 mm with compliant contact retained all three supports without chassis
-contact for at least 0.5 s across the tested releases. The 220 mm football and
-240 mm basketball proxies cleared the chassis at rest. The transferred
-gym-ball controller lost a driven tyre on both within 2.6 s.
-[Geometry and course reports](../../docs/evidence/2026-12-18/stock-ribbed-and-small-ball.json)
-
 ```sh
 /tmp/mbot-mjx/bin/python -m sim.mujoco.ball_course --turn right --dt .0005 \
   --contact-time-s .090 --contact-damping-ratio .36 --out /tmp/mbot-ball-soft-course
@@ -315,6 +293,45 @@ In seven uninterrupted replays at that resolution, both tested controllers
 kept both tyres supported for the course and the 30-second stop window.
 The best terminal steady interval was 0.78 seconds.
 [Tyre mesh convergence and course results](../../docs/evidence/2026-12-17/stock-ball-tread-convergence.json)
+
+#### Ribbed gym ball and smaller spheres
+
+```sh
+python -m sim.mujoco.ball_course --out /tmp/mbot-ribbed-course --turn right \
+  --rib-grip-variation .15 --rib-axis-deg 35 --trace
+```
+
+In native MuJoCo, the 24 latitude bands vary local sliding friction at the two
+tyres, caster and floor. The sphere keeps its smooth collision shape and
+compliant contact settings. The 15% variation is an experimental parameter.
+The smooth and two rib orientations each traveled 1.17 m along the sonar heading,
+turned right and ended with over 29.9 seconds of quiet balance.
+[Ribbed course video](../../docs/evidence/2026-12-18/stock-ribbed-gym-ball-course.mp4)
+
+The 160 mm sphere cleared the deck at initialization and touched it within
+34 ms of release. In the 350 g passive screen, 161 mm with firm contact and
+170 mm with compliant contact retained all three supports without chassis
+contact for at least 0.5 s across the tested releases. The 220 mm football and
+240 mm basketball proxies cleared the chassis at rest. The transferred
+gym-ball controller lost a driven tyre on both within 2.6 s.
+[Geometry and course reports](../../docs/evidence/2026-12-18/stock-ribbed-and-small-ball.json)
+
+#### Backflip on the inflatable ball
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py \
+  --out /tmp/mbot-ball-backflip --objective launch --springier
+```
+
+In 4,608 native MuJoCo rollouts, no motor sequence completed an in-place
+backflip on the 450 or 600 mm ball. At the 23% duty cap, the best springier-ball
+attempt turned 103.5°, including 52.3° after leaving the ball. Full simulated
+duty reached an upside-down attitude on the way to the floor. Lower damping
+increased rebound in the 50 mm ball drop test from 3–4 mm to 14–21 mm.
+The tested contact model approximates local deformation. Landing stability
+remains a separate experiment after a full flip.
+[Screen results and commands](../../docs/evidence/2026-12-18/stock-ball-backflip-screen.json)
+· [Side-by-side replay](../../docs/evidence/2026-12-18/stock-ball-backflip-attempts.mp4)
 
 ### Stationary balance on the inflatable sphere
 

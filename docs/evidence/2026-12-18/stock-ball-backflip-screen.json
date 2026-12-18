@@ -1,0 +1,2581 @@
+{
+  "scope": "Native MuJoCo first-stage backward-flip screen. Start from a loaded equilibrium on 450 and 600 mm hollow spheres and train time-indexed stock motor duty sequences. No external force or preloaded velocity. Compare nominal and low-damping contact settings and shared versus independent motor requests.",
+  "controller": "The first-stage screen uses a timed motor sequence. A flight requires a continuous gap to the ball and ground from above the sphere. The same flight must pass through inversion and near-upright orientation at at least 350 degrees of backward pitch. Roll and yaw must remain close to the initial sagittal plane, with ball and robot center drift at most 0.10 m and 0.15 m respectively.",
+  "physics": "The contact settings model local deformation. Neither the damping sweep nor the full-duty motor extrapolation are calibrated to a real gym ball or a hardware flip.",
+  "drop_test": {
+    "diameter_mm": 450,
+    "drop_height_m": 0.05,
+    "results": [
+      {
+        "contact_time_s": 0.054,
+        "contact_damping_ratio": 0.4,
+        "rebound_m": 0.002869939618422024,
+        "compression_under_robot_m": 0.0005146900321492398
+      },
+      {
+        "contact_time_s": 0.09,
+        "contact_damping_ratio": 0.36,
+        "rebound_m": 0.003927704830124501,
+        "compression_under_robot_m": 0.0008098571984321568
+      },
+      {
+        "contact_time_s": 0.054,
+        "contact_damping_ratio": 0.2,
+        "rebound_m": 0.014311468594594007,
+        "compression_under_robot_m": 0.0001810812836411657
+      },
+      {
+        "contact_time_s": 0.09,
+        "contact_damping_ratio": 0.14,
+        "rebound_m": 0.02055386095193401,
+        "compression_under_robot_m": 0.00023770570414893832
+      }
+    ]
+  },
+  "total_rollouts": 4608,
+  "total_full_flips": 0,
+  "total_airborne_inversions": 8,
+  "results": [
+    {
+      "experiment": "qualified-rotation-0.23",
+      "command": "PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py --out ./qualified-rotation-0.23",
+      "rollouts": 576,
+      "full_flips": 0,
+      "airborne_inversions": 0,
+      "leader": {
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.09,
+          "contact_damping_ratio": 0.36,
+          "tire_segments": 48
+        },
+        "writes_per_knot": 4,
+        "seed": 165,
+        "max_duty": 0.23,
+        "best": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 95.36867573843911,
+          "peak_airborne_backward_deg": 43.87311048930225,
+          "max_air_s": 0.176,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.055798215477421365,
+          "peak_robot_drift_m": 0.3872771483316931,
+          "reason": "robot_floor_contact"
+        },
+        "duty_knots": [
+          [
+            -0.13109021056043577,
+            -0.23
+          ],
+          [
+            -0.03253610919070901,
+            -0.02134439107437373
+          ],
+          [
+            -0.10263274130118667,
+            -0.10684876095344797
+          ],
+          [
+            -0.17434035490781682,
+            -0.09278656909750359
+          ],
+          [
+            0.17833006644669191,
+            0.23
+          ],
+          [
+            -0.0035471031617804153,
+            0.04588873267823627
+          ],
+          [
+            0.1752931771852808,
+            -0.23
+          ],
+          [
+            -0.19735783100946128,
+            -0.05561902372512332
+          ],
+          [
+            -0.1879460490954799,
+            0.20220162398035774
+          ],
+          [
+            0.03288011785356626,
+            -0.041876392924741115
+          ]
+        ],
+        "most_backward_pitch": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": false,
+          "peak_backward_deg": 104.48691304980728,
+          "peak_airborne_backward_deg": 3.6505308099431346,
+          "max_air_s": 0.016,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.059705289606427535,
+          "peak_robot_drift_m": 0.38706578729782526,
+          "reason": "robot_floor_contact"
+        }
+      },
+      "cases": [
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 99.10584980018064,
+            "peak_airborne_backward_deg": 6.410660937665227,
+            "max_air_s": 0.027,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.06610737739661438,
+            "peak_robot_drift_m": 0.39781158259452815,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 99.4905170409611,
+            "peak_airborne_backward_deg": 42.6687040953375,
+            "max_air_s": 0.17200000000000001,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.020964686840127367,
+            "peak_robot_drift_m": 0.3503358353235617,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 95.36867573843911,
+            "peak_airborne_backward_deg": 43.87311048930225,
+            "max_air_s": 0.176,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.055798215477421365,
+            "peak_robot_drift_m": 0.3872771483316931,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 94.90797895610457,
+            "peak_airborne_backward_deg": 41.24007150984617,
+            "max_air_s": 0.168,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.12645706764203626,
+            "peak_robot_drift_m": 0.4591035335821578,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 108.23766078743095,
+            "peak_airborne_backward_deg": 3.07835786117176,
+            "max_air_s": 0.015,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0763547468982941,
+            "peak_robot_drift_m": 0.5062081646319346,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 156.81347998265716,
+            "peak_airborne_backward_deg": 0.6270207146237041,
+            "max_air_s": 0.003,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.15202077744157988,
+            "peak_robot_drift_m": 0.5945630529579444,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 97.83222531279705,
+            "peak_airborne_backward_deg": 2.8664926888289273,
+            "max_air_s": 0.016,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.06376595382400138,
+            "peak_robot_drift_m": 0.4800159313651045,
+            "reason": "window_complete"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 145.16448760150672,
+            "peak_airborne_backward_deg": 0.6139622594194236,
+            "max_air_s": 0.003,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.14577751258724908,
+            "peak_robot_drift_m": 0.5894108413400367,
+            "reason": "robot_floor_contact"
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "qualified-launch-0.23",
+      "command": "PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py --out ./qualified-launch-0.23 --objective launch --duty-limit .23",
+      "rollouts": 576,
+      "full_flips": 0,
+      "airborne_inversions": 0,
+      "leader": {
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.09,
+          "contact_damping_ratio": 0.36,
+          "tire_segments": 48
+        },
+        "writes_per_knot": 4,
+        "seed": 165,
+        "max_duty": 0.23,
+        "best": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 95.3686757384364,
+          "peak_airborne_backward_deg": 43.87311048930002,
+          "max_air_s": 0.176,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.05579821547742037,
+          "peak_robot_drift_m": 0.3872771483316951,
+          "reason": "robot_floor_contact"
+        },
+        "duty_knots": [
+          [
+            -0.13109021056043577,
+            -0.23
+          ],
+          [
+            -0.03253610919070901,
+            -0.02134439107437373
+          ],
+          [
+            -0.10263274130118667,
+            -0.10684876095344797
+          ],
+          [
+            -0.17434035490781682,
+            -0.09278656909750359
+          ],
+          [
+            0.17833006644669191,
+            0.23
+          ],
+          [
+            -0.0035471031617804105,
+            0.04588873267823626
+          ],
+          [
+            0.1752931771852808,
+            -0.23
+          ],
+          [
+            -0.19735783100946128,
+            -0.05561902372512333
+          ],
+          [
+            -0.1879460490954799,
+            0.20220162398035774
+          ],
+          [
+            0.03288011785356627,
+            -0.041876392924741136
+          ]
+        ],
+        "most_backward_pitch": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": false,
+          "peak_backward_deg": 104.48691304980728,
+          "peak_airborne_backward_deg": 3.6505308099431346,
+          "max_air_s": 0.016,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.059705289606427535,
+          "peak_robot_drift_m": 0.38706578729782526,
+          "reason": "robot_floor_contact"
+        }
+      },
+      "cases": [
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 87.17703048835695,
+            "peak_airborne_backward_deg": 3.6100548782714412,
+            "max_air_s": 0.016,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.06090314916760265,
+            "peak_robot_drift_m": 0.3649296110562834,
+            "reason": "window_complete"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 69.73469305679012,
+            "peak_airborne_backward_deg": 2.424366796400527,
+            "max_air_s": 0.011,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0791727923968046,
+            "peak_robot_drift_m": 0.40404063338245705,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 95.3686757384364,
+            "peak_airborne_backward_deg": 43.87311048930002,
+            "max_air_s": 0.176,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.05579821547742037,
+            "peak_robot_drift_m": 0.3872771483316951,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 94.90797895610457,
+            "peak_airborne_backward_deg": 41.24007150984617,
+            "max_air_s": 0.168,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.12645706764203626,
+            "peak_robot_drift_m": 0.4591035335821578,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 54.484431495362124,
+            "peak_airborne_backward_deg": 1.4469320014741456,
+            "max_air_s": 0.008,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.02975450688873329,
+            "peak_robot_drift_m": 0.3024949033059078,
+            "reason": "window_complete"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 143.48808648528114,
+            "peak_airborne_backward_deg": 1.544622674334427,
+            "max_air_s": 0.006,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.1722820589696471,
+            "peak_robot_drift_m": 0.6140384023607268,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 68.47508678034227,
+            "peak_airborne_backward_deg": 3.0212901263964653,
+            "max_air_s": 0.016,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.041334252172036325,
+            "peak_robot_drift_m": 0.3698561060450162,
+            "reason": "window_complete"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 79.98814774512113,
+            "peak_airborne_backward_deg": 1.5410172152245991,
+            "max_air_s": 0.005,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.10017935822043471,
+            "peak_robot_drift_m": 0.38986235101127575,
+            "reason": "chassis_ball_contact"
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "qualified-launch-0.60",
+      "command": "PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py --out ./qualified-launch-0.60 --objective launch --duty-limit .60",
+      "rollouts": 576,
+      "full_flips": 0,
+      "airborne_inversions": 0,
+      "leader": {
+        "ball": {
+          "diameter_mm": 600,
+          "mass_kg": 1.45,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.054,
+          "contact_damping_ratio": 0.4,
+          "tire_segments": 48
+        },
+        "writes_per_knot": 8,
+        "seed": 179,
+        "max_duty": 0.6,
+        "best": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 111.31188203360725,
+          "peak_airborne_backward_deg": 60.152790881315276,
+          "max_air_s": 0.20500000000000002,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.0892875038034028,
+          "peak_robot_drift_m": 0.36691141119829007,
+          "reason": "robot_floor_contact"
+        },
+        "duty_knots": [
+          [
+            -0.6,
+            -0.6
+          ],
+          [
+            -0.6,
+            -0.6
+          ],
+          [
+            -0.6,
+            -0.6
+          ],
+          [
+            0.6,
+            0.6
+          ],
+          [
+            0.6,
+            0.6
+          ],
+          [
+            0.6,
+            0.6
+          ],
+          [
+            0.6,
+            0.6
+          ],
+          [
+            0.6,
+            0.6
+          ],
+          [
+            0.6,
+            0.6
+          ],
+          [
+            0.6,
+            0.6
+          ]
+        ],
+        "most_backward_pitch": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 111.31188203360725,
+          "peak_airborne_backward_deg": 60.152790881315276,
+          "max_air_s": 0.20500000000000002,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.0892875038034028,
+          "peak_robot_drift_m": 0.36691141119829007,
+          "reason": "robot_floor_contact"
+        }
+      },
+      "cases": [
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 95.7533560820221,
+            "peak_airborne_backward_deg": 47.22193302236438,
+            "max_air_s": 0.17500000000000002,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0945871813530327,
+            "peak_robot_drift_m": 0.2563181768924525,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 115.7137610151302,
+            "peak_airborne_backward_deg": 59.22312615724465,
+            "max_air_s": 0.176,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.08850705691569695,
+            "peak_robot_drift_m": 0.26557243321224216,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 97.54734077733255,
+            "peak_airborne_backward_deg": 48.48417515834257,
+            "max_air_s": 0.17200000000000001,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0942672659358839,
+            "peak_robot_drift_m": 0.2578362548116752,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 106.12289128190005,
+            "peak_airborne_backward_deg": 54.163991815006874,
+            "max_air_s": 0.167,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.06684502252927305,
+            "peak_robot_drift_m": 0.27849407569482665,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 99.36656839880608,
+            "peak_airborne_backward_deg": 2.264416178864721,
+            "max_air_s": 0.011,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0892206664347844,
+            "peak_robot_drift_m": 0.36568224349204476,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 111.31188203360725,
+            "peak_airborne_backward_deg": 60.152790881315276,
+            "max_air_s": 0.20500000000000002,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0892875038034028,
+            "peak_robot_drift_m": 0.36691141119829007,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 100.27171621348332,
+            "peak_airborne_backward_deg": 47.71969785340227,
+            "max_air_s": 0.194,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.09119308505894384,
+            "peak_robot_drift_m": 0.3654270224761875,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 100.27171621348332,
+            "peak_airborne_backward_deg": 47.71969785340227,
+            "max_air_s": 0.194,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.09119308505894384,
+            "peak_robot_drift_m": 0.3654270224761875,
+            "reason": "robot_floor_contact"
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "qualified-launch-1.0",
+      "command": "PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py --out ./qualified-launch-1.0 --objective launch --duty-limit 1.0",
+      "rollouts": 576,
+      "full_flips": 0,
+      "airborne_inversions": 3,
+      "leader": {
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.054,
+          "contact_damping_ratio": 0.4,
+          "tire_segments": 48
+        },
+        "writes_per_knot": 4,
+        "seed": 155,
+        "max_duty": 1.0,
+        "best": {
+          "full_backward_flip": false,
+          "inverted_in_air": true,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 164.25703168866423,
+          "peak_airborne_backward_deg": 98.53679014084062,
+          "max_air_s": 0.195,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.11000941268846029,
+          "peak_robot_drift_m": 0.27242733939001895,
+          "reason": "robot_floor_contact"
+        },
+        "duty_knots": [
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "most_backward_pitch": {
+          "full_backward_flip": false,
+          "inverted_in_air": true,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 164.25703168866423,
+          "peak_airborne_backward_deg": 98.53679014084062,
+          "max_air_s": 0.195,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.11000941268846029,
+          "peak_robot_drift_m": 0.27242733939001895,
+          "reason": "robot_floor_contact"
+        }
+      },
+      "cases": [
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 3,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": true,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 164.25703168866423,
+            "peak_airborne_backward_deg": 98.53679014084062,
+            "max_air_s": 0.195,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.11000941268846029,
+            "peak_robot_drift_m": 0.27242733939001895,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 131.51921616248876,
+            "peak_airborne_backward_deg": 73.94062398354322,
+            "max_air_s": 0.196,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.07529603897135252,
+            "peak_robot_drift_m": 0.2772945495928669,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 95.43023696972772,
+            "peak_airborne_backward_deg": 50.122775618644546,
+            "max_air_s": 0.17400000000000002,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.11712078956393618,
+            "peak_robot_drift_m": 0.24606559107594508,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 121.39349727363681,
+            "peak_airborne_backward_deg": 66.4004992155911,
+            "max_air_s": 0.184,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.08742312600772975,
+            "peak_robot_drift_m": 0.26088641326594425,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 99.13145390399644,
+            "peak_airborne_backward_deg": 52.364912304661765,
+            "max_air_s": 0.20700000000000002,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.12096403414190372,
+            "peak_robot_drift_m": 0.3581512886737208,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 114.16532701737688,
+            "peak_airborne_backward_deg": 64.48359345964798,
+            "max_air_s": 0.2,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.11129626750553039,
+            "peak_robot_drift_m": 0.35890341825227295,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 103.99289232801362,
+            "peak_airborne_backward_deg": 57.405384868781766,
+            "max_air_s": 0.209,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.11912882968322598,
+            "peak_robot_drift_m": 0.35700781070562937,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 116.68508819972247,
+            "peak_airborne_backward_deg": 70.09758074049061,
+            "max_air_s": 0.211,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.11963654185625265,
+            "peak_robot_drift_m": 0.3588081665293423,
+            "reason": "robot_floor_contact"
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "qualified-springier-0.23",
+      "command": "PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py --out ./qualified-springier-0.23 --objective launch --duty-limit .23 --springier",
+      "rollouts": 576,
+      "full_flips": 0,
+      "airborne_inversions": 0,
+      "leader": {
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.054,
+          "contact_damping_ratio": 0.2,
+          "tire_segments": 48
+        },
+        "writes_per_knot": 8,
+        "seed": 159,
+        "max_duty": 0.23,
+        "best": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 103.49568888002779,
+          "peak_airborne_backward_deg": 52.289043829578354,
+          "max_air_s": 0.181,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.08452745640039595,
+          "peak_robot_drift_m": 0.42182382439926563,
+          "reason": "robot_floor_contact"
+        },
+        "duty_knots": [
+          [
+            -0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            0.23
+          ]
+        ],
+        "most_backward_pitch": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": false,
+          "peak_backward_deg": 143.97399685430335,
+          "peak_airborne_backward_deg": 2.1449081562694516,
+          "max_air_s": 0.007,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.0917875344854154,
+          "peak_robot_drift_m": 0.43213711157624407,
+          "reason": "robot_floor_contact"
+        }
+      },
+      "cases": [
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.2,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 98.49614904406694,
+            "peak_airborne_backward_deg": 43.87654213205927,
+            "max_air_s": 0.163,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.07013774217314413,
+            "peak_robot_drift_m": 0.4014595969073051,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.2,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 103.49568888002779,
+            "peak_airborne_backward_deg": 52.289043829578354,
+            "max_air_s": 0.181,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.08452745640039595,
+            "peak_robot_drift_m": 0.42182382439926563,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.14,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 98.54691260865215,
+            "peak_airborne_backward_deg": 44.97687866038268,
+            "max_air_s": 0.166,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.049350423940672246,
+            "peak_robot_drift_m": 0.38604494718370685,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.14,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 94.14820660410784,
+            "peak_airborne_backward_deg": 40.1098160796302,
+            "max_air_s": 0.167,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0825851725361267,
+            "peak_robot_drift_m": 0.416748838918607,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.2,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 59.90107223135994,
+            "peak_airborne_backward_deg": 3.2458574518637917,
+            "max_air_s": 0.017,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.05650140637828414,
+            "peak_robot_drift_m": 0.35128898148194204,
+            "reason": "window_complete"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.2,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 103.23043068588174,
+            "peak_airborne_backward_deg": 3.841001973877141,
+            "max_air_s": 0.021,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.1446621790261585,
+            "peak_robot_drift_m": 0.5749629575323612,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.14,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 72.43028336664764,
+            "peak_airborne_backward_deg": 1.3865611262666704,
+            "max_air_s": 0.008,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.035898983463683865,
+            "peak_robot_drift_m": 0.3787362690010428,
+            "reason": "window_complete"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.14,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 155.1883407352085,
+            "peak_airborne_backward_deg": 3.3338666327686326,
+            "max_air_s": 0.011,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.07689678010734158,
+            "peak_robot_drift_m": 0.5242467032889802,
+            "reason": "robot_floor_contact"
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "qualified-springier-1.0",
+      "command": "PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py --out ./qualified-springier-1.0 --objective launch --duty-limit 1.0 --springier",
+      "rollouts": 576,
+      "full_flips": 0,
+      "airborne_inversions": 0,
+      "leader": {
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.054,
+          "contact_damping_ratio": 0.2,
+          "tire_segments": 48
+        },
+        "writes_per_knot": 8,
+        "seed": 159,
+        "max_duty": 1.0,
+        "best": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 134.52768973415442,
+          "peak_airborne_backward_deg": 69.33461675760915,
+          "max_air_s": 0.182,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.07058409349864034,
+          "peak_robot_drift_m": 0.2821356289908036,
+          "reason": "robot_floor_contact"
+        },
+        "duty_knots": [
+          [
+            -0.820979796658735,
+            -0.7402981468458154
+          ],
+          [
+            -0.4089279265538946,
+            -0.492048505012164
+          ],
+          [
+            0.2523835927567896,
+            0.4218839028657249
+          ],
+          [
+            0.7371992111600394,
+            0.8003503123180206
+          ],
+          [
+            -0.8637704696774275,
+            0.4330438261269169
+          ],
+          [
+            -0.9305913261189576,
+            -0.4343714697776549
+          ],
+          [
+            -0.413761021066297,
+            -0.6764018210689668
+          ],
+          [
+            0.18721550635554463,
+            -1.0
+          ],
+          [
+            1.0,
+            0.6085202786661625
+          ],
+          [
+            0.2823661123167564,
+            0.18094827333089164
+          ]
+        ],
+        "most_backward_pitch": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 134.52768973415442,
+          "peak_airborne_backward_deg": 69.33461675760915,
+          "max_air_s": 0.182,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.07058409349864034,
+          "peak_robot_drift_m": 0.2821356289908036,
+          "reason": "robot_floor_contact"
+        }
+      },
+      "cases": [
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.2,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 106.71302388402856,
+            "peak_airborne_backward_deg": 58.769091726191256,
+            "max_air_s": 0.189,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.07040060484201226,
+            "peak_robot_drift_m": 0.2808831045999177,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.2,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 134.52768973415442,
+            "peak_airborne_backward_deg": 69.33461675760915,
+            "max_air_s": 0.182,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.07058409349864034,
+            "peak_robot_drift_m": 0.2821356289908036,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.14,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 109.7437905876002,
+            "peak_airborne_backward_deg": 57.11024677290538,
+            "max_air_s": 0.165,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.06961674133458388,
+            "peak_robot_drift_m": 0.2817501873164318,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.14,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 104.0914517682169,
+            "peak_airborne_backward_deg": 55.499642089359696,
+            "max_air_s": 0.17200000000000001,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.09841149176417145,
+            "peak_robot_drift_m": 0.2520662875426203,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.2,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 116.07209340861529,
+            "peak_airborne_backward_deg": 60.290239552427295,
+            "max_air_s": 0.21,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0301781021915273,
+            "peak_robot_drift_m": 0.4341516872076622,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.2,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 114.68406117974477,
+            "peak_airborne_backward_deg": 64.63504644972511,
+            "max_air_s": 0.2,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.10595550601705297,
+            "peak_robot_drift_m": 0.360587906797876,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.14,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 112.18318721195811,
+            "peak_airborne_backward_deg": 53.028446540692315,
+            "max_air_s": 0.201,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.02461148762794581,
+            "peak_robot_drift_m": 0.43953299500106663,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.14,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 112.28977215011908,
+            "peak_airborne_backward_deg": 67.15447134745912,
+            "max_air_s": 0.216,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.11715293739882426,
+            "peak_robot_drift_m": 0.36116545603544337,
+            "reason": "robot_floor_contact"
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "qualified-shared-0.23",
+      "command": "PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py --out ./qualified-shared-0.23 --objective launch --duty-limit .23 --shared-duty",
+      "rollouts": 576,
+      "full_flips": 0,
+      "airborne_inversions": 0,
+      "leader": {
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.09,
+          "contact_damping_ratio": 0.36,
+          "tire_segments": 48
+        },
+        "writes_per_knot": 4,
+        "seed": 165,
+        "max_duty": 0.23,
+        "best": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 97.37389467784206,
+          "peak_airborne_backward_deg": 44.09714086787761,
+          "max_air_s": 0.17,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.05410124460529422,
+          "peak_robot_drift_m": 0.3890222611119674,
+          "reason": "robot_floor_contact"
+        },
+        "duty_knots": [
+          [
+            -0.006289453380733861,
+            -0.006289453380733861
+          ],
+          [
+            -0.13309722263210336,
+            -0.13309722263210336
+          ],
+          [
+            -0.0777047371534832,
+            -0.0777047371534832
+          ],
+          [
+            -0.23,
+            -0.23
+          ],
+          [
+            -0.1664394118046489,
+            -0.1664394118046489
+          ],
+          [
+            0.2267574184338565,
+            0.2267574184338565
+          ],
+          [
+            -0.04230924555553431,
+            -0.04230924555553431
+          ],
+          [
+            0.11641364105949557,
+            0.11641364105949557
+          ],
+          [
+            0.024520488209927287,
+            0.024520488209927287
+          ],
+          [
+            -0.031683697340875554,
+            -0.031683697340875554
+          ]
+        ],
+        "most_backward_pitch": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": false,
+          "peak_backward_deg": 100.70807375989108,
+          "peak_airborne_backward_deg": 0.9779691090756373,
+          "max_air_s": 0.006,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.01927949175352811,
+          "peak_robot_drift_m": 0.33951608250648524,
+          "reason": "robot_floor_contact"
+        }
+      },
+      "cases": [
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 97.19967456028903,
+            "peak_airborne_backward_deg": 42.6915704550687,
+            "max_air_s": 0.17300000000000001,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.06945933071163621,
+            "peak_robot_drift_m": 0.4018009545498106,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 95.34015917144116,
+            "peak_airborne_backward_deg": 41.36920474971554,
+            "max_air_s": 0.169,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.05825142205320458,
+            "peak_robot_drift_m": 0.38896492420010376,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 97.37389467784206,
+            "peak_airborne_backward_deg": 44.09714086787761,
+            "max_air_s": 0.17,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.05410124460529422,
+            "peak_robot_drift_m": 0.3890222611119674,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 97.70927174340535,
+            "peak_airborne_backward_deg": 43.912411171408124,
+            "max_air_s": 0.168,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.049732005621929413,
+            "peak_robot_drift_m": 0.38647543586749833,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 103.00403034065482,
+            "peak_airborne_backward_deg": 4.554351451832183,
+            "max_air_s": 0.021,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.060523268513216814,
+            "peak_robot_drift_m": 0.4843462849452321,
+            "reason": "window_complete"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 104.91341347706171,
+            "peak_airborne_backward_deg": 5.358577505487986,
+            "max_air_s": 0.026000000000000002,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.14633272567054506,
+            "peak_robot_drift_m": 0.5771648067839416,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": false,
+            "peak_backward_deg": 73.64025226980704,
+            "peak_airborne_backward_deg": 3.5042832805950965,
+            "max_air_s": 0.019,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.05905272563940813,
+            "peak_robot_drift_m": 0.4040811718542825,
+            "reason": "window_complete"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 103.16735320490274,
+            "peak_airborne_backward_deg": 3.4579260987534823,
+            "max_air_s": 0.02,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.14418004057673328,
+            "peak_robot_drift_m": 0.5790017555653475,
+            "reason": "robot_floor_contact"
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "qualified-shared-1.0",
+      "command": "PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py --out ./qualified-shared-1.0 --objective launch --duty-limit 1.0 --shared-duty",
+      "rollouts": 576,
+      "full_flips": 0,
+      "airborne_inversions": 5,
+      "leader": {
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.054,
+          "contact_damping_ratio": 0.4,
+          "tire_segments": 48
+        },
+        "writes_per_knot": 4,
+        "seed": 155,
+        "max_duty": 1.0,
+        "best": {
+          "full_backward_flip": false,
+          "inverted_in_air": true,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 164.25703168866423,
+          "peak_airborne_backward_deg": 98.53679014084062,
+          "max_air_s": 0.195,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.11000941268846029,
+          "peak_robot_drift_m": 0.27242733939001895,
+          "reason": "robot_floor_contact"
+        },
+        "duty_knots": [
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "most_backward_pitch": {
+          "full_backward_flip": false,
+          "inverted_in_air": true,
+          "took_off_above_ball": true,
+          "peak_backward_deg": 164.25703168866423,
+          "peak_airborne_backward_deg": 98.53679014084062,
+          "max_air_s": 0.195,
+          "rise_after_takeoff_m": 0.0,
+          "peak_airborne_axle_upward_speed_mps": 0.0,
+          "peak_ball_drift_m": 0.11000941268846029,
+          "peak_robot_drift_m": 0.27242733939001895,
+          "reason": "robot_floor_contact"
+        }
+      },
+      "cases": [
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 3,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": true,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 164.25703168866423,
+            "peak_airborne_backward_deg": 98.53679014084062,
+            "max_air_s": 0.195,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.11000941268846029,
+            "peak_robot_drift_m": 0.27242733939001895,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 126.18953152788369,
+            "peak_airborne_backward_deg": 76.08558612909727,
+            "max_air_s": 0.189,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0667967474172084,
+            "peak_robot_drift_m": 0.29421493054721926,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 130.9954276735426,
+            "peak_airborne_backward_deg": 80.44241622023756,
+            "max_air_s": 0.179,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.07784933414002253,
+            "peak_robot_drift_m": 0.27931540781371894,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 450,
+            "mass_kg": 1.05,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 122.73169682244628,
+            "peak_airborne_backward_deg": 71.72197784132536,
+            "max_air_s": 0.17200000000000001,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.07649497328211649,
+            "peak_robot_drift_m": 0.28703694701907717,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 1,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": true,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 158.13471348121422,
+            "peak_airborne_backward_deg": 81.78334858840037,
+            "max_air_s": 0.209,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.05643390312563331,
+            "peak_robot_drift_m": 0.42166123397597904,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.054,
+            "contact_damping_ratio": 0.4,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 153.2577487833622,
+            "peak_airborne_backward_deg": 83.85321188781819,
+            "max_air_s": 0.217,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.08916943111980768,
+            "peak_robot_drift_m": 0.37964566435643227,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 4,
+          "airborne_inversions": 0,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": false,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 151.46183902036924,
+            "peak_airborne_backward_deg": 87.18170783936928,
+            "max_air_s": 0.212,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.0335955009683887,
+            "peak_robot_drift_m": 0.4399641668974979,
+            "reason": "robot_floor_contact"
+          }
+        },
+        {
+          "ball": {
+            "diameter_mm": 600,
+            "mass_kg": 1.45,
+            "inertia_factor": 0.6666666666666666,
+            "tire_friction": 0.7,
+            "caster_friction": 0.4,
+            "ground_friction": 0.7,
+            "contact_time_s": 0.09,
+            "contact_damping_ratio": 0.36,
+            "tire_segments": 48
+          },
+          "writes_per_knot": 8,
+          "airborne_inversions": 1,
+          "best": {
+            "full_backward_flip": false,
+            "inverted_in_air": true,
+            "took_off_above_ball": true,
+            "peak_backward_deg": 158.95780769574048,
+            "peak_airborne_backward_deg": 95.96396066728113,
+            "max_air_s": 0.222,
+            "rise_after_takeoff_m": 0.0,
+            "peak_airborne_axle_upward_speed_mps": 0.0,
+            "peak_ball_drift_m": 0.10665296047892908,
+            "peak_robot_drift_m": 0.37345528147920654,
+            "reason": "robot_floor_contact"
+          }
+        }
+      ]
+    }
+  ],
+  "finding": "The strongest 23% duty attempt with springier contact reached 103.5 degrees of backward pitch, including 52.3 degrees unsupported. The full-duty leader reached 164.3 degrees and hit the floor. No candidate completed an in-place flip. Landing stability was not trained.",
+  "video_cases": [
+    "qualified-springier-0.23",
+    "qualified-launch-1.0"
+  ]
+}
