@@ -1,7 +1,7 @@
 {
   "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
   "previous_research_commit": "29dc1e46b18115ec5f3bb780635f0a98f717a1f5",
-  "scope": "Native CPU MuJoCo simulations of the stock mBot2 and a free 600 mm, 1.45 kg hollow sphere. The JAX student takes only sampled stock IMU, quantized encoders, motor commands, and observer state. It learns a bounded additive duty correction applied at the existing 50 Hz motor write cadence. Native simulator velocity supplies diagnostic teacher targets and scoring only.",
+  "scope": "Native CPU MuJoCo simulations of the stock mBot2 and a free hollow sphere. The course reports use 450 mm diameter and 1.05 kg nominal mass. Perturbed course masses are recorded per run. The JAX student takes only sampled stock IMU, quantized encoders, motor commands, and observer state. It learns a bounded additive duty correction applied at the existing 50 Hz motor write cadence. Native simulator velocity supplies diagnostic teacher targets and scoring only.",
   "teacher_target": {
     "correction_gain": 0.5,
     "stock_max_abs_duty": 0.23,

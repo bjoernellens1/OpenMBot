@@ -1,6 +1,6 @@
 {
   "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
-  "scope": "Simulation only. Native CPU MuJoCo using the stock mBot2 and a free 600 mm hollow sphere. The 23% stock duty limit, encoder quantization, and stock IMU sensing are preserved. Simulator state enters identification targets and scoring only.",
+  "scope": "Simulation only. Native CPU MuJoCo using the stock mBot2 and a free hollow sphere. This record includes 450 mm course replays and 600 mm transfer and recovery trials. Ball properties are recorded per run. The 23% stock duty limit, encoder quantization, and stock IMU sensing are preserved. Simulator state enters identification targets and scoring only.",
   "identification": {
     "runs": [
       {

@@ -1,6 +1,6 @@
 {
   "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
-  "scope": "CPU native MuJoCo simulations of the stock mBot2 and a free 600 mm, 1.45 kg hollow sphere. Sensor histories use 200 Hz sampled IMU with quantized encoders. Motor requests still use 50 Hz and the stock 23% duty cap. Simulator truth is used for scoring, supervised targets and separately labeled diagnostic interventions only.",
+  "scope": "CPU native MuJoCo simulations of the stock mBot2 and a free hollow sphere. The course reports use 450 mm diameter and 1.05 kg nominal mass. Perturbed course masses are recorded per run. Sensor histories use 200 Hz sampled IMU with quantized encoders. Motor requests still use 50 Hz and the stock 23% duty cap. Simulator truth is used for scoring, supervised targets and separately labeled diagnostic interventions only.",
   "baseline_research_commit": "a7e955e848a64759dd9a3365b40fae59fc884fcb",
   "required_terminal_quiet_s": 2.0,
   "yaw_rate_threshold_deg_s": 4.0,

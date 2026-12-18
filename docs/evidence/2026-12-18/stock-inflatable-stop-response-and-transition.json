@@ -1,5 +1,5 @@
 {
-  "scope": "Native MuJoCo gym-ball stopping on the stock robot and 600 mm hollow sphere. The existing moving-course controller is the baseline. Identified response and stance calculations are simulation diagnostics.",
+  "scope": "Native MuJoCo gym-ball stopping on the stock robot. The archived course replays use a 450 mm, 1.05 kg hollow sphere. The existing moving-course controller is the baseline. Identified response and stance calculations are simulation diagnostics.",
   "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
   "closed_loop_identification": {
     "data": {

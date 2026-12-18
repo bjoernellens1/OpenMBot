@@ -1,5 +1,5 @@
 {
-  "scope": "Native MuJoCo replay diagnostic on the stock robot and 600 mm hollow sphere. The fitted filter consumes only present and past delivered IMU measurements and applied stock motor duty. Exact lateral data and reduced synthetic noise are separate simulator diagnostics.",
+  "scope": "Native MuJoCo replay diagnostic on the stock robot. The archived course replays use a 450 mm, 1.05 kg hollow sphere. The fitted filter consumes only present and past delivered IMU measurements and applied stock motor duty. Exact lateral data and reduced synthetic noise are separate simulator diagnostics.",
   "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
   "fit": {
     "collection": {

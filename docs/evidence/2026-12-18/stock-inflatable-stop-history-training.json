@@ -1,5 +1,5 @@
 {
-  "scope": "Native MuJoCo gym-ball stopping on the stock robot and 600 mm hollow sphere; the production controller remains unchanged.",
+  "scope": "Native MuJoCo gym-ball stopping on the stock robot. The archived course replays use a 450 mm, 1.05 kg hollow sphere. The production controller remains unchanged.",
   "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
   "fit": {
     "collection": {

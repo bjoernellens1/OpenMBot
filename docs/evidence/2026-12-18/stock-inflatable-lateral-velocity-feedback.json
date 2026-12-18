@@ -1,6 +1,6 @@
 {
   "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
-  "scope": "Stock mBot2 and a hollow 600 mm, 1.45 kg sphere with compliant contact in native MuJoCo. All closed-loop candidates use simulated stock IMU, quantized encoders, applied motor duty and modeled voltage. Simulator velocity and position enter the labeled diagnostic cases and offline fit targets only.",
+  "scope": "Stock mBot2 and a hollow 450 mm, 1.05 kg sphere with compliant contact in native MuJoCo. All closed-loop candidates use simulated stock IMU, quantized encoders, applied motor duty and modeled voltage. Simulator velocity and position enter the labeled diagnostic cases and offline fit targets only.",
   "criteria": {
     "required_terminal_quiet_s": 2.0,
     "max_ball_speed_mps": 0.02,

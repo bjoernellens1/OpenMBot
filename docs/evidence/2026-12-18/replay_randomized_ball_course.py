@@ -15,6 +15,7 @@ from sim.mujoco.ball_course import (
     replay,
     write_report,
 )
+from sim.mujoco.ball_compliance import INFLATABLE
 
 
 def ramp(fraction):
@@ -114,6 +115,15 @@ def main():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--noise-seed", type=int)
     p.add_argument("--dt", type=float, default=0.001)
+    p.add_argument(
+        "--diameter",
+        type=int,
+        default=INFLATABLE.diameter_mm,
+        help="ball diameter in mm",
+    )
+    p.add_argument(
+        "--mass", type=float, default=INFLATABLE.mass_kg, help="ball mass in kg"
+    )
     p.add_argument("--turns", type=int, default=12)
     p.add_argument(
         "--pause-every", type=int, default=0, help="stop after this many turns"
@@ -132,6 +142,8 @@ def main():
         p.error(
             "turns and hold durations must be positive, and pause frequency must be nonnegative"
         )
+    if args.diameter <= 0 or not math.isfinite(args.mass) or args.mass <= 0:
+        p.error("ball diameter and mass must be positive")
     base = RandomizedCourse(args.seed, args.turns)
     route = (
         RandomizedPausedCourse(base, args.pause_seconds, args.pause_every)
@@ -156,6 +168,7 @@ def main():
         stop_window_s=args.hold_seconds,
         imu_noise=noise,
         noise_seed=args.noise_seed or 0,
+        ball_properties=dict(diameter_mm=args.diameter, mass_kg=args.mass),
     )
     if args.trace:
         with (args.out / "trace.jsonl").open("w") as stream:
