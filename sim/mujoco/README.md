@@ -516,6 +516,11 @@ timestep. The soft, tilted case still fell at both integration timesteps.
 Drift in the surviving trials was 11.2–12.0 cm. The fixture applied zero
 force after release in every trial.
 
+When preparation and release used the same timestep, the nominal and firm
+cases kept both tyres supported for 30 s at both steps. Peak drift still
+exceeded 11 cm, and the longest quiet interval at the end of a run was
+0.64 s. The soft, tilted case fell again at both steps.
+
 ```sh
 PYTHONPATH=. python docs/evidence/2026-12-18/compare_pressurized_timesteps.py \
   --stop-report /tmp/mbot-shell-stop/stop.json --transfer-load \
