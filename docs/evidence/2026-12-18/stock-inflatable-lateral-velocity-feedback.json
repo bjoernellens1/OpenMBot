@@ -11122,5 +11122,191 @@
         ]
       }
     }
-  ]
+  ],
+  "joint_three_turn_stop_threshold_diagnostics": {
+    "sample_period_s": 0.02,
+    "scope": "Independent rerun of the same four three-turn courses. Count threshold crossings only at the motor write samples. Full rate acceptance remains in the replay reports.",
+    "runs": [
+      {
+        "seed": 576644,
+        "noisy": false,
+        "windows": [
+          {
+            "name": "stop_0",
+            "start_s": 87.76,
+            "end_s": 97.74000000000001,
+            "median_imu_noise_confidence": 0.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 1.2816154735232568,
+            "peak_heading_error_last_2s_deg": 0.6582295095362838,
+            "peak_ball_speed_last_2s_mps": 0.0010447286206804044,
+            "p95_yaw_rate_last_2s_deg_s": 1.1540185550293551
+          },
+          {
+            "name": "stop_1",
+            "start_s": 193.76,
+            "end_s": 203.74,
+            "median_imu_noise_confidence": 0.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 3.38500017127959,
+            "peak_heading_error_last_2s_deg": 1.0253082871144272,
+            "peak_ball_speed_last_2s_mps": 0.001214574995198828,
+            "p95_yaw_rate_last_2s_deg_s": 1.9819150032318613
+          },
+          {
+            "name": "stop_2",
+            "start_s": 320.76,
+            "end_s": 350.74,
+            "median_imu_noise_confidence": 0.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 1.8970557830388286,
+            "peak_heading_error_last_2s_deg": 0.3883187262183583,
+            "peak_ball_speed_last_2s_mps": 0.001309724929915983,
+            "p95_yaw_rate_last_2s_deg_s": 1.6271397642224166
+          }
+        ]
+      },
+      {
+        "seed": 576644,
+        "noisy": true,
+        "windows": [
+          {
+            "name": "stop_0",
+            "start_s": 87.76,
+            "end_s": 97.74000000000001,
+            "median_imu_noise_confidence": 1.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 2.768751014356978,
+            "peak_heading_error_last_2s_deg": 3.036168018177733,
+            "peak_ball_speed_last_2s_mps": 0.0020565606991949444,
+            "p95_yaw_rate_last_2s_deg_s": 2.274486599338935
+          },
+          {
+            "name": "stop_1",
+            "start_s": 193.76,
+            "end_s": 203.74,
+            "median_imu_noise_confidence": 1.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 3.3436958439776463,
+            "peak_heading_error_last_2s_deg": 3.2492896538407194,
+            "peak_ball_speed_last_2s_mps": 0.0015681225399066963,
+            "p95_yaw_rate_last_2s_deg_s": 2.6422808859386158
+          },
+          {
+            "name": "stop_2",
+            "start_s": 320.76,
+            "end_s": 350.74,
+            "median_imu_noise_confidence": 1.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 3.8806472953197204,
+            "peak_heading_error_last_2s_deg": 2.7961124403247766,
+            "peak_ball_speed_last_2s_mps": 0.0021791964293329806,
+            "p95_yaw_rate_last_2s_deg_s": 2.786585315006768
+          }
+        ]
+      },
+      {
+        "seed": 576651,
+        "noisy": false,
+        "windows": [
+          {
+            "name": "stop_0",
+            "start_s": 87.76,
+            "end_s": 97.74000000000001,
+            "median_imu_noise_confidence": 0.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 3.0832411725446494,
+            "peak_heading_error_last_2s_deg": 1.4203306387113912,
+            "peak_ball_speed_last_2s_mps": 0.0012334535300443066,
+            "p95_yaw_rate_last_2s_deg_s": 1.8884888189813507
+          },
+          {
+            "name": "stop_1",
+            "start_s": 193.76,
+            "end_s": 203.74,
+            "median_imu_noise_confidence": 0.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 3.304562585871074,
+            "peak_heading_error_last_2s_deg": 0.9460523207472988,
+            "peak_ball_speed_last_2s_mps": 0.0012537675610312879,
+            "p95_yaw_rate_last_2s_deg_s": 1.845533158241509
+          },
+          {
+            "name": "stop_2",
+            "start_s": 320.76,
+            "end_s": 350.74,
+            "median_imu_noise_confidence": 0.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 1.8612758640223757,
+            "peak_heading_error_last_2s_deg": 0.8978583110092018,
+            "peak_ball_speed_last_2s_mps": 0.0009620249961763708,
+            "p95_yaw_rate_last_2s_deg_s": 1.0835654366761618
+          }
+        ]
+      },
+      {
+        "seed": 576651,
+        "noisy": true,
+        "windows": [
+          {
+            "name": "stop_0",
+            "start_s": 87.76,
+            "end_s": 97.74000000000001,
+            "median_imu_noise_confidence": 1.0,
+            "yaw_limit_crossings_last_2s": 1,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 4.37181965949184,
+            "peak_heading_error_last_2s_deg": 2.603612280598327,
+            "peak_ball_speed_last_2s_mps": 0.0018383898290824543,
+            "p95_yaw_rate_last_2s_deg_s": 2.5941914584263546
+          },
+          {
+            "name": "stop_1",
+            "start_s": 193.76,
+            "end_s": 203.74,
+            "median_imu_noise_confidence": 1.0,
+            "yaw_limit_crossings_last_2s": 0,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 2.703558269682645,
+            "peak_heading_error_last_2s_deg": 2.3184668375302806,
+            "peak_ball_speed_last_2s_mps": 0.0017731029170466204,
+            "p95_yaw_rate_last_2s_deg_s": 2.1056978786144427
+          },
+          {
+            "name": "stop_2",
+            "start_s": 320.76,
+            "end_s": 350.74,
+            "median_imu_noise_confidence": 1.0,
+            "yaw_limit_crossings_last_2s": 1,
+            "heading_limit_crossings_last_2s": 0,
+            "speed_limit_crossings_last_2s": 0,
+            "peak_yaw_rate_last_2s_deg_s": 4.17620267367398,
+            "peak_heading_error_last_2s_deg": 2.6534624221843615,
+            "peak_ball_speed_last_2s_mps": 0.0027581462615757476,
+            "p95_yaw_rate_last_2s_deg_s": 3.3058072598236965
+          }
+        ]
+      }
+    ]
+  }
 }
