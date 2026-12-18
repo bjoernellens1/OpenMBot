@@ -21,7 +21,12 @@ from release_pressurized_ball import (
     smoothstep,
 )
 from sim.mujoco.ball_balance import Ball, SHIELD_DT, Trial, WRITE_DT
-from sim.mujoco.ball_course import COURSE_CHECKPOINT, Course, CourseFeedback
+from sim.mujoco.ball_course import (
+    COURSE_CHECKPOINT,
+    FIRST_SPEED,
+    Course,
+    CourseFeedback,
+)
 from sim.mujoco.ball_learning import (
     _anchor_observation,
     balance_pitch_target,
@@ -53,7 +58,7 @@ class CaptureProfile:
     heading_gain: float = 0.0
     yaw_rate_gain: float = 0.0
 
-    def correction(self, elapsed, initial_roll, heading, gyro):
+    def command(self, command, elapsed, initial_roll, heading, gyro):
         phase = np.clip(elapsed / self.pulse_s, 0.0, 1.0)
         pulse = np.sin(np.pi * phase) ** 2
         # The differential sign follows the original stopped controller.
@@ -61,7 +66,9 @@ class CaptureProfile:
         correction = np.clip(
             self.heading_gain * heading + self.yaw_rate_gain * gyro[2], -0.08, 0.08
         )
-        return pulse * self.common + (yaw + correction) * np.array((1.0, -1.0))
+        return (
+            command + pulse * self.common + (yaw + correction) * np.array((1.0, -1.0))
+        )
 
 
 class Stop:
@@ -74,6 +81,8 @@ def matched_course(turn):
     course = Course(0.20, turn)
     course.pause_windows = ((0.0, 1.5, 0.0),)
     course.ramp_s = 3.0
+    if not turn:
+        course.turn_rate = 0.0
     course.turn_start_s, course.turn_end_s = 8.0, 18.5
     course.shift_s, course.brake_s, course.stop_s = 10.0, 19.5, 22.5
     return course
@@ -82,7 +91,7 @@ def matched_course(turn):
 class AnchoredCourseFeedback(CourseFeedback):
     """Follow a moving position reference with the tuned stop feedback."""
 
-    def __init__(self, trial, checkpoint, course, lead_s, velocity_fraction):
+    def __init__(self, trial, checkpoint, course, lead_s, velocity_fraction, lean_deg):
         super().__init__(trial, checkpoint, course)
         self.lead_s = lead_s
         gain = 0.5 * (self.gain + self.rest["k"])
@@ -91,6 +100,12 @@ class AnchoredCourseFeedback(CourseFeedback):
         self.forward_velocity_gain = velocity_fraction * np.mean(
             gain[:, self.nv] + gain[:, self.nv + self.sphere_rate]
         )
+        self.lean_deg = lean_deg
+        self.neutral_pitch = self.balance_pitch
+        eq = self.rest["eq"]
+        self.neutral_rotation = Rotation.from_quat(eq[3:7], scalar_first=True)
+        self.neutral_center = eq[self.ball_qpos : self.ball_qpos + 3].copy()
+        self.neutral_arm = eq[:3] - self.neutral_center
         self.anchor_origin = None
 
     def command_on_course(self, encoder, drive, elapsed):
@@ -113,12 +128,22 @@ class AnchoredCourseFeedback(CourseFeedback):
             self.stop_anchor[:] = (
                 self.anchor_origin + self.path_position + self.lead_s * speed * front
             )
+        if self.lean_deg:
+            self._set_lean_reference(speed)
         duty = self.command_stopped(
             encoder, drive.voltage, drive.commands, drive.tick_ms
         )
         if self.anchor_origin is None:
             self.anchor_origin = self.stop_anchor.copy()
         return duty + self.forward_velocity_gain * speed
+
+    def _set_lean_reference(self, speed):
+        pitch = np.deg2rad(self.lean_deg) * speed / FIRST_SPEED
+        tilt = Rotation.from_euler("y", -pitch)
+        eq = self.rest["eq"]
+        eq[:3] = self.neutral_center + tilt.apply(self.neutral_arm)
+        eq[3:7] = (tilt * self.neutral_rotation).as_quat(scalar_first=True)
+        self.balance_pitch = self.neutral_pitch + pitch
 
 
 class LearnedBalance:
@@ -210,6 +235,7 @@ def replay(
     transfer_load=False,
     anchor_lead=None,
     velocity_fraction=0.0,
+    lean_deg=0.0,
 ):
     m, d = rig.model, rig.data
     state, target, attitude, initial_loads, initial_collision = prepared
@@ -227,7 +253,7 @@ def replay(
             policy = CourseFeedback(nominal, checkpoint, course=course or Stop())
         else:
             policy = AnchoredCourseFeedback(
-                nominal, checkpoint, course, anchor_lead, velocity_fraction
+                nominal, checkpoint, course, anchor_lead, velocity_fraction, lean_deg
             )
     elif label == "learned_mjx":
         weights = json.loads(LEARNED.read_bytes())["pose_weighted_gpu"][
@@ -282,8 +308,8 @@ def replay(
                 if released and label == "rigid":
                     encoder = np.rint(np.rad2deg(d.qpos[rig.wheel_angles]))
                     command = policy.command_on_course(encoder, rig.drive, elapsed)
-                    command += profile.correction(
-                        elapsed, initial_roll, policy.heading, policy.last_gyro
+                    command = profile.command(
+                        command, elapsed, initial_roll, policy.heading, policy.last_gyro
                     )
                 elif released and label == "learned_mjx":
                     command = policy.command(d, rig)
@@ -368,7 +394,7 @@ def replay(
         accumulated_yaw += abs((heading_deg - previous_heading + 180.0) % 360.0 - 180.0)
         previous_heading = heading_deg
         yaw_rate = float(orientation[6:9] @ d.qvel[rig.base_dof + 3 : rig.base_dof + 6])
-        both = min(sample["load"][:2]) > 0.01 and not sample["collision"]
+        both = bool(min(sample["load"][:2]) > 0.01 and not sample["collision"])
         supported += rig.dt * both
         settled = (
             both
@@ -401,9 +427,13 @@ def replay(
                         time_s=elapsed,
                         qpos=d.qpos.tolist(),
                         sphere_xy_m=displacement.tolist(),
+                        forward_progress_m=forward_progress,
                         support=mask,
                         loads_n=sample["load"].tolist(),
                         heading_deg=heading_deg,
+                        duty_request=command.tolist(),
+                        applied_duty=rig.drive.duty.tolist(),
+                        wheel_rate_rad_s=d.qvel[rig.wheels].tolist(),
                     )
                 )
                 + "\n"

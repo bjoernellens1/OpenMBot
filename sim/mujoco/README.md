@@ -547,6 +547,33 @@ PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_course.py \
   --out /tmp/mbot-shell-velocity-launch
 ```
 
+Increasing the shell mesh from 162 to 642 nodes changed both free rolling
+and closed-loop balance. An unloaded nominal shell exposed to a 0.2 N peak
+horizontal pulse translated 66.3 mm with 162 nodes and 3.6 mm with 642 nodes
+using IPC. The corresponding constraint-contact runs translated 58.5 mm
+and 6.7 mm. Mesh resolution affected both contact solvers. Under the robot,
+the 642-node shell fell after 5.60 s at a 0.5 ms step and 5.48 s at 0.25 ms,
+with peak roll over 45° in both cases. The coarse-shell tuning is sensitive
+to contact discretization.
+
+On the supported 162-node shell, full common-duty pulses reached the 23%
+limit and raised wheel speeds. One pulse ended about 17 mm ahead of its
+starting point, and the surviving runs settled within 0.18 mm of
+one another at each timestep. One long negative pulse caused a fall at
+the 0.25 ms step. Increasing common duty therefore produced a transient
+response without a repeatable step forward.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/probe_pressurized_floor_mobility.py \
+  --out /tmp/mbot-shell-floor
+PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_longitudinal.py \
+  --absolute --pressure-pa 4000 --seed 1 --stop-report /tmp/mbot-shell-stop/stop.json \
+  --out /tmp/mbot-shell-absolute-pulses
+```
+
+[Floor and motor-pulse measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-floor-and-duty-probes.json)
+· [Traction plots](../../docs/evidence/2026-12-18/stock-pressurized-shell-traction-probes.png)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized
