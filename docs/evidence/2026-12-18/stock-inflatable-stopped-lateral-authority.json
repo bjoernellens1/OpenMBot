@@ -1,0 +1,786 @@
+{
+  "scope": "Native MuJoCo and ROCm MJX simulation on the 600 mm, 1.45 kg hollow sphere. No hardware runs.",
+  "source_commit": "f9a53c4a58db89048ae3905bb4ce31f301893c47",
+  "neutral_modes": {
+    "setup": "Twelve saved states at 0.002, 6.002 and 16.002 s after braking on four one-turn courses. Two approaches use seeded IMU noise. All branches use fresh seeded noise during the 6.5 s replay, with per-state seeds shared across modes. Support is scored every millisecond.",
+    "mode_descriptions": {
+      "stock": "Existing stopped course controller",
+      "coast": "Both raw duties zero",
+      "common": "Preserve common duty and remove differential duty",
+      "bias_low": "Equal 0.005 raw duty",
+      "bias_high": "Equal 0.012 raw duty",
+      "yaw_low": "Common plus yaw feedback with rate and heading gains 0.18/0.08",
+      "yaw_high": "Common plus yaw feedback with rate and heading gains 0.42/0.19",
+      "yaw_roll": "Common plus roll, yaw rate and heading terms -2.0/0.30/0.16",
+      "event": "Use yaw_roll with stock differential blended in between 0.18 and 0.38 degrees of projected lean",
+      "event_weak": "Same blending with roll/yaw rate/heading gains -1.2/0.14/0.085"
+    },
+    "results": {
+      "bias_high": {
+        "trials": 12,
+        "completed": 0,
+        "terminal_passes": 0,
+        "support_time_s": [
+          1.689,
+          1.786
+        ],
+        "median_drift_m": 0.04232695178233828,
+        "best_terminal_quiet_s": null,
+        "longest_quiet_s": 0.669
+      },
+      "bias_low": {
+        "trials": 12,
+        "completed": 0,
+        "terminal_passes": 0,
+        "support_time_s": [
+          1.935,
+          2.212
+        ],
+        "median_drift_m": 0.04788220094514476,
+        "best_terminal_quiet_s": null,
+        "longest_quiet_s": 1.034
+      },
+      "coast": {
+        "trials": 12,
+        "completed": 0,
+        "terminal_passes": 0,
+        "support_time_s": [
+          2.233,
+          4.031
+        ],
+        "median_drift_m": 0.05344367614663628,
+        "best_terminal_quiet_s": null,
+        "longest_quiet_s": 2.2760000000000002
+      },
+      "common": {
+        "trials": 12,
+        "completed": 0,
+        "terminal_passes": 0,
+        "support_time_s": [
+          2.678,
+          4.2090000000000005
+        ],
+        "median_drift_m": 0.1068309273719509,
+        "best_terminal_quiet_s": null,
+        "longest_quiet_s": 2.347
+      },
+      "event": {
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.24478353659487045,
+        "best_terminal_quiet_s": 0.0,
+        "longest_quiet_s": 1.481
+      },
+      "event_weak": {
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.211841661293511,
+        "best_terminal_quiet_s": 0.0,
+        "longest_quiet_s": 4.213
+      },
+      "stock": {
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.0017140426289380356,
+        "best_terminal_quiet_s": 0.424,
+        "longest_quiet_s": 0.424
+      },
+      "yaw_high": {
+        "trials": 12,
+        "completed": 0,
+        "terminal_passes": 0,
+        "support_time_s": [
+          3.431,
+          4.847
+        ],
+        "median_drift_m": 0.1340051664962637,
+        "best_terminal_quiet_s": null,
+        "longest_quiet_s": 0.038
+      },
+      "yaw_low": {
+        "trials": 12,
+        "completed": 0,
+        "terminal_passes": 0,
+        "support_time_s": [
+          3.465,
+          5.095
+        ],
+        "median_drift_m": 0.13560119764814138,
+        "best_terminal_quiet_s": null,
+        "longest_quiet_s": 3.364
+      },
+      "yaw_roll": {
+        "trials": 12,
+        "completed": 0,
+        "terminal_passes": 0,
+        "support_time_s": [
+          3.831,
+          5.251
+        ],
+        "median_drift_m": 0.202483725286134,
+        "best_terminal_quiet_s": null,
+        "longest_quiet_s": 2.134
+      }
+    }
+  },
+  "exact_state_short_horizon": {
+    "setup": "Probe differential raw duty under the same 23 percent cap with exact native state and actuator history. Search constant differential inputs at 25 Hz over 80 or 140 ms, preserving common duty from the stock controller. This test uses privileged simulator state and is a diagnostic of these tested horizons and action shapes.",
+    "replays": [
+      {
+        "seed": 576575,
+        "noisy_warm": false,
+        "age_s": 16.002,
+        "dt": 0.001,
+        "horizon_s": 0.08,
+        "hold_s": 4.086,
+        "reason": "driven_tire_liftoff",
+        "terminal_quiet_s": 0.0,
+        "longest_s": 2.277,
+        "drift_m": 0.13972891851808567
+      },
+      {
+        "seed": 576575,
+        "noisy_warm": false,
+        "age_s": 16.002,
+        "dt": 0.001,
+        "horizon_s": 0.14,
+        "hold_s": 4.126,
+        "reason": "driven_tire_liftoff",
+        "terminal_quiet_s": 0.0,
+        "longest_s": 2.0140000000000002,
+        "drift_m": 0.1509793163481148
+      },
+      {
+        "seed": 576576,
+        "noisy_warm": true,
+        "age_s": 16.002,
+        "dt": 0.001,
+        "horizon_s": 0.08,
+        "hold_s": 3.513,
+        "reason": "driven_tire_liftoff",
+        "terminal_quiet_s": 0.0,
+        "longest_s": 1.729,
+        "drift_m": 0.13383662931875745
+      },
+      {
+        "seed": 576576,
+        "noisy_warm": true,
+        "age_s": 16.002,
+        "dt": 0.001,
+        "horizon_s": 0.14,
+        "hold_s": 3.535,
+        "reason": "driven_tire_liftoff",
+        "terminal_quiet_s": 0.0,
+        "longest_s": 1.728,
+        "drift_m": 0.1399846616490595
+      },
+      {
+        "seed": 576577,
+        "noisy_warm": true,
+        "age_s": 16.002,
+        "dt": 0.0005,
+        "horizon_s": 0.08,
+        "hold_s": 3.475,
+        "reason": "driven_tire_liftoff",
+        "terminal_quiet_s": 0.0,
+        "longest_s": 0.0,
+        "drift_m": 0.14642464729542176
+      },
+      {
+        "seed": 576577,
+        "noisy_warm": true,
+        "age_s": 16.002,
+        "dt": 0.0005,
+        "horizon_s": 0.14,
+        "hold_s": 3.508,
+        "reason": "driven_tire_liftoff",
+        "terminal_quiet_s": 0.0,
+        "longest_s": 0.0,
+        "drift_m": 0.15349936025655986
+      },
+      {
+        "seed": 576578,
+        "noisy_warm": false,
+        "age_s": 16.002,
+        "dt": 0.0005,
+        "horizon_s": 0.08,
+        "hold_s": 4.057,
+        "reason": "driven_tire_liftoff",
+        "terminal_quiet_s": 0.0,
+        "longest_s": 2.188,
+        "drift_m": 0.1580606437793394
+      },
+      {
+        "seed": 576578,
+        "noisy_warm": false,
+        "age_s": 16.002,
+        "dt": 0.0005,
+        "horizon_s": 0.14,
+        "hold_s": 4.095,
+        "reason": "driven_tire_liftoff",
+        "terminal_quiet_s": 0.0,
+        "longest_s": 2.188,
+        "drift_m": 0.16941093878221028
+      }
+    ]
+  },
+  "steering_pulse_screen": {
+    "setup": "Apply equal and opposite differential duty pulses, one sign inversion, optional common duty during both lobes, and zero duty for the remaining 0.8 s window. Start from the four 16.002 s saved states. Predicted lean is terminal roll plus 0.25 s times terminal body roll rate.",
+    "gate": "Complete 0.8 s with both tyres supported, peak yaw rate at most 4 deg/s and drift below 0.02 m. These are short pulse criteria.",
+    "pulse_parameter_order": [
+      "first_differential_duty",
+      "duration_per_lobe_s",
+      "common_duty"
+    ],
+    "mjx_devices": [
+      "rocm:0"
+    ],
+    "mjx_native_paired_runs_per_backend": 388,
+    "native_fine_runs": 196,
+    "mjx_physics_dt_s": 0.001,
+    "per_state": [
+      {
+        "seed": 576575,
+        "native_dt_s": 0.001,
+        "large_native_gate": 2,
+        "large_mjx_gate": 1,
+        "large_both_gate": 1,
+        "signed_late_lean_correlation": 0.9767931285647812,
+        "yaw_peak_disagreement_median_deg_s": 0.5118182008803425,
+        "fine_native_gate": 19,
+        "coast_predicted_lean_deg": 0.05112147277202944,
+        "lowest_predicted_lean_deg": 0.01704469654048496,
+        "fine_native_leader": {
+          "index": 2,
+          "profile": [
+            0.006,
+            0.26,
+            0.0
+          ],
+          "hold_s": 0.8,
+          "roll_deg": -0.011112288428418325,
+          "roll_rate_deg_s": -0.023729632448266536,
+          "max_yaw_rate_deg_s": 3.848079933915994,
+          "drift_m": 9.00051730685958e-05
+        }
+      },
+      {
+        "seed": 576576,
+        "native_dt_s": 0.001,
+        "large_native_gate": 0,
+        "large_mjx_gate": 0,
+        "large_both_gate": 0,
+        "signed_late_lean_correlation": 0.9768537895444233,
+        "yaw_peak_disagreement_median_deg_s": 0.3744399507791716,
+        "fine_native_gate": 13,
+        "coast_predicted_lean_deg": 0.16338729686859213,
+        "lowest_predicted_lean_deg": 0.09594413422478272,
+        "fine_native_leader": {
+          "index": 5,
+          "profile": [
+            0.003,
+            0.38,
+            0.0
+          ],
+          "hold_s": 0.8,
+          "roll_deg": -0.061250392651474445,
+          "roll_rate_deg_s": -0.1387749662932331,
+          "max_yaw_rate_deg_s": 2.202053806158264,
+          "drift_m": 0.00038564578192490866
+        }
+      },
+      {
+        "seed": 576577,
+        "native_dt_s": 0.0005,
+        "large_native_gate": 3,
+        "large_mjx_gate": 3,
+        "large_both_gate": 3,
+        "signed_late_lean_correlation": 0.9756061742999195,
+        "yaw_peak_disagreement_median_deg_s": 0.40714806225187417,
+        "fine_native_gate": 12,
+        "coast_predicted_lean_deg": 0.10821478724346167,
+        "lowest_predicted_lean_deg": 0.1108082976487759,
+        "fine_native_leader": {
+          "index": 8,
+          "profile": [
+            -0.009,
+            0.06,
+            0.0
+          ],
+          "hold_s": 0.8,
+          "roll_deg": 0.07916886674256776,
+          "roll_rate_deg_s": 0.12655772362483253,
+          "max_yaw_rate_deg_s": 2.603437413447123,
+          "drift_m": 0.00011267249143792031
+        }
+      },
+      {
+        "seed": 576578,
+        "native_dt_s": 0.0005,
+        "large_native_gate": 1,
+        "large_mjx_gate": 1,
+        "large_both_gate": 1,
+        "signed_late_lean_correlation": 0.9770800703450075,
+        "yaw_peak_disagreement_median_deg_s": 0.38898808980499755,
+        "fine_native_gate": 15,
+        "coast_predicted_lean_deg": 0.051801412470593,
+        "lowest_predicted_lean_deg": 0.02169710265226537,
+        "fine_native_leader": {
+          "index": 11,
+          "profile": [
+            -0.003,
+            0.38,
+            0.0
+          ],
+          "hold_s": 0.8,
+          "roll_deg": 0.010890104700897092,
+          "roll_rate_deg_s": 0.04322799180547312,
+          "max_yaw_rate_deg_s": 1.6696025444215468,
+          "drift_m": 0.0002406599706342719
+        }
+      }
+    ]
+  },
+  "stock_sensor_pulse_feedback": {
+    "setup": "Choose mirrored differential pulse pairs from a causal roll and angular-rate estimate. Retain the stock common duty (optionally scaled) and return to stock feedback for larger predicted lean or heading excursion. The warm screen uses 6.5 s snapshots and the fresh checks start from the original pose, run through one 90 degree turn, then score the 30 s stop.",
+    "warm_profiles": [
+      {
+        "parameters": {
+          "name": "p01",
+          "duty": 0.003,
+          "width": 0.26,
+          "gain": 2.0,
+          "roll_gate_deg": 0.24,
+          "blend_raw": 0.0,
+          "common": 1.0,
+          "heading_gain": 0.04
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.005361490973142372,
+        "best_terminal_quiet_s": 0.199,
+        "longest_quiet_s": 1.412
+      },
+      {
+        "parameters": {
+          "name": "p02",
+          "duty": 0.003,
+          "width": 0.38,
+          "gain": 1.3,
+          "roll_gate_deg": 0.24,
+          "blend_raw": 0.0,
+          "common": 1.0,
+          "heading_gain": 0.04
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.005868503810836291,
+        "best_terminal_quiet_s": 0.431,
+        "longest_quiet_s": 1.95
+      },
+      {
+        "parameters": {
+          "name": "p03",
+          "duty": 0.004,
+          "width": 0.26,
+          "gain": 2.4,
+          "roll_gate_deg": 0.2,
+          "blend_raw": 0.08,
+          "common": 1.0,
+          "heading_gain": 0.06
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.004134110206319038,
+        "best_terminal_quiet_s": 0.455,
+        "longest_quiet_s": 1.843
+      },
+      {
+        "parameters": {
+          "name": "p04",
+          "duty": 0.004,
+          "width": 0.34,
+          "gain": 2.0,
+          "roll_gate_deg": 0.2,
+          "blend_raw": 0.12,
+          "common": 1.0,
+          "heading_gain": 0.06
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.002994651907106159,
+        "best_terminal_quiet_s": 0.325,
+        "longest_quiet_s": 1.828
+      },
+      {
+        "parameters": {
+          "name": "p05",
+          "duty": 0.005,
+          "width": 0.2,
+          "gain": 3.0,
+          "roll_gate_deg": 0.18,
+          "blend_raw": 0.16,
+          "common": 1.0,
+          "heading_gain": 0.06
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.0024761140481975837,
+        "best_terminal_quiet_s": 0.781,
+        "longest_quiet_s": 1.608
+      },
+      {
+        "parameters": {
+          "name": "p06",
+          "duty": 0.004,
+          "width": 0.28,
+          "gain": 2.0,
+          "roll_gate_deg": 0.16,
+          "blend_raw": 0.22,
+          "common": 1.0,
+          "heading_gain": 0.06
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.0023567736375247,
+        "best_terminal_quiet_s": 1.9160000000000001,
+        "longest_quiet_s": 1.9160000000000001
+      },
+      {
+        "parameters": {
+          "name": "p07",
+          "duty": 0.004,
+          "width": 0.32,
+          "gain": 2.0,
+          "roll_gate_deg": 0.24,
+          "blend_raw": 0.2,
+          "common": 0.85,
+          "heading_gain": 0.065
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.002520492263858574,
+        "best_terminal_quiet_s": 1.735,
+        "longest_quiet_s": 2.141
+      },
+      {
+        "parameters": {
+          "name": "p08",
+          "duty": 0.003,
+          "width": 0.36,
+          "gain": 1.0,
+          "roll_gate_deg": 0.18,
+          "blend_raw": 0.22,
+          "common": 0.85,
+          "heading_gain": 0.05
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.002205294489907912,
+        "best_terminal_quiet_s": 0.521,
+        "longest_quiet_s": 1.954
+      },
+      {
+        "parameters": {
+          "name": "p09",
+          "duty": 0.003,
+          "width": 0.34,
+          "gain": 1.8,
+          "roll_gate_deg": 0.22,
+          "blend_raw": 0.3,
+          "common": 1.0,
+          "heading_gain": 0.09
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.0022258172946762337,
+        "best_terminal_quiet_s": 1.185,
+        "longest_quiet_s": 1.8780000000000001
+      },
+      {
+        "parameters": {
+          "name": "p10",
+          "duty": 0.003,
+          "width": 0.3,
+          "gain": 1.8,
+          "roll_gate_deg": 0.19,
+          "blend_raw": 0.38,
+          "common": 1.0,
+          "heading_gain": 0.09
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.002101987680130493,
+        "best_terminal_quiet_s": 0.8290000000000001,
+        "longest_quiet_s": 1.2
+      },
+      {
+        "parameters": {
+          "name": "p11",
+          "duty": 0.004,
+          "width": 0.38,
+          "gain": 0.8,
+          "roll_gate_deg": 0.24,
+          "blend_raw": 0.14,
+          "common": 0.95,
+          "heading_gain": 0.08
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 1,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.003063316546896501,
+        "best_terminal_quiet_s": 3.08,
+        "longest_quiet_s": 3.08
+      },
+      {
+        "parameters": {
+          "name": "p12",
+          "duty": 0.002,
+          "width": 0.38,
+          "gain": 2.0,
+          "roll_gate_deg": 0.24,
+          "blend_raw": 0.08,
+          "common": 1.0,
+          "heading_gain": 0.035
+        },
+        "trials": 12,
+        "completed": 12,
+        "terminal_passes": 0,
+        "support_time_s": [
+          6.5,
+          6.5
+        ],
+        "median_drift_m": 0.004340620499832269,
+        "best_terminal_quiet_s": 1.074,
+        "longest_quiet_s": 2.297
+      }
+    ],
+    "fresh_replays": [
+      {
+        "seed": 576579,
+        "angle_deg": 90.0,
+        "dt": 0.001,
+        "mode": "p06",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.0330178515259574,
+        "stop_drift_m": 0.008050228391383304,
+        "terminal_quiet_s": 0.08700000000000006,
+        "heading_deg": 87.87770554389243,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576579,
+        "angle_deg": 90.0,
+        "dt": 0.001,
+        "mode": "p09",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.0330178515259574,
+        "stop_drift_m": 0.008304655484660452,
+        "terminal_quiet_s": 0.31900000000000023,
+        "heading_deg": 88.32914462125544,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576579,
+        "angle_deg": 90.0,
+        "dt": 0.001,
+        "mode": "p11",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.0330178515259574,
+        "stop_drift_m": 0.010422976038186078,
+        "terminal_quiet_s": 0.0,
+        "heading_deg": 89.88257855392816,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576580,
+        "angle_deg": -90.0,
+        "dt": 0.001,
+        "mode": "p06",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.02989101545341855,
+        "stop_drift_m": 0.0026986105847320164,
+        "terminal_quiet_s": 0.11100000000000008,
+        "heading_deg": -90.88630089318615,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576580,
+        "angle_deg": -90.0,
+        "dt": 0.001,
+        "mode": "p09",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.02989101545341855,
+        "stop_drift_m": 0.0036078709705279354,
+        "terminal_quiet_s": 0.1220000000000001,
+        "heading_deg": -88.09973498849848,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576580,
+        "angle_deg": -90.0,
+        "dt": 0.001,
+        "mode": "p11",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.02989101545341855,
+        "stop_drift_m": 0.005976774862975217,
+        "terminal_quiet_s": 0.45200000000000035,
+        "heading_deg": -86.45059325668005,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576581,
+        "angle_deg": 90.0,
+        "dt": 0.0005,
+        "mode": "p06",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.03097739734826952,
+        "stop_drift_m": 0.009823936307303988,
+        "terminal_quiet_s": 0.014000000000000005,
+        "heading_deg": 93.22270820196363,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576581,
+        "angle_deg": 90.0,
+        "dt": 0.0005,
+        "mode": "p09",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.03097739734826952,
+        "stop_drift_m": 0.00998741871363959,
+        "terminal_quiet_s": 0.05400000000000004,
+        "heading_deg": 92.72505681398579,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576581,
+        "angle_deg": 90.0,
+        "dt": 0.0005,
+        "mode": "p11",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.03097739734826952,
+        "stop_drift_m": 0.012565540336694212,
+        "terminal_quiet_s": 1.1909999999999796,
+        "heading_deg": 92.66414547856309,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576582,
+        "angle_deg": -90.0,
+        "dt": 0.0005,
+        "mode": "p06",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.04440054055155371,
+        "stop_drift_m": 0.012411669987513496,
+        "terminal_quiet_s": 0.0,
+        "heading_deg": -95.65308292378107,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576582,
+        "angle_deg": -90.0,
+        "dt": 0.0005,
+        "mode": "p09",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.04440054055155371,
+        "stop_drift_m": 0.011194938947950019,
+        "terminal_quiet_s": 0.0,
+        "heading_deg": -93.6063533788983,
+        "max_applied_duty": 0.23
+      },
+      {
+        "seed": 576582,
+        "angle_deg": -90.0,
+        "dt": 0.0005,
+        "mode": "p11",
+        "reason": "window_complete",
+        "hold_s": 156.278,
+        "peak_path_error_m": 0.04440054055155371,
+        "stop_drift_m": 0.016491346518652097,
+        "terminal_quiet_s": 0.0,
+        "heading_deg": -91.93657634261635,
+        "max_applied_duty": 0.23
+      }
+    ]
+  }
+}
