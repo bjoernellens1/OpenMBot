@@ -15,65 +15,51 @@ ESP32 controller exposed through VHCI. MicroPython's own `bluetooth` module stay
 > point with DTIM 1 would shrink the Wi-Fi penalty.
 
 
-You need a gamepad build on the robot once (see [Build](#build)); after that pairing takes a minute
-and the controller reconnects by itself.
+Install a gamepad build once (see [Build](#build)). For an existing installation, also update
+`/status_display.py` from `firmware/core/status_display.py` for the new on-screen indicators.
 
-1. **Install the gamepad image** over Wi-Fi (no USB needed):
-   ```sh
-   python scripts/ota_wifi.py out-bt/micropython.bin        # --host 10.42.0.230 by default
-   ```
-   For an existing installation, also update the [CyberPi status display](status-display.md)
-   from `firmware/core/status_display.py` to see the selected limit and matching LED color.
-2. **Enable gamepad mode over USB.** Bluetooth memory is released at boot when gamepad mode is off.
-   This command saves the mode and the helper reboots the robot. Then open the pairing window.
-   ```sh
-   python scripts/robot_repl.py "import native_core; native_core.gamepad_mode(True)"
-   python scripts/robot_repl.py --timeout 70 "import native_core, time; native_core.gamepad_pair(True); time.sleep(60)"
-   ```
-3. **Put the controller in pairing mode.** Hold **Share + PS** on the DualShock 4 or **Create + PS**
-   on the DualSense until the light bar flashes. Amber on the light bar and the middle CyberPi LED
-   indicates a connected, disarmed controller. The robot saves the bond.
-4. **Choose a speed while disarmed.** D-pad Up and Down step between 25%, 50%, and 100% of the
-   permitted linear and angular velocities. The LCD shows the selected limit. Each connection
-   starts at 50%. Hold **L1 + R1 for 1 s** with centred sticks to arm. Both indicators turn green.
-   Use the left stick for forward and reverse, and the right stick to turn. **R2** raises the speed
-   within the selected limit. **Circle** or **PS** disarms.
-5. **Next time:** run `native_core.gamepad_mode(True)` (the mode persists across reboots), then
-   press **PS** on the controller; it reconnects to the stored robot. Turn it off again with
-   `native_core.gamepad_mode(False)`: **Wi-Fi is fastest with gamepad mode off.** It also turns
-   itself off after 10 minutes with no controller connected.
+1. **Pair on the CyberPi.** While disarmed, hold CyberPi **B** for about 1.5 s, then release.
+   The LCD shows a 60-second pairing countdown. If Bluetooth was off at boot, the CyberPi
+   restarts and opens the pairing window after boot.
+2. **Pair the controller.** Hold **Create + PS** (DualSense) or **Share + PS** (DualShock 4)
+   until the lightbar flashes. Amber on the lightbar and the middle CyberPi LED indicates a
+   connected, disarmed controller. The robot saves the bond.
+3. **Choose a limit and arm.** Up/Down on the D-pad selects 25%, 50%, or 100%. Each connection
+   starts at 50% in one-stick mode. Hold **L1 + R1 for 1 s** with the sticks centred to arm.
+   Both indicators turn green. Press **Circle** or **PS** to stop and disarm.
+4. **Reconnect or switch off.** Press **PS** to reconnect a saved controller. If the screen
+   shows **BT OFF**, tap CyberPi **B** first. Hold CyberPi **A** for about 1.5 s and release to
+   switch Bluetooth off while disarmed. Gamepad mode also switches off after ten minutes
+   with no controller connected.
 
-Check the connection any time with
-`python scripts/robot_repl.py "import native_core; print(native_core.gamepad(), native_core.drivers()['gamepad'])"`.
-If the controller does not connect: make sure no other device (PS4, PC) grabs it first, keep it
-within 2-3 m, and repeat steps 2-3. Only one controller is stored; pairing a new one replaces it.
-
-## Pairing
-
-1. On the robot, run `native_core.gamepad_pair(True)` (for example with `scripts/robot_repl.py`, see the quick start).
-2. Put the controller in pairing mode with **Share + PS** (DualShock 4) or **Create + PS** (DualSense).
-3. The robot connects, stores the controller and closes the window; the lightbar turns amber.
-   `native_core.gamepad_pair(False)` closes the window by hand.
-
-Pairing replaces the stored controller: the robot keeps one controller address, and any other
-controller is dropped when it connects outside a pairing window. Afterwards press **PS** to
-reconnect; no computer is needed.
+Only one controller is stored. To pair a different controller, first disconnect the old one,
+then open a new pairing window. If pairing fails, keep the controller within a few metres and
+ensure another host does not connect to it first.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| L1 + R1 held 1 s, sticks centred | Arm (lightbar green) |
-| Left stick up/down | Forward/reverse, up to 400 mm/s |
-| Right stick left/right | Turn, up to 1.6 rad/s |
-| R2 | Boost to the firmware maximum (850 mm/s, 4 rad/s) |
-| Circle | Stop and disarm |
-| PS | Disarm |
+| L1 + R1 held 1 s, sticks centred | Arm |
+| Circle or PS | Stop and disarm |
+| D-pad Up / Down | Raise / lower the speed limit |
+| D-pad Left | One stick (default). Left stick controls travel and turning |
+| D-pad Right | Two sticks. Left stick controls travel, right stick controls turning |
+| R2 | Proportional boost within the selected limit |
+| Square | Horn |
+| Cross | Greeting tone |
+| Triangle | Sonar tone. Nearer objects give a higher tone, unavailable readings give a falling tone |
 
-Deadzone is 0.12 of full deflection on both sticks, rescaled so the motion starts from zero at its
-edge. Buttons held while the controller connects, or after a disarm, never arm until released.
-Letting go of L1/R1 restarts the 1 s hold. Armed with a stick off-centre does not start: arming
-needs both sticks centred so the robot never launches on arming.
+While armed, centre the sticks and release R2 and L1/R1 before changing the limit or layout.
+The LCD shows the current layout, limit and arm state. Pairing, connection, arming, disarming
+and settings changes have audible cues. The LCD briefly shows the name of a sound effect when
+triggered by a face button.
+
+At the 100% setting, the target caps are 400 mm/s and 3.2 rad/s before boost, and 850 mm/s and
+4 rad/s with full R2. Turning progressively reduces the travel command by up to 30% to leave
+more wheel speed for steering. The existing firmware motor limits still apply. The stick
+deadzone is 12% of full deflection. Buttons held during connection or disarm must be released
+before a new arm gesture can begin.
 
 ## Safety
 
@@ -93,10 +79,16 @@ needs both sticks centred so the robot never launches on arming.
 
 ## Software surface
 
+The USB maintenance API remains available for setup and diagnostics. Onboard shortcuts work
+without USB. The CyberPi [button definitions](https://github.com/Makeblock-official/CyberPi-Library-for-Arduino/blob/master/lib/cyberpi/src/cyberpi.h)
+and [expander implementation](https://github.com/Makeblock-official/CyberPi-Library-for-Arduino/blob/master/lib/cyberpi/src/io/aw9523b.c)
+identify A and B on the AW9523B at address 0x58.
+
 - `native_core.gamepad()` returns `None` while no controller is connected, otherwise a dict with
   `mode` (`armed` or `disarmed`), `buttons` (Bluepad32 bit mask: A=1, B=2 (circle), X=4, Y=8,
   L1=16, R1=32), `misc` (bit 0 = PS), `dpad`, sticks `lx ly rx ry` (-512..511, up is negative),
-  `l2 r2` (0..1023), `speed_percent`, `lightbar_rgb` and `age_ms` since the latest report.
+  `l2 r2` (0..1023), `speed_percent`, `steering_sticks` (1 or 2), `cue` (0 none, 1 horn,
+  2 greeting, 3 sonar), `lightbar_rgb` and `age_ms` since the latest report.
 - `native_core.gamepad_mode(on=None)` returns, or with `on` sets, gamepad mode. Off (the default,
   persisted in NVS `openmbot`/`gpmode`): the BTstack HCI is powered off (`hci_power_control`; the
   ESP VHCI transport then disables the controller) and the coexistence preference is Wi-Fi. With the

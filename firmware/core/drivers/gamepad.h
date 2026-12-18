@@ -5,10 +5,13 @@
 #include <stdint.h>
 
 /* DualShock 4 teleoperation over Bluetooth Classic (Bluepad32 on BTstack, docs/GAMEPAD.md). */
+enum { GAMEPAD_CUE_NONE, GAMEPAD_CUE_HORN, GAMEPAD_CUE_HELLO, GAMEPAD_CUE_SONAR };
 typedef struct {
     bool connected;
     uint8_t mode;       /* gp_mode_t: 0 disconnected, 1 disarmed, 2 armed */
     uint8_t speed_percent;
+    uint8_t steering_sticks;
+    uint8_t cue;
     uint32_t lightbar_rgb;
     uint8_t dpad;
     uint8_t misc;
@@ -49,6 +52,8 @@ void openmbot_gamepad_pair(bool on);
  * a connected controller. gamepad_pair(true) turns it on. */
 void openmbot_gamepad_mode_set(bool on);
 bool openmbot_gamepad_mode_get(void);
+/* On-board A/B input sampled by the board I2C task. */
+void openmbot_gamepad_panel(bool valid, uint8_t buttons, uint32_t now_ms);
 /* Latest state; false until a controller has connected. */
 bool openmbot_gamepad_read(openmbot_gamepad_t *out);
 openmbot_gamepad_health_t openmbot_gamepad_health(void);

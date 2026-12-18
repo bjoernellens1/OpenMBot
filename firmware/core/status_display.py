@@ -374,8 +374,14 @@ def guidance(st):
         if armed is None:
             armed = (st.get("owner") == pad_owner) if pad_owner else st.get("driving")
         limit = st.get("pad_speed")
+        sticks = st.get("pad_sticks")
+        if sticks:
+            return ["O=STOP", "PS=STOP"] if armed else ["HOLD", "L1+R1", "TO ARM"]
         if armed:
-            return ["DRIVE", "O=STOP", "LIM %d%%" % limit] if limit else ["DRIVE", "O=STOP"]
+            lines = ["DRIVE", "O=STOP"]
+            if limit:
+                lines.append("LIM %d%%" % limit)
+            return lines
         return ["PAD %d%%" % limit if limit else "PAD OK", "HOLD", "L1+R1", "TO ARM"]
     if st.get("maintenance"):
         left = st.get("maint_s")
@@ -458,8 +464,23 @@ def _render_status(canvas, st):
     fg = BLACK if bg == AMBER else WHITE
     canvas.rect(0, 0, WIDTH, 48, bg)
     canvas.text(word, (WIDTH - 24 * len(word)) // 2, 4, 3, fg)
-    if reason:
+    compact_pad = st.get("pad_sticks") and st.get("pad_connected") and not st.get("gamepad_pairing")
+    if reason and word != "STOP":
         canvas.text(reason, (WIDTH - 16 * len(reason)) // 2, 30, 2, fg)
+    elif compact_pad:
+        armed = st.get("pad_armed")
+        label = "PAD ARMED" if armed else "PAD DISARMED"
+        canvas.text(label, (WIDTH - 8 * len(label)) // 2, 28, 1, fg)
+        sticks, limit = st["pad_sticks"], st.get("pad_speed")
+        settings = "%d STICK%s" % (sticks, "S" if sticks == 2 else "")
+        if limit:
+            settings += "  %d%%" % limit
+        canvas.text(settings, (WIDTH - 8 * len(settings)) // 2, 39, 1, fg)
+    elif reason:
+        canvas.text(reason, (WIDTH - 16 * len(reason)) // 2, 30, 2, fg)
+    elif st.get("pad_mode") is not None and not st.get("pad_connected") and not st.get("gamepad_pairing"):
+        text = "BT READY" if st["pad_mode"] else "BT OFF"
+        canvas.text(text, (WIDTH - 8 * len(text)) // 2, 32, 1, fg)
 
     lines = guidance(st)
     if lines is not None:
@@ -469,6 +490,10 @@ def _render_status(canvas, st):
             if line:
                 canvas.text(line, (WIDTH - 16 * len(line)) // 2, y, 2, WHITE)
             y += 19
+        cue = st.get("pad_cue")
+        if compact_pad and cue in (1, 2, 3) and y <= 110:
+            label = ("", "HORN", "HELLO", "SONAR")[cue]
+            canvas.text(label, (WIDTH - 8 * len(label)) // 2, 110, 1, WHITE)
         return
 
     ip = st.get("ip")
@@ -586,11 +611,14 @@ def collect(speed=None, wlan=None):
             st["pad_connected"] = True
             st["pad_owner"] = pad.get("owner") or None
             st["pad_speed"] = pad.get("speed_percent")
+            st["pad_sticks"] = pad.get("steering_sticks")
+            st["pad_cue"] = pad.get("cue")
             if pad.get("mode") in ("armed", "disarmed"):
                 st["pad_armed"] = pad["mode"] == "armed"
             color = pad.get("lightbar_rgb")
             if color and any(color):
                 st["pad_rgb"] = color
+        st["pad_mode"] = _call(getattr(native_core, "gamepad_mode", None))
         if (_call(getattr(native_core, "health", None)) or {}).get("gamepad_connected"):
             st["pad_connected"] = True
         ota = _call(getattr(native_core, "ota_state", None))
