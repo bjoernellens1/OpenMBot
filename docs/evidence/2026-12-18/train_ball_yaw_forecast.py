@@ -86,7 +86,7 @@ class ForecastGuard(YawPeakGuard):
         return features, answers
 
 
-def scenario(task):
+def scenario(task, *, trace=None):
     case, blend, residual, collect, crosscheck = task
     original = ball_course.replay
     profile = json.loads(CHECKPOINT_PATH.read_bytes())
@@ -140,6 +140,7 @@ def scenario(task):
             wheel_rate_common_fraction=0.25,
             yaw_guard_factory=make_guard,
             encoder_recentering=True,
+            trace=trace,
         )
     finally:
         ball_course.replay = original

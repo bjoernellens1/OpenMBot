@@ -53,6 +53,27 @@ def test_out_of_round_release_uses_a_floor_consistent_rolling_velocity():
     np.testing.assert_array_equal(bench.data.qvel, 0.)
 
 
+def test_preloaded_placement_preserves_lean_phase_and_rolling_velocity():
+    from sim.mujoco.ball_controls import preload_placement, support_signature
+
+    ball = replace(INFLATABLE, axis_scale=(1.03, 1., 1/1.03))
+    bench = Trial(ball, dt=.0005, ball_phase_deg=(21., 56., 123.))
+    bench.reset(roll_deg=-1., pitch_deg=-.33, ball_velocity_xy=(.024, -.012))
+    pose = bench.data.qpos.copy()
+    velocity = bench.data.qvel.copy()
+    before = support_signature(bench, np.zeros(6))
+    assert before != 7
+    report = preload_placement(bench)
+    assert report["fit_found"]
+    assert report["as_placed_support"] == before
+    assert report["release_support"] == 7
+    assert min(report["release_loads_n"]) > .1
+    for start in (bench.base_qpos, bench.ball_qpos):
+        np.testing.assert_array_equal(bench.data.qpos[start+3:start+7], pose[start+3:start+7])
+    np.testing.assert_array_equal(bench.data.qvel, velocity)
+    np.testing.assert_array_equal(bench.data.qpos[bench.wheel_angles], pose[bench.wheel_angles])
+
+
 def test_motor_pulse_sphere_motion_and_reset_reproduce(tmp_path):
     bench = Trial(Ball())
     request = np.array((.23, .23))

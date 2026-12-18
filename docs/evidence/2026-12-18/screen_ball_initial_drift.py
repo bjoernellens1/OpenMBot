@@ -76,8 +76,10 @@ def passive(ball, phase, velocity, trace):
 
 
 def replay(task):
-    case, (oval, moving), out = task
+    case, (oval, moving), out, preload = task
     name = f"{case['case']}-{'oval' if oval else 'round'}-{'rolling' if moving else 'rest'}"
+    if preload:
+        name += "-preloaded"
     phase = case["phase_deg"] if oval else (0.0, 0.0, 0.0)
     velocity = case["velocity_xy"] if moving else (0.0, 0.0)
     ball = Ball(
@@ -85,8 +87,10 @@ def replay(task):
         tire_segments=TREAD,
         axis_scale=case["axis_scale"] if oval else None,
     )
-    with (out / f"{name}-passive.jsonl").open("w") as trace:
-        motion = passive(ball, phase, velocity, trace)
+    motion = None
+    if not preload:
+        with (out / f"{name}-passive.jsonl").open("w") as trace:
+            motion = passive(ball, phase, velocity, trace)
     previous = ball_course.replay
 
     def initialize(route, checkpoint, **arguments):
@@ -99,11 +103,15 @@ def replay(task):
             **arguments,
             ball_phase_deg=phase,
             ball_velocity_xy=velocity,
+            preload=preload,
         )
 
     ball_course.replay = initialize
     try:
-        controlled = scenario((case, 0.0, None, False, False))["report"]
+        with (out / f"{name}-controlled.jsonl").open("w") as trace:
+            controlled = scenario((case, 0.0, None, False, False), trace=trace)[
+                "report"
+            ]
     finally:
         ball_course.replay = previous
     return dict(
@@ -111,6 +119,7 @@ def replay(task):
         case=case["case"],
         ovality=oval,
         rolling_start=moving,
+        preloaded=preload,
         phase_deg=phase,
         initial_velocity_xy_mps=velocity,
         passive=motion,
@@ -132,6 +141,11 @@ def main():
         metavar=("MIN", "MAX"),
         help="fractional semiaxis changes in the volume-preserving shape sweep",
     )
+    parser.add_argument(
+        "--compare-preload",
+        action="store_true",
+        help="compare two release preparations on the same oval balls",
+    )
     args = parser.parse_args()
     if (
         not all(map(np.isfinite, args.ovality))
@@ -142,7 +156,12 @@ def main():
     parameters = json.loads(args.domain.read_bytes())
     rng = np.random.default_rng(args.seed)
     cases = [sample(case, rng, args.ovality) for case in parameters["holdout"]]
-    tasks = product(cases, VARIANTS, (args.out,))
+    if args.compare_preload:
+        tasks = product(
+            cases, ((True, False), (True, True)), (args.out,), (False, True)
+        )
+    else:
+        tasks = product(cases, VARIANTS, (args.out,), (False,))
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         results = []
         for future in as_completed([pool.submit(replay, task) for task in tasks]):
@@ -150,7 +169,7 @@ def main():
             results.append(result)
             print(
                 result["name"],
-                result["passive"]["displacement_xy_m"],
+                result["controlled"]["hold_s"],
                 result["controlled"]["reason"],
                 result["controlled"]["terminal_quiet_s"],
                 flush=True,

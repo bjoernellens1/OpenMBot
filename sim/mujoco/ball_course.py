@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 
 from sim.mujoco.ball_balance import SHIELD_DT, WRITE_DT, Trial
 from sim.mujoco.ball_compliance import INFLATABLE
-from sim.mujoco.ball_controls import loaded_equilibrium, support_signature
+from sim.mujoco.ball_controls import loaded_equilibrium, preload_placement, support_signature
 from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
 from sim.mujoco.ball_navigation import (
     IMU_TICKS, RestImuCalibration, SimulatedImuNoise, calibrate_rest_imu, simulated_imu,
@@ -398,7 +398,7 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
            stop_window_s=STOP_WINDOW, recover_turns=False, sphere_pushes=(),
            gyro_bias=(0., 0., 0.), calibrate_gyro=True, imu_noise=(0., 0., 0.), noise_seed=0,
            rib_grip_variation=0., rib_axis_deg=35., ball_phase_deg=(0., 0., 0.),
-           ball_velocity_xy=(0., 0.)):
+           ball_velocity_xy=(0., 0.), preload=False):
     """Replay the course, using the true pose only to score and log the run."""
     if not 0. <= rib_grip_variation < 1. or not math.isfinite(rib_axis_deg):
         raise ValueError("Rib grip variation must be in [0, 1) and the axis angle must be finite")
@@ -414,6 +414,7 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
                               brake_torque_nm=trial.plant.brake_torque_nm*motor_scale)
         trial.drive = ShieldDrive(trial.plant)
     trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1], ball_velocity_xy=ball_velocity_xy)
+    placement = preload_placement(trial) if preload else None
     d, m, drive = trial.data, trial.model, trial.drive
     ribbed_grip = None
     if rib_grip_variation:
@@ -544,6 +545,8 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
     if ball.axis_scale is not None or any(ball_phase_deg) or any(ball_velocity_xy):
         report["initial_ball_phase_deg"] = list(ball_phase_deg)
         report["initial_ball_velocity_xy_mps"] = list(ball_velocity_xy)
+    if placement is not None:
+        report["placement_preload"] = placement
     if recover_turns:
         report["turn_recovery_starts_s"] = controller.recovery_starts
     if ribbed_grip is not None:
