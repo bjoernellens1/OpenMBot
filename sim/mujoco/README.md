@@ -333,6 +333,26 @@ remains a separate experiment after a full flip.
 [Screen results and commands](../../docs/evidence/2026-12-18/stock-ball-backflip-screen.json)
 · [Side-by-side replay](../../docs/evidence/2026-12-18/stock-ball-backflip-attempts.mp4)
 
+To search shorter launch windows, run the timing screen and use the case
+report to repeat a promising pulse with the same preload and with the pulse
+removed.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_flip_timing.py \
+  --out /tmp/mbot-flip-timing
+PYTHONPATH=. python docs/evidence/2026-12-18/audit_ball_flip_timing.py \
+  --case /tmp/mbot-flip-timing/case-05/timing.json --out /tmp/mbot-flip-audit.json
+```
+
+In the timed-hop replay on the low-damping 450 mm model, one final 20 ms
+command extended an existing push to 80 ms. The same preload without that
+command failed the launch criterion. The fine replay recorded 1.8 mm of
+upward center-of-mass travel and 8.3° of backward rotation over 24 ms
+airborne. This used the extrapolated full-duty motor model. The robot
+subsequently contacted the floor.
+[Timing and matched controls](../../docs/evidence/2026-12-18/stock-ball-timed-hop.json)
+· [Slow-motion hop](../../docs/evidence/2026-12-18/stock-ball-timed-hop.mp4)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized

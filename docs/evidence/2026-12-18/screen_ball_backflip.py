@@ -18,21 +18,35 @@ from sim.mujoco.drive import ShieldDrive
 
 
 @lru_cache(maxsize=4)
-def bench(diameter, mass, contact_time, damping, duty_limit):
+def bench(
+    diameter, mass, contact_time, damping, duty_limit, dt=0.001, tire_segments=48
+):
     ball = replace(
         INFLATABLE,
         diameter_mm=diameter,
         mass_kg=mass,
         contact_time_s=contact_time,
         contact_damping_ratio=damping,
+        tire_segments=tire_segments,
     )
-    trial = Trial(ball)
+    trial = Trial(ball, dt)
     trial.plant = replace(trial.plant, duty_limit=duty_limit)
     trial.drive = ShieldDrive(trial.plant)
     return trial, loaded_equilibrium(trial)
 
 
-def rollout(trial, initial, knots, write_span, *, trace=None):
+def rollout(
+    trial,
+    initial,
+    knots,
+    write_span,
+    *,
+    trace=None,
+    launch=None,
+    phases=None,
+    launch_from_s=0.0,
+    trace_interval_ticks=None,
+):
     trial.reset()
     model, data, drive = trial.model, trial.data, trial.drive
     data.qpos[:] = initial
@@ -50,8 +64,19 @@ def rollout(trial, initial, knots, write_span, *, trace=None):
     inverted_this_flight = False
     in_flip_plane = True
     peak_ball_drift = peak_robot_drift = 0.0
+    track_launch = launch is not None or phases is not None
+    previous_height = float(data.subtree_com[trial.chassis, 2])
+    launch_origin = flight_rise = flight_vertical_speed = 0.0
+    best_air_rise = best_air_speed = best_supported_speed = 0.0
+    upward_launch = False
+    qualifying_launch_takeoff_s = None
+    peak_hop_rotation = longest_hop_ticks = 0.0
+    hop_with_inversion = False
+    near_top_at_release = False
     stop = "window_complete"
     ticks_per_write = round(WRITE_DT / SHIELD_DT)
+    if trace_interval_ticks is None:
+        trace_interval_ticks = ticks_per_write
     action_ticks = write_span * ticks_per_write
     stroke_ticks = action_ticks * len(knots)
     for tick in range(stroke_ticks + 600):
@@ -59,7 +84,7 @@ def rollout(trial, initial, knots, write_span, *, trace=None):
             action = knots[tick // action_ticks] if tick < stroke_ticks else np.zeros(2)
             drive.command(action, data.qpos[trial.wheel_angles])
         data.ctrl[:] = drive.advance(data.qvel[trial.wheel_rates])
-        mujoco.mj_step(model, data)
+        mujoco.mj_step(model, data, trial.physics_per_tick)
         mujoco.mj_fwdPosition(model, data)
         rotation = data.xmat[trial.chassis].reshape(3, 3)
         front = rotation[:, 0]
@@ -67,6 +92,7 @@ def rollout(trial, initial, knots, write_span, *, trace=None):
         backward -= math.degrees(math.remainder(pitch - previous, math.tau))
         previous = pitch
         on_ball = on_floor = chassis_hit_ball = False
+        tire_depth = 0.0
         for contact in data.contact:
             one, two = contact.geom
             if contact.dist > 0.0:
@@ -76,6 +102,8 @@ def rollout(trial, initial, knots, write_span, *, trace=None):
                 if other != trial.floor:
                     on_ball = True
                     chassis_hit_ball |= other not in trial.supports
+                    if track_launch and other in trial.supports:
+                        tire_depth = max(tire_depth, -contact.dist)
             elif trial.floor in (one, two):
                 on_floor = True
         center = data.xipos[trial.chassis]
@@ -88,6 +116,61 @@ def rollout(trial, initial, knots, write_span, *, trace=None):
         # A yaw or roll excursion can wind the projected pitch through 360 degrees.
         in_flip_plane &= abs(front[1]) < 0.5 and rotation[1, 1] > 0.7
         air = not on_floor and not on_ball
+        if track_launch:
+            com = data.subtree_com[trial.chassis]
+            height = float(com[2])
+            speed_up = (height - previous_height) / SHIELD_DT
+            near_top = (
+                height > sphere[2] + 0.7 * trial.ball.radius
+                and np.linalg.norm(com[:2] - sphere[:2]) < 0.65 * trial.ball.radius
+            )
+            in_place = peak_ball_drift <= 0.10 and peak_robot_drift <= 0.15
+            if (
+                on_ball
+                and not chassis_hit_ball
+                and near_top
+                and in_flip_plane
+                and in_place
+            ):
+                best_supported_speed = max(best_supported_speed, speed_up)
+            if air:
+                if air_ticks == 0:
+                    launch_origin = height
+                    flight_rise = flight_vertical_speed = 0.0
+                    takeoff_s = data.time
+                    near_top_at_release = (
+                        near_top and takeoff_s > launch_from_s + 1.0e-10
+                    )
+                if near_top_at_release and in_flip_plane and in_place:
+                    flight_rise = max(flight_rise, height - launch_origin)
+                    flight_vertical_speed = max(flight_vertical_speed, speed_up)
+                    if air_ticks + 1 >= 20:
+                        best_air_rise = max(best_air_rise, flight_rise)
+                        best_air_speed = max(best_air_speed, flight_vertical_speed)
+                        if flight_rise >= 0.001 and flight_vertical_speed >= 0.05:
+                            if qualifying_launch_takeoff_s is None:
+                                qualifying_launch_takeoff_s = takeoff_s
+                            upward_launch = True
+                            peak_hop_rotation = max(
+                                peak_hop_rotation, backward - air_start_pitch
+                            )
+                            longest_hop_ticks = max(longest_hop_ticks, air_ticks + 1)
+                            hop_with_inversion |= rotation[2, 2] < -0.90
+            if phases is not None and (tick + 1) % ticks_per_write == 0:
+                phases.append(
+                    dict(
+                        write=(tick + 1) // ticks_per_write,
+                        supported=bool(
+                            on_ball and not chassis_hit_ball and not on_floor
+                        ),
+                        near_top=bool(near_top and in_flip_plane and in_place),
+                        upward_mps=speed_up,
+                        support_depth_m=float(tire_depth),
+                        floor_depth_m=max(0.0, trial.ball.radius - float(sphere[2])),
+                        backward_deg=backward,
+                    )
+                )
+            previous_height = height
         if not on_floor and in_flip_plane:
             peak_backward = max(peak_backward, backward)
         if air:
@@ -117,7 +200,7 @@ def rollout(trial, initial, knots, write_span, *, trace=None):
         else:
             air_ticks = 0
         if trace is not None and (
-            tick % ticks_per_write == 0 or chassis_hit_ball or on_floor
+            tick % trace_interval_ticks == 0 or chassis_hit_ball or on_floor
         ):
             trace.write(
                 json.dumps(
@@ -129,6 +212,7 @@ def rollout(trial, initial, knots, write_span, *, trace=None):
                         on_ball=on_ball,
                         on_floor=on_floor,
                         in_flip_plane=bool(in_flip_plane),
+                        robot_com_height_m=float(data.subtree_com[trial.chassis, 2]),
                         motor_duty=drive.duty.tolist(),
                     )
                 )
@@ -137,6 +221,17 @@ def rollout(trial, initial, knots, write_span, *, trace=None):
         if chassis_hit_ball or on_floor:
             stop = "chassis_ball_contact" if chassis_hit_ball else "robot_floor_contact"
             break
+    if launch is not None:
+        launch.update(
+            supported_com_upward_mps=best_supported_speed,
+            qualifying_airborne_com_upward_mps=best_air_speed,
+            qualifying_airborne_com_rise_m=best_air_rise,
+            upward_launch=upward_launch,
+            qualifying_launch_takeoff_s=qualifying_launch_takeoff_s,
+            qualifying_airborne_rotation_deg=peak_hop_rotation,
+            qualifying_airborne_duration_s=longest_hop_ticks * SHIELD_DT,
+            upward_launch_with_inversion=bool(hop_with_inversion),
+        )
     return dict(
         full_backward_flip=full_flip,
         inverted_in_air=inverted_in_air,
