@@ -162,15 +162,11 @@ parallel workers. Keep reverse travel separate from sonar-forward tracking.
    existing search at equal rollout budgets. Report coverage and worst-case
    failures. Replay finalists with finer steps and varied contact settings.
 
-**B5 — Simplify after repeatable recovery and course results.** Freeze a
-robust teacher and define acceptable losses per task before compression.
-Distill into a small feedback law or compact policy using onboard signals.
-Retrain without each sensor group and with shorter histories. Separately
-train with simpler physics and evaluate every candidate on the same detailed
-benchmark. Use validation failures to refine the model or restore inputs.
-Reserve fresh held-out cases for final comparison. Report capture, tracking,
-stop drift, worst-group failures, parameter bytes, RAM and inference time.
-Keep the smallest controller within tolerance. No physical deployment here.
+**B5 — Distill to autonomous original ESP32 execution after repeatable recovery and course results.** Freeze reproducible teachers and per-task tolerances. Compare compact MLP/recurrent students, symbolic regression into bounded feedback laws, and classical or specialist controllers. Retrain sensor-group and joint ablations, shorten observation history and test reduced sampling rates; use only timestamped onboard signals and commands at deployment (no truth pose, contact loads or external computation). Separately simplify training physics while retaining detailed evaluation. Use closed-loop student rollouts and recovery-state data, not imitation error alone.
+
+Target the original CyberPi ESP32 LX6 with fixed-size native C FP32 inference, existing acquisition/estimator and managed motor authority; no mandatory ML runtime, Wi-Fi or additional sensors. Preserve the 50 Hz motor interface and 23% duty cap for matched tests; explore higher internal rates only if measured useful. Provisional policy budgets: p99 inference under 1 ms, under 16 KiB parameter storage, under 8 KiB working RAM, under 5% of one core at 50 Hz. Measure actual board cycles, p99/max latency, stack/heap, flash delta and missed deadlines under representative concurrent services using disarmed replay with chassis power off and motor outputs mocked. Quantize only if profiling warrants it.
+
+Compare teacher/student on matched detailed-physics held-out ball instances, placement, disturbances, tracking and quiet stops. Require recovery success loss at most 5 percentage points, no new critical failure modes or control deadline regressions, and predeclared tracking/drift tolerances; report uncertainty and worst-group outcomes. Reserve untouched final cases. Keep the smallest qualified policy; restore inputs or retain specialists when needed. Autonomous execution is a target, not a physical balance claim. No physical actuation or deployment authorization; any future powered trial requires separate approval and existing safety qualification.
 
 ## OpenMBot Core qualification
 
