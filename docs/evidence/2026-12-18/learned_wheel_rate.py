@@ -24,8 +24,9 @@ def history_features(rows):
 class LearnedWheelRate:
     """Apply the selected estimator during a settled hold."""
 
-    def __init__(self):
+    def __init__(self, common_fraction=1.0):
         profile = json.loads(CHECKPOINT.read_text())["profile"]
+        self.common_fraction = common_fraction
         self.center = np.asarray(profile["center"], dtype=np.float32)
         self.scale = np.asarray(profile["scale"], dtype=np.float32)
         self.linear = np.asarray(profile["linear"], dtype=np.float32)
@@ -77,6 +78,15 @@ class LearnedWheelRate:
             np.clip((np.deg2rad(0.80) - projected) / np.deg2rad(0.35), 0.0, 1.0)
         )
         fade = min(1.0, (age - 0.55) / 0.50)
-        return raw_rate + 0.68 * controller.confidence * gate * fade * (
+        estimated_rate = raw_rate + 0.68 * controller.confidence * gate * fade * (
             corrected - raw_rate
         )
+        if self.common_fraction == 1.0:
+            return estimated_rate
+
+        # The mean affects fore-aft balance. Retain the yaw correction while
+        # reducing the estimator's effect on braking and in-place drift.
+        correction = estimated_rate - raw_rate
+        differential = 0.5 * (correction[0] - correction[1])
+        common = 0.5 * self.common_fraction * (correction[0] + correction[1])
+        return raw_rate + np.array((common + differential, common - differential))

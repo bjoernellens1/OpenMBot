@@ -2296,7 +2296,8 @@
           "contact_damping_ratio": 0.4,
           "motor_scale": 0.99,
           "route_seed": 723307,
-          "noise_seed": 723329
+          "noise_seed": 723329,
+          "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --diameter 620 --mass 1.5 --contact-time-s 0.075 --contact-damping-ratio 0.4 --motor-scale 0.99 --route-seed 723307 --noise-seed 723329 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./common-025-same-620mm"
         },
         {
           "case": "same-soft-600mm",
@@ -2306,7 +2307,8 @@
           "contact_damping_ratio": 0.36,
           "motor_scale": 0.97,
           "route_seed": 720187,
-          "noise_seed": 720193
+          "noise_seed": 720193,
+          "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --diameter 600 --mass 1.52 --contact-time-s 0.077 --contact-damping-ratio 0.36 --motor-scale 0.97 --route-seed 720187 --noise-seed 720193 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./common-025-same-soft-600mm"
         },
         {
           "case": "new-soft-575mm",
@@ -2316,7 +2318,8 @@
           "contact_damping_ratio": 0.44,
           "motor_scale": 0.96,
           "route_seed": 723691,
-          "noise_seed": 723701
+          "noise_seed": 723701,
+          "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py --controller fast-roll-yaw --yaw-peak-guard --learned-wheel-rate --wheel-rate-common-fraction 0.25 --diameter 575 --mass 1.38 --contact-time-s 0.078 --contact-damping-ratio 0.44 --motor-scale 0.96 --route-seed 723691 --noise-seed 723701 --dt .001 --turns 24 --pause-every 4 --pause-seconds 20 --hold-seconds 180 --trace --out ./common-025-new-soft-575mm"
         }
       ],
       "settings": {
@@ -2325,7 +2328,14 @@
         "pause_every": 4,
         "pause_seconds": 20,
         "hold_seconds": 180
+      },
+      "public_first_pause_reproduction": {
+        "case": "same-620mm",
+        "matching_trace_rows": 12125,
+        "last_matching_time_s": 242.481,
+        "terminal_first_pause_quiet_s": 1.287
       }
-    }
+    },
+    "traction_scope": "This screen and the four-turn disturbance regression used tyre\u2013sphere friction coefficients of 6.5 to 7.5. Treat their stop and drift results as high-traction screening evidence. The continuous courses used 0.7. The matched disturbance replays at 0.65 to 0.75 use unchanged route seeds, motor parameters, sphere and chassis pulses."
   }
 }

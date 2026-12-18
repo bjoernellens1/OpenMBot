@@ -14,6 +14,7 @@ For a longer randomized route on the 600 mm ball:
 
 Add --yaw-peak-guard --learned-wheel-rate to replay the experimental
 wheel-rate controller using only the stock sensor interface.
+Use --wheel-rate-common-fraction 0.25 for the low-drift configuration.
 
 The checkpoint applies during pauses and during the final hold. Simulator pose
 and velocity are retained by native MuJoCo for scoring. The optional
@@ -458,6 +459,7 @@ def run(
     motor_scale=1.0,
     yaw_peak_guard=False,
     learned_wheel_rate=False,
+    wheel_rate_common_fraction=1.0,
     trace=None,
 ):
     base = course.CourseFeedback
@@ -478,7 +480,11 @@ def run(
             self.confidence = 0.0
             self.fast_trim = FastTrim(config["fast"]) if "fast" in config else None
             self.yaw_peak_guard = YawPeakGuard() if yaw_peak_guard else None
-            self.wheel_estimator = LearnedWheelRate() if learned_wheel_rate else None
+            self.wheel_estimator = (
+                LearnedWheelRate(wheel_rate_common_fraction)
+                if learned_wheel_rate
+                else None
+            )
             self.original_brake = self.brake_gains.copy()
             self.tuned = config.get("tuned", {})
             self.tuned_brake = self.tuned.get("brake", {})
@@ -682,6 +688,11 @@ def main():
         action="store_true",
         help="apply the experimental wheel-rate estimate during settled holds",
     )
+    options.add_argument(
+        "--wheel-rate-common-fraction",
+        type=float,
+        help="retain this fraction of the learned mean wheel-rate correction",
+    )
     options.add_argument("--out", type=Path, required=True)
     args = options.parse_args()
     if args.turns < 2:
@@ -724,6 +735,14 @@ def main():
     if args.learned_wheel_rate and args.controller == "baseline":
         options.error(
             "the experimental wheel estimator requires a stopped-feedback checkpoint"
+        )
+    common_fraction = args.wheel_rate_common_fraction
+    if common_fraction is None:
+        common_fraction = 1.0
+    elif not args.learned_wheel_rate or not 0 <= common_fraction <= 1:
+        options.error(
+            "--wheel-rate-common-fraction must be between zero and one and requires "
+            "--learned-wheel-rate"
         )
     weights = json.loads(CHECKPOINT_PATH.read_text())
     config = dict(weights["configuration"], early_filter=weights["early_filter"])
@@ -770,6 +789,7 @@ def main():
             motor_scale=args.motor_scale,
             yaw_peak_guard=args.yaw_peak_guard,
             learned_wheel_rate=args.learned_wheel_rate,
+            wheel_rate_common_fraction=common_fraction,
             trace=trace,
         )
     if args.route_seed is not None:
@@ -784,6 +804,7 @@ def main():
         report["yaw_peak_guard"] = "peak-early"
     if args.learned_wheel_rate:
         report["learned_wheel_rate"] = "wheel-smooth-free"
+        report["wheel_rate_common_fraction"] = common_fraction
     if args.diagnostic_teacher:
         report["diagnostic_motor_teacher"] = {
             "action_gain": 0.5,
