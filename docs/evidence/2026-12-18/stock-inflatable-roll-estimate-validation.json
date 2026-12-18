@@ -5364,6 +5364,14 @@
             0.012,
             0.009
           ]
+        },
+        "trajectory": {
+          "endpoint_displacement_m": 12.190375727867147,
+          "active_translation_fraction": 1.0,
+          "forward_heading_p95_deg": 3.2185264694138658,
+          "velocity_window_s": 1.0,
+          "min_active_command_speed_mps": 0.006,
+          "min_measured_speed_mps": 0.002
         }
       },
       {
