@@ -12,6 +12,9 @@ For a longer randomized route on the 600 mm ball:
         --turns 24 --route-seed 714223 --pause-every 4 --pause-seconds 20 \
         --hold-seconds 180 --noise-seed 714229 --out /tmp/ball-stop-endurance
 
+Add --yaw-peak-guard --learned-wheel-rate to replay the experimental
+wheel-rate controller using only the stock sensor interface.
+
 The checkpoint applies during pauses and during the final hold. Simulator pose
 and velocity are retained by native MuJoCo for scoring. The optional
 --diagnostic-teacher flag also uses simulator velocity for action labels.
@@ -28,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from learned_wheel_rate import LearnedWheelRate
 from replay_randomized_ball_course import RandomizedCourse, RandomizedPausedCourse
 from sim.mujoco import ball_course as course
 from sim.mujoco.ball_balance import SHIELD_DT
@@ -453,6 +457,7 @@ def run(
     ball_properties=None,
     motor_scale=1.0,
     yaw_peak_guard=False,
+    learned_wheel_rate=False,
     trace=None,
 ):
     base = course.CourseFeedback
@@ -473,6 +478,7 @@ def run(
             self.confidence = 0.0
             self.fast_trim = FastTrim(config["fast"]) if "fast" in config else None
             self.yaw_peak_guard = YawPeakGuard() if yaw_peak_guard else None
+            self.wheel_estimator = LearnedWheelRate() if learned_wheel_rate else None
             self.original_brake = self.brake_gains.copy()
             self.tuned = config.get("tuned", {})
             self.tuned_brake = self.tuned.get("brake", {})
@@ -484,6 +490,13 @@ def run(
                 self.trim = Trim(config["trim_profile"], *config["trim_settings"])
             else:
                 self.trim = None
+
+        def _measure_wheel_rate(self, encoder_degrees):
+            raw_rate = super()._measure_wheel_rate(encoder_degrees)
+            estimator = getattr(self, "wheel_estimator", None)
+            if estimator is None:
+                return raw_rate
+            return estimator.apply(self, encoder_degrees, raw_rate)
 
         def sample(self, tilt, gyro, accel):
             guard = getattr(self, "yaw_peak_guard", None)
@@ -664,6 +677,11 @@ def main():
         action="store_true",
         help="apply the experimental stock-gyro peak correction during stopped holds",
     )
+    options.add_argument(
+        "--learned-wheel-rate",
+        action="store_true",
+        help="apply the experimental wheel-rate estimate during settled holds",
+    )
     options.add_argument("--out", type=Path, required=True)
     args = options.parse_args()
     if args.turns < 2:
@@ -702,6 +720,10 @@ def main():
     if args.yaw_peak_guard and args.controller == "baseline":
         options.error(
             "the experimental yaw guard requires a stopped-feedback checkpoint"
+        )
+    if args.learned_wheel_rate and args.controller == "baseline":
+        options.error(
+            "the experimental wheel estimator requires a stopped-feedback checkpoint"
         )
     weights = json.loads(CHECKPOINT_PATH.read_text())
     config = dict(weights["configuration"], early_filter=weights["early_filter"])
@@ -747,6 +769,7 @@ def main():
             ),
             motor_scale=args.motor_scale,
             yaw_peak_guard=args.yaw_peak_guard,
+            learned_wheel_rate=args.learned_wheel_rate,
             trace=trace,
         )
     if args.route_seed is not None:
@@ -759,6 +782,8 @@ def main():
         report["scope"] = "first_pause_diagnostic"
     if args.yaw_peak_guard:
         report["yaw_peak_guard"] = "peak-early"
+    if args.learned_wheel_rate:
+        report["learned_wheel_rate"] = "wheel-smooth-free"
     if args.diagnostic_teacher:
         report["diagnostic_motor_teacher"] = {
             "action_gain": 0.5,
