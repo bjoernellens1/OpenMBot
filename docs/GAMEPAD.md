@@ -1,11 +1,11 @@
-# DualShock 4 teleoperation (Bluetooth Classic, no computer)
+# DualShock 4 and DualSense teleoperation over Bluetooth Classic
 
-The robot's ESP32 is the Bluetooth host: a PS4 DualShock 4 pairs directly with it and drives it
-while Wi-Fi, Link TCP and MAVLink keep running. Stack: Bluepad32 (Apache-2.0) on BTstack, with the
+The robot's ESP32 hosts Bluetooth. A PS4 DualShock 4 or PS5 DualSense pairs directly with it for
+steering while Wi-Fi, Link TCP and MAVLink keep running. The firmware uses Bluepad32 (Apache-2.0) on BTstack, with the
 ESP32 controller exposed through VHCI. MicroPython's own `bluetooth` module stays disabled
 (`MICROPY_PY_BLUETOOTH=0`), and the feature is an opt-in build (`OPENMBOT_GAMEPAD=1`).
 
-## Quick start: connect a PS4 controller
+## Quick start
 
 > **Decision (2026-12-14): use either the gamepad or Wi-Fi teleop, not both at once.** Gamepad mode is
 > off by default and Wi-Fi then performs like the Wi-Fi-only image (ping ~18 ms). With gamepad mode on,
@@ -22,20 +22,22 @@ and the controller reconnects by itself.
    ```sh
    python scripts/ota_wifi.py out-bt/micropython.bin        # --host 10.42.0.230 by default
    ```
-2. **Turn gamepad mode on and open a pairing window on the robot.** Bluetooth is powered off by
-   default so Wi-Fi gets the whole radio; `gamepad_pair(True)` turns gamepad mode on by itself (and
-   leaves it on), or turn it on first with `native_core.gamepad_mode(True)`. USB cable connected;
-   the robot resets afterwards:
+   For an existing installation, also update the [CyberPi status display](status-display.md)
+   from `firmware/core/status_display.py` to see the selected limit and matching LED color.
+2. **Enable gamepad mode over USB.** Bluetooth memory is released at boot when gamepad mode is off.
+   This command saves the mode and the helper reboots the robot. Then open the pairing window.
    ```sh
-   python scripts/robot_repl.py "import native_core; native_core.gamepad_pair(True); import time; time.sleep(30)"
+   python scripts/robot_repl.py "import native_core; native_core.gamepad_mode(True)"
+   python scripts/robot_repl.py --timeout 70 "import native_core, time; native_core.gamepad_pair(True); time.sleep(60)"
    ```
-   The window stays open while the snippet runs (30 s here).
-3. **Put the DS4 in pairing mode** during that window: hold **Share + PS** until the lightbar
-   flashes fast (double blink). After a few seconds the lightbar turns **amber**: connected and
-   stored.
-4. **Drive:** place the robot on the floor or a stand with free wheels, hold **L1 + R1 for 1 s**
-   with the sticks centred until the lightbar turns **green** (armed), then use the left stick for
-   forward/back and the right stick to turn. **Circle** stops and disarms, **PS** disarms.
+3. **Put the controller in pairing mode.** Hold **Share + PS** on the DualShock 4 or **Create + PS**
+   on the DualSense until the light bar flashes. Amber on the light bar and the middle CyberPi LED
+   indicates a connected, disarmed controller. The robot saves the bond.
+4. **Choose a speed while disarmed.** D-pad Up and Down step between 25%, 50%, and 100% of the
+   permitted linear and angular velocities. The LCD shows the selected limit. Each connection
+   starts at 50%. Hold **L1 + R1 for 1 s** with centred sticks to arm. Both indicators turn green.
+   Use the left stick for forward and reverse, and the right stick to turn. **R2** raises the speed
+   within the selected limit. **Circle** or **PS** disarms.
 5. **Next time:** run `native_core.gamepad_mode(True)` (the mode persists across reboots), then
    press **PS** on the controller; it reconnects to the stored robot. Turn it off again with
    `native_core.gamepad_mode(False)`: **Wi-Fi is fastest with gamepad mode off.** It also turns
@@ -49,7 +51,7 @@ within 2-3 m, and repeat steps 2-3. Only one controller is stored; pairing a new
 ## Pairing
 
 1. On the robot, run `native_core.gamepad_pair(True)` (for example with `scripts/robot_repl.py`, see the quick start).
-2. Put the controller in pairing mode: hold **Share + PS** until the lightbar flashes fast.
+2. Put the controller in pairing mode with **Share + PS** (DualShock 4) or **Create + PS** (DualSense).
 3. The robot connects, stores the controller and closes the window; the lightbar turns amber.
    `native_core.gamepad_pair(False)` closes the window by hand.
 
@@ -94,7 +96,7 @@ needs both sticks centred so the robot never launches on arming.
 - `native_core.gamepad()` returns `None` while no controller is connected, otherwise a dict with
   `mode` (`armed` or `disarmed`), `buttons` (Bluepad32 bit mask: A=1, B=2 (circle), X=4, Y=8,
   L1=16, R1=32), `misc` (bit 0 = PS), `dpad`, sticks `lx ly rx ry` (-512..511, up is negative),
-  `l2 r2` (0..1023) and `age_ms` since the latest report.
+  `l2 r2` (0..1023), `speed_percent`, `lightbar_rgb` and `age_ms` since the latest report.
 - `native_core.gamepad_mode(on=None)` returns, or with `on` sets, gamepad mode. Off (the default,
   persisted in NVS `openmbot`/`gpmode`): the BTstack HCI is powered off (`hci_power_control`; the
   ESP VHCI transport then disables the controller) and the coexistence preference is Wi-Fi. With the

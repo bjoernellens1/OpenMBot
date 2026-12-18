@@ -112,19 +112,25 @@ def led_frame(st, car, t_ms, booting=False):
     st = st or {}
     leds = [(0, 0, 0)] * 5
     low_battery_row = False  # the orange low-battery overlay applies to the last four rows only
+    show_pad = True
     if booting:
+        show_pad = False
         lit = (t_ms // 150) % 6
         if lit < 5:
             leds[lit] = _WHITE  # white sweep across the bar
     elif st.get("maintenance"):
+        show_pad = False
         pos = (t_ms // 120) % 8  # chases 1..5..1..2, one step every 120 ms
         leds[pos if pos < 5 else 8 - pos] = _PURPLE
     elif st.get("level") == "critical" and not st.get("charging"):
+        show_pad = False
         if (t_ms // 500) % 2 == 0:  # 1 Hz red blink on the whole bar: critical battery, not charging
             leds = [_RED] * 5
     elif st.get("chassis") == "off" and st.get("charging") and not st.get("owner", OWNER_NONE):
+        show_pad = False
         leds[2] = _charge_pulse(t_ms)  # chassis off on USB, charging: slow green pulse on LED 3
     elif st.get("stop", STOP_IDLE) in _FAULT_STOPS:
+        show_pad = False
         if (t_ms // 125) % 2 == 0:  # 4 Hz blink; the reason LED is white while lit
             leds = [_RED] * 5
             leds[_FAULT_LED.get(st.get("stop", STOP_IDLE), 5) - 1] = _WHITE
@@ -160,6 +166,8 @@ def led_frame(st, car, t_ms, booting=False):
                 leds[4] = _AMBER  # low battery (power-state model, below 3.6 V): amber
         elif battery is not None and battery < 20 and (t_ms // 500) % 2 == 0:
             leds[4] = _ORANGE  # 1 Hz low-battery warning
+    if show_pad and st.get("pad_rgb") is not None:
+        leds[2] = st["pad_rgb"]
     return tuple(channel for colour in leds for channel in colour)
 
 
@@ -359,13 +367,16 @@ def guidance(st):
         return ["BAT", "CRITICAL", "CHARGE", "NOW"]
     if st.get("gamepad_pairing"):
         left = st.get("pair_s")
-        return ["PAIR PAD", "HOLD", "SHARE+PS", ("%ds" % left) if left else ""]
+        return ["PAIR PAD", "SHR/CRT", "+ PS", ("%ds" % left) if left else ""]
     if st.get("pad_connected"):
         pad_owner = st.get("pad_owner")
-        armed = (st.get("owner") == pad_owner) if pad_owner else st.get("driving")
+        armed = st.get("pad_armed")
+        if armed is None:
+            armed = (st.get("owner") == pad_owner) if pad_owner else st.get("driving")
+        limit = st.get("pad_speed")
         if armed:
-            return ["DRIVE", "O=STOP"]
-        return ["PAD OK", "HOLD", "L1+R1", "TO ARM"]
+            return ["DRIVE", "O=STOP", "LIM %d%%" % limit] if limit else ["DRIVE", "O=STOP"]
+        return ["PAD %d%%" % limit if limit else "PAD OK", "HOLD", "L1+R1", "TO ARM"]
     if st.get("maintenance"):
         left = st.get("maint_s")
         return ["MAINT", "USB REPL", "EXIT IN", ("%ds" % left) if left else ""]
@@ -574,6 +585,12 @@ def collect(speed=None, wlan=None):
         if isinstance(pad, dict):
             st["pad_connected"] = True
             st["pad_owner"] = pad.get("owner") or None
+            st["pad_speed"] = pad.get("speed_percent")
+            if pad.get("mode") in ("armed", "disarmed"):
+                st["pad_armed"] = pad["mode"] == "armed"
+            color = pad.get("lightbar_rgb")
+            if color and any(color):
+                st["pad_rgb"] = color
         if (_call(getattr(native_core, "health", None)) or {}).get("gamepad_connected"):
             st["pad_connected"] = True
         ota = _call(getattr(native_core, "ota_state", None))
@@ -874,7 +891,9 @@ def _poll_selftest():
     try:
         import selftest
 
-        selftest.poll()
+        poll = getattr(selftest, "poll", None)
+        if poll is not None:
+            poll()
     except ImportError:
         pass
     except Exception as e:

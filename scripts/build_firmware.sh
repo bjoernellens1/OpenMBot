@@ -158,8 +158,8 @@ run_container() {
   if (( GAMEPAD )); then
     [[ -n "${OPENMBOT_BLUEPAD32_DIR:-}" ]] || die "OPENMBOT_BLUEPAD32_DIR is not set (build_gamepad_image.sh sets it)"
     extra_env+=$'export OPENMBOT_GAMEPAD=1\n'
-    extra_env+="export OPENMBOT_BLUEPAD32_DIR=/work/bluepad32\n"
-    extra_env+="export OPENMBOT_GAMEPAD_COMPONENTS=/openmbot/firmware/core/gamepad\n"
+    extra_env+=$'export OPENMBOT_BLUEPAD32_DIR=/work/bluepad32\n'
+    extra_env+=$'export OPENMBOT_GAMEPAD_COMPONENTS=/openmbot/firmware/core/gamepad\n'
   fi
 
   # Override the cached app label on each build and keep the user-module CMake argument.
