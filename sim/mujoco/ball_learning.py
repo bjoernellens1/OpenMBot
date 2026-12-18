@@ -34,10 +34,11 @@ def attitude(xp, qpos):
     return xp.arctan2(up_y, up_z), xp.arctan2(up_x, xp.hypot(up_y, up_z))
 
 
-def observation(xp, qpos, qvel, measured_wheels, last_encoder, pitch_target):
-    # The ideal fused gravity observation is the same assumption used in B2.
-    roll, pitch = attitude(xp, qpos)
-    gx, gy, gz = qvel[3:6]
+def observation(xp, qpos, qvel, measured_wheels, last_encoder, pitch_target, *, imu=None):
+    if imu is None:
+        # The ideal fused gravity observation is the same assumption used in B2.
+        imu = attitude(xp, qpos), qvel[3:6]
+    (roll, pitch), (gx, gy, gz) = imu
     encoder = xp.rint(xp.rad2deg(qpos[measured_wheels]))
     rates = xp.deg2rad(encoder - last_encoder) / WRITE_DT
     mean, diff = xp.mean(rates), (rates[1] - rates[0])/2
@@ -68,9 +69,10 @@ def _planar_front(qpos):
     return jnp.array((1 - 2 * (y * y + z * z), 2 * (x * y + w * z)))
 
 
-def _anchor_observation(xp, features, qpos, qvel, encoder, origin, yaw, previous_rate):
-    roll, pitch = attitude(xp, qpos)
-    _, gy, gz = qvel[3:6]
+def _anchor_observation(xp, features, qpos, qvel, encoder, origin, yaw, previous_rate, *, imu=None):
+    if imu is None:
+        imu = attitude(xp, qpos), qvel[3:6]
+    (roll, pitch), (_, gy, gz) = imu
     rate = (gy * xp.sin(roll) + gz * xp.cos(roll)) / xp.cos(pitch)
     yaw += .5 * WRITE_DT * (previous_rate + rate)
     travel = xp.deg2rad(xp.mean(encoder - origin))

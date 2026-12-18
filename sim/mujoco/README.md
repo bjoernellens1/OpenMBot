@@ -451,6 +451,30 @@ chassis travel stayed below 0.1 mm at both timesteps in this screen.
 [Matched releases and timing screen](../../docs/evidence/2026-12-18/stock-pressurized-shell-robot-release.json)
 · [Coupled release video](../../docs/evidence/2026-12-18/stock-pressurized-shell-robot-release.mp4)
 
+After the placement wrench was fully removed, the native stock-sensor
+controller stayed supported for all four 30 s shell releases, including
+rolled starts and lateral disturbances. None met the quiet-hold criterion.
+The MJX policy trained on compliant oval balls fell in all four matched
+releases. The short pulse search selected a controller that fell in two
+holdouts and reached a quiet stop in zero.
+
+Two nominal-shell driving trials used the existing two-speed controller
+with signed 12° turns and a braking phase. The left-turn trial fell after
+8.23 s and 17.9 cm of shell-center displacement. The right-turn trial kept
+both tyres supported for 45 s, but finished at +9.0° for a −12° command and
+never met the quiet-hold criterion. The video shows the shell moving on a
+fixed floor grid. Each run retained the 23% duty cap.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/replay_pressurized_balance.py \
+  --course --seconds 45 --out /tmp/mbot-shell-course
+MUJOCO_GL=egl PYTHONPATH=. python docs/evidence/2026-12-18/render_pressurized_release.py \
+  /tmp/mbot-shell-course /tmp/mbot-shell-course.mp4 --course
+```
+
+[Closed-loop measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-closed-loop.json)
+· [Matched steering replay](../../docs/evidence/2026-12-18/stock-pressurized-shell-steering.mp4)
+
 ### Stationary balance on the inflatable sphere
 
 The native replay combines 200 Hz simulated IMU readings and quantized

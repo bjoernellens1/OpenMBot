@@ -158,7 +158,16 @@ class ReleaseRig:
             wrench += force @ self.jacp + torque @ self.jacr
         return load, wrench, chassis_contact
 
-    def step(self, position, attitude, support_fraction, damping=0.0, *, audit=False):
+    def step(
+        self,
+        position,
+        attitude,
+        support_fraction,
+        damping=0.0,
+        *,
+        audit=False,
+        shell_push=None,
+    ):
         d, m = self.data, self.model
         self.support(position, attitude, support_fraction)
         volume, gauge = apply_pressure(
@@ -173,6 +182,11 @@ class ReleaseRig:
             else np.zeros((len(self.nodes), 3))
         )
         d.xfrc_applied[self.nodes, :3] += damping_force
+        if shell_push is not None:
+            # Weight by shell mass to apply translation without a direct applied moment.
+            d.xfrc_applied[self.nodes, :3] += (
+                self.node_mass[:, None] / self.node_mass.sum() * shell_push
+            )
         if audit:
             old_qpos = d.qpos.copy()
             old_points = d.flexvert_xpos.copy()
