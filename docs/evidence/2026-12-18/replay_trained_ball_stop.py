@@ -1,0 +1,484 @@
+"""Replay the research stop checkpoint using native MuJoCo and sampled stock sensors.
+
+From the OpenMBot repository root, with the MuJoCo environment activated:
+
+    PYTHONPATH=. python docs/evidence/2026-12-18/replay_trained_ball_stop.py \
+        --turn left --dt .001 --noise-seed 576644 --out /tmp/ball-stop-replay
+
+The checkpoint applies during pauses and during the final hold. Simulator pose
+and velocity are retained by native MuJoCo for scoring.
+"""
+
+import argparse
+from collections import deque
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+from sim.mujoco import ball_course as course
+from sim.mujoco.ball_balance import SHIELD_DT
+from sim.mujoco.ball_navigation import IMU_OFFSET
+
+CHECKPOINT_PATH = Path(__file__).with_name(
+    "stock-inflatable-stop-replay-checkpoint.json"
+)
+NOISE = (0.03, 0.003, 0.012)
+STD = np.array([np.deg2rad(0.03)] * 2 + [0.003] * 3 + [0.012] * 3)
+CONSTANT = np.array((0.0, -0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 9.81))
+BINS = ((1, 2), (2, 4), (4, 8), (8, 16), (16, 32), (32, 48), (48, 72), (72, 100))
+MASKS = {"lateral": (1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)}
+LATERAL = np.asarray((0, 2, 6))
+WIDTH = 160
+EDGES = np.array((0, 1, 2, 4, 8, 16, 30, 54, 94, 160))
+OFFSET = IMU_OFFSET
+DT = ACC_DT = 0.005
+SPEED_SCALE = 0.0008
+AGES = (2, 4, 8, 16, 24, 40, 64, 100, 150)
+RATE_SCALE = np.array((0.02, 0.08, 0.08))
+AXES = np.array(((1.0, 1.0), (1.0, -1.0)))
+
+
+def features(samples, duty, n):
+    current = samples[0]
+    past = [(samples[lo:hi].mean(axis=0) - current) / STD for lo, hi in BINS[:n]]
+    return np.concatenate(((current - CONSTANT) / STD, *past, duty / 0.05))
+
+
+class Denoiser:
+    def __init__(self, p, mask):
+        self.depth = p["n"]
+        self.history = deque(maxlen=BINS[self.depth - 1][1])
+        self.weights = np.asarray(p["weights"])
+        self.center = np.asarray(p["center"])
+        self.norm = np.asarray(p["norm"])
+        self.bias = np.asarray(p["bias"])
+        self.neural = tuple(map(np.asarray, p.get("neural", ())))
+        self.mask = np.asarray(MASKS[mask])
+
+    def sample(self, tilt, gyro, accel, duty):
+        measured = np.r_[tilt, gyro, accel]
+        self.history.appendleft(measured)
+        if len(self.history) < self.history.maxlen:
+            return tilt, gyro, accel
+        x = (
+            features(np.asarray(self.history), duty, self.depth) - self.center
+        ) / self.norm
+        delta = x @ self.weights + self.bias
+        if self.neural:
+            w, b, z = self.neural
+            delta += np.tanh(x @ w + b) @ z
+        signal = measured + np.clip(delta, -4.5, 4.5) * STD * self.mask
+        return signal[:2], signal[2:5], signal[5:]
+
+
+def matrix(hist, n, mode):
+    """The final row is the latest stock observation. No future samples are used."""
+    signal = hist[:, :, :8]
+    duty = hist[:, :, 8:10]
+    encoder = hist[:, :, 10:12]
+    voltage = hist[:, :, 12:14]
+    recent = signal[:, -1, :]
+    tilt, pitch = signal[:, :, 0], signal[:, :, 1]
+    gx, gy, gz = signal[:, :, 2], signal[:, :, 3], signal[:, :, 4]
+    gravity = 9.81 * np.sin(tilt) * np.cos(pitch)
+    rotational_rate = gz * OFFSET[0] - gx * OFFSET[2]
+    roll_rate = gx - (gy * np.sin(tilt) + gz * np.cos(tilt)) * np.tan(pitch)
+    roll_integral = np.cumsum(DT * 0.5 * (roll_rate[:, 1:] + roll_rate[:, :-1]), axis=1)
+    roll_integral = np.column_stack((np.zeros(len(hist)), roll_integral))
+    transported = (
+        tilt + roll_integral[:, -1, None] - roll_integral - tilt[:, -1, None]
+    ) / STD[0]
+    a_residual = (signal[:, :, 6] - gravity) / STD[6]
+    drift_rot = (rotational_rate[:, -1, None] - rotational_rate) / STD[6]
+    ts = np.arange(WIDTH - 1, 0, -1) * DT
+    # Mean residual body acceleration over the interval after subtracting the
+    # measured change of IMU-lever velocity. The newest sample is not shifted.
+    trapezoid = DT * 0.5 * (a_residual[:, 1:] + a_residual[:, :-1])
+    integrated = np.cumsum(trapezoid[:, ::-1], axis=1)[:, ::-1]
+    mean_accel = np.column_stack(
+        ((integrated - drift_rot[:, :-1]) / ts, a_residual[:, -1])
+    )
+    constant = mode == "dc"
+    parts = []
+    for lo, hi in zip(EDGES[1 : n + 1], EDGES[2 : n + 2], strict=True):
+        interior = slice(WIDTH - hi, WIDTH - lo)
+        mean_signals = (signal[:, interior, :].mean(axis=1) - recent) / STD
+        lateral = (
+            transported[:, interior].mean(axis=1),
+            mean_accel[:, interior].mean(axis=1),
+        )
+        if constant:
+            parts.append(mean_signals)
+            # Subtract the current specific force in the same frame so this
+            # branch vanishes on constant measurements as well.
+            parts.append(np.column_stack((lateral[0], lateral[1] - a_residual[:, -1])))
+            continue
+
+        def relative(rows):
+            return rows[:, interior, :].mean(axis=1) - rows[:, -1, :]
+
+        parts.append(mean_signals)
+        parts.append(
+            np.column_stack(
+                (
+                    lateral[0],
+                    lateral[1],
+                    relative(duty) * 20.0,
+                    relative(encoder) * 0.25,
+                    relative(voltage) * 20.0,
+                )
+            )
+        )
+    if not constant:
+        parts.append(
+            np.column_stack(
+                (
+                    recent / STD,
+                    np.diff(duty[:, -1, :], axis=1) * 30.0,
+                    np.diff(voltage[:, -1, :], axis=1) * 30.0,
+                )
+            )
+        )
+    return np.column_stack(parts)
+
+
+def motion_features(sensors, state, mode):
+    """Use only the IMU and motor history up to and including the write."""
+    x = matrix(sensors, 7, mode)
+    tilt, pitch = sensors[:, :, 0], sensors[:, :, 1]
+    gyro = sensors[:, :, 2:5]
+    accel = sensors[:, :, 5:8]
+    gx, gy, gz = np.moveaxis(gyro, -1, 0)
+    yaw_rate = (gy * np.sin(tilt) + gz * np.cos(tilt)) / np.cos(pitch)
+    yaw_total = np.cumsum(0.5 * ACC_DT * (yaw_rate[:, :-1] + yaw_rate[:, 1:]), axis=1)
+    yaw = np.column_stack((np.zeros(len(sensors)), yaw_total))
+    yaw -= yaw[:, -1, None].copy()
+    sy, cy = np.sin(yaw), np.cos(yaw)
+    sr, cr = np.sin(tilt), np.cos(tilt)
+    sp, cp = np.sin(pitch), np.cos(pitch)
+    lateral = np.stack(
+        (sy * cp, cy * cr - sy * sp * sr, -cy * sr - sy * sp * cr), axis=2
+    )
+    a = np.sum(lateral * accel, axis=2)
+    lever = np.sum(lateral * np.cross(gyro, IMU_OFFSET), axis=2)
+    integrated = np.cumsum(0.5 * ACC_DT * (a[:, :-1] + a[:, 1:]), axis=1)
+    integrated = np.column_stack((np.zeros(len(sensors)), integrated))
+    change = integrated[:, -1, None] - integrated[:, -1 - np.asarray(AGES)]
+    correction = lever[:, -1, None] - lever[:, -1 - np.asarray(AGES)]
+    v = state[:, 0:2] / SPEED_SCALE
+    rates = state[:, 2:5] / np.array((0.02, 0.08, 0.08))
+    orientations = state[:, 5:7] / np.array((0.003, 0.030))
+    return np.column_stack(
+        (x, v, rates, orientations, (change - correction) / SPEED_SCALE)
+    )
+
+
+class LearnedVelocity:
+    def __init__(self, profile, strength, ball_share=0.0):
+        self.profile = profile
+        self.strength = strength
+        self.ball_share = ball_share
+        self.center = np.asarray(profile["center"])
+        self.norm = np.asarray(profile["norm"])
+        self.gain = np.asarray(profile["coeff"])
+        self.bias = np.asarray(profile["bias"])
+        self.neural = tuple(map(np.asarray, profile.get("neural", ())))
+        self.raw = deque(maxlen=WIDTH)
+        self.delta = np.zeros(3)
+        self.pending = np.zeros(3)
+
+    def store(self, imu, duty, angles, voltage):
+        self.raw.append(np.concatenate((*imu, duty, angles, voltage)))
+
+    def correct(self, c, elapsed, enabled=1.0):
+        shadow = c.velocity - self.delta
+        c.velocity[:] = shadow
+        self.pending.fill(0.0)
+        if len(self.raw) < self.raw.maxlen or enabled == 0.0:
+            return
+        lateral = np.array((-math.sin(c.heading), math.cos(c.heading), 0.0))
+        prior = float(lateral @ shadow)
+        ball_prior = (
+            0.0
+            if c.last_ball_velocity is None
+            else float(lateral @ (c.last_ball_velocity - self.delta))
+        )
+        state = np.r_[prior, ball_prior, c.last_gyro, c.last_tilt]
+        feature = motion_features(
+            np.asarray(self.raw)[None, :, :], state[None, :], self.profile["mode"]
+        )[0]
+        x = (feature - self.center) / self.norm
+        out = x @ self.gain + self.bias
+        if self.neural:
+            w, b, z = self.neural
+            out += np.tanh(x @ w + b) @ z
+        roll, pitch = c.last_tilt
+        gx, gy, gz = c.last_gyro
+        roll_rate = gx - (gy * math.sin(roll) + gz * math.cos(roll)) * math.tan(pitch)
+        projected = max(abs(roll), abs(roll + 0.09 * roll_rate))
+        available = float(
+            np.clip((math.radians(0.78) - projected) / math.radians(0.42), 0.0, 1.0)
+        )
+        ramp = float(np.clip((elapsed - 0.04) / 0.5, 0.0, 1.0))
+        correction = float(
+            np.clip(
+                ((1.0 - self.ball_share) * out[0] + self.ball_share * out[1])
+                * SPEED_SCALE,
+                -0.005,
+                0.005,
+            )
+        )
+        self.pending[:] = (
+            lateral * correction * available * ramp * self.strength * enabled
+        )
+        c.velocity += self.pending
+
+    def committed(self, c):
+        # The stock observer multiplies its old velocity by alpha at each write.
+        self.delta[:] = c.alpha * self.pending
+
+
+class Estimate:
+    def __init__(self, p, mix, adaptive=False):
+        self.mode = p["mode"]
+        self.n = p["n"]
+        self.center = np.asarray(p["center"])
+        self.norm = np.asarray(p["norm"])
+        self.bias = np.asarray(p["bias"])
+        self.weights = np.asarray(p["weights"])
+        self.neural = tuple(map(np.asarray, p.get("neural", ())))
+        self.ring = deque(maxlen=WIDTH)
+        self.mix = np.asarray(mix)
+        self.adaptive = adaptive
+        self.prev_roll_rate = None
+        self.variance = 0.0
+
+    def update(self, tilt, gyro, accel, duty, angles, voltage, enabled=True):
+        measured = np.r_[tilt, gyro, accel]
+        ramp = 1.0
+        if self.adaptive:
+            roll, pitch = tilt
+            gx, gy, gz = gyro
+            rate = gx - (gy * math.sin(roll) + gz * math.cos(roll)) * math.tan(pitch)
+            if self.prev_roll_rate is not None:
+                last_roll, last_rate = self.prev_roll_rate
+                error = roll - last_roll - 0.0025 * (rate + last_rate)
+                self.variance += 0.05 * (error**2 - self.variance)
+            self.prev_roll_rate = (roll, rate)
+            ramp = float(
+                np.clip((math.sqrt(self.variance) - 0.00024) / 0.00034, 0.0, 1.0)
+            )
+        self.ring.append(np.r_[measured, duty, angles, voltage])
+        if not enabled or len(self.ring) < self.ring.maxlen or ramp == 0.0:
+            return tilt, gyro, accel
+        raw = matrix(np.asarray(self.ring)[None, :, :], self.n, self.mode)[0]
+        x = (raw - self.center) / self.norm
+        delta = x @ self.weights + self.bias
+        if self.neural:
+            w, b, z = self.neural
+            delta += np.tanh(x @ w + b) @ z
+        measured[LATERAL] += np.clip(delta, -4.5, 4.5) * STD[LATERAL] * self.mix * ramp
+        return measured[:2], measured[2:5], measured[5:]
+
+
+class Trim:
+    def __init__(self, profile, amplitude, mean_cap, turn_cap):
+        self.kernel = np.asarray(profile["coeff"])
+        self.samples = deque(maxlen=self.kernel.shape[-1])
+        self.cap = np.array((mean_cap, turn_cap))
+        self.amplitude = amplitude
+
+    def apply(self, request, gyro, tilt, age, enabled=1.0):
+        self.samples.appendleft(np.asarray(gyro) / RATE_SCALE)
+        if len(self.samples) < self.samples.maxlen:
+            return request
+        roll, pitch = tilt
+        gx, gy, gz = gyro
+        rate = gx - (gy * math.sin(roll) + gz * math.cos(roll)) * math.tan(pitch)
+        projected = max(abs(roll), abs(roll + 0.09 * rate))
+        blend = float(
+            np.clip((math.radians(0.65) - projected) / math.radians(0.35), 0.0, 1.0)
+        )
+        ramp = float(np.clip((age - 0.05) / 0.55, 0.0, 1.0))
+        u = np.einsum("ast,ts->a", self.kernel, np.asarray(self.samples))
+        addition = (
+            np.clip(self.amplitude * u, -self.cap, self.cap) * blend * ramp * enabled
+        )
+        return request + addition @ AXES
+
+
+class Confidence:
+    """Track rapid tilt innovation to preserve quiet noise-free measurements."""
+
+    def __init__(self):
+        self.var = 0.0
+        self.last = None
+
+    def update(self, tilt, gyro):
+        roll, pitch = tilt
+        gx, gy, gz = gyro
+        rate = gx - (gy * math.sin(roll) + gz * math.cos(roll)) * math.tan(pitch)
+        if self.last is not None:
+            old_roll, old_rate = self.last
+            error = roll - old_roll - 0.0025 * (rate + old_rate)
+            self.var += 0.05 * (error**2 - self.var)
+        self.last = (roll, rate)
+        return float(np.clip((math.sqrt(self.var) - 0.00024) / 0.00034, 0.0, 1.0))
+
+
+def run(params, gain, angle, dt, seed, noisy, mode, config, turns):
+    base = course.CourseFeedback
+    route = course.PausedCourse(course.AlternatingCourse(turns, angle), 10.0)
+    spans = [(s, e) for s, e, _ in route.pause_windows] + [
+        (route.stop_s, route.stop_s + 30.01)
+    ]
+    checkpoint = json.loads(course.COURSE_CHECKPOINT.read_text())
+
+    class EstimatedCourse(base):
+        def __init__(self, trial, *args, **kwargs):
+            super().__init__(trial, *args, **kwargs)
+            self.trial = trial
+            self.preprocessor = Denoiser(config["early_filter"], "lateral")
+            self.gate = Confidence()
+            self.velocity_estimator = LearnedVelocity(params, gain)
+            self.confidence = 0.0
+            self.original_brake = self.brake_gains.copy()
+            self.tuned = config.get("tuned", {})
+            self.tuned_brake = self.tuned.get("brake", {})
+            if "imu_profile" in config:
+                self.enhanced = Estimate(config["imu_profile"], (1.0, 1.0, 1.0))
+            else:
+                self.enhanced = None
+            if "trim_profile" in config:
+                self.trim = Trim(config["trim_profile"], *config["trim_settings"])
+            else:
+                self.trim = None
+
+        def sample(self, tilt, gyro, accel):
+            t = self.trial.drive.tick_ms * SHIELD_DT
+            self.confidence = self.gate.update(tilt, gyro)
+            hold = any(s <= t < e for s, e in spans)
+            raw = (tilt, gyro, accel)
+            if hold and self.confidence > 0.0:
+                other = self.preprocessor.sample(*raw, self.trial.drive.duty)
+                selected = tuple(
+                    np.asarray(x) + self.confidence * (np.asarray(y) - np.asarray(x))
+                    for x, y in zip(raw, other, strict=True)
+                )
+            else:
+                self.preprocessor.history.appendleft(np.concatenate(raw))
+                selected = raw
+            drive = self.trial.drive
+            d = self.trial.data
+            enc = np.rint(np.rad2deg(d.qpos[self.trial.wheel_angles]))
+            self.velocity_estimator.store(raw, drive.duty, enc, drive.voltage)
+            if self.enhanced is not None:
+                refined = self.enhanced.update(*raw, drive.duty, enc, drive.voltage)
+                if hold and self.confidence > 0.0:
+                    combined = np.concatenate(selected)
+                    delta = np.concatenate(refined) - combined
+                    combined[[0, 2]] += (
+                        config["imu_mix"] * self.confidence * delta[[0, 2]]
+                    )
+                    selected = (combined[:2], combined[2:5], combined[5:])
+            return super().sample(*selected)
+
+        def command_on_course(self, encoder, drive, elapsed):
+            window = next(
+                (
+                    (j, elapsed - s)
+                    for j, (s, e) in enumerate(spans)
+                    if s <= elapsed < e
+                ),
+                None,
+            )
+            age = None if window is None else window[1]
+            if self.tuned:
+                mix = self.confidence * (
+                    min(1.0, age / 0.60) if age is not None else 0.0
+                )
+                for key, value in self.tuned_brake.items():
+                    original = self.original_brake[key]
+                    self.brake_gains[key] = original + mix * (value - original)
+                self.velocity_estimator.strength = gain * (
+                    1.0 + mix * (self.tuned["velocity_scale"] - 1.0)
+                )
+                if self.trim is not None:
+                    self.trim.amplitude = config["trim_settings"][0] * (
+                        1.0 + mix * (self.tuned["trim_scale"] - 1.0)
+                    )
+            if age is not None and age >= WIDTH * 0.005:
+                self.velocity_estimator.correct(self, age, enabled=self.confidence)
+            else:
+                self.velocity_estimator.correct(self, 0.0, enabled=0.0)
+            raw = super().command_on_course(encoder, drive, elapsed)
+            self.velocity_estimator.committed(self)
+            if self.trim is not None:
+                raw = self.trim.apply(
+                    raw,
+                    self.last_gyro,
+                    self.last_tilt,
+                    age or 0.0,
+                    enabled=self.confidence if age is not None else 0.0,
+                )
+            return raw
+
+    course.CourseFeedback = EstimatedCourse if mode != "baseline" else base
+    try:
+        report = course.replay(
+            route,
+            checkpoint,
+            dt=dt,
+            stop_window_s=30.0,
+            imu_noise=NOISE if noisy else (0.0, 0.0, 0.0),
+            noise_seed=seed,
+        )
+    finally:
+        course.CourseFeedback = base
+    return report
+
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__)
+    options.add_argument("--turn", choices=("left", "right"), default="left")
+    options.add_argument("--turns", type=int, default=3)
+    options.add_argument("--dt", type=float, choices=(0.001, 0.0005), default=0.001)
+    options.add_argument("--noise-seed", type=int, default=576644)
+    options.add_argument("--clean", action="store_true")
+    options.add_argument(
+        "--controller",
+        choices=("fit-1-19", "combined-center", "fuse-shape", "baseline"),
+        default="fit-1-19",
+    )
+    options.add_argument("--out", type=Path, required=True)
+    args = options.parse_args()
+    if args.turns < 2:
+        options.error("replay requires at least two turns")
+    weights = json.loads(CHECKPOINT_PATH.read_text())
+    config = dict(weights["configuration"], early_filter=weights["early_filter"])
+    tuning = next(
+        (x for x in weights["tuned_candidates"] if x["name"] == args.controller), None
+    )
+    if tuning is not None:
+        config = dict(config, tuned=tuning)
+    angle = 90.0 if args.turn == "left" else -90.0
+    args.out.mkdir(parents=True, exist_ok=False)
+    report = run(
+        weights["lateral_velocity"],
+        weights["lateral_velocity_gain"],
+        angle,
+        args.dt,
+        args.noise_seed,
+        not args.clean,
+        args.controller,
+        config,
+        args.turns,
+    )
+    course.write_report(args.out / "course.json", report)
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
