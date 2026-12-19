@@ -739,13 +739,29 @@ def synthesize_location_ir(
     body: MBot2RigidBody | None = None,
     config: AcousticChannelConfig = AcousticChannelConfig(),
     ir_duration_ms: float = 45.0,
+    rng=None,
 ):
-    """Synthesize a Level 1 damped multi-mode structural IR from contact point to mic."""
+    """Synthesize a Level 1 damped multi-mode structural IR from contact point to mic.
+
+    When ``rng`` is provided, modal frequencies (±18%), decay times (±30%), and
+    per-mode gains are randomized across overlapping distributions so neural or
+    hybrid models cannot exploit a deterministic region-to-tone shortcut.
+    """
     np_ = _require_numpy()
     body = MBot2RigidBody.stock() if body is None else body
     p = np_.asarray(contact_point_body_m, dtype=np_.float64)
     d_mic = float(np_.linalg.norm(p - body.mic_vec))
     brightness, decay_ms, mat_gain = MATERIAL_ACOUSTICS.get(material, MATERIAL_ACOUSTICS["wood"])
+
+    if rng is not None:
+        f1 = 950.0 * float(rng.uniform(0.82, 1.18))
+        f2 = 2250.0 * float(rng.uniform(0.82, 1.18))
+        f3 = 4400.0 * float(rng.uniform(0.82, 1.18))
+        decay_ms = decay_ms * float(rng.uniform(0.70, 1.30))
+        mat_gain = mat_gain * float(rng.uniform(0.75, 1.25))
+        brightness = brightness * float(rng.uniform(0.75, 1.25))
+    else:
+        f1, f2, f3 = 950.0, 2250.0, 4400.0
 
     fs = config.sample_rate_hz
     n = max(16, int(round(ir_duration_ms * 1e-3 * fs)))
@@ -754,16 +770,14 @@ def synthesize_location_ir(
     tau = np_.maximum(0.0, t - delay_s)
     active = t >= delay_s
 
-    # Three physical structural modes: aluminum chassis (950 Hz), shell (2200 Hz), CyberPi top (4400 Hz)
     amp_dist = mat_gain / (1.0 + config.distance_decay_per_m * d_mic)
     hf_atten = math.exp(-config.hf_attenuation_per_m * d_mic)
     decay_s = decay_ms * 1e-3
 
-    m1 = 0.55 * np_.exp(-tau / (1.25 * decay_s)) * np_.sin(math.tau * 950.0 * tau)
-    m2 = 0.45 * brightness * (0.4 + 0.6 * hf_atten) * np_.exp(-tau / (0.85 * decay_s)) * np_.sin(math.tau * 2250.0 * tau)
-    m3 = 0.70 * brightness * hf_atten * np_.exp(-tau / (0.50 * decay_s)) * np_.sin(math.tau * 4400.0 * tau)
+    m1 = 0.55 * np_.exp(-tau / (1.25 * decay_s)) * np_.sin(math.tau * f1 * tau)
+    m2 = 0.45 * brightness * (0.4 + 0.6 * hf_atten) * np_.exp(-tau / (0.85 * decay_s)) * np_.sin(math.tau * f2 * tau)
+    m3 = 0.70 * brightness * hf_atten * np_.exp(-tau / (0.50 * decay_s)) * np_.sin(math.tau * f3 * tau)
     ir = np_.where(active, amp_dist * (m1 + m2 + m3), 0.0)
-    # Normalize impulse response per unit Newton so force_mag_n scales cleanly
     return (ir * 0.08).astype(np_.float64)
 
 
@@ -804,7 +818,7 @@ def simulate_acoustic_level1(
         f_mag = np_.asarray(force_mag_n, dtype=np_.float64)
         if np_.max(f_mag) > 1e-6:
             ir = measured_ir if measured_ir is not None else synthesize_location_ir(
-                contact_point_body_m, material=material, body=body, config=config
+                contact_point_body_m, material=material, body=body, config=config, rng=gen
             )
             f_rate = float((len(t) - 1) / max(duration_s, 1e-6))
             impact_audio = convolve_measured_ir(f_mag, ir, force_rate_hz=f_rate, audio_rate_hz=fs)

@@ -47,6 +47,7 @@ from openmbot.impact_6d import (
     ring_dtype,
     simulate_acoustic_level1,
 )
+from openmbot.impact_estimators import compare_three_estimator_families
 from openmbot.impact_sensor_model import (
     DEFAULT_EVIDENCE_DIR,
     ContactForceChannel,
@@ -1344,7 +1345,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_inv.add_argument("--evidence-dir", type=Path, default=DEFAULT_EVIDENCE_DIR)
     p_inv.add_argument("--out", type=Path, help="Optional JSON path to save inventory")
 
+    p_cmp = sub.add_parser(
+        "compare-models",
+        help="Compare C0-C3 (classical), L1-L2 (learned FP32), and H0 (hybrid) on disjoint train/test splits",
+    )
+    p_cmp.add_argument("--train-per-kind", type=int, default=6)
+    p_cmp.add_argument("--test-per-kind", type=int, default=4)
+    p_cmp.add_argument("--seed", type=int, default=127)
+    p_cmp.add_argument("--noise-profile", choices=tuple(NOISE_PROFILES), default="realistic_200hz")
+    p_cmp.add_argument("--use-slam-prior", action="store_true")
+    p_cmp.add_argument("--out", type=Path, help="Optional JSON path to save comparison report")
+
     args = parser.parse_args(argv)
+    if args.cmd == "compare-models":
+        train_ds = generate_benchmark_dataset(
+            trials_per_kind=args.train_per_kind, seed=args.seed, noise_profile=args.noise_profile
+        )
+        test_ds = generate_benchmark_dataset(
+            trials_per_kind=args.test_per_kind, seed=args.seed + 10_000, noise_profile=args.noise_profile
+        )
+        report = compare_three_estimator_families(train_ds, test_ds, use_slam_prior=args.use_slam_prior)
+        text = json.dumps(report, indent=2)
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(text + "\n", encoding="utf-8")
+        print(text)
+        return 0
     if args.cmd == "inventory-evidence":
         inv = inventory_physical_recordings(args.evidence_dir)
         text = json.dumps(inv, indent=2)

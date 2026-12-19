@@ -28,6 +28,15 @@ from openmbot.impact_6d import (
     reconstruct_wrench_trace,
     synthesize_location_ir,
 )
+from openmbot.impact_estimators import (
+    PRIORITY_MODEL_IDS,
+    CompactTCNFP32Estimator,
+    EventTriggeredImpactPipeline,
+    HybridPhysicsLearnedEstimator,
+    buffer_ram_budget_report,
+    compare_three_estimator_families,
+    esp32_size_tier,
+)
 from openmbot.impact_sensor_model import (
     DEFAULT_EVIDENCE_DIR,
     ContactForceChannel,
@@ -394,6 +403,68 @@ def test_a0_to_a5_ablation_and_noise_sensitivity_suite():
     profs = noise_rep["profiles"]
     assert profs["clean"]["direction_error_mean_deg"] <= profs["realistic_90hz"]["direction_error_mean_deg"]
     assert profs["clean"]["force_rmse_n"] <= profs["realistic_90hz"]["force_rmse_n"]
+
+
+def test_three_family_priority_models_calibration_and_event_trigger():
+    # Disjoint train and test seeds (anti-leakage)
+    train_ds = generate_benchmark_dataset(trials_per_kind=4, seed=127, noise_profile="realistic_200hz")
+    test_ds = generate_benchmark_dataset(trials_per_kind=3, seed=10127, noise_profile="realistic_200hz")
+    report = compare_three_estimator_families(train_ds, test_ds)
+
+    assert report["schema_version"] == "openmbot.impact_6d.family_comparison.v2"
+    assert report["esp32_lx6_measured"] is False
+    assert set(report["models"].keys()) == set(PRIORITY_MODEL_IDS)
+    assert set(report["families"].keys()) == {"classical_bayesian", "learned_fp32", "hybrid_physics_learned"}
+
+    m = report["models"]
+    # Classical Bayesian C3 and Hybrid H0 fit in Tiny/Small FP32 tiers and outperform C0 threshold baseline
+    assert m["C3"]["learned_param_bytes_fp32"] == 0
+    assert m["H0"]["learned_param_bytes_fp32"] <= 1024
+    assert m["H0"]["esp32_size_tier"] == "Tiny (<=1 KiB)"
+    assert m["L1"]["esp32_size_tier"] in ("Small (<=4 KiB)", "Compact (<=16 KiB)")
+    assert m["L2"]["esp32_size_tier"] in ("Small (<=4 KiB)", "Compact (<=16 KiB)")
+    assert m["C3"]["fpr"] <= m["C0"]["fpr"]
+    assert m["H0"]["contact_loc_mean_cm"] < m["L1"]["contact_loc_mean_cm"]
+    assert m["H0"]["contact_loc_mean_cm"] < m["L2"]["contact_loc_mean_cm"]
+
+    # Calibration metrics & false alarms per simulated hour are present and finite
+    for mid in PRIORITY_MODEL_IDS:
+        assert m[mid]["hypothesis_calibration"]["brier_score"] is not None
+        assert m[mid]["hypothesis_calibration"]["ece"] is not None
+        assert m[mid]["false_alarms_per_sim_hour"] >= 0.0
+
+    # H1-H4 summary & RAM budget report
+    h = report["h1_to_h4_summary"]
+    assert set(h.keys()) == {
+        "H1_multimodal_vs_single",
+        "H2_movement_history_impact",
+        "H3_hybrid_vs_learned",
+        "H4_esp32_budget_readiness",
+    }
+    ram = buffer_ram_budget_report(window_ms=200.0)
+    assert ram["raw_audio_kib"] == pytest.approx(6.25, abs=0.01)
+    assert ram["raw_imu_kib"] == pytest.approx(0.47, abs=0.01)
+    assert ram["raw_total_kib"] == pytest.approx(6.72, abs=0.01)
+    assert ram["streaming_total_kib"] < 1.0
+    assert esp32_size_tier(256) == "Tiny (<=1 KiB)"
+    assert esp32_size_tier(4096) == "Small (<=4 KiB)"
+    assert esp32_size_tier(16384) == "Compact (<=16 KiB)"
+
+    # Verify L2 TCN handles modality validity masks cleanly (e.g. mic dropped)
+    tcn = CompactTCNFP32Estimator().fit(train_ds)
+    pred_no_mic = tcn.predict(test_ds[0], modality_mask=(1.0, 1.0, 0.0))
+    assert sum(pred_no_mic["region_probabilities"].values()) == pytest.approx(1.0, abs=1e-5)
+
+    # Verify EventTriggeredImpactPipeline skips quiet non-contact sound trials without invoking full localizer
+    h0_est = HybridPhysicsLearnedEstimator().fit(train_ds)
+    pipe = EventTriggeredImpactPipeline(h0_est)
+    quiet = generate_synthetic_trial("loud_non_contact_sound", seed=99, noise_profile="realistic_200hz")
+    hit = generate_synthetic_trial("front_collision", seed=99, noise_profile="realistic_200hz")
+    res_quiet = pipe.process(quiet)
+    res_hit = pipe.process(hit)
+    assert res_quiet["triggered"] is False and res_quiet["is_contact"] is False
+    assert res_hit["triggered"] is True and res_hit["is_contact"] is True
+    assert pipe.total_checked == 2 and pipe.total_triggered == 1
 
 
 @pytest.mark.skipif(shutil.which("gz") is None, reason="Gazebo 'gz' binary not installed in host CI")
