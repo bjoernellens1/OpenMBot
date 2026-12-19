@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 // CyberPi onboard IMU driver (docs/MAVLINK.md, firmware/core/README.md). Device 0x69 on the
 // board_io I2C bus, MPU-6050-compatible register map, WHO_AM_I reads 0x2e on this unit.
-// Preprocessing runs on the chip: DLPF ~42 Hz, 200 Hz sample rate, +/-500 dps, accel+gyro FIFO.
+// Preprocessing runs on the chip: DLPF ~42 Hz, 200 Hz sample rate, +/-500 dps gyro,
+// OPENMBOT_IMU_ACCEL_FS_G accel range (default +/-8 g, verified by read-back), accel+gyro FIFO.
 // The tick path (imu_task poll) allocates nothing, never prints and only takes the spinlock
 // to copy/publish a struct.
 
@@ -22,6 +23,7 @@
 #include "imu_clock.h"
 #include "imu_fifo_policy.h"
 #include "imu_gyro_check.h"
+#include "imu_range.h"
 #include "imu_wom.h"
 #include "../stamp.h"
 #if OPENMBOT_MAVLINK
@@ -351,6 +353,7 @@ static esp_err_t bring_up(bool reset) {
     if ((error = write_reg(REG_SMPLRT_DIV, SMPLRT_DIV_200HZ)) != ESP_OK
         || (error = write_reg(REG_CONFIG, DLPF_42HZ)) != ESP_OK
         || (error = write_reg(REG_GYRO_CONFIG, GYRO_FS_500DPS)) != ESP_OK
+        || (error = write_reg(REG_ACCEL_CONFIG, imu_accel_fs_to_reg(OPENMBOT_IMU_ACCEL_FS_G))) != ESP_OK
         || (error = write_reg(REG_FIFO_EN, 0x00)) != ESP_OK) {
         return error;
     }
@@ -360,8 +363,8 @@ static esp_err_t bring_up(bool reset) {
         return error;
     }
     gyro_lsb = 131.0f / (float)(1 << ((gyro_cfg >> 3) & 3));
-    accel_lsb = 16384.0f / (float)(1 << ((accel_cfg >> 3) & 3));
-    // Register-block bursts against byte-wise reads of the same block (accel is noisy: tolerance).
+    accel_lsb = imu_accel_reg_to_lsb(accel_cfg);
+    // Register-block bursts against byte-wise reads of the same block (accel is noisy: ~37 mg tolerance).
     uint8_t burst[6], bytes[6];
     if ((error = read_raw(REG_ACCEL_XOUT, burst, 6)) != ESP_OK) {
         return error;
@@ -371,10 +374,11 @@ static esp_err_t bring_up(bool reset) {
             return error;
         }
     }
+    const int tol = imu_accel_regs_match_tol_counts(accel_lsb);
     bool regs_match = true;
     for (int i = 0; i < 3; ++i) {
         int diff = be16(burst + 2 * i) - be16(bytes + 2 * i);
-        if (diff > 600 || diff < -600) {
+        if (diff > tol || diff < -tol) {
             regs_match = false;
         }
     }
