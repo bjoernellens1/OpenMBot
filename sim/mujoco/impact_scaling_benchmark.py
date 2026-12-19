@@ -26,9 +26,12 @@ Strictly simulation-only evaluation; zero physical hardware validation claims ar
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 import json
 import math
+import multiprocessing
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -81,6 +84,122 @@ from sim.mujoco.impact_playground import (
 
 ALL_BENCHMARK_MODELS = ("C3", "L1", "L2", "H0", "H0.1", "H0.2", "H0.3", "H0.4")
 DEFAULT_IMU_RATES_HZ = (90.0, 100.0, 200.0, 400.0, 800.0)
+
+
+# ------------------------------------------------------------------ Deterministic Multi-Core Worker Helpers
+
+
+_WORKER_BODY: MBot2RigidBody | None = None
+_WORKER_SENSOR_MODEL: MeasurementConditionedSensorModel | None = None
+
+
+def _validate_workers(workers: int) -> int:
+    n = int(workers)
+    if n < 1:
+        raise ValueError(f"workers must be >= 1, got {workers}")
+    return n
+
+
+def _worker_mp_context() -> multiprocessing.context.BaseContext:
+    methods = multiprocessing.get_all_start_methods()
+    if "forkserver" in methods:
+        return multiprocessing.get_context("forkserver")
+    return multiprocessing.get_context("spawn")
+
+
+def _init_worker(
+    body: MBot2RigidBody,
+    sensor_model: MeasurementConditionedSensorModel | None = None,
+) -> None:
+    global _WORKER_BODY, _WORKER_SENSOR_MODEL
+    _WORKER_BODY = body
+    _WORKER_SENSOR_MODEL = sensor_model
+
+
+def _run_mujoco_task(task: tuple[PlaygroundScenario, int, bool]) -> dict[str, object]:
+    """Top-level picklable worker helper executing one MuJoCo rollout."""
+    sc, ep_seed, strip_trace = task
+    ep = run_mujoco_episode(
+        sc,
+        sensor_model=_WORKER_SENSOR_MODEL,
+        sensor_seed=ep_seed,
+        body=_WORKER_BODY,
+    )
+    if strip_trace:
+        ep.pop("contact_trace", None)
+    return ep
+
+
+def _run_negative_task(
+    task: tuple[str, str, float, float, float, float, int, float | None, bool],
+) -> dict[str, object]:
+    """Top-level picklable worker helper executing one clear-floor negative control."""
+    name, kind, v_cmd, w_cmd, rough, dt, ep_seed, burst, strip_trace = task
+    ep = run_hard_braking_or_turn_negative_episode(
+        name,
+        kind=kind,
+        v_init_cmd=v_cmd,
+        w_init_cmd=w_cmd,
+        surface_roughness_m=rough,
+        dt=dt,
+        sensor_model=_WORKER_SENSOR_MODEL,
+        sensor_seed=ep_seed,
+        non_contact_burst_s=burst,
+        body=_WORKER_BODY,
+    )
+    if strip_trace:
+        ep.pop("contact_trace", None)
+    return ep
+
+
+def _eval_sweep_episode_across_cells(
+    task: tuple[
+        ContactTrace,
+        float | None,
+        int,
+        str,
+        list[MeasurementConditionedSensorModel],
+        MBot2RigidBody | None,
+    ],
+) -> list[
+    tuple[
+        int,
+        int,
+        bool,
+        tuple[float, float, float] | None,
+        tuple[float, ...],
+        tuple[float, float, float],
+        str,
+        str,
+    ]
+]:
+    """Top-level picklable worker helper evaluating one ContactTrace across all (range, rate) cells."""
+    trace, burst_s, obs_seed, mode, sensor_models, body_override = task
+    body = _WORKER_BODY if body_override is None else body_override
+    out = []
+    for sm in sensor_models:
+        obs = sm.observe(trace, seed=obs_seed, non_contact_burst_s=burst_s)
+        est = estimate_impact_6d(
+            obs["t_s"], obs["accel_imu"], obs["gyro"],
+            cmd_v_m_s=obs["cmd_v_m_s"], cmd_w_rad_s=obs["cmd_w_rad_s"],
+            wheel_v_m_s=obs["wheel_v_m_s"], wheel_w_rad_s=obs["wheel_w_rad_s"],
+            up=obs["up"], audio=obs["audio"], audio_rate_hz=obs["audio_rate_hz"],
+            mode=mode, body=body,
+        )
+        pt = None if est.contact_point_map_m is None else tuple(float(v) for v in est.contact_point_map_m)
+        imp = tuple(float(v) for v in est.impulse_6d)
+        pk_f = tuple(float(v) for v in est.peak_force_n)
+        out.append((
+            int(obs["clipped_samples"]),
+            int(len(obs["t_s"])),
+            bool(est.is_contact),
+            pt,
+            imp,
+            pk_f,
+            str(est.impact_sector),
+            str(est.impact_origin),
+        ))
+    return out
 
 
 # ------------------------------------------------------------------ Rate / FIFO / Clipping Sensor Model Builder
@@ -382,149 +501,218 @@ def run_imu_rate_sweep(
     dt: float = 0.001,
     mode: str = "A4",
     evidence_dir: Path | str | None = None,
+    workers: int = 1,
 ) -> dict[str, object]:
     """Sweep IMU sampling rates (90-800 Hz) on paired native MuJoCo continuous-contact rollouts.
 
     Simulates each MuJoCo ground-truth ``ContactTrace`` once and replays it through every
     ``(rate_hz, accel_range_g)`` sensor configuration (with empirical jitter, FIFO batching,
     DLPF bandwidth scaling, and ±8g / ±2g ADC saturation) for zero-variance paired comparison.
+    When ``workers > 1``, dispatches pre-seeded rollouts and paired evaluations across a
+    ``ProcessPoolExecutor`` while reassembling results in deterministic index order so outputs
+    match ``workers=1`` identically.
     """
+    n_workers = _validate_workers(workers)
     body = MBot2RigidBody.stock()
-    rng = np.random.default_rng(seed)
+    ss_pos, ss_neg = np.random.SeedSequence(seed).spawn(2)
+    rng_pos = np.random.default_rng(ss_pos)
+    rng_neg = np.random.default_rng(ss_neg)
 
-    # 1. Generate paired native MuJoCo ground-truth rollouts (positives + negatives)
-    base_episodes: list[dict[str, object]] = []
-    ff_scenarios = flat_floor_control_scenarios(dt=dt)
-    for sc in ff_scenarios[:min(len(ff_scenarios), n_positive)]:
-        ep = run_mujoco_episode(sc, sensor_model=None, body=body)
-        if ep["is_contact"]:
-            base_episodes.append(ep)
-
-    extra_attempts = 0
-    while sum(1 for e in base_episodes if e["is_contact"]) < n_positive and extra_attempts < n_positive * 4:
-        extra_attempts += 1
-        sc = _sample_random_playground_scenario(rng, extra_attempts, dt=dt)
-        ep = run_mujoco_episode(sc, sensor_model=None, body=body)
-        if ep["is_contact"]:
-            base_episodes.append(ep)
-
-    neg_kinds = ("hard_braking", "abrupt_turn", "floor_roughness", "quiet_acoustic_distractor")
-    for i in range(n_negative):
-        kind = neg_kinds[i % len(neg_kinds)]
-        v_cmd = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.35, 0.50)) if kind == "hard_braking" else (
-            float(rng.uniform(0.28, 0.42)) if kind in ("abrupt_turn", "floor_roughness") else 0.0
+    pool_cm = (
+        ProcessPoolExecutor(
+            max_workers=n_workers,
+            mp_context=_worker_mp_context(),
+            initializer=_init_worker,
+            initargs=(body, None),
         )
-        w_cmd = float(rng.choice([-1.0, 1.0]) * rng.uniform(1.8, 3.0)) if kind == "abrupt_turn" else 0.0
-        rough = float(rng.uniform(0.002, 0.0035)) if kind == "floor_roughness" else 0.0
-        ep_neg = run_hard_braking_or_turn_negative_episode(
-            f"sweep_neg_{kind}_{i}",
-            kind=kind,
-            v_init_cmd=v_cmd,
-            w_init_cmd=w_cmd,
-            surface_roughness_m=rough,
-            dt=dt,
-            sensor_model=None,
-            body=body,
-        )
-        ep_neg["_non_contact_burst_s"] = 0.25 if kind == "quiet_acoustic_distractor" else None
-        base_episodes.append(ep_neg)
+        if n_workers > 1
+        else nullcontext(None)
+    )
 
-    # 2. Evaluate paired observations across every (accel_range_g, rate_hz)
-    sweep_rows = []
-    for rng_g in accel_ranges_g:
-        for rate_hz in rates_hz:
-            sm, meta = build_rate_conditioned_sensor_model(
-                rate_hz, accel_range_g=float(rng_g), evidence_dir=evidence_dir, body=body
+    with pool_cm as executor:
+        # 1. Generate paired native MuJoCo ground-truth rollouts (positives + negatives)
+        base_episodes: list[dict[str, object]] = []
+        ff_scenarios = flat_floor_control_scenarios(dt=dt)
+        ff_batch = ff_scenarios[:min(len(ff_scenarios), n_positive)]
+        if executor is not None:
+            ff_eps = list(executor.map(_run_mujoco_task, [(sc, 0, False) for sc in ff_batch]))
+        else:
+            ff_eps = [run_mujoco_episode(sc, sensor_model=None, body=body) for sc in ff_batch]
+        for ep in ff_eps:
+            if ep["is_contact"]:
+                base_episodes.append(ep)
+
+        extra_attempts = 0
+        max_extra = n_positive * 4
+        while len(base_episodes) < n_positive and extra_attempts < max_extra:
+            need = n_positive - len(base_episodes)
+            rem = max_extra - extra_attempts
+            wave_size = 1 if executor is None else min(rem, max(need, min(n_workers, need * 2)))
+            wave_scenarios = []
+            for _ in range(wave_size):
+                extra_attempts += 1
+                wave_scenarios.append(_sample_random_playground_scenario(rng_pos, extra_attempts, dt=dt))
+            if executor is not None:
+                wave_eps = list(executor.map(_run_mujoco_task, [(sc, 0, False) for sc in wave_scenarios]))
+            else:
+                wave_eps = [run_mujoco_episode(sc, sensor_model=None, body=body) for sc in wave_scenarios]
+            for ep in wave_eps:
+                if len(base_episodes) >= n_positive:
+                    break
+                if ep["is_contact"]:
+                    base_episodes.append(ep)
+
+        neg_kinds = ("hard_braking", "abrupt_turn", "floor_roughness", "quiet_acoustic_distractor")
+        neg_tasks = []
+        neg_bursts: list[float | None] = []
+        for i in range(n_negative):
+            kind = neg_kinds[i % len(neg_kinds)]
+            v_cmd = float(rng_neg.choice([-1.0, 1.0]) * rng_neg.uniform(0.35, 0.50)) if kind == "hard_braking" else (
+                float(rng_neg.uniform(0.28, 0.42)) if kind in ("abrupt_turn", "floor_roughness") else 0.0
             )
-            tp = fp = tn = fn = 0
-            loc_cm = []
-            pen_loc_cm = []
-            dir_deg = []
-            force_errs = []
-            imp_errs = []
-            origin_ok = 0
-            sec_ok = sec_n = 0
-            samples_per_impact = []
-            clipped_total = 0
-            samples_total = 0
-            trials_clipped = 0
+            w_cmd = float(rng_neg.choice([-1.0, 1.0]) * rng_neg.uniform(1.8, 3.0)) if kind == "abrupt_turn" else 0.0
+            rough = float(rng_neg.uniform(0.002, 0.0035)) if kind == "floor_roughness" else 0.0
+            neg_tasks.append((f"sweep_neg_{kind}_{i}", kind, v_cmd, w_cmd, rough, dt, 0, None, False))
+            neg_bursts.append(0.25 if kind == "quiet_acoustic_distractor" else None)
 
-            for idx, base_ep in enumerate(base_episodes):
-                trace: ContactTrace = base_ep["contact_trace"]
-                burst_s = base_ep.get("_non_contact_burst_s")
-                obs = sm.observe(trace, seed=seed + idx * 17, non_contact_burst_s=burst_s)
-                clipped_total += int(obs["clipped_samples"])
-                samples_total += int(len(obs["t_s"]))
-                if int(obs["clipped_samples"]) > 0:
-                    trials_clipped += 1
-
-                est = estimate_impact_6d(
-                    obs["t_s"], obs["accel_imu"], obs["gyro"],
-                    cmd_v_m_s=obs["cmd_v_m_s"], cmd_w_rad_s=obs["cmd_w_rad_s"],
-                    wheel_v_m_s=obs["wheel_v_m_s"], wheel_w_rad_s=obs["wheel_w_rad_s"],
-                    up=obs["up"], audio=obs["audio"], audio_rate_hz=obs["audio_rate_hz"],
-                    mode=mode, body=body,
+        if executor is not None:
+            neg_eps = list(executor.map(_run_negative_task, neg_tasks))
+        else:
+            neg_eps = [
+                run_hard_braking_or_turn_negative_episode(
+                    name,
+                    kind=kind,
+                    v_init_cmd=v_cmd,
+                    w_init_cmd=w_cmd,
+                    surface_roughness_m=rough,
+                    dt=dt_val,
+                    sensor_model=None,
+                    body=body,
                 )
-                if est.impact_origin == base_ep["impact_origin"]:
-                    origin_ok += 1
+                for (name, kind, v_cmd, w_cmd, rough, dt_val, _ep_seed, _burst, _strip) in neg_tasks
+            ]
+        for ep_neg, burst_s in zip(neg_eps, neg_bursts):
+            ep_neg["_non_contact_burst_s"] = burst_s
+            base_episodes.append(ep_neg)
 
-                if base_ep["is_contact"]:
-                    samples_per_impact.append(float(base_ep["contact_duration_ms"]) * float(rate_hz) * 1e-3)
-                    if est.is_contact and est.contact_point_map_m is not None:
-                        tp += 1
-                        gt_pt = np.asarray(base_ep["contact_point_body_m"], dtype=np.float64)
-                        pr_pt = np.asarray(est.contact_point_map_m, dtype=np.float64)
-                        err_cm = float(np.linalg.norm(pr_pt - gt_pt) * 100.0)
-                        loc_cm.append(err_cm)
-                        pen_loc_cm.append(err_cm)
+        # 2. Evaluate paired observations across every (accel_range_g, rate_hz)
+        cells: list[tuple[float, float, MeasurementConditionedSensorModel, dict[str, object]]] = []
+        for rng_g in accel_ranges_g:
+            for rate_hz in rates_hz:
+                sm, meta = build_rate_conditioned_sensor_model(
+                    rate_hz, accel_range_g=float(rng_g), evidence_dir=evidence_dir, body=body
+                )
+                cells.append((float(rng_g), float(rate_hz), sm, meta))
+        cell_models = [sm for _rg, _rhz, sm, _meta in cells]
 
-                        gt_imp = np.asarray(base_ep["impulse_6d"], dtype=np.float64)
-                        pr_imp = np.asarray(est.impulse_6d, dtype=np.float64)
-                        dir_deg.append(_angle_deg(pr_imp[:3], gt_imp[:3]))
-                        imp_errs.append(pr_imp[:3] - gt_imp[:3])
+        eval_tasks = [
+            (
+                base_ep["contact_trace"],
+                base_ep.get("_non_contact_burst_s"),
+                seed + idx * 17,
+                mode,
+                cell_models,
+                None if executor is not None else body,
+            )
+            for idx, base_ep in enumerate(base_episodes)
+        ]
+        if executor is not None:
+            per_ep_cell_results = list(executor.map(_eval_sweep_episode_across_cells, eval_tasks))
+        else:
+            per_ep_cell_results = [_eval_sweep_episode_across_cells(task) for task in eval_tasks]
 
-                        gt_f = np.asarray(base_ep["force_body_n"], dtype=np.float64)
-                        pr_f = np.asarray(est.peak_force_n, dtype=np.float64)
-                        force_errs.append(pr_f - gt_f)
+    sweep_rows = []
+    for cell_idx, (_rng_g, rate_hz, _sm, meta) in enumerate(cells):
+        tp = fp = tn = fn = 0
+        loc_cm = []
+        pen_loc_cm = []
+        dir_deg = []
+        force_errs = []
+        imp_errs = []
+        origin_ok = 0
+        sec_ok = sec_n = 0
+        samples_per_impact = []
+        clipped_total = 0
+        samples_total = 0
+        trials_clipped = 0
 
-                        sec_n += 1
-                        if est.impact_sector == base_ep["impact_sector"]:
-                            sec_ok += 1
-                    else:
-                        fn += 1
-                        pen_loc_cm.append(20.0)  # 0.20 m chassis diameter miss penalty
+        for idx, base_ep in enumerate(base_episodes):
+            (
+                clipped_samples,
+                n_samples,
+                est_is_contact,
+                est_pt,
+                est_imp,
+                est_pk_f,
+                est_sector,
+                est_origin,
+            ) = per_ep_cell_results[idx][cell_idx]
+
+            clipped_total += clipped_samples
+            samples_total += n_samples
+            if clipped_samples > 0:
+                trials_clipped += 1
+
+            if est_origin == base_ep["impact_origin"]:
+                origin_ok += 1
+
+            if base_ep["is_contact"]:
+                samples_per_impact.append(float(base_ep["contact_duration_ms"]) * float(rate_hz) * 1e-3)
+                if est_is_contact and est_pt is not None:
+                    tp += 1
+                    gt_pt = np.asarray(base_ep["contact_point_body_m"], dtype=np.float64)
+                    pr_pt = np.asarray(est_pt, dtype=np.float64)
+                    err_cm = float(np.linalg.norm(pr_pt - gt_pt) * 100.0)
+                    loc_cm.append(err_cm)
+                    pen_loc_cm.append(err_cm)
+
+                    gt_imp = np.asarray(base_ep["impulse_6d"], dtype=np.float64)
+                    pr_imp = np.asarray(est_imp, dtype=np.float64)
+                    dir_deg.append(_angle_deg(pr_imp[:3], gt_imp[:3]))
+                    imp_errs.append(pr_imp[:3] - gt_imp[:3])
+
+                    gt_f = np.asarray(base_ep["force_body_n"], dtype=np.float64)
+                    pr_f = np.asarray(est_pk_f, dtype=np.float64)
+                    force_errs.append(pr_f - gt_f)
+
+                    sec_n += 1
+                    if est_sector == base_ep["impact_sector"]:
+                        sec_ok += 1
                 else:
-                    if est.is_contact:
-                        fp += 1
-                    else:
-                        tn += 1
+                    fn += 1
+                    pen_loc_cm.append(20.0)  # 0.20 m chassis diameter miss penalty
+            else:
+                if est_is_contact:
+                    fp += 1
+                else:
+                    tn += 1
 
-            n_neg_tot = fp + tn
-            n_pos_tot = tp + fn
-            f_rmse = float(np.sqrt(np.mean(np.asarray(force_errs) ** 2))) if force_errs else None
-            j_rmse = float(np.sqrt(np.mean(np.asarray(imp_errs) ** 2))) if imp_errs else None
-            sweep_rows.append({
-                **meta,
-                "tp": tp,
-                "fp": fp,
-                "tn": tn,
-                "fn": fn,
-                "tpr": round(tp / max(n_pos_tot, 1), 4),
-                "fpr": round(fp / max(n_neg_tot, 1), 4),
-                "fpr_upper_95": round(clopper_pearson_upper_bound(fp, n_neg_tot, alpha=0.05), 4) if n_neg_tot > 0 else None,
-                "localization_error_mean_cm": round(float(np.mean(loc_cm)), 3) if loc_cm else None,
-                "localization_error_median_cm": round(float(np.median(loc_cm)), 3) if loc_cm else None,
-                "miss_penalized_loc_mean_cm": round(float(np.mean(pen_loc_cm)), 3) if pen_loc_cm else None,
-                "direction_error_mean_deg": round(float(np.mean(dir_deg)), 3) if dir_deg else None,
-                "direction_error_median_deg": round(float(np.median(dir_deg)), 3) if dir_deg else None,
-                "force_rmse_n": round(f_rmse, 3) if f_rmse is not None else None,
-                "linear_impulse_rmse_ns": round(j_rmse, 4) if j_rmse is not None else None,
-                "sector_accuracy": round(sec_ok / sec_n, 4) if sec_n else None,
-                "origin_accuracy": round(origin_ok / max(len(base_episodes), 1), 4),
-                "expected_samples_per_impact": round(float(np.mean(samples_per_impact)), 2) if samples_per_impact else 0.0,
-                "clipped_sample_fraction": round(clipped_total / max(samples_total, 1), 5),
-                "trials_with_clipping": trials_clipped,
-            })
+        n_neg_tot = fp + tn
+        n_pos_tot = tp + fn
+        f_rmse = float(np.sqrt(np.mean(np.asarray(force_errs) ** 2))) if force_errs else None
+        j_rmse = float(np.sqrt(np.mean(np.asarray(imp_errs) ** 2))) if imp_errs else None
+        sweep_rows.append({
+            **meta,
+            "tp": tp,
+            "fp": fp,
+            "tn": tn,
+            "fn": fn,
+            "tpr": round(tp / max(n_pos_tot, 1), 4),
+            "fpr": round(fp / max(n_neg_tot, 1), 4),
+            "fpr_upper_95": round(clopper_pearson_upper_bound(fp, n_neg_tot, alpha=0.05), 4) if n_neg_tot > 0 else None,
+            "localization_error_mean_cm": round(float(np.mean(loc_cm)), 3) if loc_cm else None,
+            "localization_error_median_cm": round(float(np.median(loc_cm)), 3) if loc_cm else None,
+            "miss_penalized_loc_mean_cm": round(float(np.mean(pen_loc_cm)), 3) if pen_loc_cm else None,
+            "direction_error_mean_deg": round(float(np.mean(dir_deg)), 3) if dir_deg else None,
+            "direction_error_median_deg": round(float(np.median(dir_deg)), 3) if dir_deg else None,
+            "force_rmse_n": round(f_rmse, 3) if f_rmse is not None else None,
+            "linear_impulse_rmse_ns": round(j_rmse, 4) if j_rmse is not None else None,
+            "sector_accuracy": round(sec_ok / sec_n, 4) if sec_n else None,
+            "origin_accuracy": round(origin_ok / max(len(base_episodes), 1), 4),
+            "expected_samples_per_impact": round(float(np.mean(samples_per_impact)), 2) if samples_per_impact else 0.0,
+            "clipped_sample_fraction": round(clipped_total / max(samples_total, 1), 5),
+            "trials_with_clipping": trials_clipped,
+        })
 
     return {
         "schema_version": "openmbot.mujoco.imu_rate_sweep.v1",
@@ -551,20 +739,27 @@ def generate_continuous_contact_dataset(
     accel_range_g: float = 8.0,
     evidence_dir: Path | str | None = None,
     body: MBot2RigidBody | None = None,
+    workers: int = 1,
 ) -> list[dict[str, object]]:
     """Generate episode-disjoint native MuJoCo rollouts with continuous 3D contact coordinates.
 
     Contact truth is extracted directly from MuJoCo ``mj_contactForce`` (never sampled from
     the estimator's discretized CAD surface grid). Every episode carries explicit
-    ``(episode_id, environment_id, obstacle_signature, seed)`` metadata.
+    ``(episode_id, environment_id, obstacle_signature, seed)`` metadata. When ``workers > 1``,
+    pre-seeded scenario waves are dispatched to a ``ProcessPoolExecutor`` and reassembled in
+    deterministic index order so outputs match ``workers=1`` identically.
     """
     if n_episodes < 12:
         raise ValueError(f"n_episodes must be >= 12 for train/val/test scaling, got {n_episodes}")
+    n_workers = _validate_workers(workers)
     body = MBot2RigidBody.stock() if body is None else body
     sm, _ = build_rate_conditioned_sensor_model(
         imu_rate_hz, accel_range_g=accel_range_g, evidence_dir=evidence_dir, body=body
     )
-    rng = np.random.default_rng(seed)
+    ss_imp, ss_sust, ss_neg = np.random.SeedSequence(seed).spawn(3)
+    rng_imp = np.random.default_rng(ss_imp)
+    rng_sust = np.random.default_rng(ss_sust)
+    rng_neg = np.random.default_rng(ss_neg)
 
     n_neg = max(4, int(round(0.25 * n_episodes)))
     n_sust = max(2, int(round(0.13 * n_episodes)))
@@ -586,72 +781,129 @@ def generate_continuous_contact_dataset(
         ep.pop("contact_trace", None)
         return ep
 
-    # 1. Impulsive contacts (self-induced obstacle hits + dynamic external strikes)
-    attempts = 0
-    while len(episodes) < n_pos_imp and attempts < n_pos_imp * 5:
-        attempts += 1
-        ep_seed = seed * 1000 + attempts
-        sc = _sample_random_playground_scenario(rng, attempts, dt=dt)
-        sc = replace(sc, duration_s=0.50)
-        ep = run_mujoco_episode(sc, sensor_model=sm, sensor_seed=ep_seed, body=body)
-        if not ep["is_contact"] or not ep["finite_ok"]:
-            continue
-        env_id = f"{sc.env_kind}_{sc.obstacle_shape}_inc{int(round(sc.inclination_deg))}"
-        obs_sig = (
-            f"{sc.obstacle_shape}_d{sc.obstacle_dist_m:.3f}_y{sc.obstacle_lateral_m:.3f}"
-            f"_a{sc.obstacle_angle_deg:.1f}_ext{int(sc.external_object)}_{sc.material}_{attempts}"
+    pool_cm = (
+        ProcessPoolExecutor(
+            max_workers=n_workers,
+            mp_context=_worker_mp_context(),
+            initializer=_init_worker,
+            initargs=(body, sm),
         )
-        episodes.append(_attach_meta(ep, env_id, obs_sig, ep_seed))
+        if n_workers > 1
+        else nullcontext(None)
+    )
 
-    # 2. Sustained external pushes (half with silent/attenuated mic to stress H0.2 dual-branch!)
-    sust_collected = 0
-    sust_attempts = 0
-    while sust_collected < n_sust and sust_attempts < n_sust * 5:
-        sust_attempts += 1
-        ep_seed = seed * 2000 + sust_attempts
-        sc = _sample_sustained_push_scenario(rng, sust_attempts, dt=dt)
-        ep = run_mujoco_episode(sc, sensor_model=sm, sensor_seed=ep_seed, body=body)
-        if not ep["is_contact"] or not ep["finite_ok"]:
-            continue
-        # Force canonical sustained_external_push label when compliant striker maintains contact
-        if ep["contact_duration_ms"] >= 35.0:
-            ep["expected_hypothesis"] = "sustained_external_push"
-            ep["impact_origin"] = "externally_induced"
-            ep["expected_slam_action"] = "inflate_pose_uncertainty_only"
-        # Half of sustained pushes simulate soft/silent hand contact (near-zero acoustic energy)
-        if sust_collected % 2 == 1 and ep.get("audio") is not None:
-            ep["audio"] = (np.asarray(ep["audio"], dtype=np.float32) * 0.05)
-        env_id = f"sustained_push_side{sust_attempts % 4}"
-        obs_sig = f"sust_box_m{sc.ext_mass_kg:.2f}_st{sc.solref_timeconst:.3f}_{sust_attempts}"
-        episodes.append(_attach_meta(ep, env_id, obs_sig, ep_seed))
-        sust_collected += 1
+    with pool_cm as executor:
+        # 1. Impulsive contacts (self-induced obstacle hits + dynamic external strikes)
+        attempts = 0
+        max_imp_attempts = n_pos_imp * 5
+        while len(episodes) < n_pos_imp and attempts < max_imp_attempts:
+            need = n_pos_imp - len(episodes)
+            rem = max_imp_attempts - attempts
+            wave_size = 1 if executor is None else min(rem, max(need, min(n_workers, need * 2)))
+            wave_specs = []
+            for _ in range(wave_size):
+                attempts += 1
+                ep_seed = seed * 1000 + attempts
+                sc = replace(_sample_random_playground_scenario(rng_imp, attempts, dt=dt), duration_s=0.50)
+                wave_specs.append((attempts, sc, ep_seed))
+            if executor is not None:
+                wave_eps = list(
+                    executor.map(_run_mujoco_task, [(sc, ep_seed, True) for _att, sc, ep_seed in wave_specs])
+                )
+            else:
+                wave_eps = [
+                    run_mujoco_episode(sc, sensor_model=sm, sensor_seed=ep_seed, body=body)
+                    for _att, sc, ep_seed in wave_specs
+                ]
+            for (att, sc, ep_seed), ep in zip(wave_specs, wave_eps):
+                if len(episodes) >= n_pos_imp:
+                    break
+                if not ep["is_contact"] or not ep["finite_ok"]:
+                    continue
+                env_id = f"{sc.env_kind}_{sc.obstacle_shape}_inc{int(round(sc.inclination_deg))}"
+                obs_sig = (
+                    f"{sc.obstacle_shape}_d{sc.obstacle_dist_m:.3f}_y{sc.obstacle_lateral_m:.3f}"
+                    f"_a{sc.obstacle_angle_deg:.1f}_ext{int(sc.external_object)}_{sc.material}_{att}"
+                )
+                episodes.append(_attach_meta(ep, env_id, obs_sig, ep_seed))
 
-    # 3. Clear-floor negative controls (hard braking, abrupt turns, floor seams, acoustic distractors)
-    neg_kinds = ("hard_braking", "abrupt_turn", "floor_roughness", "quiet_acoustic_distractor")
-    for i in range(n_neg):
-        kind = neg_kinds[i % len(neg_kinds)]
-        ep_seed = seed * 3000 + i
-        v_cmd = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.32, 0.50)) if kind == "hard_braking" else (
-            float(rng.uniform(0.25, 0.42)) if kind in ("abrupt_turn", "floor_roughness") else 0.0
-        )
-        w_cmd = float(rng.choice([-1.0, 1.0]) * rng.uniform(1.6, 3.0)) if kind == "abrupt_turn" else 0.0
-        rough = float(rng.uniform(0.0018, 0.0035)) if kind == "floor_roughness" else 0.0
-        burst = float(rng.uniform(0.18, 0.32)) if kind == "quiet_acoustic_distractor" else None
-        ep_neg = run_hard_braking_or_turn_negative_episode(
-            f"sc_neg_{kind}_{i}",
-            kind=kind,
-            v_init_cmd=v_cmd,
-            w_init_cmd=w_cmd,
-            surface_roughness_m=rough,
-            dt=dt,
-            sensor_model=sm,
-            sensor_seed=ep_seed,
-            non_contact_burst_s=burst,
-            body=body,
-        )
-        env_id = f"neg_{kind}_{i % 6}"
-        obs_sig = f"none_{kind}_v{v_cmd:.2f}_w{w_cmd:.2f}_{i}"
-        episodes.append(_attach_meta(ep_neg, env_id, obs_sig, ep_seed))
+        # 2. Sustained external pushes (half with silent/attenuated mic to stress H0.2 dual-branch!)
+        sust_collected = 0
+        sust_attempts = 0
+        max_sust_attempts = n_sust * 5
+        while sust_collected < n_sust and sust_attempts < max_sust_attempts:
+            need = n_sust - sust_collected
+            rem = max_sust_attempts - sust_attempts
+            wave_size = 1 if executor is None else min(rem, max(need, min(n_workers, need * 2)))
+            wave_specs = []
+            for _ in range(wave_size):
+                sust_attempts += 1
+                ep_seed = seed * 2000 + sust_attempts
+                sc = _sample_sustained_push_scenario(rng_sust, sust_attempts, dt=dt)
+                wave_specs.append((sust_attempts, sc, ep_seed))
+            if executor is not None:
+                wave_eps = list(
+                    executor.map(_run_mujoco_task, [(sc, ep_seed, True) for _att, sc, ep_seed in wave_specs])
+                )
+            else:
+                wave_eps = [
+                    run_mujoco_episode(sc, sensor_model=sm, sensor_seed=ep_seed, body=body)
+                    for _att, sc, ep_seed in wave_specs
+                ]
+            for (att, sc, ep_seed), ep in zip(wave_specs, wave_eps):
+                if sust_collected >= n_sust:
+                    break
+                if not ep["is_contact"] or not ep["finite_ok"]:
+                    continue
+                # Force canonical sustained_external_push label when compliant striker maintains contact
+                if ep["contact_duration_ms"] >= 35.0:
+                    ep["expected_hypothesis"] = "sustained_external_push"
+                    ep["impact_origin"] = "externally_induced"
+                    ep["expected_slam_action"] = "inflate_pose_uncertainty_only"
+                # Half of sustained pushes simulate soft/silent hand contact (near-zero acoustic energy)
+                if sust_collected % 2 == 1 and ep.get("audio") is not None:
+                    ep["audio"] = (np.asarray(ep["audio"], dtype=np.float32) * 0.05)
+                env_id = f"sustained_push_side{att % 4}"
+                obs_sig = f"sust_box_m{sc.ext_mass_kg:.2f}_st{sc.solref_timeconst:.3f}_{att}"
+                episodes.append(_attach_meta(ep, env_id, obs_sig, ep_seed))
+                sust_collected += 1
+
+        # 3. Clear-floor negative controls (hard braking, abrupt turns, floor seams, acoustic distractors)
+        neg_kinds = ("hard_braking", "abrupt_turn", "floor_roughness", "quiet_acoustic_distractor")
+        neg_meta_specs = []
+        neg_tasks = []
+        for i in range(n_neg):
+            kind = neg_kinds[i % len(neg_kinds)]
+            ep_seed = seed * 3000 + i
+            v_cmd = float(rng_neg.choice([-1.0, 1.0]) * rng_neg.uniform(0.32, 0.50)) if kind == "hard_braking" else (
+                float(rng_neg.uniform(0.25, 0.42)) if kind in ("abrupt_turn", "floor_roughness") else 0.0
+            )
+            w_cmd = float(rng_neg.choice([-1.0, 1.0]) * rng_neg.uniform(1.6, 3.0)) if kind == "abrupt_turn" else 0.0
+            rough = float(rng_neg.uniform(0.0018, 0.0035)) if kind == "floor_roughness" else 0.0
+            burst = float(rng_neg.uniform(0.18, 0.32)) if kind == "quiet_acoustic_distractor" else None
+            neg_tasks.append((f"sc_neg_{kind}_{i}", kind, v_cmd, w_cmd, rough, dt, ep_seed, burst, True))
+            neg_meta_specs.append((f"neg_{kind}_{i % 6}", f"none_{kind}_v{v_cmd:.2f}_w{w_cmd:.2f}_{i}", ep_seed))
+
+        if executor is not None:
+            neg_eps = list(executor.map(_run_negative_task, neg_tasks))
+        else:
+            neg_eps = [
+                run_hard_braking_or_turn_negative_episode(
+                    name,
+                    kind=kind,
+                    v_init_cmd=v_cmd,
+                    w_init_cmd=w_cmd,
+                    surface_roughness_m=rough,
+                    dt=dt_val,
+                    sensor_model=sm,
+                    sensor_seed=ep_seed,
+                    non_contact_burst_s=burst,
+                    body=body,
+                )
+                for (name, kind, v_cmd, w_cmd, rough, dt_val, ep_seed, burst, _strip) in neg_tasks
+            ]
+        for (env_id, obs_sig, ep_seed), ep_neg in zip(neg_meta_specs, neg_eps):
+            episodes.append(_attach_meta(ep_neg, env_id, obs_sig, ep_seed))
 
     return episodes
 
@@ -680,6 +932,7 @@ def run_scaling_study(
     dt: float = 0.001,
     miss_penalty_m: float = 0.20,
     evidence_dir: Path | str | None = None,
+    workers: int = 1,
 ) -> dict[str, object]:
     """Run continuous-contact M1-M5 scaling study across sample-size tiers on MuJoCo rollouts.
 
@@ -688,6 +941,7 @@ def run_scaling_study(
     """
     if not tiers:
         raise ValueError("tiers must contain at least one integer sample size")
+    n_workers = _validate_workers(workers)
     sorted_tiers = sorted(int(t) for t in tiers)
     max_n = sorted_tiers[-1]
 
@@ -695,7 +949,7 @@ def run_scaling_study(
     windows = WindowConfig()
     all_episodes = generate_continuous_contact_dataset(
         max_n, seed=seed, dt=dt, imu_rate_hz=imu_rate_hz, accel_range_g=accel_range_g,
-        evidence_dir=evidence_dir, body=body,
+        evidence_dir=evidence_dir, body=body, workers=n_workers,
     )
 
     tier_reports: dict[str, dict[str, object]] = {}
@@ -830,6 +1084,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_sweep.add_argument("--mode", default="A4")
     p_sweep.add_argument("--seed", type=int, default=127)
     p_sweep.add_argument("--dt", type=float, default=0.001)
+    p_sweep.add_argument("--workers", type=int, default=1)
     p_sweep.add_argument("--out", type=Path)
 
     p_scale = sub.add_parser(
@@ -842,6 +1097,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_scale.add_argument("--accel-range-g", type=float, default=8.0)
     p_scale.add_argument("--seed", type=int, default=127)
     p_scale.add_argument("--dt", type=float, default=0.001)
+    p_scale.add_argument("--workers", type=int, default=1)
     p_scale.add_argument("--out", type=Path)
 
     args = parser.parse_args(argv)
@@ -854,6 +1110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             seed=args.seed,
             dt=args.dt,
             mode=args.mode,
+            workers=args.workers,
         )
     elif args.cmd == "scaling-study":
         res = run_scaling_study(
@@ -863,6 +1120,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             accel_range_g=args.accel_range_g,
             seed=args.seed,
             dt=args.dt,
+            workers=args.workers,
         )
     else:
         return 2
