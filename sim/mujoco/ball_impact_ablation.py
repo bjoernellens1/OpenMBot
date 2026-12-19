@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 import json
 import math
@@ -1033,138 +1035,176 @@ def _optimize_mode_map_elites(
     return best, archive, eval_count
 
 
-def run_b0_b3_ablation(
+@dataclass(frozen=True)
+class _SeedScenarioTask:
+    """Picklable work item for deterministic per-seed train/held-out scenario caching."""
+
+    seed: int
+    train_scenarios: int
+    held_out_scenarios: int
+    dt: float
+    eval_dt: float
+    release_scale: float
+
+
+@dataclass(frozen=True)
+class _ModeRunTask:
+    """Picklable work item for one independent deterministic (seed, mode) ablation run."""
+
+    mode: str
+    train_cache: tuple[CachedScenario, ...]
+    held_out_cache: tuple[CachedScenario, ...]
+    seed: int
+    generations: int
+    batch_size: int
+    duration_s: float
+    dt: float
+    eval_dt: float
+    hidden_dim: int
+    mutation_sigma: float
+
+
+def _build_seed_scenarios_worker(
+    task: _SeedScenarioTask,
+) -> tuple[int, tuple[CachedScenario, ...], tuple[CachedScenario, ...]]:
+    """Deterministically build cached train and held-out scenarios for one seed."""
+    sampler = BallInstanceSampler(base_seed=task.seed)
+    train_cache = tuple(
+        _build_cached_scenarios(
+            sampler,
+            split_instances="train",
+            split_releases="train",
+            count=task.train_scenarios,
+            dt=task.dt,
+            release_scale=task.release_scale,
+        )
+    )
+    held_out_cache = tuple(
+        _build_cached_scenarios(
+            sampler,
+            split_instances="held_out_instances",
+            split_releases="held_out_releases",
+            count=task.held_out_scenarios,
+            dt=task.eval_dt,
+            release_scale=task.release_scale,
+        )
+    )
+    return task.seed, train_cache, held_out_cache
+
+
+def _run_single_mode_worker(task: _ModeRunTask) -> tuple[int, str, dict]:
+    """Run matched MAP-Elites + held-out evaluation for one independent (seed, mode) pair."""
+    spec_m = MODE_SPECS[task.mode]
+    sensor_model = get_shared_sensor_model() if spec_m.uses_acoustic_model else None
+    h0_estimator = get_shared_h0_estimator() if spec_m.uses_h0_estimator else None
+
+    best_elite, archive, eval_budget = _optimize_mode_map_elites(
+        task.mode,
+        list(task.train_cache),
+        seed=task.seed,
+        generations=task.generations,
+        batch_size=task.batch_size,
+        duration_s=task.duration_s,
+        dt=task.dt,
+        hidden_dim=task.hidden_dim,
+        mutation_sigma=task.mutation_sigma,
+        sensor_model=sensor_model,
+        h0_estimator=h0_estimator,
+    )
+
+    held_out_runs = [
+        evaluate_mode_on_scenario(
+            task.mode,
+            best_elite.weights,
+            sc,
+            hidden_dim=task.hidden_dim,
+            duration_s=task.duration_s,
+            dt=task.eval_dt,
+            sensor_model=sensor_model,
+            h0_estimator=h0_estimator,
+        )
+        for sc in task.held_out_cache
+    ]
+
+    policy_meta = CompactResidualPolicy(
+        spec_m.obs_dim,
+        np.asarray(spec_m.feature_scale, dtype=np.float32),
+        hidden_dim=task.hidden_dim,
+        duty_cap=DUTY_CAP,
+    )
+    est_param_bytes = (
+        int(h0_estimator.learned_param_bytes)
+        if (spec_m.uses_h0_estimator and h0_estimator is not None)
+        else 0
+    )
+    total_param_bytes = int(policy_meta.param_bytes + est_param_bytes)
+    ram_bytes_est = policy_meta.working_ram_bytes_est(task.mode)
+
+    holds = [float(r["hold_s"]) for r in held_out_runs]
+    caps = [1.0 if r["captured"] else 0.0 for r in held_out_runs]
+    rolls = [float(r["max_abs_roll_deg"]) for r in held_out_runs]
+    disps = [float(r["ball_displacement_m"]) for r in held_out_runs]
+    max_duty = max(float(r["max_abs_duty_applied"]) for r in held_out_runs)
+
+    row = {
+        "mode": task.mode,
+        "label": spec_m.label,
+        "obs_dim": spec_m.obs_dim,
+        "feature_names": list(spec_m.feature_names),
+        "mean_hold_s": round(float(np.mean(holds)), 4),
+        "min_hold_s": round(float(np.min(holds)), 4),
+        "capture_rate": round(float(np.mean(caps)), 4),
+        "max_abs_roll_deg": round(float(np.mean(rolls)), 4),
+        "worst_abs_roll_deg": round(float(np.max(rolls)), 4),
+        "ball_displacement_m": round(float(np.mean(disps)), 4),
+        "param_bytes": total_param_bytes,
+        "policy_param_bytes": int(policy_meta.param_bytes),
+        "estimator_param_bytes": est_param_bytes,
+        "working_ram_bytes_est": int(ram_bytes_est),
+        "privileged_upper_bound_only": bool(spec_m.privileged_upper_bound_only),
+        "deployable_on_robot": bool(spec_m.deployable_on_robot),
+        "zero_assistance_verified": all(bool(r["zero_assistance_verified"]) for r in held_out_runs),
+        "duty_cap_verified": all(bool(r["duty_cap_verified"]) for r in held_out_runs),
+        "max_abs_duty_applied": round(max_duty, 6),
+        "eval_budget_candidates": int(eval_budget),
+        "train_best_fitness": round(float(best_elite.fitness), 4),
+        "train_best_origin": str(best_elite.origin),
+        "archive_num_elites": len(archive.cells),
+        "held_out_runs": [
+            {
+                "instance_id": r["instance_id"],
+                "hold_s": round(float(r["hold_s"]), 4),
+                "captured": bool(r["captured"]),
+                "max_abs_roll_deg": round(float(r["max_abs_roll_deg"]), 4),
+                "ball_displacement_m": round(float(r["ball_displacement_m"]), 4),
+                "zero_assistance_verified": bool(r["zero_assistance_verified"]),
+                "max_abs_duty_applied": round(float(r["max_abs_duty_applied"]), 6),
+            }
+            for r in held_out_runs
+        ],
+    }
+    return task.seed, task.mode, row
+
+
+def _assemble_single_seed_report(
     *,
-    seed: int = 151,
-    generations: int = 3,
-    batch_size: int = 4,
-    train_scenarios: int = 2,
-    held_out_scenarios: int = 3,
-    duration_s: float = 0.8,
-    dt: float = 0.001,
-    eval_dt: float = 0.001,
-    release_scale: float = 0.40,
-    hidden_dim: int = 8,
-    mutation_sigma: float = 0.06,
-    modes: tuple[str, ...] = ABLATION_MODES,
+    seed: int,
+    generations: int,
+    batch_size: int,
+    train_scenarios: int,
+    held_out_scenarios: int,
+    duration_s: float,
+    dt: float,
+    eval_dt: float,
+    release_scale: float,
+    hidden_dim: int,
+    mutation_sigma: float,
+    modes: tuple[str, ...],
+    held_out_cache: Sequence[CachedScenario],
+    mode_rows_raw: dict[str, dict],
 ) -> dict:
-    """Run the matched B0-B3 observation ablation at equal budget, seeds, and held-out scenarios."""
-    for m in modes:
-        if m not in MODE_SPECS:
-            raise ValueError(f"Unknown mode {m!r}; expected subset of {ABLATION_MODES}")
-
-    sampler = BallInstanceSampler(base_seed=seed)
-    train_cache = _build_cached_scenarios(
-        sampler,
-        split_instances="train",
-        split_releases="train",
-        count=train_scenarios,
-        dt=dt,
-        release_scale=release_scale,
-    )
-    held_out_cache = _build_cached_scenarios(
-        sampler,
-        split_instances="held_out_instances",
-        split_releases="held_out_releases",
-        count=held_out_scenarios,
-        dt=eval_dt,
-        release_scale=release_scale,
-    )
-
-    needs_ac = any(MODE_SPECS[m].uses_acoustic_model for m in modes)
-    needs_h0 = any(MODE_SPECS[m].uses_h0_estimator for m in modes)
-    sensor_model = get_shared_sensor_model() if needs_ac else None
-    h0_estimator = get_shared_h0_estimator() if needs_h0 else None
-
-    mode_rows: dict[str, dict] = {}
-    for mode in modes:
-        spec_m = MODE_SPECS[mode]
-        best_elite, archive, eval_budget = _optimize_mode_map_elites(
-            mode,
-            train_cache,
-            seed=seed,
-            generations=generations,
-            batch_size=batch_size,
-            duration_s=duration_s,
-            dt=dt,
-            hidden_dim=hidden_dim,
-            mutation_sigma=mutation_sigma,
-            sensor_model=sensor_model if spec_m.uses_acoustic_model else None,
-            h0_estimator=h0_estimator if spec_m.uses_h0_estimator else None,
-        )
-
-        held_out_runs = [
-            evaluate_mode_on_scenario(
-                mode,
-                best_elite.weights,
-                sc,
-                hidden_dim=hidden_dim,
-                duration_s=duration_s,
-                dt=eval_dt,
-                sensor_model=sensor_model if spec_m.uses_acoustic_model else None,
-                h0_estimator=h0_estimator if spec_m.uses_h0_estimator else None,
-            )
-            for sc in held_out_cache
-        ]
-
-        policy_meta = CompactResidualPolicy(
-            spec_m.obs_dim,
-            np.asarray(spec_m.feature_scale, dtype=np.float32),
-            hidden_dim=hidden_dim,
-            duty_cap=DUTY_CAP,
-        )
-        est_param_bytes = (
-            int(h0_estimator.learned_param_bytes)
-            if (spec_m.uses_h0_estimator and h0_estimator is not None)
-            else 0
-        )
-        total_param_bytes = int(policy_meta.param_bytes + est_param_bytes)
-        ram_bytes_est = policy_meta.working_ram_bytes_est(mode)
-
-        holds = [float(r["hold_s"]) for r in held_out_runs]
-        caps = [1.0 if r["captured"] else 0.0 for r in held_out_runs]
-        rolls = [float(r["max_abs_roll_deg"]) for r in held_out_runs]
-        disps = [float(r["ball_displacement_m"]) for r in held_out_runs]
-        max_duty = max(float(r["max_abs_duty_applied"]) for r in held_out_runs)
-
-        mode_rows[mode] = {
-            "mode": mode,
-            "label": spec_m.label,
-            "obs_dim": spec_m.obs_dim,
-            "feature_names": list(spec_m.feature_names),
-            "mean_hold_s": round(float(np.mean(holds)), 4),
-            "min_hold_s": round(float(np.min(holds)), 4),
-            "capture_rate": round(float(np.mean(caps)), 4),
-            "max_abs_roll_deg": round(float(np.mean(rolls)), 4),
-            "worst_abs_roll_deg": round(float(np.max(rolls)), 4),
-            "ball_displacement_m": round(float(np.mean(disps)), 4),
-            "param_bytes": total_param_bytes,
-            "policy_param_bytes": int(policy_meta.param_bytes),
-            "estimator_param_bytes": est_param_bytes,
-            "working_ram_bytes_est": int(ram_bytes_est),
-            "privileged_upper_bound_only": bool(spec_m.privileged_upper_bound_only),
-            "deployable_on_robot": bool(spec_m.deployable_on_robot),
-            "zero_assistance_verified": all(bool(r["zero_assistance_verified"]) for r in held_out_runs),
-            "duty_cap_verified": all(bool(r["duty_cap_verified"]) for r in held_out_runs),
-            "max_abs_duty_applied": round(max_duty, 6),
-            "eval_budget_candidates": int(eval_budget),
-            "train_best_fitness": round(float(best_elite.fitness), 4),
-            "train_best_origin": str(best_elite.origin),
-            "archive_num_elites": len(archive.cells),
-            "held_out_runs": [
-                {
-                    "instance_id": r["instance_id"],
-                    "hold_s": round(float(r["hold_s"]), 4),
-                    "captured": bool(r["captured"]),
-                    "max_abs_roll_deg": round(float(r["max_abs_roll_deg"]), 4),
-                    "ball_displacement_m": round(float(r["ball_displacement_m"]), 4),
-                    "zero_assistance_verified": bool(r["zero_assistance_verified"]),
-                    "max_abs_duty_applied": round(float(r["max_abs_duty_applied"]), 6),
-                }
-                for r in held_out_runs
-            ],
-        }
-
+    """Assemble the canonical single-seed B0-B3 ablation report from per-mode rows."""
+    mode_rows = {mode: dict(mode_rows_raw[mode]) for mode in modes}
     b0_ref = mode_rows.get("B0")
     comparison_table: list[dict] = []
     for mode in modes:
@@ -1174,10 +1214,16 @@ def run_b0_b3_ablation(
                 "mean_hold_s": round(float(row["mean_hold_s"] - b0_ref["mean_hold_s"]), 4),
                 "min_hold_s": round(float(row["min_hold_s"] - b0_ref["min_hold_s"]), 4),
                 "capture_rate": round(float(row["capture_rate"] - b0_ref["capture_rate"]), 4),
-                "max_abs_roll_deg": round(float(row["max_abs_roll_deg"] - b0_ref["max_abs_roll_deg"]), 4),
-                "ball_displacement_m": round(float(row["ball_displacement_m"] - b0_ref["ball_displacement_m"]), 4),
+                "max_abs_roll_deg": round(
+                    float(row["max_abs_roll_deg"] - b0_ref["max_abs_roll_deg"]), 4
+                ),
+                "ball_displacement_m": round(
+                    float(row["ball_displacement_m"] - b0_ref["ball_displacement_m"]), 4
+                ),
                 "param_bytes": int(row["param_bytes"] - b0_ref["param_bytes"]),
-                "working_ram_bytes_est": int(row["working_ram_bytes_est"] - b0_ref["working_ram_bytes_est"]),
+                "working_ram_bytes_est": int(
+                    row["working_ram_bytes_est"] - b0_ref["working_ram_bytes_est"]
+                ),
             }
         else:
             row["delta_vs_b0"] = None
@@ -1219,9 +1265,318 @@ def run_b0_b3_ablation(
     }
 
 
+def _agg_stats(values: Sequence[float]) -> dict[str, float]:
+    """Compute cross-seed summary statistics (mean, population std, min, max)."""
+    arr = np.asarray(values, dtype=np.float64)
+    return {
+        "mean": round(float(np.mean(arr)), 4),
+        "std": round(float(np.std(arr, ddof=0)), 4),
+        "min": round(float(np.min(arr)), 4),
+        "max": round(float(np.max(arr)), 4),
+    }
+
+
+_AGG_METRIC_KEYS: tuple[str, ...] = (
+    "mean_hold_s",
+    "min_hold_s",
+    "capture_rate",
+    "max_abs_roll_deg",
+    "ball_displacement_m",
+)
+
+
+def run_b0_b3_ablation(
+    *,
+    seed: int = 151,
+    generations: int = 3,
+    batch_size: int = 4,
+    train_scenarios: int = 2,
+    held_out_scenarios: int = 3,
+    duration_s: float = 0.8,
+    dt: float = 0.001,
+    eval_dt: float = 0.001,
+    release_scale: float = 0.40,
+    hidden_dim: int = 8,
+    mutation_sigma: float = 0.06,
+    modes: tuple[str, ...] = ABLATION_MODES,
+    workers: int = 1,
+) -> dict:
+    """Run the matched B0-B3 observation ablation at equal budget, seeds, and held-out scenarios.
+
+    When ``workers > 1``, evaluates the independent observation modes in parallel via
+    ``ProcessPoolExecutor`` while preserving bit-identical determinism with ``workers=1``.
+    """
+    for m in modes:
+        if m not in MODE_SPECS:
+            raise ValueError(f"Unknown mode {m!r}; expected subset of {ABLATION_MODES}")
+    workers = int(workers)
+    if workers < 1:
+        raise ValueError(f"workers must be >= 1, got {workers}")
+
+    _, train_cache, held_out_cache = _build_seed_scenarios_worker(
+        _SeedScenarioTask(
+            seed=int(seed),
+            train_scenarios=int(train_scenarios),
+            held_out_scenarios=int(held_out_scenarios),
+            dt=float(dt),
+            eval_dt=float(eval_dt),
+            release_scale=float(release_scale),
+        )
+    )
+
+    if any(MODE_SPECS[m].uses_acoustic_model for m in modes):
+        get_shared_sensor_model()
+    if any(MODE_SPECS[m].uses_h0_estimator for m in modes):
+        get_shared_h0_estimator()
+
+    tasks = [
+        _ModeRunTask(
+            mode=mode,
+            train_cache=train_cache,
+            held_out_cache=held_out_cache,
+            seed=int(seed),
+            generations=int(generations),
+            batch_size=int(batch_size),
+            duration_s=float(duration_s),
+            dt=float(dt),
+            eval_dt=float(eval_dt),
+            hidden_dim=int(hidden_dim),
+            mutation_sigma=float(mutation_sigma),
+        )
+        for mode in modes
+    ]
+
+    if workers > 1 and len(tasks) > 1:
+        with ProcessPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
+            results = list(pool.map(_run_single_mode_worker, tasks))
+    else:
+        results = [_run_single_mode_worker(t) for t in tasks]
+
+    mode_rows = {mode: row for _, mode, row in results}
+    return _assemble_single_seed_report(
+        seed=seed,
+        generations=generations,
+        batch_size=batch_size,
+        train_scenarios=train_scenarios,
+        held_out_scenarios=held_out_scenarios,
+        duration_s=duration_s,
+        dt=dt,
+        eval_dt=eval_dt,
+        release_scale=release_scale,
+        hidden_dim=hidden_dim,
+        mutation_sigma=mutation_sigma,
+        modes=modes,
+        held_out_cache=held_out_cache,
+        mode_rows_raw=mode_rows,
+    )
+
+
+def run_b0_b3_multiseed(
+    seeds: Sequence[int] = (151, 2026, 303),
+    *,
+    generations: int = 3,
+    batch_size: int = 4,
+    train_scenarios: int = 2,
+    held_out_scenarios: int = 3,
+    duration_s: float = 0.8,
+    dt: float = 0.001,
+    eval_dt: float = 0.001,
+    release_scale: float = 0.40,
+    hidden_dim: int = 8,
+    mutation_sigma: float = 0.06,
+    modes: tuple[str, ...] = ABLATION_MODES,
+    workers: int = 1,
+) -> dict:
+    """Run matched B0-B3 ablation across multiple seeds with cross-seed summary statistics.
+
+    Parallelizes across independent ``(seed, mode)`` jobs when ``workers > 1`` while
+    preserving bit-identical per-seed reports and aggregate summaries with ``workers=1``.
+    """
+    seed_list = [int(s) for s in seeds]
+    if not seed_list:
+        raise ValueError("seeds must be non-empty")
+    if len(set(seed_list)) != len(seed_list):
+        raise ValueError(f"seeds must be unique, got {seed_list}")
+    for m in modes:
+        if m not in MODE_SPECS:
+            raise ValueError(f"Unknown mode {m!r}; expected subset of {ABLATION_MODES}")
+    workers = int(workers)
+    if workers < 1:
+        raise ValueError(f"workers must be >= 1, got {workers}")
+
+    if any(MODE_SPECS[m].uses_acoustic_model for m in modes):
+        get_shared_sensor_model()
+    if any(MODE_SPECS[m].uses_h0_estimator for m in modes):
+        get_shared_h0_estimator()
+
+    seed_tasks = [
+        _SeedScenarioTask(
+            seed=s,
+            train_scenarios=int(train_scenarios),
+            held_out_scenarios=int(held_out_scenarios),
+            dt=float(dt),
+            eval_dt=float(eval_dt),
+            release_scale=float(release_scale),
+        )
+        for s in seed_list
+    ]
+
+    def _make_mode_tasks(
+        caches: dict[int, tuple[tuple[CachedScenario, ...], tuple[CachedScenario, ...]]],
+    ) -> list[_ModeRunTask]:
+        return [
+            _ModeRunTask(
+                mode=mode,
+                train_cache=caches[s][0],
+                held_out_cache=caches[s][1],
+                seed=s,
+                generations=int(generations),
+                batch_size=int(batch_size),
+                duration_s=float(duration_s),
+                dt=float(dt),
+                eval_dt=float(eval_dt),
+                hidden_dim=int(hidden_dim),
+                mutation_sigma=float(mutation_sigma),
+            )
+            for s in seed_list
+            for mode in modes
+        ]
+
+    total_mode_jobs = len(seed_list) * len(modes)
+    if workers > 1 and total_mode_jobs > 1:
+        max_w = min(workers, total_mode_jobs)
+        with ProcessPoolExecutor(max_workers=max_w) as pool:
+            if len(seed_tasks) > 1:
+                caches_list = list(pool.map(_build_seed_scenarios_worker, seed_tasks))
+            else:
+                caches_list = [_build_seed_scenarios_worker(seed_tasks[0])]
+            caches_by_seed = {s: (tr, ho) for s, tr, ho in caches_list}
+            mode_results = list(pool.map(_run_single_mode_worker, _make_mode_tasks(caches_by_seed)))
+    else:
+        caches_list = [_build_seed_scenarios_worker(t) for t in seed_tasks]
+        caches_by_seed = {s: (tr, ho) for s, tr, ho in caches_list}
+        mode_results = [_run_single_mode_worker(t) for t in _make_mode_tasks(caches_by_seed)]
+
+    rows_by_seed: dict[int, dict[str, dict]] = {s: {} for s in seed_list}
+    for s, mode, row in mode_results:
+        rows_by_seed[s][mode] = row
+
+    per_seed: dict[str, dict] = {}
+    for s in seed_list:
+        per_seed[str(s)] = _assemble_single_seed_report(
+            seed=s,
+            generations=generations,
+            batch_size=batch_size,
+            train_scenarios=train_scenarios,
+            held_out_scenarios=held_out_scenarios,
+            duration_s=duration_s,
+            dt=dt,
+            eval_dt=eval_dt,
+            release_scale=release_scale,
+            hidden_dim=hidden_dim,
+            mutation_sigma=mutation_sigma,
+            modes=modes,
+            held_out_cache=caches_by_seed[s][1],
+            mode_rows_raw=rows_by_seed[s],
+        )
+
+    summary_table: list[dict] = []
+    summary_by_mode: dict[str, dict] = {}
+    for mode in modes:
+        spec_m = MODE_SPECS[mode]
+        mode_seed_rows = [per_seed[str(s)]["modes"][mode] for s in seed_list]
+        has_delta = all(r["delta_vs_b0"] is not None for r in mode_seed_rows)
+        delta_agg = (
+            {
+                **{
+                    k: _agg_stats([float(r["delta_vs_b0"][k]) for r in mode_seed_rows])
+                    for k in _AGG_METRIC_KEYS
+                },
+                "param_bytes": int(mode_seed_rows[0]["delta_vs_b0"]["param_bytes"]),
+                "working_ram_bytes_est": int(
+                    mode_seed_rows[0]["delta_vs_b0"]["working_ram_bytes_est"]
+                ),
+            }
+            if has_delta
+            else None
+        )
+        summary_row = {
+            "mode": mode,
+            "label": spec_m.label,
+            "obs_dim": spec_m.obs_dim,
+            "num_seeds": len(seed_list),
+            **{
+                k: _agg_stats([float(r[k]) for r in mode_seed_rows])
+                for k in _AGG_METRIC_KEYS
+            },
+            "delta_vs_b0": delta_agg,
+            "param_bytes": int(mode_seed_rows[0]["param_bytes"]),
+            "policy_param_bytes": int(mode_seed_rows[0]["policy_param_bytes"]),
+            "estimator_param_bytes": int(mode_seed_rows[0]["estimator_param_bytes"]),
+            "working_ram_bytes_est": int(mode_seed_rows[0]["working_ram_bytes_est"]),
+            "eval_budget_candidates_per_seed": int(mode_seed_rows[0]["eval_budget_candidates"]),
+            "privileged_upper_bound_only": bool(spec_m.privileged_upper_bound_only),
+            "deployable_on_robot": bool(spec_m.deployable_on_robot),
+            "zero_assistance_verified": all(
+                bool(r["zero_assistance_verified"]) for r in mode_seed_rows
+            ),
+            "duty_cap_verified": all(bool(r["duty_cap_verified"]) for r in mode_seed_rows),
+            "max_abs_duty_applied": round(
+                max(float(r["max_abs_duty_applied"]) for r in mode_seed_rows), 6
+            ),
+            "esp32_lx6_measured": False,
+        }
+        summary_table.append(summary_row)
+        summary_by_mode[mode] = summary_row
+
+    return {
+        "schema_version": "openmbot.ball_impact_b0_b3_ablation_multiseed.v1",
+        "seeds": seed_list,
+        "num_seeds": len(seed_list),
+        "config": {
+            "seeds": seed_list,
+            "generations": int(generations),
+            "batch_size": int(batch_size),
+            "train_scenarios": int(train_scenarios),
+            "held_out_scenarios": int(held_out_scenarios),
+            "duration_s": float(duration_s),
+            "dt_s": float(dt),
+            "eval_dt_s": float(eval_dt),
+            "release_scale": float(release_scale),
+            "hidden_dim": int(hidden_dim),
+            "mutation_sigma": float(mutation_sigma),
+            "duty_cap": float(DUTY_CAP),
+            "modes": list(modes),
+        },
+        "non_leakage_contract": {
+            "deployable_modes": [m for m in modes if MODE_SPECS[m].deployable_on_robot],
+            "privileged_upper_bound_modes": [
+                m for m in modes if MODE_SPECS[m].privileged_upper_bound_only
+            ],
+            "rule": (
+                "Modes B0, B1, and B2 strictly read only onboard IMU, quantized wheel "
+                "encoders, previous commands, and MeasurementConditionedSensorModel / H0 "
+                "outputs — never data.contact, mj_contactForce, or mode_qpos. Mode B3 is "
+                "explicitly tagged privileged_upper_bound_only=True, deployable_on_robot=False."
+            ),
+        },
+        "summary_table": summary_table,
+        "summary_by_mode": summary_by_mode,
+        "per_seed": per_seed,
+        "esp32_lx6_measured": False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=151)
+    parser.add_argument(
+        "--seeds",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Optional list of seeds for multi-seed aggregation (overrides --seed).",
+    )
     parser.add_argument("--generations", type=int, default=3)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--train-scenarios", type=int, default=2)
@@ -1232,8 +1587,63 @@ def main():
     parser.add_argument("--release-scale", type=float, default=0.40)
     parser.add_argument("--hidden-dim", type=int, default=8)
     parser.add_argument("--mutation-sigma", type=float, default=0.06)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Number of worker processes for deterministic parallel evaluation.",
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+
+    def _compact_rows(rows: Sequence[dict]) -> list[dict]:
+        return [
+            {
+                "mode": r["mode"],
+                "label": r["label"],
+                "mean_hold_s": r["mean_hold_s"],
+                "min_hold_s": r["min_hold_s"],
+                "capture_rate": r["capture_rate"],
+                "max_abs_roll_deg": r["max_abs_roll_deg"],
+                "ball_displacement_m": r["ball_displacement_m"],
+                "param_bytes": r["param_bytes"],
+                "working_ram_bytes_est": r["working_ram_bytes_est"],
+                "privileged_upper_bound_only": r["privileged_upper_bound_only"],
+                "deployable_on_robot": r["deployable_on_robot"],
+                "delta_vs_b0": r["delta_vs_b0"],
+            }
+            for r in rows
+        ]
+
+    if args.seeds is not None:
+        report = run_b0_b3_multiseed(
+            seeds=args.seeds,
+            generations=args.generations,
+            batch_size=args.batch_size,
+            train_scenarios=args.train_scenarios,
+            held_out_scenarios=args.held_out_scenarios,
+            duration_s=args.duration_s,
+            dt=args.dt,
+            eval_dt=args.eval_dt,
+            release_scale=args.release_scale,
+            hidden_dim=args.hidden_dim,
+            mutation_sigma=args.mutation_sigma,
+            workers=args.workers,
+        )
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        print(
+            json.dumps(
+                {
+                    "out": str(args.out),
+                    "seeds": report["seeds"],
+                    "summary_table": _compact_rows(report["summary_table"]),
+                    "esp32_lx6_measured": False,
+                },
+                indent=2,
+            )
+        )
+        return
 
     report = run_b0_b3_ablation(
         seed=args.seed,
@@ -1247,28 +1657,16 @@ def main():
         release_scale=args.release_scale,
         hidden_dim=args.hidden_dim,
         mutation_sigma=args.mutation_sigma,
+        workers=args.workers,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-
-    compact = [
-        {
-            "mode": r["mode"],
-            "label": r["label"],
-            "mean_hold_s": r["mean_hold_s"],
-            "min_hold_s": r["min_hold_s"],
-            "capture_rate": r["capture_rate"],
-            "max_abs_roll_deg": r["max_abs_roll_deg"],
-            "ball_displacement_m": r["ball_displacement_m"],
-            "param_bytes": r["param_bytes"],
-            "working_ram_bytes_est": r["working_ram_bytes_est"],
-            "privileged_upper_bound_only": r["privileged_upper_bound_only"],
-            "deployable_on_robot": r["deployable_on_robot"],
-            "delta_vs_b0": r["delta_vs_b0"],
-        }
-        for r in report["comparison_table"]
-    ]
-    print(json.dumps({"out": str(args.out), "comparison_table": compact}, indent=2))
+    print(
+        json.dumps(
+            {"out": str(args.out), "comparison_table": _compact_rows(report["comparison_table"])},
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

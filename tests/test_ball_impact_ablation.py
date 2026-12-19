@@ -23,6 +23,7 @@ from sim.mujoco.ball_impact_ablation import (
     evaluate_mode_on_scenario,
     matched_seed_policies,
     run_b0_b3_ablation,
+    run_b0_b3_multiseed,
 )
 from sim.mujoco.ball_map_elites import DUTY_CAP
 from sim.mujoco.ball_randomization import BallInstanceSampler
@@ -321,3 +322,139 @@ def test_run_b0_b3_ablation_deterministic_smoke_and_json_contract(tmp_path):
     assert cli_report["modes"]["B3"]["privileged_upper_bound_only"] is True
     assert cli_report["modes"]["B3"]["deployable_on_robot"] is False
     assert "comparison_table" in proc.stdout
+
+
+def test_workers_deterministic_parity():
+    """workers=1 and workers=2 produce bit-identical comparison_table metrics and reports."""
+    kwargs = dict(
+        seed=151,
+        generations=1,
+        batch_size=2,
+        train_scenarios=1,
+        held_out_scenarios=1,
+        duration_s=0.35,
+        dt=0.001,
+        eval_dt=0.001,
+        release_scale=0.35,
+        hidden_dim=4,
+    )
+    rep_w1 = run_b0_b3_ablation(**kwargs, workers=1)
+    rep_w2 = run_b0_b3_ablation(**kwargs, workers=2)
+
+    assert rep_w1["comparison_table"] == rep_w2["comparison_table"]
+    assert rep_w1 == rep_w2
+
+    with pytest.raises(ValueError, match="workers"):
+        run_b0_b3_ablation(**kwargs, workers=0)
+
+
+def test_multiseed_aggregation_summary(tmp_path):
+    """Multi-seed runner aggregates cross-seed mean/std/min/max and preserves per-seed reports."""
+    rep = run_b0_b3_multiseed(
+        seeds=(151, 2026),
+        generations=1,
+        batch_size=2,
+        train_scenarios=1,
+        held_out_scenarios=1,
+        duration_s=0.35,
+        workers=2,
+    )
+
+    raw = json.dumps(rep, allow_nan=False)
+    parsed = json.loads(raw)
+
+    assert parsed["schema_version"] == "openmbot.ball_impact_b0_b3_ablation_multiseed.v1"
+    assert parsed["seeds"] == [151, 2026]
+    assert parsed["num_seeds"] == 2
+    assert parsed["esp32_lx6_measured"] is False
+    assert set(parsed["per_seed"].keys()) == {"151", "2026"}
+
+    for s_key in ("151", "2026"):
+        seed_rep = parsed["per_seed"][s_key]
+        assert seed_rep["config"]["seed"] == int(s_key)
+        assert [r["mode"] for r in seed_rep["comparison_table"]] == list(ABLATION_MODES)
+        assert seed_rep["esp32_lx6_measured"] is False
+
+    summary = parsed["summary_table"]
+    assert [row["mode"] for row in summary] == list(ABLATION_MODES)
+
+    agg_metrics = (
+        "mean_hold_s",
+        "min_hold_s",
+        "capture_rate",
+        "max_abs_roll_deg",
+        "ball_displacement_m",
+    )
+    stat_keys = ("mean", "std", "min", "max")
+
+    for row in summary:
+        mode = row["mode"]
+        assert row["num_seeds"] == 2
+        assert row["esp32_lx6_measured"] is False
+        assert row["zero_assistance_verified"] is True
+        assert row["duty_cap_verified"] is True
+        assert row["max_abs_duty_applied"] <= DUTY_CAP + 1e-9
+
+        if mode == "B3":
+            assert row["privileged_upper_bound_only"] is True
+            assert row["deployable_on_robot"] is False
+        else:
+            assert row["privileged_upper_bound_only"] is False
+            assert row["deployable_on_robot"] is True
+
+        seed_rows = [parsed["per_seed"][str(s)]["modes"][mode] for s in (151, 2026)]
+        for metric in agg_metrics:
+            stats = row[metric]
+            assert set(stats.keys()) == set(stat_keys)
+            vals = np.array([sr[metric] for sr in seed_rows], dtype=np.float64)
+            assert stats["mean"] == pytest.approx(float(np.mean(vals)), abs=1e-4)
+            assert stats["std"] == pytest.approx(float(np.std(vals, ddof=0)), abs=1e-4)
+            assert stats["min"] == pytest.approx(float(np.min(vals)), abs=1e-4)
+            assert stats["max"] == pytest.approx(float(np.max(vals)), abs=1e-4)
+
+            d_stats = row["delta_vs_b0"][metric]
+            assert set(d_stats.keys()) == set(stat_keys)
+            d_vals = np.array([sr["delta_vs_b0"][metric] for sr in seed_rows], dtype=np.float64)
+            assert d_stats["mean"] == pytest.approx(float(np.mean(d_vals)), abs=1e-4)
+            assert d_stats["std"] == pytest.approx(float(np.std(d_vals, ddof=0)), abs=1e-4)
+            assert d_stats["min"] == pytest.approx(float(np.min(d_vals)), abs=1e-4)
+            assert d_stats["max"] == pytest.approx(float(np.max(d_vals)), abs=1e-4)
+
+    # Guard rails on invalid arguments.
+    with pytest.raises(ValueError, match="non-empty"):
+        run_b0_b3_multiseed(seeds=())
+    with pytest.raises(ValueError, match="unique"):
+        run_b0_b3_multiseed(seeds=(151, 151))
+    with pytest.raises(ValueError, match="workers"):
+        run_b0_b3_multiseed(seeds=(151,), workers=0)
+
+    # Verify CLI --seeds + --workers entrypoint.
+    out_json = tmp_path / "b0_b3_multiseed.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "sim.mujoco.ball_impact_ablation",
+            "--seeds", "151", "2026",
+            "--workers", "2",
+            "--generations", "0",
+            "--batch-size", "1",
+            "--train-scenarios", "1",
+            "--held-out-scenarios", "1",
+            "--duration-s", "0.15",
+            "--hidden-dim", "4",
+            "--out", str(out_json),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert out_json.exists()
+    cli_rep = json.loads(out_json.read_text())
+    assert cli_rep["seeds"] == [151, 2026]
+    assert [r["mode"] for r in cli_rep["summary_table"]] == list(ABLATION_MODES)
+    assert cli_rep["summary_by_mode"]["B3"]["privileged_upper_bound_only"] is True
+    assert cli_rep["summary_by_mode"]["B3"]["deployable_on_robot"] is False
+    assert cli_rep["esp32_lx6_measured"] is False
+    assert "summary_table" in proc.stdout
