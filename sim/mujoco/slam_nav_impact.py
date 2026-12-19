@@ -125,6 +125,10 @@ class SlamNavTuningConfig:
     escape_turn_s: float = 0.75
     escape_backoff_mps: float = -0.16
     escape_turn_rps: float = 1.05
+    # Virtual-bumper navigation & active perception upgrades
+    normal_guided_escape: bool = False
+    prob_weighted_stamping: bool = False
+    look_where_you_bumped: bool = False
     # GridSlam particle count
     particles: int = 40
 
@@ -219,6 +223,32 @@ def default_train_scenarios() -> tuple[NavArenaScenario, ...]:
             duration_s=14.0,
             seed=104,
         ),
+        NavArenaScenario(
+            name="train_rear_bump_alcove",
+            split="train",
+            scenario_kind="rear_bump_reversing",
+            start_xyyaw=(0.0, 0.0, 0.0),
+            goals=((1.20, 0.35),),
+            # Front low curb forces escape backoff into a low rear curb behind start (outside forward sonar)
+            low_curbs=((0.48, 0.0, 0.035, 0.28, 0.032), (-0.18, 0.0, 0.035, 0.32, 0.032)),
+            wheel_scale_err=1.03,
+            gyro_bias_rps=0.005,
+            duration_s=18.0,
+            seed=105,
+        ),
+        NavArenaScenario(
+            name="train_sustained_push_transit",
+            split="train",
+            scenario_kind="sustained_push_transit",
+            start_xyyaw=(0.0, 0.0, 0.0),
+            goals=((1.25, 0.0),),
+            # Heavier, slower pusher body (0.65 kg @ 1.15 m/s) creates longer-duration lateral shove
+            external_strike=(2.4, 1.0, 1.15, 0.65),
+            wheel_scale_err=1.03,
+            gyro_bias_rps=-0.006,
+            duration_s=18.0,
+            seed=106,
+        ),
     )
 
 
@@ -275,6 +305,30 @@ def default_held_out_scenarios() -> tuple[NavArenaScenario, ...]:
             gyro_bias_rps=-0.006,
             duration_s=14.0,
             seed=204,
+        ),
+        NavArenaScenario(
+            name="heldout_rear_bump_alcove",
+            split="held_out",
+            scenario_kind="rear_bump_reversing",
+            start_xyyaw=(0.0, 0.0, 0.0),
+            goals=((1.22, -0.35),),
+            low_curbs=((0.52, 0.0, 0.035, 0.28, 0.030), (-0.20, 0.0, 0.035, 0.32, 0.030)),
+            wheel_scale_err=0.97,
+            gyro_bias_rps=-0.005,
+            duration_s=18.0,
+            seed=205,
+        ),
+        NavArenaScenario(
+            name="heldout_sustained_push_right",
+            split="held_out",
+            scenario_kind="sustained_push_transit",
+            start_xyyaw=(0.0, 0.0, 0.0),
+            goals=((1.25, -0.05),),
+            external_strike=(2.5, -1.0, 1.18, 0.68),
+            wheel_scale_err=0.975,
+            gyro_bias_rps=0.006,
+            duration_s=18.0,
+            seed=206,
         ),
     )
 
@@ -407,8 +461,53 @@ def _simulate_sonar_cone(
 _ESTIMATOR_CACHE: dict[str, object] = {}
 
 
+def _condition_trial_to_dlpf_ring(trial: Mapping[str, object], *, cutoff_hz: float = 42.0, window_s: float = 0.24) -> dict[str, object]:
+    """Match an offline playground trial to the onboard 42 Hz DLPF + 240 ms causal rolling ring."""
+    t = np.asarray(trial["t_s"], dtype=np.float64)
+    a = np.asarray(trial["accel_imu"], dtype=np.float64).copy()
+    g = np.asarray(trial["gyro"], dtype=np.float64).copy()
+    if len(t) >= 4:
+        dt = float(np.median(np.diff(t)))
+        alpha = dt / (dt + 1.0 / (2.0 * math.pi * cutoff_hz))
+        af = a[0].copy()
+        gf = g[0].copy()
+        for i in range(1, len(t)):
+            af += alpha * (a[i] - af)
+            gf += alpha * (g[i] - gf)
+            a[i] = af
+            g[i] = gf
+
+    # Crop a causal 240 ms window ending ~50 ms after peak residual (matching online trigger+wait)
+    up = trial.get("up")
+    u_arr = np.tile(np.array([0.0, 0.0, 1.0]), (len(t), 1)) if up is None else np.asarray(up, dtype=np.float64)
+    res_mag = np.linalg.norm(a - 9.81 * u_arr, axis=1)
+    t_pk = float(t[int(np.argmax(res_mag))]) if len(t) else 0.0
+    t_end = min(float(t[-1]), t_pk + 0.055)
+    t_start = max(float(t[0]), t_end - window_s)
+    mask = (t >= t_start - 1e-9) & (t <= t_end + 1e-9)
+    if int(np.sum(mask)) < 16:
+        mask = np.ones(len(t), dtype=bool)
+
+    out = dict(trial)
+    out["t_s"] = t[mask]
+    out["accel_imu"] = a[mask]
+    out["gyro"] = g[mask]
+    if up is not None:
+        out["up"] = u_arr[mask]
+    for k in ("cmd_v_m_s", "cmd_w_rad_s", "wheel_v_m_s", "wheel_w_rad_s"):
+        if trial.get(k) is not None:
+            out[k] = np.asarray(trial[k], dtype=np.float64)[mask]
+    if trial.get("audio") is not None:
+        aud = np.asarray(trial["audio"], dtype=np.float64)
+        fs = float(trial.get("audio_rate_hz", 16000.0))
+        i0 = max(0, int(round((float(out["t_s"][0]) - float(t[0])) * fs)))
+        i1 = min(len(aud), max(i0 + 256, int(round((float(out["t_s"][-1]) - float(t[0])) * fs))))
+        out["audio"] = aud[i0:i1]
+    return out
+
+
 def get_fitted_h0_estimator(variant: str = "H0.1", *, seed: int = 9001):
-    """Fit H0.1/H0.3/H0.4 strictly on independent MuJoCo continuous-contact playground data (never nav rooms)."""
+    """Fit H0.1/H0.3/H0.4/VB2/VB3 strictly on independent MuJoCo continuous-contact playground data."""
     key = f"{variant}_{seed}"
     cached = _ESTIMATOR_CACHE.get(key)
     if cached is not None:
@@ -419,7 +518,7 @@ def get_fitted_h0_estimator(variant: str = "H0.1", *, seed: int = 9001):
     n_train = int(0.75 * len(ds))
     train_ds = ds[:n_train]
     val_ds = ds[n_train:]
-    est = build_h0_variant(variant, windows=WindowConfig(pre_window_ms=100.0, impact_window_ms=40.0, post_window_ms=40.0))
+    est = build_h0_variant(variant, windows=WindowConfig(pre_window_ms=100.0, impact_window_ms=40.0, post_window_ms=40.0), seed=seed)
     est.fit(train_ds, val_trials=val_ds, epochs=220, lr=0.08)
     _ESTIMATOR_CACHE[key] = est
     return est
@@ -684,9 +783,14 @@ def run_slam_nav_episode(
     init_sweep_end_t = 1.15
     slam.begin_sweep()
 
-    escape_phase = None       # None | "backoff" | "turn"
+    escape_phase = None       # None | "backoff" | "turn" | "look_bump"
     escape_end_t = 0.0
     escape_turn_dir = 1.0
+    escape_linear_mps = config.escape_backoff_mps
+    look_target_yaw: float | None = None
+    look_contact_xy: tuple[float, float] | None = None
+    look_checks_done = 0
+    low_obstacles_verified = 0
 
     # Causal impact trigger state
     pending_trigger_t: float | None = None
@@ -940,10 +1044,13 @@ def run_slam_nav_episode(
                     event = {
                         "is_contact": bool(pred.get("is_contact", False)),
                         "slam_action": mapped_sa,
-                        "confidence": max(conf, p_contact) if mapped_sa != "ignore" else 0.0,
+                        "confidence": max(conf, p_contact, float(pred.get("p_contact_gate", 0.0))) if mapped_sa != "ignore" else 0.0,
                         "contact_point_m": pred.get("contact_point_m"),
                         "impulse_6d": pred.get("impulse_6d", (0.0,) * 6),
                         "top_hypothesis": top_h,
+                        "region_probabilities": pred.get("region_probabilities", {}),
+                        "contact_normal_xy": pred.get("contact_normal_xy", (1.0, 0.0)),
+                        "height_band": pred.get("height_band", "mid"),
                         "event_time_s": t_cur,
                     }
 
@@ -976,7 +1083,21 @@ def run_slam_nav_episode(
                     wxy = slam_res.get("world_contact_xy_mean")
                     if wxy is not None:
                         wx, wy = float(wxy[0]), float(wxy[1])
-                        _stamp_tactile_obstacle(wx, wy, config.tactile_mark_radius_m)
+                        if config.prob_weighted_stamping:
+                            # Tighter core stamp scaled by confidence + optional secondary zone arc if uncertain
+                            r_core = config.tactile_mark_radius_m * (0.75 + 0.35 * min(1.0, float(event["confidence"])))
+                            _stamp_tactile_obstacle(wx, wy, r_core)
+                            nxy = event.get("contact_normal_xy") or (1.0, 0.0)
+                            # Oriented tangent spread along obstacle face (normal + 90 deg)
+                            tx_b, ty_b = -float(nxy[1]), float(nxy[0])
+                            ex_p, ey_p, eyaw_p = slam.pose()
+                            c_y, s_y = math.cos(eyaw_p), math.sin(eyaw_p)
+                            twx = c_y * tx_b - s_y * ty_b
+                            twy = s_y * tx_b + c_y * ty_b
+                            for sgn in (-0.06, 0.06):
+                                _stamp_tactile_obstacle(wx + sgn * twx, wy + sgn * twy, 0.55 * config.tactile_mark_radius_m)
+                        else:
+                            _stamp_tactile_obstacle(wx, wy, config.tactile_mark_radius_m)
                         tactile_obstacles_written += 1
                         # Ground-truth audit: was this a true static obstacle or a phantom wall?
                         if _point_near_any_box(wx, wy, all_true_static, tol_m=0.25) or _point_near_room_wall(
@@ -985,9 +1106,41 @@ def run_slam_nav_episode(
                             tactile_true_positive_obstacles += 1
                         else:
                             phantom_obstacles_written += 1
-                        # Escape maneuver: back off and turn away from contact side
+
                         c_body = event.get("contact_point_m") or (0.08, 0.0, 0.04)
-                        escape_turn_dir = -1.0 if float(c_body[1]) >= 0.0 else 1.0
+                        cx_b, cy_b = float(c_body[0]), float(c_body[1])
+                        bearing = math.atan2(cy_b, cx_b)
+
+                        if config.normal_guided_escape:
+                            # 360-deg normal-guided escape: rear hit pulls forward; side graze peels smoothly away
+                            if cx_b < -0.02:
+                                escape_linear_mps = abs(config.escape_backoff_mps)  # pull forward away from rear obstacle
+                                escape_turn_dir = -1.0 if cy_b >= 0.0 else 1.0
+                            else:
+                                escape_linear_mps = config.escape_backoff_mps
+                                # Choose freer side if head-on (|cy_b| < 0.02), else peel away from contact side
+                                if abs(cy_b) < 0.025:
+                                    ex_p, ey_p, eyaw_p = slam.pose()
+                                    lx = ex_p + 0.30 * math.cos(eyaw_p + 1.0)
+                                    ly = ey_p + 0.30 * math.sin(eyaw_p + 1.0)
+                                    rx = ex_p + 0.30 * math.cos(eyaw_p - 1.0)
+                                    ry = ey_p + 0.30 * math.sin(eyaw_p - 1.0)
+                                    escape_turn_dir = 1.0 if (not grid.blocked_at(lx, ly) and grid.blocked_at(rx, ry)) else -1.0
+                                else:
+                                    escape_turn_dir = -1.0 if cy_b >= 0.0 else 1.0
+                        else:
+                            escape_linear_mps = config.escape_backoff_mps
+                            escape_turn_dir = -1.0 if cy_b >= 0.0 else 1.0
+
+                        # Optional "Look Where You Bumped" active sonar check for side/rear contacts outside ±25° cone
+                        if config.look_where_you_bumped and abs(bearing) > math.radians(25.0):
+                            _, _, eyaw_p = slam.pose()
+                            look_target_yaw = wrap(eyaw_p + bearing)
+                            look_contact_xy = (wx, wy)
+                        else:
+                            look_target_yaw = None
+                            look_contact_xy = None
+
                         escape_phase = "backoff"
                         escape_end_t = t_cur + config.escape_backoff_s
                         path = None
@@ -1037,11 +1190,33 @@ def run_slam_nav_episode(
                     cmd_v, cmd_w = 0.0, 0.0
             elif escape_phase == "backoff":
                 if t_cur < escape_end_t:
-                    cmd_v, cmd_w = config.escape_backoff_mps, 0.0
+                    cmd_v, cmd_w = escape_linear_mps, 0.0
+                elif look_target_yaw is not None:
+                    escape_phase = "look_bump"
+                    escape_end_t = t_cur + 1.30
+                    cmd_v, cmd_w = 0.0, 0.0
                 else:
                     escape_phase = "turn"
                     escape_end_t = t_cur + config.escape_turn_s
                     cmd_v, cmd_w = 0.0, escape_turn_dir * config.escape_turn_rps
+            elif escape_phase == "look_bump":
+                # Rotate forward ±15° sonar cone toward estimated contact bearing to classify tall vs low hazard
+                yaw_err = wrap(look_target_yaw - est_yaw) if look_target_yaw is not None else 0.0
+                if abs(yaw_err) <= math.radians(12.0) or t_cur >= escape_end_t:
+                    look_checks_done += 1
+                    if look_contact_xy is not None:
+                        dist_to_bump = math.hypot(look_contact_xy[0] - est_x, look_contact_xy[1] - est_y)
+                        # If sonar shoots past bump point (+0.20 m), confirm low sonar-invisible hazard & reinforce mark
+                        if latest_sonar is None or latest_sonar > dist_to_bump + 0.20:
+                            low_obstacles_verified += 1
+                            _stamp_tactile_obstacle(look_contact_xy[0], look_contact_xy[1], config.tactile_mark_radius_m * 1.15)
+                    look_target_yaw = None
+                    look_contact_xy = None
+                    escape_phase = "turn"
+                    escape_end_t = t_cur + config.escape_turn_s
+                    cmd_v, cmd_w = 0.0, escape_turn_dir * config.escape_turn_rps
+                else:
+                    cmd_v, cmd_w = 0.0, clamp(2.2 * yaw_err, -config.escape_turn_rps, config.escape_turn_rps)
             elif escape_phase == "turn":
                 if t_cur < escape_end_t:
                     cmd_v, cmd_w = 0.0, escape_turn_dir * config.escape_turn_rps
@@ -1135,6 +1310,8 @@ def run_slam_nav_episode(
         "tactile_true_positive_obstacles": tactile_true_positive_obstacles,
         "phantom_obstacles_written": phantom_obstacles_written,
         "relocalization_sweeps": relocalization_sweeps,
+        "look_checks_done": look_checks_done,
+        "low_obstacles_verified": low_obstacles_verified,
         "impact_events_count": len(impact_events_log),
         "impact_events": impact_events_log,
         "slam_final_spread_m": round(float(slam.spread()[0]), 4),
@@ -1189,19 +1366,20 @@ def score_episode_suite(episodes: Sequence[Mapping[str, object]]) -> dict[str, o
 
 
 def default_tuning_candidates() -> list[SlamNavTuningConfig]:
-    """Structured candidate grid spanning DLPF trigger, confidence, inflation, backoff, mark radius, and H0 variant."""
+    """Structured candidate grid comparing VB-0 (H0.1), VB-1 (H0.4), VB-2 (Hybrid+Gate), VB-3 (Pure Learned) & nav upgrades."""
     base = SlamNavTuningConfig(name="default_h7", mode="h7_impact")
+    h04_base = tuned_h7_config()
     return [
         base,
-        replace(base, name="c1_h01_conf48_trig75_r14", min_confidence=0.48, trigger_accel_mps2=7.5, tactile_mark_radius_m=0.14, escape_backoff_s=0.65, escape_turn_s=0.75, pos_inflate_m=0.06, yaw_inflate_rad=0.12),
-        replace(base, name="c2_h01_conf50_trig95_r16", min_confidence=0.50, trigger_accel_mps2=9.5, tactile_mark_radius_m=0.16, escape_backoff_s=0.75, escape_turn_s=0.85, occ_log_odds=1.00, pos_inflate_m=0.07, yaw_inflate_rad=0.14, wheel_suppress_s=0.30),
-        replace(base, name="c3_h01_conf52_trig115_r18", min_confidence=0.52, trigger_accel_mps2=11.5, tactile_mark_radius_m=0.18, escape_backoff_s=0.85, escape_turn_s=0.90, occ_log_odds=1.10, pos_inflate_m=0.075, yaw_inflate_rad=0.15, wheel_suppress_s=0.30),
-        replace(base, name="c4_h01_conf55_trig120_r14", min_confidence=0.55, trigger_accel_mps2=12.0, tactile_mark_radius_m=0.14, escape_backoff_s=0.70, escape_turn_s=0.80, pos_inflate_m=0.07, yaw_inflate_rad=0.14, wheel_suppress_s=0.35),
-        replace(base, name="c5_h01_conf50_trig140_r16", min_confidence=0.50, trigger_accel_mps2=14.0, tactile_mark_radius_m=0.16, escape_backoff_s=0.80, escape_turn_s=0.85, pos_inflate_m=0.08, yaw_inflate_rad=0.16, wheel_suppress_s=0.35),
-        replace(base, name="c6_h03_conf50_trig95_r16", estimator_variant="H0.3", min_confidence=0.50, trigger_accel_mps2=9.5, tactile_mark_radius_m=0.16, escape_backoff_s=0.75, escape_turn_s=0.85, occ_log_odds=1.00, pos_inflate_m=0.07, yaw_inflate_rad=0.14, wheel_suppress_s=0.30),
-        replace(base, name="c7_h03_conf52_trig115_r18", estimator_variant="H0.3", min_confidence=0.52, trigger_accel_mps2=11.5, tactile_mark_radius_m=0.18, escape_backoff_s=0.85, escape_turn_s=0.90, occ_log_odds=1.10, pos_inflate_m=0.075, yaw_inflate_rad=0.15, wheel_suppress_s=0.30),
-        replace(base, name="c8_h04_conf50_trig95_r16", estimator_variant="H0.4", min_confidence=0.50, trigger_accel_mps2=9.5, tactile_mark_radius_m=0.16, escape_backoff_s=0.75, escape_turn_s=0.85, occ_log_odds=1.00, pos_inflate_m=0.07, yaw_inflate_rad=0.14, wheel_suppress_s=0.30),
-        replace(base, name="c9_h04_conf52_trig115_r18", estimator_variant="H0.4", min_confidence=0.52, trigger_accel_mps2=11.5, tactile_mark_radius_m=0.18, escape_backoff_s=0.85, escape_turn_s=0.90, occ_log_odds=1.10, pos_inflate_m=0.075, yaw_inflate_rad=0.15, wheel_suppress_s=0.30),
+        replace(h04_base, name="vb1_h04_tuned_baseline"),
+        replace(h04_base, name="vb1_h04_norm_escape", normal_guided_escape=True),
+        replace(h04_base, name="vb1_h04_norm_prob_look", normal_guided_escape=True, prob_weighted_stamping=True, look_where_you_bumped=True),
+        replace(h04_base, name="vb2_hybrid_gate_base", estimator_variant="VB2"),
+        replace(h04_base, name="vb2_hybrid_gate_norm_escape", estimator_variant="VB2", normal_guided_escape=True),
+        replace(h04_base, name="vb2_hybrid_gate_norm_prob", estimator_variant="VB2", normal_guided_escape=True, prob_weighted_stamping=True),
+        replace(h04_base, name="vb2_hybrid_gate_full_upgrades", estimator_variant="VB2", normal_guided_escape=True, prob_weighted_stamping=True, look_where_you_bumped=True),
+        replace(h04_base, name="vb3_pure_learned_base", estimator_variant="VB3"),
+        replace(h04_base, name="vb3_pure_learned_norm_escape", estimator_variant="VB3", normal_guided_escape=True),
     ]
 
 

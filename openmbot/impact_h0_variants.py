@@ -75,7 +75,42 @@ except ImportError:  # pragma: no cover - optional at import time
 
 
 H0_VARIANT_IDS = ("H0", "H0.1", "H0.2", "H0.3", "H0.4")
+VIRTUAL_BUMPER_VARIANT_IDS = ("H0.1", "H0.4", "VB2", "VB3")
 H0_4_MAX_LEARNED_BYTES = 2048  # Strictly < 2 KiB learned parameter budget
+VB2_MAX_LEARNED_BYTES = 4096   # Strictly < 4 KiB learned parameter budget for hybrid+gate
+VB3_MAX_LEARNED_BYTES = 6144   # Strictly < 6 KiB learned parameter budget for pure learned (0 B CAD)
+
+
+def enrich_virtual_bumper_fields(pred: dict[str, object]) -> dict[str, object]:
+    """Attach canonical virtual-bumper fields (`bumper_zone`, `height_band`, `contact_normal_xy`)."""
+    is_c = bool(pred.get("is_contact", False))
+    sec = str(pred.get("impact_sector", "none")) if is_c else "none"
+    pt = pred.get("contact_point_m")
+    imp = pred.get("impulse_6d") or (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    if not is_c or pt is None:
+        pred["bumper_zone"] = "none"
+        pred["height_band"] = "none"
+        pred["contact_normal_xy"] = (0.0, 0.0)
+        return pred
+    z = float(pt[2])
+    if z < 0.035:
+        hband = "low"
+    elif z > 0.068:
+        hband = "top"
+    else:
+        hband = "mid"
+    # Outward surface normal points opposite to inward impact impulse (robot pushed -n by obstacle)
+    jx, jy = float(imp[0]), float(imp[1])
+    jn = math.hypot(jx, jy)
+    if jn > 1e-6:
+        nxy = (-jx / jn, -jy / jn)
+    else:
+        pn = math.hypot(float(pt[0]), float(pt[1]))
+        nxy = (float(pt[0]) / pn, float(pt[1]) / pn) if pn > 1e-6 else (1.0, 0.0)
+    pred["bumper_zone"] = sec
+    pred["height_band"] = hband
+    pred["contact_normal_xy"] = (round(nxy[0], 4), round(nxy[1], 4))
+    return pred
 
 
 def _require_numpy():
@@ -503,7 +538,7 @@ def complete_esp32_footprint(
         est = build_h0_variant(variant)
         model_id = variant
         # Report theoretical fitted parameter counts for unfitted string requests
-        default_counts = {"H0": 117, "H0.1": 118, "H0.2": 125, "H0.3": 130, "H0.4": 451}
+        default_counts = {"H0": 117, "H0.1": 118, "H0.2": 125, "H0.3": 130, "H0.4": 451, "VB2": 684, "VB3": 1201}
         learned_count = default_counts.get(variant, getattr(est, "learned_param_count", 0))
         learned_bytes = learned_count * 4
     else:
@@ -511,15 +546,16 @@ def complete_esp32_footprint(
         model_id = str(getattr(est, "model_id", type(est).__name__))
         learned_count = int(getattr(est, "learned_param_count", 0))
         learned_bytes = int(getattr(est, "learned_param_bytes", learned_count * 4))
-        if learned_count == 0 and model_id in ("H0", "H0.1", "H0.2", "H0.3", "H0.4"):
-            default_counts = {"H0": 117, "H0.1": 118, "H0.2": 125, "H0.3": 130, "H0.4": 451}
+        if learned_count == 0 and model_id in ("H0", "H0.1", "H0.2", "H0.3", "H0.4", "VB2", "VB3"):
+            default_counts = {"H0": 117, "H0.1": 118, "H0.2": 125, "H0.3": 130, "H0.4": 451, "VB2": 684, "VB3": 1201}
             learned_count = default_counts[model_id]
             learned_bytes = learned_count * 4
 
+    uses_cad_table = bool(getattr(est, "uses_cad_table", model_id != "VB3"))
     grid = getattr(est, "cad_grid", None) if cad_grid is None else cad_grid
-    if grid is None:
+    if grid is None and uses_cad_table:
         grid = build_cad_surface_grid()
-    m_pts = int(len(grid.points_m))
+    m_pts = int(len(grid.points_m)) if (uses_cad_table and grid is not None) else 0
 
     # Exterior CAD surface table in Flash/RODATA:
     # 6 FP32 values (px, py, pz, nx, ny, nz) = 24 B + 4 B aligned sector/component ID = 28 B/point
@@ -550,6 +586,8 @@ def complete_esp32_footprint(
         "H0.2": 512,   # + sustained impulse scratch
         "H0.3": 576,   # + modality reliability diagnostics
         "H0.4": 768,   # + 14-D temporal summary + 10-D hidden layer + residual buffers
+        "VB2": 896,    # + 27-D -> 8-D learned binary contact gate scratch
+        "VB3": 640,    # 27-D -> 24-D pure learned virtual bumper (0 surface posterior buffer)
     }
     activation_scratch_bytes = int(extra_scratch_by_model.get(model_id, 512))
     working_scratch_ram_bytes = residual_scratch_bytes + surface_scratch_bytes + activation_scratch_bytes
@@ -2045,7 +2083,518 @@ class H0TemporalResidualEstimator(H0ModalityGatedEstimator):
         out["modality_reliability"] = dict(rel)
         out["temperature"] = round(t_eff, 4)
         out["inference_ms"] = (time.perf_counter() - t0) * 1e3
-        return out
+        return enrich_virtual_bumper_fields(out)
+
+
+# ------------------------------------------------------------------ VB2: Hybrid H0.4 + Learned Binary Contact Gate
+
+
+class H0VirtualBumperHybrid(H0TemporalResidualEstimator):
+    """VB2: H0.4 + dedicated compact learned binary contact gate (27 -> 8 -> 1, +932 B).
+
+    Tests whether combining L1-class learned negative rejection (binary contact gate over
+    standardized 13-D physics + 14-D temporal summary) with H0.4's physics-guided 3D
+    localization and CAD geometry achieves lower FPR while preserving 3D direction & ECE.
+    Total learned FP32 parameters: 451 (H0.4) + 233 (gate) = 684 params = 2,736 B (< 4 KiB).
+    """
+
+    model_id = "VB2"
+    family_name = "hybrid_vb2_learned_gate"
+    uses_cad_table = True
+
+    def __init__(
+        self,
+        *,
+        hidden_dim: int = 10,
+        gate_hidden: int = 8,
+        seed: int = 127,
+        use_slam_prior: bool = False,
+        windows: WindowConfig = WindowConfig(),
+        body: MBot2RigidBody | None = None,
+    ):
+        super().__init__(
+            hidden_dim=hidden_dim, seed=seed, use_slam_prior=use_slam_prior, windows=windows, body=body
+        )
+        self.gate_hidden = int(gate_hidden)
+        self._g_w1 = None
+        self._g_b1 = None
+        self._g_w2 = None
+        self._g_b2 = None
+        self._gate_threshold = None
+
+    @property
+    def learned_param_count(self) -> int:
+        base = super().learned_param_count
+        extra = sum(a.size for a in (self._g_w1, self._g_b1, self._g_w2, self._g_b2) if a is not None)
+        return base + int(extra)
+
+    def _gate_input(self, phys_features, temporal_summary, reliability):
+        np_ = _require_numpy()
+        p_norm = ((np_.asarray(phys_features, dtype=np_.float64) - self._p_mean.astype(np_.float64)) / self._p_std.astype(np_.float64))
+        p_norm = p_norm.copy()
+        if reliability is not None:
+            p_norm[8:11] *= float(reliability.get("encoder", 1.0))
+            p_norm[11] *= float(reliability.get("mic", 1.0))
+            p_norm[12] *= float(reliability.get("map", 0.0))
+        t_norm = (np_.asarray(temporal_summary, dtype=np_.float64) - self._t_mean.astype(np_.float64)) / self._t_std.astype(np_.float64)
+        return np_.concatenate([p_norm, t_norm])
+
+    def _gate_prob(self, x_27) -> float:
+        np_ = _require_numpy()
+        if self._g_w1 is None:
+            return 0.5
+        h = np_.tanh(x_27 @ self._g_w1.astype(np_.float64) + self._g_b1.astype(np_.float64))
+        z = float(h @ self._g_w2.astype(np_.float64) + float(self._g_b2[0]))
+        return _sigmoid(z)
+
+    def fit(
+        self,
+        train_trials: Sequence[Mapping[str, object]],
+        *,
+        val_trials: Sequence[Mapping[str, object]] | None = None,
+        epochs: int = 200,
+        lr: float = 0.04,
+    ) -> "H0VirtualBumperHybrid":
+        np_ = _require_numpy()
+        super().fit(train_trials, val_trials=val_trials, epochs=epochs, lr=lr)
+
+        rng = np_.random.default_rng(self.seed + 31)
+        X_list = []
+        y_list = []
+        for tr in train_trials:
+            clean_tr, rel = sanitize_and_assess_modalities(tr)
+            if rel["imu"] <= 0.0:
+                continue
+            b = extract_trial_physics_bundle(
+                clean_tr, windows=self.windows, body=self.body, cad_grid=self.cad_grid,
+                use_slam_prior=bool(self.use_slam_prior and rel["map"] > 0.5),
+                modality_mask=(rel["imu"], rel["encoder"], rel["mic"]),
+            )
+            ctx = _extract_sustained_and_temporal_context(
+                clean_tr, b, windows=self.windows, body=self.body, cad_grid=self.cad_grid, rel=rel
+            )
+            X_list.append(self._gate_input(b["physics_features"], ctx["temporal_summary"], rel))
+            y_list.append(1.0 if bool(tr.get("is_contact")) else 0.0)
+
+        X = np_.vstack(X_list).astype(np_.float64)
+        y = np_.asarray(y_list, dtype=np_.float64)
+        n_s, d_in = X.shape
+        gh = self.gate_hidden
+
+        w1 = rng.normal(0.0, 0.5 / math.sqrt(d_in), size=(d_in, gh))
+        b1 = np_.zeros(gh, dtype=np_.float64)
+        w2 = np_.zeros(gh, dtype=np_.float64)
+        b2 = 0.0
+
+        # Class-balanced BCE so negatives (hard brakes / floor bumps) strongly shape the gate
+        pos_n = max(float(np_.sum(y > 0.5)), 1.0)
+        neg_n = max(float(np_.sum(y <= 0.5)), 1.0)
+        sw = np_.where(y > 0.5, 0.5 * n_s / pos_n, 0.5 * n_s / neg_n)
+
+        wd = 3.0e-2
+        for _ in range(260):
+            h = np_.tanh(X @ w1 + b1)
+            z = np_.clip(h @ w2 + b2, -35.0, 35.0)
+            p = 1.0 / (1.0 + np_.exp(-z))
+            diff = (p - y) * sw / max(n_s, 1)
+            gw2 = h.T @ diff + wd * w2
+            gb2 = float(np_.sum(diff))
+            dh = np_.outer(diff, w2)
+            dz1 = dh * (1.0 - h * h)
+            gw1 = X.T @ dz1 + wd * w1
+            gb1 = np_.sum(dz1, axis=0)
+            w2 -= 0.06 * gw2
+            b2 -= 0.06 * gb2
+            w1 -= 0.06 * gw1
+            b1 -= 0.06 * gb1
+
+        self._g_w1 = w1.astype(np_.float32)
+        self._g_b1 = b1.astype(np_.float32)
+        self._g_w2 = w2.astype(np_.float32)
+        self._g_b2 = np_.array([b2], dtype=np_.float32)
+
+        assert self.learned_param_bytes <= VB2_MAX_LEARNED_BYTES, (
+            f"VB2 learned params {self.learned_param_bytes} B exceed {VB2_MAX_LEARNED_BYTES} B"
+        )
+
+        # Calibrate binary gate threshold strictly on val_trials (never held-out test!)
+        tau_g = 0.50
+        if val_trials is not None and len(val_trials) > 0:
+            vg_probs = []
+            vg_j = []
+            vg_y = []
+            for tr in val_trials:
+                clean_tr, rel = sanitize_and_assess_modalities(tr)
+                if rel["imu"] <= 1e-6:
+                    continue
+                b = extract_trial_physics_bundle(
+                    clean_tr, windows=self.windows, body=self.body, cad_grid=self.cad_grid,
+                    use_slam_prior=bool(self.use_slam_prior and rel["map"] > 0.5),
+                    modality_mask=(rel["imu"], rel["encoder"], rel["mic"]),
+                )
+                ctx = _extract_sustained_and_temporal_context(
+                    clean_tr, b, windows=self.windows, body=self.body, cad_grid=self.cad_grid, rel=rel
+                )
+                vg_probs.append(self._gate_prob(self._gate_input(b["physics_features"], ctx["temporal_summary"], rel)))
+                vg_j.append(float(np_.linalg.norm(b["impulse_6d"][:3])))
+                vg_y.append(bool(tr.get("is_contact")))
+            if vg_probs:
+                tau_g = _select_contact_threshold(vg_probs, vg_j, vg_y, max_fpr=0.12, min_tpr=0.72)
+        self._gate_threshold = np_.float32(tau_g)
+        return self
+
+    def predict(
+        self,
+        trial: Mapping[str, object],
+        *,
+        modality_mask: tuple[float, float, float] | None = None,
+        imu_valid: bool | None = None,
+        mic_valid: bool | None = None,
+        encoder_valid: bool | None = None,
+        map_valid: bool | None = None,
+    ) -> dict[str, object]:
+        np_ = _require_numpy()
+        t0 = time.perf_counter()
+        clean_tr, rel = sanitize_and_assess_modalities(
+            trial,
+            modality_mask=modality_mask,
+            imu_valid=imu_valid,
+            mic_valid=mic_valid,
+            encoder_valid=encoder_valid,
+            map_valid=map_valid,
+        )
+        if rel["imu"] <= 1e-6:
+            return enrich_virtual_bumper_fields(self._safe_no_imu_prediction(rel, t0))
+
+        bundle = extract_trial_physics_bundle(
+            clean_tr, windows=self.windows, body=self.body, cad_grid=self.cad_grid,
+            use_slam_prior=bool(self.use_slam_prior and rel["map"] > 0.5),
+            modality_mask=(rel["imu"], rel["encoder"], rel["mic"]),
+        )
+        ctx = _extract_sustained_and_temporal_context(
+            clean_tr, bundle, windows=self.windows, body=self.body, cad_grid=self.cad_grid, rel=rel
+        )
+        d_hyp, d_surf = self._temporal_residuals(ctx["temporal_summary"])
+        t_eff = self._effective_temperature(rel)
+        logits = (self._raw_hypothesis_logits(bundle["physics_features"], reliability=rel) + d_hyp) / t_eff
+        p_hyp = _softmax_rows(logits[None, :])[0]
+
+        w_base = self._gated_surface_weights(rel)
+        active_mask = (w_base > 1e-9).astype(np_.float64)
+        w_surf_eff = np_.clip(w_base + d_surf * active_mask, 0.0, 6.0)
+        w_surf_eff[0] = max(w_surf_eff[0], 0.85 * rel["imu"])
+
+        out = self._dual_branch_fuse(p_hyp, bundle, ctx, w_surf_eff, rel=rel)
+        # Override impulsive contact decision using dedicated learned binary contact gate (preserving silent sustained branch!)
+        p_gate = self._gate_prob(self._gate_input(bundle["physics_features"], ctx["temporal_summary"], rel))
+        tau_g = float(self._gate_threshold) if self._gate_threshold is not None else 0.50
+        j_imp_mag = float(np_.linalg.norm(bundle["impulse_6d"][:3]))
+        gate_imp_hit = bool(p_gate >= tau_g and j_imp_mag >= 0.022)
+        sust_hit = bool(out.get("detector_branch") == "sustained")
+        is_c = bool(gate_imp_hit or sust_hit)
+
+        if is_c != bool(out["is_contact"]):
+            p_adj = np_.array([out["hypothesis_probabilities"][h] for h in HYPOTHESES], dtype=np_.float64)
+            if is_c:
+                # Choose most likely contact hypothesis if gate fired
+                c_idx = int(np_.argmax(p_adj[:3]))
+                top_h = HYPOTHESES[c_idx]
+            else:
+                top_h = HYPOTHESES[int(np_.argmax(p_adj))]
+            origin, slam_act = _hypothesis_to_origin_and_slam(top_h, is_c)
+            out["is_contact"] = is_c
+            out["top_hypothesis"] = top_h
+            out["impact_origin"] = origin
+            out["slam_action"] = slam_act
+            if not is_c:
+                out["contact_point_m"] = None
+                out["impact_sector"] = "none"
+                out["detector_branch"] = "none"
+            elif out["contact_point_m"] is None:
+                logits_s = bundle["surface_features"].astype(np_.float64) @ w_surf_eff
+                p_surf = _softmax_rows(logits_s[None, :])[0]
+                best_i = int(np_.argmax(p_surf))
+                out["contact_point_m"] = tuple(float(v) for v in self.cad_grid.points_m[best_i])
+                out["impact_sector"] = max(out["region_probabilities"].items(), key=lambda kv: kv[1])[0]
+                out["detector_branch"] = "impulsive"
+
+        out["p_contact_gate"] = round(p_gate, 4)
+        out["modality_reliability"] = dict(rel)
+        out["temperature"] = round(t_eff, 4)
+        out["inference_ms"] = (time.perf_counter() - t0) * 1e3
+        return enrich_virtual_bumper_fields(out)
+
+
+# ------------------------------------------------------------------ VB3: Pure End-to-End Learned Virtual Bumper (No CAD Table)
+
+
+_SECTOR_NOMINAL_XYZ: dict[str, tuple[float, float, float]] = {
+    "front": (0.095, 0.0, 0.042),
+    "front_left": (0.068, 0.052, 0.042),
+    "left": (0.012, 0.064, 0.042),
+    "rear_left": (-0.055, 0.046, 0.042),
+    "rear": (-0.072, 0.0, 0.042),
+    "rear_right": (-0.055, -0.046, 0.042),
+    "right": (0.012, -0.064, 0.042),
+    "front_right": (0.068, -0.052, 0.042),
+    "top": (0.005, 0.0, 0.082),
+}
+
+
+class PureLearnedVirtualBumper:
+    """VB3: Pure learned compact FP32 virtual bumper (27 -> 24 -> [hit, 6 hyp, 9 sectors, 3 dir]).
+
+    Uses ZERO CAD surface table at inference (`0 B` CAD `.rodata`), directly testing whether
+    a pure neural virtual bumper generalizes as well as physics+CAD hybrids (`H0.4` / `VB2`)
+    on continuous-contact `N=1,000` impacts and unseen closed-loop navigation rooms.
+    Total learned FP32 params: 1,201 params = 4,804 B (< 6 KiB).
+    """
+
+    model_id = "VB3"
+    family_name = "pure_learned_vb3"
+    uses_cad_table = False
+
+    def __init__(
+        self,
+        *,
+        hidden_dim: int = 24,
+        seed: int = 127,
+        use_slam_prior: bool = False,
+        windows: WindowConfig = WindowConfig(),
+        body: MBot2RigidBody | None = None,
+    ):
+        self.hidden_dim = int(hidden_dim)
+        self.seed = int(seed)
+        self.use_slam_prior = bool(use_slam_prior)
+        self.windows = windows
+        self.body = MBot2RigidBody.stock() if body is None else body
+        self.cad_grid = build_cad_surface_grid()  # only used to reuse shared feature extractor during training/eval
+        self._x_mean = None
+        self._x_std = None
+        self._w1 = None
+        self._b1 = None
+        self._w_hit = None
+        self._b_hit = None
+        self._w_hyp = None
+        self._b_hyp = None
+        self._w_sec = None
+        self._b_sec = None
+        self._w_dir = None
+        self._b_dir = None
+        self._temperature = None
+        self._hit_threshold = None
+
+    @property
+    def learned_param_count(self) -> int:
+        arrs = (
+            self._x_mean, self._x_std, self._w1, self._b1,
+            self._w_hit, self._b_hit, self._w_hyp, self._b_hyp,
+            self._w_sec, self._b_sec, self._w_dir, self._b_dir,
+        )
+        return int(sum(a.size for a in arrs if a is not None))
+
+    @property
+    def learned_param_bytes(self) -> int:
+        return self.learned_param_count * 4
+
+    def _extract_x27(self, trial: Mapping[str, object]):
+        np_ = _require_numpy()
+        clean_tr, rel = sanitize_and_assess_modalities(trial)
+        if rel["imu"] <= 1e-6:
+            return None, rel, None
+        b = extract_trial_physics_bundle(
+            clean_tr, windows=self.windows, body=self.body, cad_grid=self.cad_grid,
+            use_slam_prior=False,
+            modality_mask=(rel["imu"], rel["encoder"], rel["mic"]),
+        )
+        ctx = _extract_sustained_and_temporal_context(
+            clean_tr, b, windows=self.windows, body=self.body, cad_grid=self.cad_grid, rel=rel
+        )
+        x = np_.concatenate([
+            np_.asarray(b["physics_features"], dtype=np_.float64),
+            np_.asarray(ctx["temporal_summary"], dtype=np_.float64),
+        ])
+        return x, rel, b
+
+    def fit(
+        self,
+        train_trials: Sequence[Mapping[str, object]],
+        *,
+        val_trials: Sequence[Mapping[str, object]] | None = None,
+        epochs: int = 240,
+        lr: float = 0.05,
+    ) -> "PureLearnedVirtualBumper":
+        np_ = _require_numpy()
+        rng = np_.random.default_rng(self.seed + 77)
+        X_list, y_hit, y_hyp, y_sec, y_dir, y_pos_mask = [], [], [], [], [], []
+        for tr in train_trials:
+            x, rel, _ = self._extract_x27(tr)
+            if x is None:
+                continue
+            X_list.append(x)
+            is_c = bool(tr.get("is_contact"))
+            y_hit.append(1.0 if is_c else 0.0)
+            y_hyp.append(HYPOTHESIS_TO_IDX.get(str(tr.get("expected_hypothesis", "unknown")), HYPOTHESIS_TO_IDX["unknown"]))
+            sec = str(tr.get("impact_sector", "front"))
+            y_sec.append(REGION_TO_IDX.get(sec, 0))
+            imp = np_.asarray(tr.get("impulse_6d", (0.0,) * 6)[:3], dtype=np_.float64)
+            inrm = float(np_.linalg.norm(imp))
+            y_dir.append(imp / inrm if inrm > 1e-6 else np_.array([1.0, 0.0, 0.0]))
+            y_pos_mask.append(1.0 if (is_c and inrm > 1e-6) else 0.0)
+
+        X = np_.vstack(X_list).astype(np_.float64)
+        self._x_mean = np_.mean(X, axis=0).astype(np_.float32)
+        self._x_std = np_.maximum(np_.std(X, axis=0), 1e-4).astype(np_.float32)
+        Xn = ((X - self._x_mean) / self._x_std).astype(np_.float64)
+
+        n_s, d_in = Xn.shape
+        h_dim = self.hidden_dim
+        n_hyp = len(HYPOTHESES)
+        n_sec = len(SURFACE_REGIONS)
+
+        w1 = rng.normal(0.0, 0.6 / math.sqrt(d_in), size=(d_in, h_dim))
+        b1 = np_.zeros(h_dim)
+        w_hit = np_.zeros(h_dim); b_hit = 0.0
+        w_hyp = np_.zeros((h_dim, n_hyp)); b_hyp = np_.zeros(n_hyp)
+        w_sec = np_.zeros((h_dim, n_sec)); b_sec = np_.zeros(n_sec)
+        w_dir = np_.zeros((h_dim, 3)); b_dir = np_.zeros(3)
+
+        yh = np_.asarray(y_hit, dtype=np_.float64)
+        oh_hyp = np_.eye(n_hyp)[np_.asarray(y_hyp, dtype=np_.int64)]
+        oh_sec = np_.eye(n_sec)[np_.asarray(y_sec, dtype=np_.int64)]
+        ydir = np_.vstack(y_dir)
+        pmask = np_.asarray(y_pos_mask, dtype=np_.float64)
+        pos_cnt = max(float(np_.sum(pmask)), 1.0)
+        pos_n = max(float(np_.sum(yh > 0.5)), 1.0)
+        neg_n = max(float(np_.sum(yh <= 0.5)), 1.0)
+        sw = np_.where(yh > 0.5, 0.5 * n_s / pos_n, 0.5 * n_s / neg_n)
+
+        wd = 2.0e-2
+        for _ in range(epochs):
+            h = np_.tanh(Xn @ w1 + b1)
+            # Hit BCE
+            zh = np_.clip(h @ w_hit + b_hit, -35.0, 35.0)
+            ph = 1.0 / (1.0 + np_.exp(-zh))
+            d_hit = (ph - yh) * sw / max(n_s, 1)
+            # Hypothesis CE
+            p_hyp = _softmax_rows(h @ w_hyp + b_hyp)
+            d_hyp = (p_hyp - oh_hyp) / max(n_s, 1)
+            # Sector CE (positives only)
+            p_sec = _softmax_rows(h @ w_sec + b_sec)
+            d_sec = ((p_sec - oh_sec) * pmask[:, None]) / pos_cnt
+            # Direction MSE (positives only)
+            pred_dir = h @ w_dir + b_dir
+            d_dir = (2.0 * (pred_dir - ydir) * pmask[:, None]) / (3.0 * pos_cnt)
+
+            dh = np_.outer(d_hit, w_hit) + d_hyp @ w_hyp.T + 0.8 * (d_sec @ w_sec.T) + 0.5 * (d_dir @ w_dir.T)
+            dz1 = dh * (1.0 - h * h)
+
+            w_hit -= lr * (h.T @ d_hit + wd * w_hit); b_hit -= lr * float(np_.sum(d_hit))
+            w_hyp -= lr * (h.T @ d_hyp + wd * w_hyp); b_hyp -= lr * np_.sum(d_hyp, axis=0)
+            w_sec -= lr * (h.T @ d_sec + wd * w_sec); b_sec -= lr * np_.sum(d_sec, axis=0)
+            w_dir -= lr * (h.T @ d_dir + wd * w_dir); b_dir -= lr * np_.sum(d_dir, axis=0)
+            w1 -= lr * (Xn.T @ dz1 + wd * w1); b1 -= lr * np_.sum(dz1, axis=0)
+
+        self._w1 = w1.astype(np_.float32); self._b1 = b1.astype(np_.float32)
+        self._w_hit = w_hit.astype(np_.float32); self._b_hit = np_.array([b_hit], dtype=np_.float32)
+        self._w_hyp = w_hyp.astype(np_.float32); self._b_hyp = b_hyp.astype(np_.float32)
+        self._w_sec = w_sec.astype(np_.float32); self._b_sec = b_sec.astype(np_.float32)
+        self._w_dir = w_dir.astype(np_.float32); self._b_dir = b_dir.astype(np_.float32)
+
+        assert self.learned_param_bytes <= VB3_MAX_LEARNED_BYTES, (
+            f"VB3 learned params {self.learned_param_bytes} B exceed {VB3_MAX_LEARNED_BYTES} B"
+        )
+
+        # Calibrate temperature & hit threshold strictly on val_trials
+        temp = 1.0
+        tau = 0.50
+        if val_trials is not None and len(val_trials) > 0:
+            vz, vy, vp, vj, vc = [], [], [], [], []
+            for tr in val_trials:
+                x, rel, b = self._extract_x27(tr)
+                if x is None:
+                    continue
+                xn = (x - self._x_mean.astype(np_.float64)) / self._x_std.astype(np_.float64)
+                hv = np_.tanh(xn @ self._w1.astype(np_.float64) + self._b1.astype(np_.float64))
+                vz.append(hv @ self._w_hyp.astype(np_.float64) + self._b_hyp.astype(np_.float64))
+                gt_h = str(tr.get("expected_hypothesis", "unknown"))
+                vy.append(HYPOTHESIS_TO_IDX.get(gt_h, HYPOTHESIS_TO_IDX["unknown"]))
+                vp.append(_sigmoid(float(hv @ self._w_hit.astype(np_.float64) + float(self._b_hit[0]))))
+                vj.append(float(np_.linalg.norm(b["impulse_6d"][:3])))
+                vc.append(bool(tr.get("is_contact")))
+            if vz:
+                temp = fit_scalar_temperature(np_.vstack(vz), vy)
+            if vp:
+                tau = _select_contact_threshold(vp, vj, vc, max_fpr=0.10, min_tpr=0.70)
+        self._temperature = np_.float32(temp)
+        self._hit_threshold = np_.float32(tau)
+        return self
+
+    def predict(
+        self,
+        trial: Mapping[str, object],
+        *,
+        modality_mask: tuple[float, float, float] | None = None,
+        imu_valid: bool | None = None,
+        mic_valid: bool | None = None,
+        encoder_valid: bool | None = None,
+        map_valid: bool | None = None,
+    ) -> dict[str, object]:
+        np_ = _require_numpy()
+        t0 = time.perf_counter()
+        clean_tr, rel = sanitize_and_assess_modalities(
+            trial, modality_mask=modality_mask, imu_valid=imu_valid, mic_valid=mic_valid,
+            encoder_valid=encoder_valid, map_valid=map_valid,
+        )
+        if rel["imu"] <= 1e-6:
+            return enrich_virtual_bumper_fields({
+                "is_contact": False, "impact_origin": "no_contact", "top_hypothesis": "unknown",
+                "hypothesis_probabilities": {h: (0.6 if h == "unknown" else 0.08) for h in HYPOTHESES},
+                "slam_action": "none", "contact_point_m": None, "impact_sector": "none",
+                "region_probabilities": {r: 1.0 / len(SURFACE_REGIONS) for r in SURFACE_REGIONS},
+                "impulse_6d": (0.0,) * 6, "modality_reliability": dict(rel),
+                "inference_ms": (time.perf_counter() - t0) * 1e3,
+            })
+        x, _, b = self._extract_x27(clean_tr)
+        xn = (x - self._x_mean.astype(np_.float64)) / self._x_std.astype(np_.float64)
+        h = np_.tanh(xn @ self._w1.astype(np_.float64) + self._b1.astype(np_.float64))
+        p_hit = _sigmoid(float(h @ self._w_hit.astype(np_.float64) + float(self._b_hit[0])))
+        tau = float(self._hit_threshold) if self._hit_threshold is not None else 0.50
+        temp = max(float(self._temperature) if self._temperature is not None else 1.0, 0.15)
+        p_hyp = _softmax_rows(((h @ self._w_hyp.astype(np_.float64) + self._b_hyp.astype(np_.float64)) / temp)[None, :])[0]
+        p_sec = _softmax_rows((h @ self._w_sec.astype(np_.float64) + self._b_sec.astype(np_.float64))[None, :])[0]
+        pred_dir = h @ self._w_dir.astype(np_.float64) + self._b_dir.astype(np_.float64)
+        dn = max(float(np_.linalg.norm(pred_dir)), 1e-6)
+        j_mag = float(np_.linalg.norm(b["impulse_6d"][:3]))
+        imp_vec = (pred_dir / dn) * j_mag
+
+        is_c = bool(p_hit >= tau and j_mag >= 0.022)
+        top_h = HYPOTHESES[int(np_.argmax(p_hyp[:3]))] if is_c else HYPOTHESES[int(np_.argmax(p_hyp))]
+        origin, slam_act = _hypothesis_to_origin_and_slam(top_h, is_c)
+        reg_probs = {r: float(p) for r, p in zip(SURFACE_REGIONS, p_sec)}
+        if is_c:
+            sec = max(reg_probs.items(), key=lambda kv: kv[1])[0]
+            pt = _SECTOR_NOMINAL_XYZ.get(sec, (0.095, 0.0, 0.042))
+        else:
+            sec = "none"
+            pt = None
+
+        out = {
+            "is_contact": is_c,
+            "impact_origin": origin,
+            "top_hypothesis": top_h,
+            "hypothesis_probabilities": {hh: float(pp) for hh, pp in zip(HYPOTHESES, p_hyp)},
+            "slam_action": slam_act,
+            "contact_point_m": pt,
+            "impact_sector": sec,
+            "region_probabilities": reg_probs,
+            "impulse_6d": (float(imp_vec[0]), float(imp_vec[1]), float(imp_vec[2]), float(b["impulse_6d"][3]), float(b["impulse_6d"][4]), float(b["impulse_6d"][5])),
+            "p_contact_gate": round(p_hit, 4),
+            "modality_reliability": dict(rel),
+            "temperature": round(temp, 4),
+            "inference_ms": (time.perf_counter() - t0) * 1e3,
+        }
+        return enrich_virtual_bumper_fields(out)
 
 
 def build_h0_variant(
@@ -2056,7 +2605,7 @@ def build_h0_variant(
     body: MBot2RigidBody | None = None,
     seed: int = 127,
 ) -> HybridPhysicsLearnedEstimator:
-    """Instantiate ``H0`` or any incremental variant ``H0.1``..``H0.4``."""
+    """Instantiate ``H0``, incremental variants ``H0.1``..``H0.4``, or virtual-bumper models ``VB2``/``VB3``."""
     if variant_id == "H0":
         return HybridPhysicsLearnedEstimator(use_slam_prior=use_slam_prior, windows=windows, body=body)
     if variant_id == "H0.1":
@@ -2067,4 +2616,8 @@ def build_h0_variant(
         return H0ModalityGatedEstimator(use_slam_prior=use_slam_prior, windows=windows, body=body)
     if variant_id == "H0.4":
         return H0TemporalResidualEstimator(use_slam_prior=use_slam_prior, windows=windows, body=body, seed=seed)
-    raise ValueError(f"Unknown H0 variant {variant_id!r}; expected one of {H0_VARIANT_IDS}")
+    if variant_id == "VB2":
+        return H0VirtualBumperHybrid(use_slam_prior=use_slam_prior, windows=windows, body=body, seed=seed)
+    if variant_id == "VB3":
+        return PureLearnedVirtualBumper(use_slam_prior=use_slam_prior, windows=windows, body=body, seed=seed)
+    raise ValueError(f"Unknown H0/VB variant {variant_id!r}; expected one of {H0_VARIANT_IDS + ('VB2', 'VB3')}")
