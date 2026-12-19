@@ -19,6 +19,7 @@ from openmbot.impact_h0_variants import (
     H0DualBranchEstimator,
     H0ModalityGatedEstimator,
     H0TemporalResidualEstimator,
+    _select_contact_threshold,
     build_h0_variant,
     clopper_pearson_upper_bound,
     complete_esp32_footprint,
@@ -394,3 +395,130 @@ def test_h0_4_temporal_residual_under_2kib_and_complete_esp32_footprint():
         assert fp["total_embedded_bytes"] == fp["flash_rodata_total_bytes"] + fp["ram_total_bytes"]
         assert fp["total_embedded_bytes"] > 5 * fp["learned_weights_bytes"]
         assert fp["esp32_lx6_measured"] is False
+
+
+def _make_driving_roughness_negative_trial(*, seed: int = 77) -> dict[str, object]:
+    """Synthesize a steady-driving floor-roughness negative (uncommanded_ind == 0.15)."""
+    rng = np.random.default_rng(seed)
+    dt = 0.005  # 200 Hz
+    t = np.arange(0.0, 0.70, dt, dtype=np.float64)
+    n = len(t)
+    onset_s = 0.28
+    dur_s = 0.090
+    phase = (t - onset_s) / dur_s
+    # Moderate horizontal chassis shudder during steady 0.35 m/s driving (no step command)
+    env = np.where((phase >= 0.0) & (phase <= 1.0), np.sin(math.pi * np.clip(phase, 0.0, 1.0)), 0.0)
+    up = np.tile(np.array([0.0, 0.0, 1.0], dtype=np.float64), (n, 1))
+    accel_imu = (
+        GRAVITY_M_S2 * up
+        + np.outer(env, np.array([2.4, 0.4, 0.3], dtype=np.float64))
+        + rng.normal(0.0, 0.05, size=(n, 3))
+    )
+    gyro = rng.normal(0.0, 0.005, size=(n, 3))
+    v_drive = np.full(n, 0.35, dtype=np.float64)
+    w_drive = np.zeros(n, dtype=np.float64)
+    audio = np.zeros(int(round(t[-1] * 16000.0)) + 1, dtype=np.float32)
+
+    return {
+        "trial_id": "driving_roughness_neg",
+        "episode_id": "driving_roughness_neg",
+        "environment_id": "neg_floor_roughness_0",
+        "obstacle_signature": "none_floor_roughness",
+        "seed": seed,
+        "source_backend": "rigid_body_synthetic",
+        "scenario_kind": "floor_roughness",
+        "is_contact": False,
+        "impact_origin": "no_contact",
+        "expected_hypothesis": "ground_disturbance",
+        "expected_slam_action": "none",
+        "impact_time_s": None,
+        "contact_duration_ms": 0.0,
+        "impact_sector": "none",
+        "contact_point_body_m": None,
+        "contact_normal_body": None,
+        "force_body_n": [0.0, 0.0, 0.0],
+        "torque_body_nm": [0.0, 0.0, 0.0],
+        "impulse_6d": [0.0] * 6,
+        "t_s": t,
+        "accel_imu": accel_imu,
+        "gyro": gyro,
+        "cmd_v_m_s": v_drive,
+        "cmd_w_rad_s": w_drive,
+        "wheel_v_m_s": v_drive,
+        "wheel_w_rad_s": w_drive,
+        "up": up,
+        "audio": audio,
+        "audio_rate_hz": 16000.0,
+    }
+
+
+def test_val_calibrated_threshold_and_h0_2_driving_negative_rejection():
+    # 1. Direct unit tests for _select_contact_threshold
+    # Missing negatives or missing positives -> exact 0.5 fallback
+    assert _select_contact_threshold([0.8, 0.9], [0.1, 0.1], [True, True]) == pytest.approx(0.5)
+    assert _select_contact_threshold([0.2, 0.6], [0.1, 0.1], [False, False]) == pytest.approx(0.5)
+
+    # Shifted negatives around 0.55 vs positives around 0.85 -> raises threshold above 0.5
+    p_vals = [0.85] * 10 + [0.55] * 10
+    j_vals = [0.08] * 20
+    y_vals = [True] * 10 + [False] * 10
+    tau = _select_contact_threshold(p_vals, j_vals, y_vals)
+    assert 0.60 <= tau <= 0.80
+
+    # Fallback objective (TPR - 1.5 * FPR) when no threshold meets FPR <= 0.15 & TPR >= 0.65
+    p_hard = [0.55, 0.60, 0.85, 0.90] + [0.58, 0.62, 0.80, 0.20]
+    j_hard = [0.08] * 8
+    y_hard = [True] * 4 + [False] * 4
+    tau_fb = _select_contact_threshold(p_hard, j_hard, y_hard)
+    assert 0.35 <= tau_fb <= 0.90
+
+    # 2. H0.1 fallback when val_trials is omitted vs validation calibration when val_trials provided
+    ds = _make_labeled_synthetic_dataset(n_per_kind=3, seed=41)
+    tr, va, _ = episode_disjoint_split(ds, train_frac=0.6, val_frac=0.25, seed=41)
+
+    h01_no_val = H0CalibratedEstimator().fit(tr, val_trials=None)
+    assert float(h01_no_val._contact_threshold) == pytest.approx(0.5)
+
+    h01_val = H0CalibratedEstimator().fit(tr, val_trials=va)
+    assert 0.35 <= float(h01_val._contact_threshold) <= 0.90
+    sample_pred = h01_val.predict(va[0])
+    assert sample_pred["contact_threshold"] == pytest.approx(round(float(h01_val._contact_threshold), 4))
+
+    # 3. H0.2 sustained mechanical guard rejects driving/floor-roughness negatives (uncommanded_ind == 0.15)
+    #    while preserving silent sustained push detection and graceful encoder-dropout fallback.
+    assert H0DualBranchEstimator._sust_mech_ok(
+        {"is_floor_bump": False, "j_sust_mag": 0.10, "sust_mean_a": 2.5, "uncommanded_ind": 0.15},
+        rel={"encoder": 1.0},
+    ) is False
+    assert H0DualBranchEstimator._sust_mech_ok(
+        {"is_floor_bump": False, "j_sust_mag": 0.10, "sust_mean_a": 1.8, "uncommanded_ind": 1.0},
+        rel={"encoder": 1.0},
+    ) is True
+    assert H0DualBranchEstimator._sust_mech_ok(
+        {"is_floor_bump": False, "j_sust_mag": 0.10, "sust_mean_a": 1.8, "uncommanded_ind": 0.25},
+        rel={"encoder": 0.0},
+    ) is False
+    assert H0DualBranchEstimator._sust_mech_ok(
+        {"is_floor_bump": False, "j_sust_mag": 0.10, "sust_mean_a": 2.2, "uncommanded_ind": 0.25},
+        rel={"encoder": 0.0},
+    ) is True
+
+    h02 = H0DualBranchEstimator().fit(tr, val_trials=va)
+    assert float(h02._sust_threshold) in (0.5, 0.6, 0.7, 0.8)
+
+    driving_neg = _make_driving_roughness_negative_trial(seed=77)
+    pred_drive = h02.predict(driving_neg)
+    assert pred_drive["p_sustained_contact"] == 0.0
+    assert pred_drive["detector_branch"] != "sustained"
+
+    silent_push = _make_silent_sustained_push_trial(seed=99)
+    pred_push = h02.predict(silent_push)
+    assert pred_push["is_contact"] is True
+    assert pred_push["detector_branch"] == "sustained"
+    assert pred_push["top_hypothesis"] == "sustained_external_push"
+
+    # Graceful encoder-dropout detection on genuine silent sustained push via H0.3
+    h03 = H0ModalityGatedEstimator().fit(tr, val_trials=va)
+    pred_push_no_enc = h03.predict(silent_push, encoder_valid=False)
+    assert pred_push_no_enc["is_contact"] is True
+    assert pred_push_no_enc["p_sustained_contact"] >= float(h03._sust_threshold)

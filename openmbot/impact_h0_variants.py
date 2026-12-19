@@ -9,10 +9,13 @@ Builds incrementally on the 468 B FP32 ``H0`` baseline
   * **``H0`` (468 B learned):** Reference hybrid physics + learned FP32 baseline.
   * **``H0.1`` (472 B learned, +4 B):** Post-hoc scalar temperature scaling fitted on a
     validation fold (exact golden-section search on NLL, zero SciPy dependency) for
-    calibrated posterior probabilities.
+    calibrated posterior probabilities, plus a validation-calibrated FP32 operating-point
+    contact threshold replacing the hardcoded ``0.5f`` literal.
   * **``H0.2`` (500 B learned):** Dual-branch **impulsive** vs. **sustained-contact**
-    detector so weak or silent acoustics never veto strong sustained mechanical
-    impulse/momentum evidence of an uncommanded external push.
+    detector with an uncommanded-motion mechanical guard and validation-calibrated
+    sustained threshold so driving/roughness negatives never falsely trigger while weak
+    or silent acoustics never veto strong sustained mechanical impulse/momentum evidence
+    of an uncommanded external push.
   * **``H0.3`` (520 B learned):** Explicit **sensor-reliability & missing-modality
     gating** accepting ``imu_valid``, ``mic_valid``, ``encoder_valid``, ``map_valid``
     (plus automatic NaN/saturation/silence health checks) to reweight log-likelihoods
@@ -649,6 +652,120 @@ def fit_scalar_temperature(
     return float(t_opt)
 
 
+def _select_contact_threshold(
+    p_contact,
+    j_imp_mag,
+    y_contact,
+    *,
+    grid=None,
+    max_fpr: float = 0.15,
+    min_tpr: float = 0.65,
+    smooth_bw: float = 0.05,
+    default: float = 0.5,
+) -> float:
+    """Calibrate scalar impulsive contact threshold ``tau`` strictly on validation trials.
+
+    Evaluates ``(p_contact >= tau) & (j_imp_mag >= 0.022)`` over ``grid`` (default
+    ``np.linspace(0.35, 0.90, 23)``) using a kernel-smoothed prevalence-invariant
+    weighted Youden score ``TPR_smooth - 1.5 * FPR_smooth`` (bandwidth ``smooth_bw``,
+    centering ``tau`` in the maximum-margin valley rather than hugging individual
+    validation samples):
+      * If any candidate satisfies hard ``FPR <= max_fpr`` and ``TPR >= min_tpr``,
+        maximizes the smoothed Youden score over the feasible set (tie-breaking by
+        lower smoothed FPR, then closeness to ``0.5``).
+      * Otherwise maximizes the smoothed Youden score over the full grid.
+    Returns ``default`` when either positive or negative trials are absent.
+    """
+    np_ = _require_numpy()
+    p = np_.asarray(p_contact, dtype=np_.float64)
+    j = np_.asarray(j_imp_mag, dtype=np_.float64)
+    y = np_.asarray(y_contact, dtype=bool)
+    n_pos = int(np_.sum(y))
+    n_neg = int(np_.sum(~y))
+    if n_pos == 0 or n_neg == 0:
+        return float(default)
+
+    taus = np_.linspace(0.35, 0.90, 23) if grid is None else np_.asarray(grid, dtype=np_.float64)
+    j_ok = (j >= 0.022).astype(np_.float64)
+    bw = max(float(smooth_bw), 1e-3)
+    feasible = []
+    fallback = []
+    for tau_val in taus:
+        tau = float(tau_val)
+        pred = (p >= tau) & (j >= 0.022)
+        tp = int(np_.sum(pred & y))
+        fp = int(np_.sum(pred & (~y)))
+        tpr = tp / n_pos
+        fpr = fp / n_neg
+        soft = j_ok / (1.0 + np_.exp(-np_.clip((p - tau) / bw, -40.0, 40.0)))
+        tpr_s = float(np_.sum(soft[y])) / n_pos
+        fpr_s = float(np_.sum(soft[~y])) / n_neg
+        youden_s = tpr_s - 1.5 * fpr_s
+        cand = (round(youden_s, 12), round(-fpr_s, 12), -abs(tau - 0.5), tau)
+        if fpr <= max_fpr + 1e-12 and tpr >= min_tpr - 1e-12:
+            feasible.append(cand)
+        fallback.append(cand)
+
+    if feasible:
+        feasible.sort(reverse=True)
+        return float(feasible[0][-1])
+    fallback.sort(reverse=True)
+    return float(fallback[0][-1])
+
+
+def _select_sustained_threshold(
+    imp_triggered,
+    p_sust,
+    sust_mech_ok,
+    y_contact,
+    y_sust_pos,
+    *,
+    grid=(0.50, 0.60, 0.70, 0.80),
+    max_fpr: float = 0.15,
+    default: float = 0.50,
+) -> float:
+    """Calibrate scalar sustained-branch threshold on validation trials with negatives.
+
+    Ensures ``sust_triggered`` does not inflate validation FPR above ``max_fpr`` while
+    preserving genuine silent sustained pushes (tie-breaking toward lower threshold so
+    soft sustained pushes are not unnecessarily suppressed).
+    """
+    np_ = _require_numpy()
+    imp_t = np_.asarray(imp_triggered, dtype=bool)
+    ps = np_.asarray(p_sust, dtype=np_.float64)
+    mech = np_.asarray(sust_mech_ok, dtype=bool)
+    y = np_.asarray(y_contact, dtype=bool)
+    y_s = np_.asarray(y_sust_pos, dtype=bool)
+    n_neg = int(np_.sum(~y))
+    n_pos = int(np_.sum(y))
+    n_sust = int(np_.sum(y_s))
+    if n_neg == 0:
+        return float(default)
+
+    feasible = []
+    fallback = []
+    for tau_val in grid:
+        tau = float(tau_val)
+        sust_t = mech & (ps >= tau)
+        pred = imp_t | sust_t
+        tp = int(np_.sum(pred & y))
+        fp = int(np_.sum(pred & (~y)))
+        sust_fp = int(np_.sum(sust_t & (~y)))
+        fpr = fp / n_neg
+        tpr = (tp / n_pos) if n_pos > 0 else 0.0
+        youden = tpr - 1.5 * fpr
+        sust_rec = (int(np_.sum(sust_t & y_s)) / n_sust) if n_sust > 0 else 0.0
+        if fpr <= max_fpr + 1e-12:
+            feasible.append((round(youden, 12), round(sust_rec, 12), round(-fpr, 12), -sust_fp, -tau, tau))
+        fallback.append((round(youden, 12), -sust_fp, round(sust_rec, 12), -tau, tau))
+
+    if feasible:
+        feasible.sort(reverse=True)
+        return float(feasible[0][-1])
+    fallback.sort(reverse=True)
+    return float(fallback[0][-1])
+
+
 # ------------------------------------------------------------------ Modality sanitization & sustained features
 
 
@@ -969,6 +1086,7 @@ def _extract_sustained_and_temporal_context(
         "pulse_ms": pulse_ms,
         "is_floor_bump": is_floor_bump,
         "uncommanded_ind": uncommanded_ind,
+        "has_encoder": bool(has_enc),
         "temporal_summary": temporal_summary,
     }
 
@@ -990,7 +1108,10 @@ class H0CalibratedEstimator(HybridPhysicsLearnedEstimator):
         body: MBot2RigidBody | None = None,
     ):
         super().__init__(use_slam_prior=use_slam_prior, windows=windows, body=body)
-        self._temperature = None  # scalar FP32 (+4 B)
+        self._temperature = None       # scalar FP32 (+4 B -> 472 B learned weights)
+        # Scalar FP32 operating-point contact threshold (replaces hardcoded 0.5f literal;
+        # calibrated strictly on val_trials when both positives & negatives are present).
+        self._contact_threshold = 0.5
 
     @property
     def learned_param_count(self) -> int:
@@ -1013,22 +1134,40 @@ class H0CalibratedEstimator(HybridPhysicsLearnedEstimator):
         return (xpn.astype(np_.float64) @ self._w_hyp.astype(np_.float64) + self._b_hyp.astype(np_.float64))
 
     def _fit_temperature_on_trials(self, val_trials: Sequence[Mapping[str, object]]) -> float:
+        t_opt, _ = self._fit_temperature_and_threshold_on_trials(val_trials)
+        return t_opt
+
+    def _fit_temperature_and_threshold_on_trials(
+        self, val_trials: Sequence[Mapping[str, object]]
+    ) -> tuple[float, float]:
         np_ = _require_numpy()
-        logits = []
-        labels = []
+        temp_logits = []
+        temp_labels = []
+        all_logits = []
+        all_j_mag = []
+        all_y_contact = []
         for tr in val_trials:
-            gt_hyp = str(tr.get("expected_hypothesis", "unknown"))
-            if gt_hyp not in HYPOTHESIS_TO_IDX:
-                continue
             b = extract_trial_physics_bundle(
                 tr, windows=self.windows, body=self.body, cad_grid=self.cad_grid,
                 use_slam_prior=self.use_slam_prior,
             )
-            logits.append(self._raw_hypothesis_logits(b["physics_features"]))
-            labels.append(HYPOTHESIS_TO_IDX[gt_hyp])
-        if not logits:
-            return 1.0
-        return fit_scalar_temperature(np_.vstack(logits), labels)
+            raw_z = self._raw_hypothesis_logits(b["physics_features"])
+            all_logits.append(raw_z)
+            all_j_mag.append(float(np_.linalg.norm(b["impulse_6d"][:3])))
+            all_y_contact.append(bool(tr.get("is_contact")))
+            gt_hyp = str(tr.get("expected_hypothesis", "unknown"))
+            if gt_hyp in HYPOTHESIS_TO_IDX:
+                temp_logits.append(raw_z)
+                temp_labels.append(HYPOTHESIS_TO_IDX[gt_hyp])
+
+        t_opt = fit_scalar_temperature(np_.vstack(temp_logits), temp_labels) if temp_logits else 1.0
+        if not all_logits:
+            return t_opt, 0.5
+        t_eff = max(float(t_opt), 1e-3)
+        probs = _softmax_rows(np_.vstack(all_logits) / t_eff)
+        p_imp_contact = probs[:, 0] + probs[:, 1] + probs[:, 2]
+        tau_opt = _select_contact_threshold(p_imp_contact, all_j_mag, all_y_contact)
+        return t_opt, tau_opt
 
     def fit(
         self,
@@ -1041,12 +1180,13 @@ class H0CalibratedEstimator(HybridPhysicsLearnedEstimator):
         np_ = _require_numpy()
         if val_trials is not None and len(val_trials) > 0:
             super().fit(train_trials, epochs=epochs, lr=lr)
-            t_opt = self._fit_temperature_on_trials(val_trials)
+            t_opt, tau_opt = self._fit_temperature_and_threshold_on_trials(val_trials)
             self._temperature = np_.float32(t_opt)
+            self._contact_threshold = np_.float32(tau_opt)
             return self
 
         # No explicit validation fold: fit 2-fold OOF logits for honest temperature estimation,
-        # then fit base weights on full train_trials.
+        # then fit base weights on full train_trials. Keep contact threshold at fallback 0.5.
         if len(train_trials) >= 12:
             tr_a, tr_b, _ = episode_disjoint_split(train_trials, train_frac=0.5, val_frac=0.5, seed=127)
             oof_logits = []
@@ -1076,6 +1216,7 @@ class H0CalibratedEstimator(HybridPhysicsLearnedEstimator):
             super().fit(train_trials, epochs=epochs, lr=lr)
             t_opt = self._fit_temperature_on_trials(train_trials)
             self._temperature = np_.float32(t_opt)
+        self._contact_threshold = np_.float32(0.5)
         return self
 
     def predict(self, trial: Mapping[str, object], *, modality_mask=(1.0, 1.0, 1.0)) -> dict[str, object]:
@@ -1086,11 +1227,12 @@ class H0CalibratedEstimator(HybridPhysicsLearnedEstimator):
             use_slam_prior=self.use_slam_prior, modality_mask=modality_mask,
         )
         temp = max(float(self._temperature) if self._temperature is not None else 1.0, 1e-3)
+        tau_contact = float(self._contact_threshold) if self._contact_threshold is not None else 0.5
         logits = self._raw_hypothesis_logits(bundle["physics_features"]) / temp
         p_hyp = _softmax_rows(logits[None, :])[0]
         top_hyp = HYPOTHESES[int(np_.argmax(p_hyp))]
         j_mag = float(np_.linalg.norm(bundle["impulse_6d"][:3]))
-        is_contact = bool(float(p_hyp[0] + p_hyp[1] + p_hyp[2]) >= 0.5 and j_mag >= 0.022)
+        is_contact = bool(float(p_hyp[0] + p_hyp[1] + p_hyp[2]) >= tau_contact and j_mag >= 0.022)
         origin, slam_act = _hypothesis_to_origin_and_slam(top_hyp, is_contact)
 
         logits_s = bundle["surface_features"].astype(np_.float64) @ self._w_surface.astype(np_.float64)
@@ -1121,6 +1263,7 @@ class H0CalibratedEstimator(HybridPhysicsLearnedEstimator):
             "region_probabilities": reg_probs,
             "impulse_6d": tuple(float(v) for v in bundle["impulse_6d"]),
             "temperature": temp,
+            "contact_threshold": round(tau_contact, 4),
             "inference_ms": (time.perf_counter() - t0) * 1e3,
         }
 
@@ -1154,12 +1297,37 @@ class H0DualBranchEstimator(H0CalibratedEstimator):
         super().__init__(use_slam_prior=use_slam_prior, windows=windows, body=body)
         self._w_sust = None  # (6,) FP32
         self._b_sust = None  # (1,) FP32
+        # Scalar FP32 operating-point sustained-branch threshold (replaces hardcoded 0.5f literal)
+        self._sust_threshold = 0.5
 
     @property
     def learned_param_count(self) -> int:
         base = super().learned_param_count
         extra = sum(a.size for a in (self._w_sust, self._b_sust) if a is not None)
         return base + int(extra)
+
+    @staticmethod
+    def _sust_mech_ok(ctx: Mapping[str, object], rel: Mapping[str, float] | None = None) -> bool:
+        """Mechanical guard for the acoustic-free sustained-contact branch.
+
+        When encoders are valid, requires ``quiet_cmd`` (``uncommanded_ind >= 0.5``) so
+        gentle driving / floor-roughness negatives (``uncommanded_ind == 0.15``) never
+        spuriously trigger sustained contact. When encoders are dropped, relaxes to
+        ``uncommanded_ind >= 0.20`` paired with stricter ``sust_mean_a >= 2.0`` so
+        encoder-dropout stress stays graceful.
+        """
+        if ctx["is_floor_bump"]:
+            return False
+        if float(ctx["j_sust_mag"]) < 0.045:
+            return False
+        has_enc = (
+            (float(rel["encoder"]) > 0.5)
+            if (rel is not None and "encoder" in rel)
+            else bool(ctx.get("has_encoder", True))
+        )
+        if has_enc:
+            return float(ctx["sust_mean_a"]) >= 1.6 and float(ctx["uncommanded_ind"]) >= 0.5
+        return float(ctx["sust_mean_a"]) >= 2.0 and float(ctx["uncommanded_ind"]) >= 0.20
 
     def _fit_sustained_branch(self, train_trials: Sequence[Mapping[str, object]]) -> None:
         np_ = _require_numpy()
@@ -1217,6 +1385,49 @@ class H0DualBranchEstimator(H0CalibratedEstimator):
         self._w_sust = w.astype(np_.float32)
         self._b_sust = np_.array([b], dtype=np_.float32)
 
+    def _calibrate_sustained_threshold_on_trials(
+        self,
+        val_trials: Sequence[Mapping[str, object]],
+    ) -> float:
+        np_ = _require_numpy()
+        temp = max(float(self._temperature) if self._temperature is not None else 1.0, 1e-3)
+        tau_contact = float(self._contact_threshold) if self._contact_threshold is not None else 0.5
+        imp_trigs = []
+        p_susts = []
+        mech_oks = []
+        y_contacts = []
+        y_susts = []
+        for tr in val_trials:
+            rel = {"imu": 1.0, "encoder": 1.0, "mic": 1.0, "map": 1.0 if self.use_slam_prior else 0.0}
+            bundle = extract_trial_physics_bundle(
+                tr, windows=self.windows, body=self.body, cad_grid=self.cad_grid,
+                use_slam_prior=self.use_slam_prior, modality_mask=(1.0, 1.0, 1.0),
+            )
+            ctx = _extract_sustained_and_temporal_context(
+                tr, bundle, windows=self.windows, body=self.body, cad_grid=self.cad_grid, rel=rel
+            )
+            logits = self._raw_hypothesis_logits(bundle["physics_features"]) / temp
+            p_hyp = _softmax_rows(logits[None, :])[0]
+            j_imp_mag = float(np_.linalg.norm(bundle["impulse_6d"][:3]))
+            p_imp_contact = float(p_hyp[0] + p_hyp[1] + p_hyp[2])
+            imp_trigs.append(bool(p_imp_contact >= tau_contact and j_imp_mag >= 0.022))
+            sust_z = float(
+                ctx["sust_features"].astype(np_.float64) @ self._w_sust.astype(np_.float64)
+                + float(self._b_sust[0])
+            )
+            p_susts.append(_sigmoid(sust_z))
+            mech_oks.append(self._sust_mech_ok(ctx, rel=rel))
+            is_c = bool(tr.get("is_contact"))
+            y_contacts.append(is_c)
+            y_susts.append(
+                is_c
+                and (
+                    str(tr.get("expected_hypothesis")) == "sustained_external_push"
+                    or float(tr.get("contact_duration_ms", 0.0)) >= 45.0
+                )
+            )
+        return _select_sustained_threshold(imp_trigs, p_susts, mech_oks, y_contacts, y_susts)
+
     def fit(
         self,
         train_trials: Sequence[Mapping[str, object]],
@@ -1225,8 +1436,14 @@ class H0DualBranchEstimator(H0CalibratedEstimator):
         epochs: int = 240,
         lr: float = 0.08,
     ) -> "H0DualBranchEstimator":
+        np_ = _require_numpy()
         super().fit(train_trials, val_trials=val_trials, epochs=epochs, lr=lr)
         self._fit_sustained_branch(train_trials)
+        if val_trials is not None and len(val_trials) > 0:
+            tau_s = self._calibrate_sustained_threshold_on_trials(val_trials)
+            self._sust_threshold = np_.float32(tau_s)
+        else:
+            self._sust_threshold = np_.float32(0.5)
         return self
 
     def _dual_branch_fuse(
@@ -1235,29 +1452,28 @@ class H0DualBranchEstimator(H0CalibratedEstimator):
         bundle: Mapping[str, object],
         ctx: Mapping[str, object],
         w_surf_eff,
+        *,
+        rel: Mapping[str, float] | None = None,
     ) -> dict[str, object]:
         np_ = _require_numpy()
         j_imp_mag = float(np_.linalg.norm(bundle["impulse_6d"][:3]))
         p_imp_contact = float(p_hyp[0] + p_hyp[1] + p_hyp[2])
-        imp_triggered = bool(p_imp_contact >= 0.5 and j_imp_mag >= 0.022)
+        tau_contact = float(self._contact_threshold) if self._contact_threshold is not None else 0.5
+        imp_triggered = bool(p_imp_contact >= tau_contact and j_imp_mag >= 0.022)
 
         # Acoustic-free sustained-contact branch
         sust_z = float(ctx["sust_features"].astype(np_.float64) @ self._w_sust.astype(np_.float64) + float(self._b_sust[0]))
         p_sust = _sigmoid(sust_z)
-        sust_mech_ok = (
-            (not ctx["is_floor_bump"])
-            and float(ctx["j_sust_mag"]) >= 0.045
-            and float(ctx["sust_mean_a"]) >= 1.6
-            and float(ctx["uncommanded_ind"]) >= 0.0
-        )
-        sust_triggered = bool(p_sust >= 0.5 and sust_mech_ok)
+        sust_mech_ok = self._sust_mech_ok(ctx, rel=rel)
+        tau_sust = float(self._sust_threshold) if self._sust_threshold is not None else 0.5
+        sust_triggered = bool(p_sust >= tau_sust and sust_mech_ok)
         is_contact = bool(imp_triggered or sust_triggered)
 
         p_hyp_adj = p_hyp.copy()
         use_sust_branch = False
         if sust_triggered and (
             (not imp_triggered)
-            or (float(ctx["pulse_ms"]) >= 42.0 and float(ctx["uncommanded_ind"]) > 0.5 and p_sust >= 0.55)
+            or (float(ctx["pulse_ms"]) >= 42.0 and float(ctx["uncommanded_ind"]) > 0.5 and p_sust >= max(0.55, tau_sust))
         ):
             use_sust_branch = True
             # Blend calibrated posterior toward sustained_external_push without collapsing calibration
@@ -1306,6 +1522,8 @@ class H0DualBranchEstimator(H0CalibratedEstimator):
             "detector_branch": branch,
             "p_impulsive_contact": round(p_imp_contact, 4),
             "p_sustained_contact": round(p_sust if sust_mech_ok else 0.0, 4),
+            "contact_threshold": round(tau_contact, 4),
+            "sustained_threshold": round(tau_sust, 4),
         }
 
     def predict(self, trial: Mapping[str, object], *, modality_mask=(1.0, 1.0, 1.0)) -> dict[str, object]:
@@ -1322,7 +1540,7 @@ class H0DualBranchEstimator(H0CalibratedEstimator):
         temp = max(float(self._temperature) if self._temperature is not None else 1.0, 1e-3)
         logits = self._raw_hypothesis_logits(bundle["physics_features"]) / temp
         p_hyp = _softmax_rows(logits[None, :])[0]
-        out = self._dual_branch_fuse(p_hyp, bundle, ctx, self._w_surface)
+        out = self._dual_branch_fuse(p_hyp, bundle, ctx, self._w_surface, rel=rel)
         out["temperature"] = temp
         out["inference_ms"] = (time.perf_counter() - t0) * 1e3
         return out
@@ -1415,6 +1633,54 @@ class H0ModalityGatedEstimator(H0DualBranchEstimator):
                     best_alpha = float(alpha_cand)
 
         self._alpha_unc = np_.array([best_alpha], dtype=np_.float32)
+
+        # Re-calibrate impulsive & sustained thresholds using sanitized modality-gated inference on val_trials
+        if val_trials is not None and len(val_trials) > 0:
+            p_imp_list = []
+            j_imp_list = []
+            p_sust_list = []
+            mech_ok_list = []
+            y_contact_list = []
+            y_sust_list = []
+            for tr in val_trials:
+                clean_tr, rel = sanitize_and_assess_modalities(tr)
+                if rel["imu"] <= 1e-6:
+                    continue
+                b = extract_trial_physics_bundle(
+                    clean_tr, windows=self.windows, body=self.body, cad_grid=self.cad_grid,
+                    use_slam_prior=bool(self.use_slam_prior and rel["map"] > 0.5),
+                    modality_mask=(rel["imu"], rel["encoder"], rel["mic"]),
+                )
+                ctx = _extract_sustained_and_temporal_context(
+                    clean_tr, b, windows=self.windows, body=self.body, cad_grid=self.cad_grid, rel=rel
+                )
+                t_eff = self._effective_temperature(rel)
+                logits = self._raw_hypothesis_logits(b["physics_features"], reliability=rel) / t_eff
+                p_hyp = _softmax_rows(logits[None, :])[0]
+                p_imp_list.append(float(p_hyp[0] + p_hyp[1] + p_hyp[2]))
+                j_imp_list.append(float(np_.linalg.norm(b["impulse_6d"][:3])))
+                sust_z = float(
+                    ctx["sust_features"].astype(np_.float64) @ self._w_sust.astype(np_.float64)
+                    + float(self._b_sust[0])
+                )
+                p_sust_list.append(_sigmoid(sust_z))
+                mech_ok_list.append(self._sust_mech_ok(ctx, rel=rel))
+                is_c = bool(tr.get("is_contact"))
+                y_contact_list.append(is_c)
+                y_sust_list.append(
+                    is_c
+                    and (
+                        str(tr.get("expected_hypothesis")) == "sustained_external_push"
+                        or float(tr.get("contact_duration_ms", 0.0)) >= 45.0
+                    )
+                )
+            if p_imp_list:
+                tau_c = _select_contact_threshold(p_imp_list, j_imp_list, y_contact_list)
+                self._contact_threshold = np_.float32(tau_c)
+                imp_trigs = [bool(p >= tau_c and j >= 0.022) for p, j in zip(p_imp_list, j_imp_list)]
+                tau_s = _select_sustained_threshold(imp_trigs, p_sust_list, mech_ok_list, y_contact_list, y_sust_list)
+                self._sust_threshold = np_.float32(tau_s)
+
         return self
 
     def _gated_surface_weights(self, rel: Mapping[str, float]):
@@ -1493,7 +1759,7 @@ class H0ModalityGatedEstimator(H0DualBranchEstimator):
         p_hyp = _softmax_rows(logits[None, :])[0]
 
         w_surf_eff = self._gated_surface_weights(rel)
-        out = self._dual_branch_fuse(p_hyp, bundle, ctx, w_surf_eff)
+        out = self._dual_branch_fuse(p_hyp, bundle, ctx, w_surf_eff, rel=rel)
         out["modality_reliability"] = dict(rel)
         out["temperature"] = round(t_eff, 4)
         out["inference_ms"] = (time.perf_counter() - t0) * 1e3
@@ -1667,16 +1933,14 @@ class H0TemporalResidualEstimator(H0ModalityGatedEstimator):
             f"H0.4 learned params {self.learned_param_bytes} B exceed <2 KiB budget ({H0_4_MAX_LEARNED_BYTES} B)"
         )
 
-        # Re-calibrate post-hoc scalar temperature on validation fold with residual logits included
+        # Re-calibrate post-hoc scalar temperature & decision thresholds on validation fold with residual logits included
         if val_trials is not None and len(val_trials) > 0:
             val_z = []
             val_y = []
+            val_eval_rows = []
             for tr in val_trials:
-                gt_hyp = str(tr.get("expected_hypothesis", "unknown"))
-                if gt_hyp not in HYPOTHESIS_TO_IDX:
-                    continue
                 clean_tr, rel = sanitize_and_assess_modalities(tr)
-                if rel["imu"] <= 0.0:
+                if rel["imu"] <= 1e-6:
                     continue
                 b = extract_trial_physics_bundle(
                     clean_tr, windows=self.windows, body=self.body, cad_grid=self.cad_grid,
@@ -1687,10 +1951,51 @@ class H0TemporalResidualEstimator(H0ModalityGatedEstimator):
                     clean_tr, b, windows=self.windows, body=self.body, cad_grid=self.cad_grid, rel=rel
                 )
                 d_hyp, _ = self._temporal_residuals(ctx["temporal_summary"])
-                val_z.append(self._raw_hypothesis_logits(b["physics_features"], reliability=rel) + d_hyp)
-                val_y.append(HYPOTHESIS_TO_IDX[gt_hyp])
+                raw_z = self._raw_hypothesis_logits(b["physics_features"], reliability=rel) + d_hyp
+                gt_hyp = str(tr.get("expected_hypothesis", "unknown"))
+                if gt_hyp in HYPOTHESIS_TO_IDX:
+                    val_z.append(raw_z)
+                    val_y.append(HYPOTHESIS_TO_IDX[gt_hyp])
+                sust_z = float(
+                    ctx["sust_features"].astype(np_.float64) @ self._w_sust.astype(np_.float64)
+                    + float(self._b_sust[0])
+                )
+                is_c = bool(tr.get("is_contact"))
+                is_s = is_c and (
+                    gt_hyp == "sustained_external_push" or float(tr.get("contact_duration_ms", 0.0)) >= 45.0
+                )
+                val_eval_rows.append((
+                    raw_z,
+                    rel,
+                    float(np_.linalg.norm(b["impulse_6d"][:3])),
+                    _sigmoid(sust_z),
+                    self._sust_mech_ok(ctx, rel=rel),
+                    is_c,
+                    is_s,
+                ))
             if val_z:
                 self._temperature = np_.float32(fit_scalar_temperature(np_.vstack(val_z), val_y))
+            if val_eval_rows:
+                p_imp_list = []
+                j_imp_list = []
+                p_sust_list = []
+                mech_ok_list = []
+                y_contact_list = []
+                y_sust_list = []
+                for raw_z, rel, j_mag, p_s, m_ok, is_c, is_s in val_eval_rows:
+                    t_eff = self._effective_temperature(rel)
+                    p_hyp = _softmax_rows((raw_z / t_eff)[None, :])[0]
+                    p_imp_list.append(float(p_hyp[0] + p_hyp[1] + p_hyp[2]))
+                    j_imp_list.append(j_mag)
+                    p_sust_list.append(p_s)
+                    mech_ok_list.append(m_ok)
+                    y_contact_list.append(is_c)
+                    y_sust_list.append(is_s)
+                tau_c = _select_contact_threshold(p_imp_list, j_imp_list, y_contact_list)
+                self._contact_threshold = np_.float32(tau_c)
+                imp_trigs = [bool(p >= tau_c and j >= 0.022) for p, j in zip(p_imp_list, j_imp_list)]
+                tau_s = _select_sustained_threshold(imp_trigs, p_sust_list, mech_ok_list, y_contact_list, y_sust_list)
+                self._sust_threshold = np_.float32(tau_s)
 
         return self
 
@@ -1736,7 +2041,7 @@ class H0TemporalResidualEstimator(H0ModalityGatedEstimator):
         w_surf_eff = np_.clip(w_base + d_surf * active_mask, 0.0, 6.0)
         w_surf_eff[0] = max(w_surf_eff[0], 0.85 * rel["imu"])
 
-        out = self._dual_branch_fuse(p_hyp, bundle, ctx, w_surf_eff)
+        out = self._dual_branch_fuse(p_hyp, bundle, ctx, w_surf_eff, rel=rel)
         out["modality_reliability"] = dict(rel)
         out["temperature"] = round(t_eff, 4)
         out["inference_ms"] = (time.perf_counter() - t0) * 1e3
