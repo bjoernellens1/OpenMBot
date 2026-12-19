@@ -8,8 +8,9 @@
 #include "esp_err.h"
 
 // CyberPi onboard IMU (I2C 0x69, MPU-6050-compatible register map) on the board_io bus.
-// The chip does the preprocessing: DLPF, 200 Hz sample-rate divider, +/-500 dps gyro range and
-// an on-chip FIFO of accel+gyro samples that the task drains every 20 ms. If the FIFO does not
+// The chip does the preprocessing: DLPF, 200 Hz sample-rate divider, +/-500 dps gyro range,
+// OPENMBOT_IMU_ACCEL_FS_G accel range (default +/-8 g, verified by read-back in accel_cfg and
+// accel_lsb_per_g), and an on-chip FIFO of accel+gyro samples that the task drains every 20 ms. If the FIFO does not
 // deliver, configure() retries after a DEVICE_RESET and the task then falls back to direct 0x43 gyro reads at
 // 100 Hz (mode IMU_MODE_DIRECT) while retrying the FIFO in the background (imu_fifo_policy.h).
 enum { IMU_MODE_NONE = 0, IMU_MODE_FIFO = 1, IMU_MODE_DIRECT = 2 };
