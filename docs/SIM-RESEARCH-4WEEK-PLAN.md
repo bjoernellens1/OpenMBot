@@ -6,7 +6,7 @@
 
 Physical mBot2 hardware is unavailable for approximately four weeks (mid-December to mid-January). Rather than pausing progress or extrapolating unverified simulation numbers into physical claims, this plan coordinates two simulation workstreams to maximize scientific leverage while explicitly quantifying, bounding, and prioritizing sim-to-real uncertainty for immediate mid-January bench collapse.
 
-### Accurate Maturity Snapshot (as of `main` @ `5196add`)
+### Accurate Maturity Snapshot (as of `main` @ `426ca56`, Milestone 4 Frozen)
 
 | Component | Status | Repo Evidence / Modules |
 |---|---|---|
@@ -15,14 +15,16 @@ Physical mBot2 hardware is unavailable for approximately four weeks (mid-Decembe
 | Zero-assistance virtual-hand release & paired controls (P1b) | **Implemented & merged** | [`sim/mujoco/ball_release.py`](../sim/mujoco/ball_release.py) |
 | Body-fixed ribs, asphericity, valve imbalance, anisotropic friction & coherent randomization (P2a) | **Implemented & merged** (PR #195) | [`sim/mujoco/ball_surface.py`](../sim/mujoco/ball_surface.py), [`sim/mujoco/ball_randomization.py`](../sim/mujoco/ball_randomization.py) |
 | Pressurized spherical shell reference in MuJoCo Flex (P2b) | **Implemented & merged** (PR #196) | [`sim/mujoco/ball_flex_reference.py`](../sim/mujoco/ball_flex_reference.py) |
-| MAP-Elites dynamic bouncing strategy search & fine-step held-out validation (P3) | **Implemented & merged** (PR #197; large-scale discovery campaign pending) | [`sim/mujoco/ball_map_elites.py`](../sim/mujoco/ball_map_elites.py) |
-| B5 closed-loop distillation, symbolic regression & C99 FP32 kernel (P4) | **Implemented & merged** (PR #198) | [`sim/mujoco/ball_distill.py`](../sim/mujoco/ball_distill.py), [`firmware/core/ball_policy_fp32.c`](../firmware/core/ball_policy_fp32.c), [`firmware/core/ball_policy_fp32.h`](../firmware/core/ball_policy_fp32.h) |
-| MAP-Elites validated finalist -> B5 FP32 distillation & acceptance gates | **Implemented & merged** (PR #199, `5196add`) | [`sim/mujoco/ball_distill.py`](../sim/mujoco/ball_distill.py), [`tests/test_ball_distill.py`](../tests/test_ball_distill.py) |
-| Sim-to-real uncertainty, cross-physics & sensitivity audit harness | **Implemented in code** (this PR) | [`sim/mujoco/sim_to_real_audit.py`](../sim/mujoco/sim_to_real_audit.py), [`tests/test_sim_to_real_audit.py`](../tests/test_sim_to_real_audit.py) |
+| MAP-Elites dynamic bouncing strategy search & fine-step held-out validation (P3) | **Frozen (M4)** (16-worker archive + `dt = 0.5 ms` finalists) | [`sim/mujoco/ball_map_elites.py`](../sim/mujoco/ball_map_elites.py), [`docs/evidence/2026-12-19-m4-freeze/ball_map_elites.json`](evidence/2026-12-19-m4-freeze/ball_map_elites.json) |
+| B5 closed-loop distillation, symbolic regression & C99 FP32 kernel (P4, PRs #198–#199) | **Frozen (M4)** (26-candidate ablation + exported C99 header) | [`sim/mujoco/ball_distill.py`](../sim/mujoco/ball_distill.py), [`firmware/core/ball_policy_fp32.{c,h}`](../firmware/core/ball_policy_fp32.c), [`docs/evidence/2026-12-19-m4-freeze/ball_distill_b5_summary.json`](evidence/2026-12-19-m4-freeze/ball_distill_b5_summary.json) |
+| Sim-to-real uncertainty, cross-physics & sensitivity audit harness (PR #201) | **Frozen (M4)** (`0.055%` dt convergence; #1 risk = rib anisotropy) | [`sim/mujoco/sim_to_real_audit.py`](../sim/mujoco/sim_to_real_audit.py), [`docs/evidence/2026-12-19-m4-freeze/ball_cross_physics_audit.json`](evidence/2026-12-19-m4-freeze/ball_cross_physics_audit.json) |
+| Matched multi-seed `B0–B3` impact-aware ball ablation (PRs #203, #209) | **Frozen (M4)** (`B0` leads multi-seed; `B3` privileged upper bound) | [`sim/mujoco/ball_impact_ablation.py`](../sim/mujoco/ball_impact_ablation.py), [`docs/evidence/2026-12-19-m4-freeze/ball_b0_b3_multiseed_summary.json`](evidence/2026-12-19-m4-freeze/ball_b0_b3_multiseed_summary.json) |
+| 6D multimodal impact sensing, `H0.1–H0.4`, `N=1,000` MuJoCo scaling & `H7` ESKF/SLAM (PRs #200, #202, #204, #207, #208, #210) | **Frozen (M4)** (`H0.1–H0.4` FPR `17.7%–19.6%`, `4.44 cm` loc, `31.9°` dir, `0.022–0.026` ECE) | [`openmbot/impact_h0_variants.py`](../openmbot/impact_h0_variants.py), [`sim/mujoco/impact_scaling_benchmark.py`](../sim/mujoco/impact_scaling_benchmark.py), [`openmbot/ground_eskf.py`](../openmbot/ground_eskf.py), [`openmbot/slam.py`](../openmbot/slam.py) |
+| Native C99 FP32 `H0` kernel, `±8 g` IMU range support & real Xtensa LX6 static ELF audit (PRs #205, #206) | **Frozen (M4)** (`impact_h0_fp32.o`: `13.2 KiB` Flash `-Os`, `5.7 KiB` RAM; `ball_policy_fp32.o`: `1.28 KiB` Flash `-Os`) | [`firmware/core/impact_h0_fp32.{c,h}`](../firmware/core/impact_h0_fp32.c), [`firmware/core/drivers/imu_range.h`](../firmware/core/drivers/imu_range.h), [`scripts/audit_xtensa_fp32.py`](../scripts/audit_xtensa_fp32.py), [`docs/evidence/2026-12-19-m4-freeze/xtensa_lx6_footprint.json`](evidence/2026-12-19-m4-freeze/xtensa_lx6_footprint.json) |
 | Physical contact & braking direct-register IMU recordings | **Measured on hardware** (Dec 16 bench) | [`docs/evidence/2026-12-16/`](evidence/2026-12-16/README.md), [`scripts/replay_impacts.py`](../scripts/replay_impacts.py) |
 | Deformable ball physics calibration | **Calibration-pending** (`assumed` / Flex-`fitted` only) | Awaits mid-Jan P0 passive bench captures |
 | Real-world autonomous ball balancing | **Unvalidated** (no actuation authorization) | Deferred to post-bench hardware qualification |
-| Original CyberPi ESP32 LX6 inference profiling | **Pending hardware** (`pending_disarmed_board_replay_chassis_off_mocked_motors`) | Host C99 timing is non-authoritative for LX6 cycles |
+| Original CyberPi ESP32 LX6 runtime cycle profiling | **Pending hardware** (`pending_disarmed_board_replay_chassis_off_mocked_motors`) | Static Xtensa ELF measured; runtime cycles require physical board |
 
 ---
 
@@ -166,19 +168,19 @@ When the physical mBot2 becomes available in mid-January, **do not run powered b
 
 ## 8. 11-Item Mid-January Readiness Checklist
 
-| # | Readiness Item | Stream | Current Status (as of `5196add` + this PR) | Evidence / Artifact |
+| # | Readiness Item | Stream | Current Status (as of `426ca56`, M4 Frozen) | Evidence / Artifact |
 |---:|---|---|---|---|
-| 1 | Physics & contact qualification (coupled 5-mode elastic, Flex shell reference, energy passivity, timestep convergence) | `#151` | **Implemented in code** (full M1 sweep pending) | `ball_elastic.py`, `ball_compliance.py`, `ball_flex_reference.py` |
-| 2 | Zero-assistance virtual-hand release & paired motors-off / open-loop controls | `#151` | **Implemented in code** | `ball_release.py`, `tests/test_ball_release.py` |
-| 3 | Coherent domain randomization with disjoint `held_out_instances` and `held_out_releases` | `#151` | **Implemented in code** | `ball_randomization.py`, `tests/test_ball_surface.py` |
-| 4 | MAP-Elites 4-family dynamic strategy discovery & fine-step held-out finalist validation | `#151` | **Implemented in code** (M2 large-scale discovery campaign pending) | `ball_map_elites.py`, `tests/test_ball_map_elites.py` |
-| 5 | MAP-Elites -> B5 closed-loop native C99 FP32 distillation & acceptance gates (PR #199) | `#151` | **Implemented & merged** (`5196add`) | `ball_distill.py`, `firmware/core/ball_policy_fp32.{c,h}` |
-| 6 | Cross-physics generalization (`rigid`/`compliant`/`elastic`/`flex_calibrated`) & sensitivity audit harness | `#151` | **Implemented in code** (this PR) | `sim/mujoco/sim_to_real_audit.py`, `tests/test_sim_to_real_audit.py` |
-| 7 | Impact-aware balancing features using ONLY estimated stock-sensor signals (no privileged MuJoCo contact truth) | `#151` / `#127` | **Partial** (`contact_ema` + phase features in `TemporalFeatureBuffer`; full M3 impact-feature ablation pending) | `ball_distill.py` (`TemporalFeatureBuffer`) |
-| 8 | Measurement-conditioned 6D impact simulation, procedural playground & estimator ablations | `#127` | **In progress (parallel workstream)** | Tracked separately under `#127` |
-| 9 | Milestone 4 experiment freeze pack (pinned finalist policies, C99 headers, impact estimators, audit JSONs) | `#151` / `#127` | **Pending M4 freeze** | Scheduled for Milestone 4 (8–14 Jan) |
-| 10 | Passive bench calibration & synchronized recording workflow ready (`ball_sysid.py`, `PHYSICAL.md`, `replay_impacts.py`) | `#151` / `#127` | **Implemented in code** (bench capture pending mid-Jan) | `BALL-PASSIVE-MEASUREMENT.md`, `PHYSICAL.md`, `ball_sysid.py` |
-| 11 | Physical metrology, sim-to-real error verification & disarmed ESP32 LX6 board profiling | `#151` / `#127` | **Pending hardware** (`deferred_until_mid_january_hardware_available`) | Scheduled for Milestone 5 (from mid-Jan) |
+| 1 | Physics & contact qualification (coupled 5-mode elastic, Flex shell reference, energy passivity, timestep convergence) | `#151` | **Complete & frozen (M4)** (`0.055%` dt convergence) | `ball_elastic.py`, `ball_flex_reference.py`, [`ball_cross_physics_audit.json`](evidence/2026-12-19-m4-freeze/ball_cross_physics_audit.json) |
+| 2 | Zero-assistance virtual-hand release & paired motors-off / open-loop controls | `#151` | **Complete & frozen (M4)** (`zero_assistance_verified_all: true`) | `ball_release.py`, `tests/test_ball_release.py` |
+| 3 | Coherent domain randomization with disjoint `held_out_instances` and `held_out_releases` | `#151` | **Complete & frozen (M4)** | `ball_randomization.py`, `tests/test_ball_surface.py` |
+| 4 | MAP-Elites 4-family dynamic strategy discovery & fine-step held-out finalist validation | `#151` | **Complete & frozen (M4)** (16-worker archive, 3 fine-step finalists) | `ball_map_elites.py`, [`ball_map_elites.json`](evidence/2026-12-19-m4-freeze/ball_map_elites.json) |
+| 5 | MAP-Elites -> B5 closed-loop native C99 FP32 distillation & acceptance gates (PRs #198–#199) | `#151` | **Complete & frozen (M4)** (`48 B` symbolic / `120 B` linear / `3.9 KiB` 100 ms MLP) | `ball_distill.py`, `ball_policy_fp32.{c,h}`, [`ball_distill_b5_summary.json`](evidence/2026-12-19-m4-freeze/ball_distill_b5_summary.json) |
+| 6 | Cross-physics generalization (`rigid`/`compliant`/`elastic`/`flex_calibrated`) & sensitivity audit | `#151` | **Complete & frozen (M4)** (#1 risk = rib anisotropy `-22.1%`) | `sim_to_real_audit.py`, [`ball_cross_physics_audit.json`](evidence/2026-12-19-m4-freeze/ball_cross_physics_audit.json) |
+| 7 | Impact-aware balancing features (`B0–B3` multi-seed ablation using ONLY stock-sensor signals) | `#151` / `#127` | **Complete & frozen (M4)** (honest multi-seed result: `B0` leads `B1/B2/B3`) | `ball_impact_ablation.py`, [`ball_b0_b3_multiseed_summary.json`](evidence/2026-12-19-m4-freeze/ball_b0_b3_multiseed_summary.json) |
+| 8 | Measurement-conditioned 6D impact simulation, `N=1,000` continuous-contact scaling, `H0.1–H0.4`, C99 kernel & `H7` ESKF/SLAM | `#127` | **Complete & frozen (M4)** (`17.7%–19.6%` FPR, `4.44 cm`, `31.9°`, `13.2 KiB` Xtensa `-Os`) | `impact_h0_variants.py`, `impact_scaling_benchmark.py`, `impact_h0_fp32.{c,h}`, [`impact_scaling_m2_m4.json`](evidence/2026-12-19-m4-freeze/impact_scaling_m2_m4.json) |
+| 9 | Milestone 4 experiment freeze pack (pinned SHA, C99 headers, Xtensa LX6 ELF audit, scaled JSONs) | `#151` / `#127` | **Complete & frozen (M4)** | [`docs/evidence/2026-12-19-m4-freeze/`](evidence/2026-12-19-m4-freeze/README.md) |
+| 10 | Passive bench calibration, `±8 g` IMU range support & synchronized recording workflow ready | `#151` / `#127` | **Complete in code (M4)** (bench capture pending mid-Jan) | `BALL-PASSIVE-MEASUREMENT.md`, `PHYSICAL.md`, `ball_sysid.py`, `imu_range.h`, `imu.c` |
+| 11 | Physical metrology, sim-to-real error verification & disarmed ESP32 LX6 runtime cycle profiling | `#151` / `#127` | **Pending hardware** (`deferred_until_mid_january_hardware_available`) | Scheduled for Milestone 5 (from mid-Jan) |
 
 ---
 
