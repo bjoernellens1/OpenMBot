@@ -38,6 +38,14 @@ foreach(calibration IN ITEMS OPENMBOT_ODOMETRY_TRACK_MM OPENMBOT_GYRO_YAW_SCALE)
     endif()
 endforeach()
 
+if(NOT "$ENV{OPENMBOT_IMU_ACCEL_FS_G}" STREQUAL "")
+    set(value "$ENV{OPENMBOT_IMU_ACCEL_FS_G}")
+    if(NOT value MATCHES "^(2|4|8|16)$")
+        message(FATAL_ERROR "OPENMBOT_IMU_ACCEL_FS_G must be one of 2, 4, 8, or 16")
+    endif()
+    target_compile_definitions(usermod_openmbot_core INTERFACE "OPENMBOT_IMU_ACCEL_FS_G=${value}")
+endif()
+
 if("$ENV{OPENMBOT_SIM_ODOMETRY}" STREQUAL "1")
     if(NOT "$ENV{OPENMBOT_SIM_MOTION}" STREQUAL "1")
         message(FATAL_ERROR "OPENMBOT_SIM_ODOMETRY requires simulated motion")
@@ -205,4 +213,18 @@ if("$ENV{OPENMBOT_SLAM}" STREQUAL "1")
         ${CMAKE_CURRENT_LIST_DIR}/slam/slam_svc.c
         ${CMAKE_CURRENT_LIST_DIR}/slam/slam_task.c)
     target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/slam)
+endif()
+
+# Opt-in C99 FP32 H0 6D impact estimator kernel (off by default; default build unchanged).
+if("$ENV{OPENMBOT_IMPACT_H0}" STREQUAL "1")
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_IMPACT_H0=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_IMPACT_H0=1)
+    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/impact_h0_fp32.c)
+endif()
+
+# Opt-in C99 FP32 ball-balance student inference kernel (off by default; default build unchanged).
+if("$ENV{OPENMBOT_BALL_POLICY}" STREQUAL "1")
+    target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_BALL_POLICY=1)
+    list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_BALL_POLICY=1)
+    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/ball_policy_fp32.c)
 endif()
