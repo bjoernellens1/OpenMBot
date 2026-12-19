@@ -14,6 +14,7 @@ pytest.importorskip("trimesh")
 pytest.importorskip("scipy")
 
 from sim.mujoco.impact_scaling_benchmark import (
+    generate_continuous_contact_dataset,
     run_imu_rate_sweep,
     run_scaling_study,
 )
@@ -99,3 +100,61 @@ def test_mujoco_continuous_contact_scaling_study_h0_variants_vs_c3_l1():
         for tag in ("mic_dropped", "encoder_dropped", "imu_dropped"):
             assert stress[tag]["all_finite"] is True
         assert stress["imu_dropped"]["fpr"] == 0.0
+
+
+def test_parallel_workers_deterministic_parity():
+    import numpy as np
+
+    sweep_1 = run_imu_rate_sweep(
+        rates_hz=(200.0,),
+        accel_ranges_g=(8.0,),
+        n_positive=4,
+        n_negative=4,
+        seed=127,
+        evidence_dir=EVIDENCE_DIR,
+        workers=1,
+    )
+    sweep_2 = run_imu_rate_sweep(
+        rates_hz=(200.0,),
+        accel_ranges_g=(8.0,),
+        n_positive=4,
+        n_negative=4,
+        seed=127,
+        evidence_dir=EVIDENCE_DIR,
+        workers=2,
+    )
+    assert sweep_1 == sweep_2
+    r1 = sweep_1["results"][0]
+    r2 = sweep_2["results"][0]
+    for key in ("tpr", "fpr", "localization_error_mean_cm", "direction_error_mean_deg"):
+        assert r1[key] == r2[key]
+
+    ds_1 = generate_continuous_contact_dataset(
+        12,
+        seed=127,
+        imu_rate_hz=200.0,
+        accel_range_g=8.0,
+        evidence_dir=EVIDENCE_DIR,
+        workers=1,
+    )
+    ds_2 = generate_continuous_contact_dataset(
+        12,
+        seed=127,
+        imu_rate_hz=200.0,
+        accel_range_g=8.0,
+        evidence_dir=EVIDENCE_DIR,
+        workers=2,
+    )
+    assert len(ds_1) == len(ds_2) == 12
+    for ep1, ep2 in zip(ds_1, ds_2):
+        for key in (
+            "episode_id",
+            "trial_id",
+            "is_contact",
+            "expected_hypothesis",
+            "contact_point_body_m",
+            "impulse_6d",
+        ):
+            assert ep1[key] == ep2[key]
+        for arr_key in ("t_s", "accel_imu", "gyro", "audio"):
+            assert np.array_equal(ep1[arr_key], ep2[arr_key])
