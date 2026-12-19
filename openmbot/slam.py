@@ -27,6 +27,7 @@ blocks between survivors (reference counted) and a particle copies a block only 
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -224,6 +225,7 @@ class GridSlam:
         self._t = None
         self._scan = None
         self._sweeping = False
+        self._last_impact_obstacle_s = None
 
     # -- memory --------------------------------------------------------------------------------------------------
     def memory(self):
@@ -339,6 +341,136 @@ class GridSlam:
         self._normalise()
         if self.neff() < self.n / 2:
             self._resample()
+
+    def observe_impact_event(
+        self,
+        event,
+        *,
+        min_confidence=0.60,
+        occ_log_odds=0.85,
+        pos_inflate_m=0.05,
+        yaw_inflate_rad=0.10,
+        refractory_s=0.20,
+        now_s=None,
+    ):
+        """Apply a fail-closed, bounded particle-filter response to a 6D impact event.
+
+        Supports both explicit H7 event dicts/objects (``detected``, ``slam_action`` in
+        ``{"add_obstacle_evidence", "inflate_pose_uncertainty", "ignore"}``,
+        ``confidence``, ``contact_xyz_body_m``, ``linear_impulse_ns``,
+        ``angular_impulse_nms``, optional ``event_time_s``) and direct outputs from
+        :mod:`openmbot.impact_estimators` / :mod:`openmbot.impact_h0_variants` /
+        :mod:`openmbot.impact_6d`.
+
+        - ``add_obstacle_evidence``: stamps bounded occupied log-odds evidence at the
+          particle-projected world contact cell using copy-on-write ``_own()``, subject
+          to a refractory cooldown (``refractory_s``) when timestamps are supplied.
+        - ``inflate_pose_uncertainty``: NEVER writes to the map; applies bounded
+          zero-mean Gaussian pose roughening so ``spread()`` increases and can trigger
+          ``SweepPlanner.update()`` to re-localize.
+        - Anything ignored, below ``min_confidence``, missing required fields, or
+          containing non-finite scalars fails cleanly closed with zero mutations.
+        """
+        min_confidence = float(min_confidence)
+        occ_log_odds = float(occ_log_odds)
+        pos_inflate_m = float(pos_inflate_m)
+        yaw_inflate_rad = float(yaw_inflate_rad)
+        refractory_s = float(refractory_s)
+        if (
+            not math.isfinite(min_confidence) or not (0.0 <= min_confidence <= 1.0)
+            or not math.isfinite(occ_log_odds) or occ_log_odds < 0.0
+            or not math.isfinite(pos_inflate_m) or pos_inflate_m < 0.0
+            or not math.isfinite(yaw_inflate_rad) or yaw_inflate_rad < 0.0
+            or not math.isfinite(refractory_s) or refractory_s < 0.0
+        ):
+            raise ValueError("impact observation tuning parameters must be finite and non-negative")
+
+        ts = None
+        if now_s is not None:
+            try:
+                ts = float(now_s)
+            except (TypeError, ValueError):
+                return {"applied": False, "action": "ignore", "reason": "invalid_time", "cells_updated": 0}
+            if not math.isfinite(ts):
+                return {"applied": False, "action": "ignore", "reason": "non_finite_time", "cells_updated": 0}
+
+        parsed, reason = _parse_impact_event(event, min_confidence=min_confidence)
+        if parsed is None:
+            return {"applied": False, "action": "ignore", "reason": reason, "cells_updated": 0}
+
+        if ts is None:
+            ts = parsed["event_time_s"]
+
+        action = parsed["action"]
+        conf = parsed["confidence"]
+
+        if action == "add_obstacle_evidence":
+            pt_xy = parsed["contact_xy_body_m"]
+            if pt_xy is None:
+                return {"applied": False, "action": "ignore", "reason": "missing_contact_point", "cells_updated": 0}
+
+            if (
+                ts is not None
+                and refractory_s > 0.0
+                and self._last_impact_obstacle_s is not None
+                and 0.0 <= (ts - self._last_impact_obstacle_s) < refractory_s
+            ):
+                return {"applied": False, "action": "ignore", "reason": "refractory_cooldown", "cells_updated": 0}
+
+            cx_b, cy_b = pt_xy
+            c = np.cos(self.poses[:, 2])
+            s = np.sin(self.poses[:, 2])
+            wx = self.poses[:, 0] + c * cx_b - s * cy_b
+            wy = self.poses[:, 1] + s * cx_b + c * cy_b
+            cx, cy = self._cells(wx, wy)
+            ok = self._inside(cx, cy)
+            pid_ok = np.flatnonzero(ok)
+            if not len(pid_ok):
+                return {"applied": False, "action": "ignore", "reason": "out_of_bounds", "cells_updated": 0}
+
+            cx_ok, cy_ok = cx[pid_ok], cy[pid_ok]
+            bx_ok, by_ok = (cx_ok >> 4) - self.bx0, (cy_ok >> 4) - self.by0
+            # Each pid_ok entry is unique, so (pid_ok, bx_ok, by_ok) pairs are unique for _own().
+            self._own(pid_ok, bx_ok, by_ok)
+            delta = float(min(0.85, occ_log_odds * conf))
+            if delta > 0.0:
+                slots = self.tab[pid_ok, by_ok, bx_ok]
+                ly, lx = cy_ok & 15, cx_ok & 15
+                self.pool[slots, ly, lx] = np.clip(self.pool[slots, ly, lx] + delta, -L_CLAMP, L_CLAMP)
+
+            if ts is not None:
+                self._last_impact_obstacle_s = ts
+
+            w = self.weights()
+            wx_mean = float(w @ wx)
+            wy_mean = float(w @ wy)
+            return {
+                "applied": True,
+                "action": "add_obstacle_evidence",
+                "cells_updated": int(len(pid_ok)),
+                "delta_log_odds": delta,
+                "world_contact_xy_mean": (wx_mean, wy_mean),
+            }
+
+        # action == "inflate_pose_uncertainty": NEVER write to the map; roughen poses only.
+        pos_std = min(0.08, pos_inflate_m * conf)
+        yaw_std = min(0.15, yaw_inflate_rad * conf)
+        if pos_std > 0.0:
+            dxy = self.rng.normal(0.0, pos_std, (self.n, 2))
+            if self.n > 1:
+                dxy -= dxy.mean(axis=0, keepdims=True)
+            self.poses[:, 0:2] += dxy
+        if yaw_std > 0.0:
+            dyaw = self.rng.normal(0.0, yaw_std, self.n)
+            if self.n > 1:
+                dyaw -= dyaw.mean()
+            self.poses[:, 2] = wrap(self.poses[:, 2] + dyaw)
+        return {
+            "applied": True,
+            "action": "inflate_pose_uncertainty",
+            "cells_updated": 0,
+            "spread_after": self.spread(),
+        }
 
     # -- motion ------------------------------------------------------------------------------------------------
     def _move(self, t, odom):
@@ -622,3 +754,126 @@ class GridSlam:
         sm._export(keys)
         sm.rev += 1
         return sm
+
+
+_MISSING = object()
+_IMPACT_ACTION_ALIASES = {
+    "add_obstacle_evidence": "add_obstacle_evidence",
+    "update_static_map_and_uncertainty": "add_obstacle_evidence",
+    "inflate_pose_uncertainty": "inflate_pose_uncertainty",
+    "inflate_pose_uncertainty_only": "inflate_pose_uncertainty",
+    "ignore": "ignore",
+    "none": "ignore",
+}
+
+
+def _event_field(event, key):
+    if isinstance(event, Mapping):
+        return event.get(key, _MISSING)
+    return getattr(event, key, _MISSING)
+
+
+def _all_finite(val):
+    try:
+        arr = np.asarray(val, dtype=float)
+    except (TypeError, ValueError):
+        return False
+    return arr.size > 0 and bool(np.all(np.isfinite(arr)))
+
+
+def _parse_impact_event(event, *, min_confidence):
+    """Normalize and validate an impact event dict/dataclass; fail closed on any issue."""
+    if event is None:
+        return None, "missing_event"
+
+    detected = _event_field(event, "detected")
+    if detected is _MISSING:
+        detected = _event_field(event, "is_contact")
+    if detected is _MISSING or not bool(detected):
+        return None, "not_detected"
+
+    raw_action = _event_field(event, "slam_action")
+    if raw_action is _MISSING or raw_action is None:
+        return None, "ignore_action"
+    if not isinstance(raw_action, str):
+        return None, "invalid_action"
+    action = _IMPACT_ACTION_ALIASES.get(raw_action)
+    if action is None:
+        return None, "unknown_action"
+    if action == "ignore":
+        return None, "ignore_action"
+
+    raw_conf = _event_field(event, "confidence")
+    if raw_conf is _MISSING:
+        hyp_probs = _event_field(event, "hypothesis_probabilities")
+        top_hyp = _event_field(event, "top_hypothesis")
+        if isinstance(hyp_probs, Mapping):
+            if action == "add_obstacle_evidence" and "stationary_obstacle" in hyp_probs:
+                raw_conf = hyp_probs["stationary_obstacle"]
+            elif action == "inflate_pose_uncertainty" and (
+                "moving_external_object" in hyp_probs or "sustained_external_push" in hyp_probs
+            ):
+                p_mov = hyp_probs.get("moving_external_object", 0.0)
+                p_sus = hyp_probs.get("sustained_external_push", 0.0)
+                try:
+                    raw_conf = float(p_mov) + float(p_sus)
+                except (TypeError, ValueError):
+                    return None, "invalid_confidence"
+            elif top_hyp is not _MISSING and top_hyp in hyp_probs:
+                raw_conf = hyp_probs[top_hyp]
+        if raw_conf is _MISSING:
+            raw_conf = _event_field(event, "contact_probability")
+    if raw_conf is _MISSING or raw_conf is None:
+        return None, "missing_confidence"
+    try:
+        conf = float(raw_conf)
+    except (TypeError, ValueError):
+        return None, "invalid_confidence"
+    if not math.isfinite(conf) or conf < 0.0 or conf > 1.0 + 1e-6:
+        return None, "non_finite_confidence"
+    conf = min(1.0, conf)
+    if conf < min_confidence:
+        return None, "low_confidence"
+
+    # Validate optional impulse fields so malformed NaN/Inf inputs fail closed
+    for key in ("linear_impulse_ns", "angular_impulse_nms", "impulse_6d"):
+        raw_imp = _event_field(event, key)
+        if raw_imp is not _MISSING and raw_imp is not None and not _all_finite(raw_imp):
+            return None, "non_finite_impulse"
+
+    pt_raw = _event_field(event, "contact_xyz_body_m")
+    if pt_raw is _MISSING:
+        pt_raw = _event_field(event, "contact_point_m")
+    if pt_raw is _MISSING:
+        pt_raw = _event_field(event, "contact_point_map_m")
+    contact_xy = None
+    if pt_raw is not _MISSING and pt_raw is not None:
+        try:
+            pt_arr = np.asarray(pt_raw, dtype=float)
+        except (TypeError, ValueError):
+            return None, "invalid_contact_point"
+        if pt_arr.ndim != 1 or pt_arr.size < 2 or not bool(np.all(np.isfinite(pt_arr))):
+            return None, "non_finite_contact_point"
+        contact_xy = (float(pt_arr[0]), float(pt_arr[1]))
+
+    t_raw = _event_field(event, "event_time_s")
+    if t_raw is _MISSING:
+        t_raw = _event_field(event, "detection_time_s")
+    if t_raw is _MISSING:
+        t_raw = _event_field(event, "onset_s")
+    event_time_s = None
+    if t_raw is not _MISSING and t_raw is not None:
+        try:
+            t_val = float(t_raw)
+        except (TypeError, ValueError):
+            return None, "invalid_event_time"
+        if not math.isfinite(t_val):
+            return None, "non_finite_event_time"
+        event_time_s = t_val
+
+    return {
+        "action": action,
+        "confidence": conf,
+        "contact_xy_body_m": contact_xy,
+        "event_time_s": event_time_s,
+    }, None
