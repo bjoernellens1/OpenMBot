@@ -44,6 +44,12 @@ extern "C" {
 #define IMPACT_H0_DEFAULT_SURFACE_COUNT  121u
 #define IMPACT_H0_MAX_SLAM_OBSTACLES     32u
 
+/* H0.4 compact temporal residual MLP dimensions (total weights = 1,812 B <= 2 KiB) */
+#define IMPACT_H04_TEMPORAL_DIM          14u
+#define IMPACT_H04_HIDDEN_DIM            10u
+#define IMPACT_H04_SUST_DIM              6u
+#define IMPACT_H04_SUST_WINDOW_SAMPLES   20u   /* 100 ms sustained window at 200 Hz */
+
 /* Complete ESP32 footprint budgets (rodata & state RAM, not just learned params) */
 #define IMPACT_H0_BUDGET_RODATA_BYTES    16384u
 #define IMPACT_H0_BUDGET_STATE_RAM_BYTES 8192u
@@ -79,6 +85,14 @@ typedef enum {
     IMPACT_SECTOR_BOTTOM = 9,
     IMPACT_SECTOR_NONE = 255
 } impact_h0_sector_t;
+
+/* Virtual-bumper contact height band (height above ground: z_body + wheel_radius_m) */
+typedef enum {
+    IMPACT_HEIGHT_NONE = 0,
+    IMPACT_HEIGHT_LOW = 1,  /* z_ground < 0.035 m (curb / lower chassis) */
+    IMPACT_HEIGHT_MID = 2,  /* 0.035 m <= z_ground <= 0.068 m (bumper / sonar / mid chassis) */
+    IMPACT_HEIGHT_TOP = 3   /* z_ground > 0.068 m (shield top / CyberPi / overhead strike) */
+} impact_h0_height_band_t;
 
 /* Dual event trigger reason */
 typedef enum {
@@ -117,6 +131,8 @@ typedef struct {
     uint8_t pad[3];
 } impact_h0_surface_node_t;
 
+extern const impact_h0_surface_node_t IMPACT_H0_DEFAULT_SURFACE_NODES[IMPACT_H0_DEFAULT_SURFACE_COUNT];
+
 /* Learned FP32 H0 calibration weights (468 B) + scalar temperature (4 B) = 472 B */
 typedef struct {
     float p_mean[IMPACT_H0_PHYS_FEAT_DIM];
@@ -134,6 +150,33 @@ typedef struct {
     uint16_t num_surface_nodes;
     uint16_t pad;
 } impact_h0_model_t;
+
+/* Learned FP32 H0.4 temporal-residual weights (1,804 B learned + 8 B thresholds = 1,812 B) */
+typedef struct {
+    impact_h0_weights_t base;                                            /* 472 B */
+    float w_sust[IMPACT_H04_SUST_DIM];                                   /*  24 B */
+    float b_sust;                                                        /*   4 B */
+    float w_rel[4];                                                      /*  16 B: [imu, enc, mic, map] */
+    float alpha_unc;                                                     /*   4 B */
+    float t_mean[IMPACT_H04_TEMPORAL_DIM];                               /*  56 B */
+    float t_std[IMPACT_H04_TEMPORAL_DIM];                                /*  56 B */
+    float t_w1[IMPACT_H04_TEMPORAL_DIM][IMPACT_H04_HIDDEN_DIM];          /* 560 B */
+    float t_b1[IMPACT_H04_HIDDEN_DIM];                                   /*  40 B */
+    float t_w2_hyp[IMPACT_H04_HIDDEN_DIM][IMPACT_H0_NUM_HYPOTHESES];     /* 240 B */
+    float t_b2_hyp[IMPACT_H0_NUM_HYPOTHESES];                            /*  24 B */
+    float t_w2_surf[IMPACT_H04_HIDDEN_DIM][IMPACT_H0_SURFACE_FEAT_DIM];  /* 280 B */
+    float t_b2_surf[IMPACT_H0_SURFACE_FEAT_DIM];                         /*  28 B */
+    float contact_threshold;                                             /*   4 B (val-calibrated, default 0.5f) */
+    float sust_threshold;                                                /*   4 B (val-calibrated, default 0.5f) */
+} impact_h04_weights_t;
+
+/* Immutable H0.4 model descriptor */
+typedef struct {
+    const impact_h04_weights_t *weights;
+    const impact_h0_surface_node_t *surface_nodes;
+    uint16_t num_surface_nodes;
+    uint16_t pad;
+} impact_h04_model_t;
 
 /* Explicit modality validity mask */
 typedef struct {
@@ -201,12 +244,13 @@ typedef struct {
     uint8_t pad[2];
 } impact_h0_state_t;
 
-/* Full H0 event-triggered estimation output */
+/* Full H0 / H0.4 event-triggered estimation output (with virtual bumper fields) */
 typedef struct {
     float surface_probs[IMPACT_H0_MAX_SURFACE_NODES];
     float sector_probs[IMPACT_H0_NUM_EXTERIOR_SECTORS];
     float contact_point_m[3];
     float contact_normal[3];
+    float contact_normal_xy[2]; /* Outward unit normal XY opposing horizontal impulse or along bearing */
     float impulse_6d[6]; /* [Jx, Jy, Jz, Lx, Ly, Lz] */
     float hypothesis_probs[IMPACT_H0_NUM_HYPOTHESES];
     float phys_features[IMPACT_H0_PHYS_FEAT_DIM];
@@ -217,11 +261,15 @@ typedef struct {
     float contact_probability;
     uint16_t num_surface_probs;
     uint8_t impact_sector;  /* impact_h0_sector_t */
+    uint8_t bumper_zone;    /* impact_h0_sector_t (0..8 or IMPACT_SECTOR_NONE) */
+    uint8_t height_band;    /* impact_h0_height_band_t */
     uint8_t top_hypothesis; /* impact_h0_hypothesis_t */
     uint8_t slam_action;    /* impact_h0_slam_action_t */
     bool is_contact;
     bool valid;
 } impact_h0_estimate_out_t;
+
+typedef impact_h0_estimate_out_t impact_h0_result_t;
 
 /* Complete ESP32 memory footprint breakdown (every component reported separately) */
 typedef struct {
@@ -268,6 +316,33 @@ bool impact_h0_estimate(
 /* Report complete ESP32 memory footprint across all rodata and RAM components. */
 bool impact_h0_get_footprint(
     const impact_h0_model_t *model,
+    impact_h0_footprint_t *out_fp
+);
+
+/* Full event-triggered H0.4 bounded temporal-residual 6D impact & virtual-bumper estimator.
+ * Strictly fail-closed on NaN/Inf inputs, invalid weights, or faulted state.
+ */
+bool impact_h04_estimate(
+    impact_h0_state_t *state,
+    const impact_h04_model_t *model,
+    const float (*slam_obstacles_body)[2],
+    size_t num_slam_obstacles,
+    impact_h0_result_t *out
+);
+
+/* Extended H0.4 entry point with optional modality reliability override. */
+bool impact_h04_estimate_ex(
+    impact_h0_state_t *state,
+    const impact_h04_model_t *model,
+    const impact_h0_modality_mask_t *modality_override,
+    const float (*slam_obstacles_body)[2],
+    size_t num_slam_obstacles,
+    impact_h0_result_t *out
+);
+
+/* Report complete ESP32 memory footprint for H0.4 (Flash RODATA <= 16 KiB, state RAM <= 8 KiB). */
+bool impact_h04_get_footprint(
+    const impact_h04_model_t *model,
     impact_h0_footprint_t *out_fp
 );
 

@@ -31,8 +31,17 @@ NUM_HYPOTHESES = 6
 NUM_EXTERIOR_SECTORS = 9
 MAX_SURFACE_NODES = 128
 DEFAULT_SURFACE_COUNT = 121
+H04_TEMPORAL_DIM = 14
+H04_HIDDEN_DIM = 10
+H04_SUST_DIM = 6
+H04_SUST_WINDOW_SAMPLES = 20
 BUDGET_RODATA_BYTES = 16384
 BUDGET_STATE_RAM_BYTES = 8192
+
+HEIGHT_NONE = 0
+HEIGHT_LOW = 1
+HEIGHT_MID = 2
+HEIGHT_TOP = 3
 
 HYP_STATIONARY_OBSTACLE = 0
 HYP_MOVING_EXTERNAL_OBJECT = 1
@@ -109,6 +118,35 @@ class ImpactH0Weights(ctypes.Structure):
 class ImpactH0Model(ctypes.Structure):
     _fields_ = [
         ("weights", ctypes.POINTER(ImpactH0Weights)),
+        ("surface_nodes", ctypes.POINTER(ImpactH0SurfaceNode)),
+        ("num_surface_nodes", ctypes.c_uint16),
+        ("pad", ctypes.c_uint16),
+    ]
+
+
+class ImpactH04Weights(ctypes.Structure):
+    _fields_ = [
+        ("base", ImpactH0Weights),
+        ("w_sust", ctypes.c_float * H04_SUST_DIM),
+        ("b_sust", ctypes.c_float),
+        ("w_rel", ctypes.c_float * 4),
+        ("alpha_unc", ctypes.c_float),
+        ("t_mean", ctypes.c_float * H04_TEMPORAL_DIM),
+        ("t_std", ctypes.c_float * H04_TEMPORAL_DIM),
+        ("t_w1", (ctypes.c_float * H04_HIDDEN_DIM) * H04_TEMPORAL_DIM),
+        ("t_b1", ctypes.c_float * H04_HIDDEN_DIM),
+        ("t_w2_hyp", (ctypes.c_float * NUM_HYPOTHESES) * H04_HIDDEN_DIM),
+        ("t_b2_hyp", ctypes.c_float * NUM_HYPOTHESES),
+        ("t_w2_surf", (ctypes.c_float * SURFACE_FEAT_DIM) * H04_HIDDEN_DIM),
+        ("t_b2_surf", ctypes.c_float * SURFACE_FEAT_DIM),
+        ("contact_threshold", ctypes.c_float),
+        ("sust_threshold", ctypes.c_float),
+    ]
+
+
+class ImpactH04Model(ctypes.Structure):
+    _fields_ = [
+        ("weights", ctypes.POINTER(ImpactH04Weights)),
         ("surface_nodes", ctypes.POINTER(ImpactH0SurfaceNode)),
         ("num_surface_nodes", ctypes.c_uint16),
         ("pad", ctypes.c_uint16),
@@ -193,6 +231,7 @@ class ImpactH0EstimateOut(ctypes.Structure):
         ("sector_probs", ctypes.c_float * NUM_EXTERIOR_SECTORS),
         ("contact_point_m", ctypes.c_float * 3),
         ("contact_normal", ctypes.c_float * 3),
+        ("contact_normal_xy", ctypes.c_float * 2),
         ("impulse_6d", ctypes.c_float * 6),
         ("hypothesis_probs", ctypes.c_float * NUM_HYPOTHESES),
         ("phys_features", ctypes.c_float * PHYS_FEAT_DIM),
@@ -203,6 +242,8 @@ class ImpactH0EstimateOut(ctypes.Structure):
         ("contact_probability", ctypes.c_float),
         ("num_surface_probs", ctypes.c_uint16),
         ("impact_sector", ctypes.c_uint8),
+        ("bumper_zone", ctypes.c_uint8),
+        ("height_band", ctypes.c_uint8),
         ("top_hypothesis", ctypes.c_uint8),
         ("slam_action", ctypes.c_uint8),
         ("is_contact", ctypes.c_bool),
@@ -269,10 +310,38 @@ def lib():
         ctypes.POINTER(ImpactH0Footprint),
     ]
     so.impact_h0_get_footprint.restype = ctypes.c_bool
+    so.impact_h04_host_default_weights.argtypes = []
+    so.impact_h04_host_default_weights.restype = ctypes.POINTER(ImpactH04Weights)
+    so.impact_h04_host_default_model.argtypes = []
+    so.impact_h04_host_default_model.restype = ctypes.POINTER(ImpactH04Model)
+    so.impact_h04_estimate.argtypes = [
+        ctypes.POINTER(ImpactH0State),
+        ctypes.POINTER(ImpactH04Model),
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ImpactH0EstimateOut),
+    ]
+    so.impact_h04_estimate.restype = ctypes.c_bool
+    so.impact_h04_estimate_ex.argtypes = [
+        ctypes.POINTER(ImpactH0State),
+        ctypes.POINTER(ImpactH04Model),
+        ctypes.POINTER(ImpactH0ModalityMask),
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ImpactH0EstimateOut),
+    ]
+    so.impact_h04_estimate_ex.restype = ctypes.c_bool
+    so.impact_h04_get_footprint.argtypes = [
+        ctypes.POINTER(ImpactH04Model),
+        ctypes.POINTER(ImpactH0Footprint),
+    ]
+    so.impact_h04_get_footprint.restype = ctypes.c_bool
     so.impact_h0_bench_trigger_ns.argtypes = [ctypes.c_long]
     so.impact_h0_bench_trigger_ns.restype = ctypes.c_double
     so.impact_h0_bench_estimate_ns.argtypes = [ctypes.POINTER(ImpactH0Model), ctypes.c_long]
     so.impact_h0_bench_estimate_ns.restype = ctypes.c_double
+    so.impact_h04_bench_estimate_ns.argtypes = [ctypes.POINTER(ImpactH04Model), ctypes.c_long]
+    so.impact_h04_bench_estimate_ns.restype = ctypes.c_double
     return so
 
 
@@ -1021,3 +1090,560 @@ def test_c99_h0_complete_footprint_and_host_timing_benchmark(lib):
     assert 0.0 < trig_ns < 50_000.0
     assert 0.0 < est_ns < 2_000_000.0
     assert trig_ns < est_ns
+
+
+# ------------------------------------------------------------------ H0.4 & Virtual Bumper Tests
+
+
+def _py_reference_h04_estimate(samples, nodes, weights, modality=None, slam_obstacles=()):
+    """Pure-Python stdlib reference of H0.4 temporal-residual estimator (zero numpy deps)."""
+    n = len(samples)
+    latest = samples[-1]
+    imu_valid = latest.imu_valid if modality is None else modality[0]
+    enc_valid = latest.encoder_valid if modality is None else modality[1]
+    mic_valid = latest.mic_valid if modality is None else modality[2]
+    map_valid = latest.map_valid if modality is None else modality[3]
+
+    if not imu_valid:
+        hyp_probs = [0.08] * NUM_HYPOTHESES
+        hyp_probs[HYP_UNKNOWN] = 1.0 - 0.08 * (NUM_HYPOTHESES - 1)
+        return {
+            "impulse_6d": (0.0,) * 6,
+            "surface_probs": [1.0 / len(nodes)] * len(nodes),
+            "hypothesis_probs": hyp_probs,
+            "top_hypothesis": HYP_UNKNOWN,
+            "is_contact": False,
+            "slam_action": SLAM_NONE,
+            "bumper_zone": SECTOR_NONE,
+            "height_band": HEIGHT_NONE,
+            "contact_normal_xy": (0.0, 0.0),
+        }
+
+    clip_cnt = sum(1 for sk in samples if any(abs(sk.accel_imu[ax]) >= 77.0 for ax in range(3)))
+    r_imu = _clamp(1.0 - 0.45 * min((clip_cnt / n) * 5.0, 1.0), 0.35, 1.0)
+    r_enc = 1.0 if enc_valid else 0.0
+    r_mic = 1.0 if mic_valid else 0.0
+    r_map = 1.0 if (map_valid and len(slam_obstacles) > 0) else 0.0
+
+    pitch_lever = COM_M[2] + WHEEL_RADIUS_M
+    iyy = INERTIA[1][1]
+    a_pred_list, alpha_pred_list, a_res_list = [], [], []
+    a_mag, score = [], []
+    for k in range(n):
+        sk = samples[k]
+        sp = samples[max(0, k - 1)]
+        sn = samples[min(n - 1, k + 1)]
+        span_dt = DT_S if (k == 0 or k == n - 1) else (2.0 * DT_S)
+        omega = tuple(sk.gyro[i] for i in range(3))
+        a_imu = tuple(sk.accel_imu[i] for i in range(3))
+        alpha_meas = tuple((sn.gyro[i] - sp.gyro[i]) / span_dt for i in range(3))
+        un = _norm3(sk.up)
+        u_up = tuple(sk.up[i] / un for i in range(3)) if un > 1e-6 else (0.0, 0.0, 1.0)
+        grav = tuple(GRAVITY_MPS2 * u_up[i] for i in range(3))
+        tang = _cross3(alpha_meas, IMU_LEVER_M)
+        cent = _cross3(omega, _cross3(omega, IMU_LEVER_M))
+        a_com_dyn = tuple(a_imu[i] - grav[i] - tang[i] - cent[i] for i in range(3))
+
+        if enc_valid:
+            wdv = (sn.wheel_v_mps - sp.wheel_v_mps) / span_dt
+            wdw = (sn.wheel_w_rads - sp.wheel_w_rads) / span_dt
+            cmd_ax = _clamp((sk.cmd_v_mps - sk.wheel_v_mps) / 0.085, -5.5, 5.5)
+            cmd_aw = _clamp((sk.cmd_w_rads - sk.wheel_w_rads) / 0.070, -18.0, 18.0)
+            if cmd_ax * wdv > 0.0:
+                mag = min(abs(cmd_ax), max(abs(wdv), 0.75 * abs(cmd_ax)))
+                ax_p = mag if cmd_ax >= 0.0 else -mag
+            else:
+                ax_p = 0.55 * cmd_ax
+            a_p = (ax_p, sk.wheel_v_mps * sk.wheel_w_rads, 0.0)
+            ap_y = _clamp(-0.22 * MASS_KG * ax_p * pitch_lever / iyy, -25.0, 25.0)
+            if cmd_aw * wdw > 0.0:
+                mag = min(abs(cmd_aw), max(abs(wdw), 0.75 * abs(cmd_aw)))
+                ap_z = mag if cmd_aw >= 0.0 else -mag
+            else:
+                ap_z = 0.55 * cmd_aw
+            al_p = (0.0, ap_y, ap_z)
+        else:
+            a_p = (0.0, 0.0, 0.0)
+            al_p = (0.0, 0.0, 0.0)
+        a_r = tuple(a_com_dyn[i] - a_p[i] for i in range(3))
+        al_r = tuple(alpha_meas[i] - al_p[i] for i in range(3))
+        a_pred_list.append(a_p)
+        alpha_pred_list.append(al_p)
+        a_res_list.append(a_r)
+        am = _norm3(a_r)
+        a_mag.append(am)
+        score.append(max(am / 5.5, _norm3(al_r) / 35.0))
+
+    peak_idx = max(range(n), key=lambda k: score[k])
+    onset_floor = min(max(0.25 * score[peak_idx], 0.45), 0.75 * score[peak_idx])
+    onset_idx = peak_idx
+    while onset_idx > 0 and (peak_idx - (onset_idx - 1)) <= IMPACT_WINDOW_SAMPLES and score[onset_idx - 1] >= onset_floor:
+        onset_idx -= 1
+
+    half_peak = 0.5 * max(a_mag[peak_idx], 1e-6)
+    li, ri = peak_idx, peak_idx
+    while li > 0 and a_mag[li - 1] >= half_peak:
+        li -= 1
+    while ri + 1 < n and a_mag[ri + 1] >= half_peak:
+        ri += 1
+    pulse_ms = (ri - li) * DT_S * 1000.0 if ri > li else DT_S * 1000.0
+
+    peak_jerk = 0.0
+    for k in range(max(0, onset_idx - 1), min(n - 1, ri + 1) + 1):
+        kp, kn = max(0, k - 1), min(n - 1, k + 1)
+        span_dt = DT_S if (k == 0 or k == n - 1) else (2.0 * DT_S)
+        da = tuple((a_res_list[kn][i] - a_res_list[kp][i]) / span_dt for i in range(3))
+        peak_jerk = max(peak_jerk, _norm3(da))
+
+    def _integrate(lo, hi):
+        dv, api, gci = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+        for k in range(lo, hi + 1):
+            sk = samples[k]
+            wt = 0.5 * DT_S if (k == lo or k == hi) else DT_S
+            om = tuple(sk.gyro[i] for i in range(3))
+            ai = tuple(sk.accel_imu[i] for i in range(3))
+            un = _norm3(sk.up)
+            u_up = tuple(sk.up[i] / un for i in range(3)) if un > 1e-6 else (0.0, 0.0, 1.0)
+            gr = tuple(GRAVITY_MPS2 * u_up[i] for i in range(3))
+            ce = _cross3(om, _cross3(om, IMU_LEVER_M))
+            wiw = _cross3(om, _mat3_vec(INERTIA, om))
+            for i in range(3):
+                dv[i] += wt * (ai[i] - gr[i] - ce[i] - a_pred_list[k][i])
+                api[i] += wt * alpha_pred_list[k][i]
+                gci[i] += wt * wiw[i]
+        dw = tuple(samples[hi].gyro[i] - samples[lo].gyro[i] for i in range(3))
+        dw_res = tuple(dw[i] - api[i] for i in range(3))
+        dwd = _cross3(dw, IMU_LEVER_M)
+        jj = tuple(MASS_KG * (dv[i] - dwd[i]) for i in range(3))
+        idw = _mat3_vec(INERTIA, dw_res)
+        ll = tuple(idw[i] + gci[i] for i in range(3))
+        return jj, ll
+
+    i0 = max(0, onset_idx - 1)
+    i1 = onset_idx + IMPACT_WINDOW_SAMPLES
+    if i1 >= n:
+        i1 = n - 1
+        i0 = min(i0, max(0, i1 - IMPACT_WINDOW_SAMPLES))
+    J, L = _integrate(i0, i1)
+    j_mag, l_mag, j_horiz = _norm3(J), _norm3(L), math.hypot(J[0], J[1])
+
+    pk_a = max(range(n), key=lambda k: a_mag[k])
+    hp_a = 0.5 * max(a_mag[pk_a], 1e-6)
+    la, ra = pk_a, pk_a
+    while la > 0 and a_mag[la - 1] >= hp_a:
+        la -= 1
+    while ra + 1 < n and a_mag[ra + 1] >= hp_a:
+        ra += 1
+    pulse_ms_sust = (ra - la) * DT_S * 1000.0 if ra > la else DT_S * 1000.0
+
+    sust_onset = la if (onset_idx + H04_SUST_WINDOW_SAMPLES >= n and la < onset_idx) else onset_idx
+    si0 = max(0, sust_onset - 1)
+    si1 = min(n - 1, sust_onset + H04_SUST_WINDOW_SAMPLES)
+    if si1 <= si0 and si0 + 1 < n:
+        si1 = si0 + 1
+    Js, Ls = _integrate(si0, si1)
+    js_mag, js_horiz = _norm3(Js), math.hypot(Js[0], Js[1])
+
+    pre_cnt = onset_idx + 1
+    imp_end = min(n - 1, onset_idx + IMPACT_WINDOW_SAMPLES)
+    post_start = imp_end
+    post_end = min(n - 1, post_start + H04_SUST_WINDOW_SAMPLES)
+    sust_end = min(n - 1, sust_onset + H04_SUST_WINDOW_SAMPLES)
+
+    if enc_valid:
+        v_pre = _median([samples[k].wheel_v_mps for k in range(pre_cnt)])
+        w_pre = _median([samples[k].wheel_w_rads for k in range(pre_cnt)])
+        cmd_v_pre = _median([samples[k].cmd_v_mps for k in range(pre_cnt)])
+        cmd_w_pre = _median([samples[k].cmd_w_rads for k in range(pre_cnt)])
+        v_post = sum(samples[k].wheel_v_mps for k in range(post_start, post_end + 1)) / (post_end - post_start + 1)
+        c_lo, c_hi = max(0, onset_idx - 12), min(n - 1, onset_idx + 12)
+        cmd_step_v = max(samples[k].cmd_v_mps for k in range(c_lo, c_hi + 1)) - min(samples[k].cmd_v_mps for k in range(c_lo, c_hi + 1))
+        cmd_step_w = max(samples[k].cmd_w_rads for k in range(c_lo, c_hi + 1)) - min(samples[k].cmd_w_rads for k in range(c_lo, c_hi + 1))
+        cs_lo = max(0, onset_idx - 16)
+        cmd_step_vs = max(samples[k].cmd_v_mps for k in range(cs_lo, sust_end + 1)) - min(samples[k].cmd_v_mps for k in range(cs_lo, sust_end + 1))
+        cmd_step_ws = max(samples[k].cmd_w_rads for k in range(cs_lo, sust_end + 1)) - min(samples[k].cmd_w_rads for k in range(cs_lo, sust_end + 1))
+    else:
+        v_pre = w_pre = cmd_v_pre = cmd_w_pre = v_post = cmd_step_v = cmd_step_w = cmd_step_vs = cmd_step_ws = 0.0
+
+    v_pre_vec, w_pre_vec = (v_pre, 0.0, 0.0), (0.0, 0.0, w_pre)
+    k_imp = 0.5 * _dot3(J, J) / MASS_KG + 0.5 * _dot3(L, _mat3_vec(INV_INERTIA, L))
+    rho_k = _clamp((_dot3(v_pre_vec, J) + _dot3(w_pre_vec, L) + k_imp) / max(k_imp, 1e-9), -4.0, 4.0)
+    k_sust = 0.5 * _dot3(Js, Js) / MASS_KG + 0.5 * _dot3(Ls, _mat3_vec(INV_INERTIA, Ls))
+    rho_sust = _clamp((_dot3(v_pre_vec, Js) + _dot3(w_pre_vec, Ls) + k_sust) / max(k_sust, 1e-9), -2.0, 2.5)
+    pre_speed = abs(v_pre) + BODY_RADIUS_M * abs(w_pre)
+    is_top_like = (J[2] < -0.015) and (abs(J[2]) > 0.9 * max(j_horiz, 1e-6))
+    if is_top_like or (enc_valid and pre_speed < 0.045):
+        p_ext = 0.95
+    elif enc_valid:
+        p_ext = _sigmoid((rho_k - 0.18) / 0.24)
+    else:
+        p_ext = 0.35
+    w_self = 1.0 - p_ext
+
+    ac_snr, ac_h2l, ac_ratio = 0.0, 0.5, 0.0
+    if mic_valid:
+        pre_end = max(1, onset_idx)
+        e_pre = sum(samples[k].acoustic_bands[3] for k in range(pre_end)) / pre_end
+        imp_cnt = i1 - i0 + 1
+        sum_low = sum(samples[k].acoustic_bands[0] for k in range(i0, i1 + 1))
+        sum_high = sum(samples[k].acoustic_bands[2] for k in range(i0, i1 + 1))
+        e_imp = sum(samples[k].acoustic_bands[3] for k in range(i0, i1 + 1)) / imp_cnt
+        ac_snr = _clamp(10.0 * math.log10(max(e_imp, 1e-9) / max(e_pre, 1e-9)), -10.0, 40.0)
+        ac_h2l = min((sum_high + 1e-9) / (sum_low + 1e-9), 3.0)
+        ac_ratio = _clamp(math.log((math.sqrt(max(e_imp, 0.0)) + 1e-5) / (math.sqrt(max(e_pre, 0.0)) + 1e-5)), -2.0, 4.0)
+
+    pre_a_mean = sum(a_mag[:pre_cnt]) / pre_cnt
+    pre_a_std = math.sqrt(sum((a_mag[k] - pre_a_mean) ** 2 for k in range(pre_cnt)) / pre_cnt)
+    pre_g_mean = sum(_norm3(samples[k].gyro) for k in range(pre_cnt)) / pre_cnt
+    imp_a_mean = sum(a_mag[onset_idx:imp_end + 1]) / (imp_end - onset_idx + 1)
+    imp_a_peak = max(a_mag[onset_idx:imp_end + 1])
+    post_a_mean = sum(a_mag[post_start:post_end + 1]) / (post_end - post_start + 1)
+    sust_mean_a = sum(a_mag[sust_onset:sust_end + 1]) / (sust_end - sust_onset + 1)
+
+    if enc_valid:
+        quiet_cmd = abs(cmd_v_pre) < 0.08 and abs(cmd_w_pre) < 0.25 and cmd_step_vs < 0.10 and cmd_step_ws < 0.35
+        strong_cmd = cmd_step_vs >= 0.15 or cmd_step_ws >= 0.60
+        uncommanded_ind = 1.0 if quiet_cmd else (-1.2 if strong_cmd else 0.15)
+    else:
+        uncommanded_ind = 0.25
+
+    is_floor_bump = Js[2] > 0.0 and abs(Js[2]) > 1.25 * max(js_horiz, 1e-6)
+    sust_feat = [
+        min(js_mag / 0.10, 4.0),
+        min(sust_mean_a / 2.8, 4.0),
+        min(pulse_ms_sust / 45.0, 3.0),
+        uncommanded_ind,
+        -2.5 if is_floor_bump else 1.0,
+        rho_sust,
+    ]
+    sust_mech_ok = (not is_floor_bump) and (js_mag >= 0.045) and (
+        (sust_mean_a >= 1.6 and uncommanded_ind >= 0.5) if enc_valid else (sust_mean_a >= 2.0 and uncommanded_ind >= 0.20)
+    )
+
+    min_merr = 1e9
+    for nd in nodes:
+        r_rel = (nd.x - COM_M[0], nd.y - COM_M[1], nd.z - COM_M[2])
+        lp = _cross3(r_rel, J)
+        min_merr = min(min_merr, _norm3(tuple(lp[i] - L[i] for i in range(3))) / max(j_mag, 1e-6))
+
+    phys_feat = [
+        j_mag, l_mag * 100.0, a_mag[peak_idx], peak_jerk * 0.001,
+        pulse_ms * 0.01, rho_k, pre_speed, cmd_step_v, cmd_step_w,
+        J[2] / max(j_horiz, 0.01), (ac_snr * 0.1) if mic_valid else 0.0,
+        min_merr * 100.0, 1.0 if is_top_like else 0.0,
+    ]
+    xpn = [(phys_feat[j] - weights.base.p_mean[j]) / weights.base.p_std[j] for j in range(PHYS_FEAT_DIM)]
+    for idx_e in (5, 6, 7, 8):
+        xpn[idx_e] *= r_enc
+    xpn[10] *= r_mic
+
+    imp_gyro_delta = _norm3(tuple(samples[imp_end].gyro[i] - samples[onset_idx].gyro[i] for i in range(3))) if imp_end > onset_idx else 0.0
+    t_sum = [
+        pre_a_mean * 0.2, pre_a_std * 0.5, pre_g_mean * 0.5, v_pre * r_enc,
+        imp_a_mean * 0.1, imp_a_peak * 0.05, imp_gyro_delta * 0.5,
+        _clamp(Js[2] / max(js_horiz, 0.015), -3.0, 3.0),
+        post_a_mean * 0.2, _clamp(post_a_mean / max(imp_a_peak, 0.5), 0.0, 2.0),
+        (v_post - v_pre) * r_enc, _clamp(js_mag / max(j_mag, 0.015), 0.0, 6.0) * 0.25,
+        ac_ratio * r_mic, r_enc - 0.5,
+    ]
+    tn = [(t_sum[j] - weights.t_mean[j]) / weights.t_std[j] for j in range(H04_TEMPORAL_DIM)]
+    hid = [math.tanh(weights.t_b1[h] + sum(tn[j] * weights.t_w1[j][h] for j in range(H04_TEMPORAL_DIM))) for h in range(H04_HIDDEN_DIM)]
+    d_hyp = [0.85 * math.tanh(weights.t_b2_hyp[c] + sum(hid[h] * weights.t_w2_hyp[h][c] for h in range(H04_HIDDEN_DIM))) for c in range(NUM_HYPOTHESES)]
+    d_surf = [0.35 * math.tanh(weights.t_b2_surf[s] + sum(hid[h] * weights.t_w2_surf[h][s] for h in range(H04_HIDDEN_DIM))) for s in range(SURFACE_FEAT_DIM)]
+
+    t_base = max(weights.base.temperature, 0.15)
+    avail = 0.55 * r_imu + 0.25 * r_enc + 0.15 * r_mic + 0.05 * r_map
+    t_eff = max(0.15, t_base * (1.0 + weights.alpha_unc * max(0.0, 1.0 - avail)))
+    hyp_logits = [
+        (weights.base.b_hyp[c] + sum(weights.base.w_hyp[c][j] * xpn[j] for j in range(PHYS_FEAT_DIM)) + d_hyp[c]) / t_eff
+        for c in range(NUM_HYPOTHESES)
+    ]
+    hyp_probs = _softmax(hyp_logits)
+    p_imp_c = hyp_probs[0] + hyp_probs[1] + hyp_probs[2]
+    imp_trig = (p_imp_c >= weights.contact_threshold) and (j_mag >= 0.022)
+    p_sust = _sigmoid(weights.b_sust + sum(sust_feat[j] * weights.w_sust[j] for j in range(H04_SUST_DIM)))
+    sust_trig = (p_sust >= weights.sust_threshold) and sust_mech_ok
+    is_contact = imp_trig or sust_trig
+
+    use_sust = sust_trig and ((not imp_trig) or (pulse_ms_sust >= 42.0 and uncommanded_ind > 0.5 and p_sust >= max(0.55, weights.sust_threshold)))
+    if use_sust:
+        bg = (1.0 - p_sust) / (NUM_HYPOTHESES - 1)
+        ab = max(0.65, p_sust) if not imp_trig else 0.72
+        hyp_probs = [
+            (1.0 - ab) * hyp_probs[c] + ab * (p_sust if c == HYP_SUSTAINED_EXTERNAL_PUSH else bg)
+            for c in range(NUM_HYPOTHESES)
+        ]
+        sp = sum(hyp_probs)
+        hyp_probs = [p / sp for p in hyp_probs]
+
+    top_hyp = max(range(NUM_HYPOTHESES), key=lambda c: hyp_probs[c])
+    if not is_contact or top_hyp in (HYP_INTERNAL_DISTURBANCE, HYP_GROUND_DISTURBANCE):
+        slam_action = SLAM_NONE
+    elif top_hyp == HYP_STATIONARY_OBSTACLE:
+        slam_action = SLAM_UPDATE_MAP_AND_UNCERTAINTY
+    else:
+        slam_action = SLAM_INFLATE_UNCERTAINTY
+
+    gates = [
+        r_imu * weights.w_rel[0], r_imu * weights.w_rel[0], r_imu * weights.w_rel[0],
+        r_enc * weights.w_rel[1], r_enc * weights.w_rel[1],
+        r_mic * weights.w_rel[2], r_map * weights.w_rel[3],
+    ]
+    w_surf_eff = []
+    for f in range(SURFACE_FEAT_DIM):
+        wb = weights.base.w_surface[f] * gates[f]
+        active = 1.0 if wb > 1e-9 else 0.0
+        w_surf_eff.append(_clamp(wb + d_surf[f] * active, 0.0, 6.0))
+    w_surf_eff[0] = max(w_surf_eff[0], 0.85 * r_imu)
+
+    Ja, La = (Js, Ls) if use_sust else (J, L)
+    ja_mag = js_mag if use_sust else j_mag
+    mom_sig = 0.014 if use_sust else 0.012
+    j_hat = tuple(Ja[i] / ja_mag for i in range(3)) if ja_mag > 1e-9 else (0.0, 0.0, 0.0)
+    v_scale = max(0.08, pre_speed)
+    surf_logits = []
+    for nd in nodes:
+        pt = (nd.x, nd.y, nd.z)
+        nrm = (nd.nx, nd.ny, nd.nz)
+        r_rel = tuple(pt[i] - COM_M[i] for i in range(3))
+        lp = _cross3(r_rel, Ja)
+        merr = _norm3(tuple(lp[i] - La[i] for i in range(3))) / max(ja_mag, 1e-6)
+        comp = -_dot3(nrm, j_hat)
+        if not use_sust:
+            vp = tuple(v_pre_vec[i] + _cross3(w_pre_vec, pt)[i] for i in range(3))
+            v_app = w_self * math.tanh(_dot3(vp, nrm) / v_scale) * r_enc
+            v_opp = w_self * math.tanh(-_dot3(vp, j_hat) / v_scale) * r_enc
+        else:
+            v_app = v_opp = 0.0
+        if mic_valid:
+            d_mic = _norm3(tuple(pt[i] - MIC_XYZ_M[i] for i in range(3)))
+            exp_h2l = 1.6 * math.exp(-14.0 * d_mic)
+            ac_term = -0.5 * (math.log((ac_h2l + 0.08) / (exp_h2l + 0.08)) / 1.8) ** 2
+        else:
+            ac_term = 0.0
+        if r_map > 0.5:
+            min_d = min([0.15] + [math.hypot(pt[0] - ox, pt[1] - oy) for ox, oy in slam_obstacles])
+            slam_term = -w_self * 0.5 * (min_d / 0.030) ** 2
+        else:
+            slam_term = 0.0
+        sf = (-0.5 * (merr / mom_sig) ** 2, -0.5 * (max(0.0, 0.15 - comp) / 0.16) ** 2, comp, v_app, v_opp, ac_term, slam_term)
+        surf_logits.append(sum(sf[i] * w_surf_eff[i] for i in range(SURFACE_FEAT_DIM)))
+    surf_probs = _softmax(surf_logits)
+
+    return {
+        "impulse_6d": Ja + La,
+        "surface_probs": surf_probs,
+        "hypothesis_probs": hyp_probs,
+        "top_hypothesis": top_hyp,
+        "is_contact": is_contact,
+        "slam_action": slam_action,
+    }
+
+
+def test_c99_h04_fp32_parity_and_virtual_bumper_fields(lib):
+    assert ctypes.sizeof(ImpactH04Weights) == 1812
+    model_ptr = lib.impact_h04_host_default_model()
+    w_def = lib.impact_h04_host_default_weights().contents
+    n_nodes = ctypes.c_uint16(0)
+    nodes_ptr = lib.impact_h0_default_surface_nodes(ctypes.byref(n_nodes))
+    nodes = [nodes_ptr[i] for i in range(n_nodes.value)]
+
+    # 1. Impulsive front collision (mic_valid=0 matching ESP32 bring-up)
+    front_samples = _synth_rigid_body_impulse_window(
+        contact_pt_m=(0.108, 0.0, 0.016),
+        force_body_n=(-22.0, 0.0, 0.0),
+        pulse_start=18,
+        pulse_len=4,
+        v_pre=0.45,
+        cmd_v_pre=0.45,
+        mic_valid=0,
+        map_valid=0,
+    )
+    state = ImpactH0State()
+    out = ImpactH0EstimateOut()
+    fired, _ = _push_window(lib, state, front_samples)
+    assert fired
+    assert lib.impact_h04_estimate(ctypes.byref(state), model_ptr, None, 0, ctypes.byref(out))
+    assert out.valid and out.is_contact
+
+    ref = _py_reference_h04_estimate(front_samples, nodes, w_def)
+    for i in range(6):
+        assert out.impulse_6d[i] == pytest.approx(ref["impulse_6d"][i], abs=1e-4)
+    for i in range(DEFAULT_SURFACE_COUNT):
+        assert out.surface_probs[i] == pytest.approx(ref["surface_probs"][i], abs=1e-4)
+    for i in range(NUM_HYPOTHESES):
+        assert out.hypothesis_probs[i] == pytest.approx(ref["hypothesis_probs"][i], abs=1e-4)
+    assert out.top_hypothesis == ref["top_hypothesis"]
+    assert out.is_contact == ref["is_contact"]
+    assert out.slam_action == ref["slam_action"]
+
+    # Virtual bumper fields: bumper_zone == impact_sector, height_band in LOW/MID/TOP, unit contact_normal_xy
+    assert out.bumper_zone == out.impact_sector
+    assert out.bumper_zone in (SECTOR_FRONT, SECTOR_FRONT_LEFT, SECTOR_FRONT_RIGHT)
+    assert out.height_band in (HEIGHT_LOW, HEIGHT_MID, HEIGHT_TOP)
+    nxy_norm = math.hypot(out.contact_normal_xy[0], out.contact_normal_xy[1])
+    assert nxy_norm == pytest.approx(1.0, abs=1e-4)
+    assert out.contact_normal_xy[0] > 0.5  # outward +X normal on front face
+
+    # 2. Silent sustained rear push (mic_valid=0) triggers sustained branch cleanly
+    push_samples = _synth_rigid_body_impulse_window(
+        contact_pt_m=(-0.068, 0.0, 0.016),
+        force_body_n=(2.4 * MASS_KG, 0.0, 0.0),
+        pulse_start=10,
+        pulse_len=24,
+        v_pre=0.0,
+        cmd_v_pre=0.0,
+        mic_valid=0,
+        audio_burst_scale=0.0,
+    )
+    fired_p, _ = _push_window(lib, state, push_samples)
+    assert fired_p
+    assert lib.impact_h04_estimate(ctypes.byref(state), model_ptr, None, 0, ctypes.byref(out))
+    ref_p = _py_reference_h04_estimate(push_samples, nodes, w_def)
+    for i in range(NUM_HYPOTHESES):
+        assert out.hypothesis_probs[i] == pytest.approx(ref_p["hypothesis_probs"][i], abs=1e-4)
+    assert out.valid and out.is_contact
+    assert out.top_hypothesis == HYP_SUSTAINED_EXTERNAL_PUSH
+    assert out.slam_action == SLAM_INFLATE_UNCERTAINTY
+    assert out.bumper_zone != SECTOR_NONE
+    assert out.height_band != HEIGHT_NONE
+
+    # 3. Masked IMU (imu_valid=0) -> safe conservative non-contact with NONE bumper fields
+    mask_noimu = ImpactH0ModalityMask(0, 1, 0, 0)
+    assert lib.impact_h04_estimate_ex(
+        ctypes.byref(state), model_ptr, ctypes.byref(mask_noimu), None, 0, ctypes.byref(out)
+    )
+    assert out.valid and not out.is_contact
+    assert out.top_hypothesis == HYP_UNKNOWN
+    assert out.slam_action == SLAM_NONE
+    assert out.bumper_zone == SECTOR_NONE
+    assert out.height_band == HEIGHT_NONE
+    assert out.contact_normal_xy[0] == 0.0 and out.contact_normal_xy[1] == 0.0
+
+
+def test_c99_h04_footprint_fail_closed_and_timing(lib):
+    model_ptr = lib.impact_h04_host_default_model()
+    fp = ImpactH0Footprint()
+    assert lib.impact_h04_get_footprint(model_ptr, ctypes.byref(fp))
+    assert fp.learned_param_bytes == 1812
+    assert fp.cad_surface_table_bytes == DEFAULT_SURFACE_COUNT * ctypes.sizeof(ImpactH0SurfaceNode)
+    assert fp.total_const_rodata_bytes <= BUDGET_RODATA_BYTES
+    assert fp.total_state_ram_bytes <= BUDGET_STATE_RAM_BYTES
+
+    # Invalid H0.4 weights fail closed
+    state = ImpactH0State()
+    out = ImpactH0EstimateOut()
+    samples = _synth_rigid_body_impulse_window(
+        contact_pt_m=(0.108, 0.0, 0.016), force_body_n=(-20.0, 0.0, 0.0), v_pre=0.4, cmd_v_pre=0.4, mic_valid=0
+    )
+    _push_window(lib, state, samples)
+    w_def = lib.impact_h04_host_default_weights().contents
+    for mut in (
+        lambda w: setattr(w, "contact_threshold", 0.0),
+        lambda w: setattr(w, "sust_threshold", 1.0),
+        lambda w: w.t_std.__setitem__(0, 0.0),
+        lambda w: setattr(w, "alpha_unc", -0.5),
+    ):
+        bad_w = ImpactH04Weights()
+        ctypes.memmove(ctypes.byref(bad_w), ctypes.byref(w_def), ctypes.sizeof(ImpactH04Weights))
+        mut(bad_w)
+        bad_model = ImpactH04Model(
+            ctypes.pointer(bad_w), model_ptr.contents.surface_nodes, model_ptr.contents.num_surface_nodes, 0
+        )
+        ok = lib.impact_h04_estimate(ctypes.byref(state), ctypes.byref(bad_model), None, 0, ctypes.byref(out))
+        assert not ok and not out.valid and not out.is_contact
+        assert out.bumper_zone == SECTOR_NONE and out.height_band == HEIGHT_NONE
+
+    h04_ns = lib.impact_h04_bench_estimate_ns(model_ptr, 500)
+    assert 0.0 < h04_ns < 4_000_000.0
+
+
+def test_c99_h04_parity_with_python_estimator_when_numpy_available(lib):
+    np = pytest.importorskip("numpy")
+    from openmbot.impact_h0_variants import H0TemporalResidualEstimator
+    from scripts.export_impact_h04_weights import _generate_synthetic_trials, extract_h04_weight_dict
+
+    trials = _generate_synthetic_trials(30, seed=42)
+    est = H0TemporalResidualEstimator(use_slam_prior=False, seed=42).fit(trials[:22], val_trials=trials[22:])
+    wd = extract_h04_weight_dict(est)
+
+    # Load fitted Python H0.4 weights directly into C ImpactH04Weights
+    cw = ImpactH04Weights()
+    for j in range(PHYS_FEAT_DIM):
+        cw.base.p_mean[j] = wd["p_mean"][j]
+        cw.base.p_std[j] = wd["p_std"][j]
+    for c in range(NUM_HYPOTHESES):
+        cw.base.b_hyp[c] = wd["b_hyp"][c]
+        for j in range(PHYS_FEAT_DIM):
+            cw.base.w_hyp[c][j] = wd["w_hyp"][c][j]
+    for s in range(SURFACE_FEAT_DIM):
+        cw.base.w_surface[s] = wd["w_surface"][s]
+    cw.base.temperature = wd["temperature"]
+    for i in range(H04_SUST_DIM):
+        cw.w_sust[i] = wd["w_sust"][i]
+    cw.b_sust = wd["b_sust"]
+    for i in range(4):
+        cw.w_rel[i] = wd["w_rel"][i]
+    cw.alpha_unc = wd["alpha_unc"]
+    for j in range(H04_TEMPORAL_DIM):
+        cw.t_mean[j] = wd["t_mean"][j]
+        cw.t_std[j] = wd["t_std"][j]
+        for h in range(H04_HIDDEN_DIM):
+            cw.t_w1[j][h] = wd["t_w1"][j][h]
+    for h in range(H04_HIDDEN_DIM):
+        cw.t_b1[h] = wd["t_b1"][h]
+        for c in range(NUM_HYPOTHESES):
+            cw.t_w2_hyp[h][c] = wd["t_w2_hyp"][h][c]
+        for s in range(SURFACE_FEAT_DIM):
+            cw.t_w2_surf[h][s] = wd["t_w2_surf"][h][s]
+    for c in range(NUM_HYPOTHESES):
+        cw.t_b2_hyp[c] = wd["t_b2_hyp"][c]
+    for s in range(SURFACE_FEAT_DIM):
+        cw.t_b2_surf[s] = wd["t_b2_surf"][s]
+    cw.contact_threshold = wd["contact_threshold"]
+    cw.sust_threshold = wd["sust_threshold"]
+
+    n_nodes = ctypes.c_uint16(0)
+    nodes_ptr = lib.impact_h0_default_surface_nodes(ctypes.byref(n_nodes))
+    c_model = ImpactH04Model(ctypes.pointer(cw), nodes_ptr, n_nodes.value, 0)
+
+    # Evaluate an impulsive front collision in both C99 and Python H0TemporalResidualEstimator
+    samples = _synth_rigid_body_impulse_window(
+        contact_pt_m=(0.108, 0.0, 0.016),
+        force_body_n=(-20.0, 0.0, 0.0),
+        pulse_start=18,
+        pulse_len=4,
+        v_pre=0.40,
+        cmd_v_pre=0.40,
+        mic_valid=0,
+    )
+    state = ImpactH0State()
+    out = ImpactH0EstimateOut()
+    _push_window(lib, state, samples)
+    assert lib.impact_h04_estimate(ctypes.byref(state), ctypes.byref(c_model), None, 0, ctypes.byref(out))
+
+    trial_py = {
+        "t_s": np.arange(RING_LEN, dtype=np.float64) * DT_S,
+        "accel_imu": np.array([[s.accel_imu[i] for i in range(3)] for s in samples], dtype=np.float64),
+        "gyro": np.array([[s.gyro[i] for i in range(3)] for s in samples], dtype=np.float64),
+        "up": np.array([[s.up[i] for i in range(3)] for s in samples], dtype=np.float64),
+        "cmd_v_m_s": np.array([s.cmd_v_mps for s in samples], dtype=np.float64),
+        "cmd_w_rad_s": np.array([s.cmd_w_rads for s in samples], dtype=np.float64),
+        "wheel_v_m_s": np.array([s.wheel_v_mps for s in samples], dtype=np.float64),
+        "wheel_w_rad_s": np.array([s.wheel_w_rads for s in samples], dtype=np.float64),
+        "audio": None,
+    }
+    py_pred = est.predict(trial_py, mic_valid=False)
+    hyp_names = (
+        "stationary_obstacle",
+        "moving_external_object",
+        "sustained_external_push",
+        "ground_disturbance",
+        "internal_disturbance",
+        "unknown",
+    )
+    assert out.valid
+    assert out.is_contact == py_pred["is_contact"]
+    assert hyp_names[out.top_hypothesis] == py_pred["top_hypothesis"]
+    for i, name in enumerate(hyp_names):
+        assert out.hypothesis_probs[i] == pytest.approx(py_pred["hypothesis_probabilities"][name], abs=1e-4)

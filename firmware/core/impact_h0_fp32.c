@@ -26,9 +26,12 @@ const impact_h0_body_const_t IMPACT_H0_MBOT2_BODY = {
     9.80665f
 };
 
+/* Compile-time size check: H0.4 weights == 1,804 B learned + 8 B thresholds == 1,812 B <= 2 KiB. */
+typedef char impact_h04_weights_size_check_[(sizeof(impact_h04_weights_t) == 1812u) ? 1 : -1];
+
 /* Default ray-culled exterior CAD surface grid (step_m = 0.035, 121 nodes, 3,388 B)
  * generated from openmbot.impact_6d.build_cad_surface_grid(step_m=0.035). */
-static const impact_h0_surface_node_t IMPACT_H0_DEFAULT_SURFACE_NODES[IMPACT_H0_DEFAULT_SURFACE_COUNT] = {
+const impact_h0_surface_node_t IMPACT_H0_DEFAULT_SURFACE_NODES[IMPACT_H0_DEFAULT_SURFACE_COUNT] = {
     { 0.108000f, -0.030667f, -0.003517f,  1.00f,  0.00f,  0.00f, 0u, {0u, 0u, 0u}},
     { 0.108000f, -0.030667f,  0.015948f,  1.00f,  0.00f,  0.00f, 0u, {0u, 0u, 0u}},
     { 0.108000f,  0.000000f, -0.003517f,  1.00f,  0.00f,  0.00f, 0u, {0u, 0u, 0u}},
@@ -306,6 +309,63 @@ static bool surface_nodes_are_valid(const impact_h0_surface_node_t *nodes, uint1
     return true;
 }
 
+static bool weights_h04_are_valid(const impact_h04_weights_t *w) {
+    if (w == NULL || !weights_are_valid(&w->base)) {
+        return false;
+    }
+    if (!isfinite(w->b_sust) || !isfinite(w->alpha_unc) || w->alpha_unc < 0.0f
+        || !isfinite(w->contact_threshold) || w->contact_threshold <= 0.0f || w->contact_threshold >= 1.0f
+        || !isfinite(w->sust_threshold) || w->sust_threshold <= 0.0f || w->sust_threshold >= 1.0f) {
+        return false;
+    }
+    for (size_t i = 0; i < IMPACT_H04_SUST_DIM; ++i) {
+        if (!isfinite(w->w_sust[i])) {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < 4u; ++i) {
+        if (!isfinite(w->w_rel[i]) || w->w_rel[i] < 0.0f) {
+            return false;
+        }
+    }
+    for (size_t j = 0; j < IMPACT_H04_TEMPORAL_DIM; ++j) {
+        if (!isfinite(w->t_mean[j]) || !isfinite(w->t_std[j]) || w->t_std[j] <= 0.0f) {
+            return false;
+        }
+        for (size_t h = 0; h < IMPACT_H04_HIDDEN_DIM; ++h) {
+            if (!isfinite(w->t_w1[j][h])) {
+                return false;
+            }
+        }
+    }
+    for (size_t h = 0; h < IMPACT_H04_HIDDEN_DIM; ++h) {
+        if (!isfinite(w->t_b1[h])) {
+            return false;
+        }
+        for (size_t c = 0; c < IMPACT_H0_NUM_HYPOTHESES; ++c) {
+            if (!isfinite(w->t_w2_hyp[h][c])) {
+                return false;
+            }
+        }
+        for (size_t s = 0; s < IMPACT_H0_SURFACE_FEAT_DIM; ++s) {
+            if (!isfinite(w->t_w2_surf[h][s])) {
+                return false;
+            }
+        }
+    }
+    for (size_t c = 0; c < IMPACT_H0_NUM_HYPOTHESES; ++c) {
+        if (!isfinite(w->t_b2_hyp[c])) {
+            return false;
+        }
+    }
+    for (size_t s = 0; s < IMPACT_H0_SURFACE_FEAT_DIM; ++s) {
+        if (!isfinite(w->t_b2_surf[s])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static float median_small(float *buf, uint16_t n) {
     if (n == 0u) {
         return 0.0f;
@@ -409,6 +469,30 @@ bool impact_h0_get_footprint(
         return false;
     }
     out_fp->learned_param_bytes = sizeof(impact_h0_weights_t);
+    out_fp->cad_surface_table_bytes = (size_t)model->num_surface_nodes * sizeof(impact_h0_surface_node_t);
+    out_fp->rigid_body_const_bytes = sizeof(impact_h0_body_const_t);
+    out_fp->streaming_buffer_bytes = sizeof(((impact_h0_state_t *)0)->ring);
+    out_fp->total_state_ram_bytes = sizeof(impact_h0_state_t);
+    out_fp->working_scratch_bytes = out_fp->total_state_ram_bytes - out_fp->streaming_buffer_bytes;
+    out_fp->total_const_rodata_bytes = out_fp->learned_param_bytes
+                                     + out_fp->cad_surface_table_bytes
+                                     + out_fp->rigid_body_const_bytes;
+    return true;
+}
+
+bool impact_h04_get_footprint(
+    const impact_h04_model_t *model,
+    impact_h0_footprint_t *out_fp
+) {
+    if (out_fp == NULL) {
+        return false;
+    }
+    memset(out_fp, 0, sizeof(*out_fp));
+    if (model == NULL || model->weights == NULL || model->surface_nodes == NULL
+        || model->num_surface_nodes == 0u || model->num_surface_nodes > IMPACT_H0_MAX_SURFACE_NODES) {
+        return false;
+    }
+    out_fp->learned_param_bytes = sizeof(impact_h04_weights_t);
     out_fp->cad_surface_table_bytes = (size_t)model->num_surface_nodes * sizeof(impact_h0_surface_node_t);
     out_fp->rigid_body_const_bytes = sizeof(impact_h0_body_const_t);
     out_fp->streaming_buffer_bytes = sizeof(((impact_h0_state_t *)0)->ring);
@@ -548,67 +632,139 @@ bool impact_h0_check_trigger(
 static void zero_fail_closed(impact_h0_estimate_out_t *out) {
     memset(out, 0, sizeof(*out));
     out->impact_sector = (uint8_t)IMPACT_SECTOR_NONE;
+    out->bumper_zone = (uint8_t)IMPACT_SECTOR_NONE;
+    out->height_band = (uint8_t)IMPACT_HEIGHT_NONE;
     out->top_hypothesis = (uint8_t)IMPACT_HYP_UNKNOWN;
     out->slam_action = (uint8_t)IMPACT_SLAM_NONE;
     out->is_contact = false;
     out->valid = false;
 }
 
-bool impact_h0_estimate(
-    impact_h0_state_t *state,
-    const impact_h0_model_t *model,
-    const impact_h0_modality_mask_t *modality_override,
-    const impact_h0_slam_obstacle_t *slam_obstacles_xy,
-    uint16_t num_slam_obstacles,
-    impact_h0_estimate_out_t *out
+static void populate_virtual_bumper_fields(
+    impact_h0_estimate_out_t *out,
+    const impact_h0_surface_node_t *best_node,
+    const float J[3]
 ) {
-    if (out == NULL) {
-        return false;
+    if (!out->is_contact || best_node == NULL) {
+        out->bumper_zone = (uint8_t)IMPACT_SECTOR_NONE;
+        out->height_band = (uint8_t)IMPACT_HEIGHT_NONE;
+        out->contact_normal_xy[0] = 0.0f;
+        out->contact_normal_xy[1] = 0.0f;
+        return;
     }
-    zero_fail_closed(out);
 
-    if (state == NULL || model == NULL || state->fault != 0u || state->filled < 4u
-        || state->filled > IMPACT_H0_RING_LEN) {
-        return false;
+    out->bumper_zone = out->impact_sector;
+
+    float z_ground = best_node->z + IMPACT_H0_MBOT2_BODY.wheel_radius_m;
+    if (z_ground < 0.035f) {
+        out->height_band = (uint8_t)IMPACT_HEIGHT_LOW;
+    } else if (z_ground > 0.068f) {
+        out->height_band = (uint8_t)IMPACT_HEIGHT_TOP;
+    } else {
+        out->height_band = (uint8_t)IMPACT_HEIGHT_MID;
     }
-    if (!weights_are_valid(model->weights)
-        || !surface_nodes_are_valid(model->surface_nodes, model->num_surface_nodes)) {
-        return false;
-    }
-    if (num_slam_obstacles > 0u) {
-        if (slam_obstacles_xy == NULL || num_slam_obstacles > IMPACT_H0_MAX_SLAM_OBSTACLES) {
-            return false;
-        }
-        for (uint16_t i = 0; i < num_slam_obstacles; ++i) {
-            if (!isfinite(slam_obstacles_xy[i].x) || !isfinite(slam_obstacles_xy[i].y)) {
-                return false;
+
+    float nxy = hypotf(best_node->nx, best_node->ny);
+    if (nxy > 1e-4f) {
+        out->contact_normal_xy[0] = best_node->nx / nxy;
+        out->contact_normal_xy[1] = best_node->ny / nxy;
+    } else {
+        float jxy = hypotf(J[0], J[1]);
+        if (jxy > 1e-5f) {
+            out->contact_normal_xy[0] = -J[0] / jxy;
+            out->contact_normal_xy[1] = -J[1] / jxy;
+        } else {
+            float bx = best_node->x - IMPACT_H0_MBOT2_BODY.com_m[0];
+            float by = best_node->y - IMPACT_H0_MBOT2_BODY.com_m[1];
+            float bxy = hypotf(bx, by);
+            if (bxy > 1e-5f) {
+                out->contact_normal_xy[0] = bx / bxy;
+                out->contact_normal_xy[1] = by / bxy;
+            } else {
+                out->contact_normal_xy[0] = 0.0f;
+                out->contact_normal_xy[1] = 0.0f;
             }
         }
     }
+}
 
-    const uint16_t n = state->filled;
-    for (uint16_t k = 0; k < n; ++k) {
-        if (!sample_is_finite(ring_at(state, k))) {
-            return false;
+static void integrate_impulse_6d(
+    const impact_h0_state_t *state,
+    uint16_t i0,
+    uint16_t i1,
+    float has_imu,
+    float J_out[3],
+    float L_out[3]
+) {
+    const float dt = IMPACT_H0_DT_S;
+    const float mass = IMPACT_H0_MBOT2_BODY.mass_kg;
+    const float *d_lever = IMPACT_H0_MBOT2_BODY.imu_lever_arm_m;
+
+    float dv_int[3] = {0.0f, 0.0f, 0.0f};
+    float alpha_pred_int[3] = {0.0f, 0.0f, 0.0f};
+    float gyro_cross_int[3] = {0.0f, 0.0f, 0.0f};
+
+    for (uint16_t k = i0; k <= i1; ++k) {
+        const impact_h0_sample_t *sk = ring_at(state, k);
+        float w_trap = (k == i0 || k == i1) ? (0.5f * dt) : dt;
+
+        float omega[3], a_imu[3], u_up[3], grav_spec[3];
+        unit_up_or_default(sk->up, u_up);
+        for (size_t ax = 0; ax < 3u; ++ax) {
+            omega[ax] = sk->gyro[ax] * has_imu;
+            a_imu[ax] = sk->accel_imu[ax] * has_imu;
+            grav_spec[ax] = IMPACT_H0_MBOT2_BODY.gravity_mps2 * u_up[ax] * has_imu;
+        }
+        float w_cross_d[3], cent[3];
+        vec3_cross(omega, d_lever, w_cross_d);
+        vec3_cross(omega, w_cross_d, cent);
+
+        float i_omega[3], w_cross_iw[3];
+        mat3_mul_vec3(IMPACT_H0_MBOT2_BODY.inertia, omega, i_omega);
+        vec3_cross(omega, i_omega, w_cross_iw);
+
+        for (size_t ax = 0; ax < 3u; ++ax) {
+            float a_int_term = a_imu[ax] - grav_spec[ax] - cent[ax] - state->scratch.a_pred[k][ax];
+            dv_int[ax] += w_trap * a_int_term;
+            alpha_pred_int[ax] += w_trap * state->scratch.alpha_pred[k][ax];
+            gyro_cross_int[ax] += w_trap * w_cross_iw[ax];
         }
     }
 
-    /* Resolve active modality mask (override or latest frame). */
-    const impact_h0_sample_t *latest = ring_at(state, (uint16_t)(n - 1u));
-    uint8_t imu_valid = (modality_override != NULL) ? modality_override->imu_valid : latest->imu_valid;
-    uint8_t enc_valid = (modality_override != NULL) ? modality_override->encoder_valid : latest->encoder_valid;
-    uint8_t mic_valid = (modality_override != NULL) ? modality_override->mic_valid : latest->mic_valid;
-    uint8_t map_valid = (modality_override != NULL) ? modality_override->map_valid : latest->map_valid;
-    float has_imu = (imu_valid != 0u) ? 1.0f : 0.0f;
-    float has_enc = (enc_valid != 0u) ? 1.0f : 0.0f;
+    const impact_h0_sample_t *s_i0 = ring_at(state, i0);
+    const impact_h0_sample_t *s_i1 = ring_at(state, i1);
+    float delta_omega[3], dw_cross_d[3], delta_omega_res[3];
+    for (size_t ax = 0; ax < 3u; ++ax) {
+        delta_omega[ax] = (s_i1->gyro[ax] - s_i0->gyro[ax]) * has_imu;
+        delta_omega_res[ax] = delta_omega[ax] - alpha_pred_int[ax];
+    }
+    vec3_cross(delta_omega, d_lever, dw_cross_d);
 
+    float i_dw[3];
+    mat3_mul_vec3(IMPACT_H0_MBOT2_BODY.inertia, delta_omega_res, i_dw);
+    for (size_t ax = 0; ax < 3u; ++ax) {
+        J_out[ax] = mass * (dv_int[ax] - dw_cross_d[ax]);
+        L_out[ax] = i_dw[ax] + gyro_cross_int[ax];
+    }
+}
+
+static void compute_residuals_and_onset(
+    impact_h0_state_t *state,
+    uint8_t imu_valid,
+    uint8_t enc_valid,
+    uint16_t *out_peak_idx,
+    uint16_t *out_onset_idx,
+    float *out_pulse_ms,
+    float *out_peak_jerk
+) {
+    const uint16_t n = state->filled;
+    const float has_imu = (imu_valid != 0u) ? 1.0f : 0.0f;
     const float dt = IMPACT_H0_DT_S;
     const float mass = IMPACT_H0_MBOT2_BODY.mass_kg;
     const float *d_lever = IMPACT_H0_MBOT2_BODY.imu_lever_arm_m;
     const float iyy = IMPACT_H0_MBOT2_BODY.inertia[1][1];
     const float pitch_lever = IMPACT_H0_MBOT2_BODY.com_m[2] + IMPACT_H0_MBOT2_BODY.wheel_radius_m;
 
-    /* 1. Newton-Euler residuals with exact IMU_XYZ lever-arm compensation. */
     for (uint16_t k = 0; k < n; ++k) {
         const impact_h0_sample_t *sk = ring_at(state, k);
         const impact_h0_sample_t *s_prev = ring_at(state, (k > 0u) ? (uint16_t)(k - 1u) : 0u);
@@ -680,7 +836,6 @@ bool impact_h0_estimate(
         state->scratch.score[k] = fmaxf(am / 5.5f, alm / 35.0f);
     }
 
-    /* 2. Onset, pulse duration, and peak jerk extraction. */
     uint16_t peak_idx = 0u;
     float peak_score = state->scratch.score[0];
     for (uint16_t k = 1u; k < n; ++k) {
@@ -728,6 +883,70 @@ bool impact_h0_estimate(
         }
     }
 
+    *out_peak_idx = peak_idx;
+    *out_onset_idx = onset_idx;
+    *out_pulse_ms = pulse_ms;
+    *out_peak_jerk = peak_jerk;
+}
+
+bool impact_h0_estimate(
+    impact_h0_state_t *state,
+    const impact_h0_model_t *model,
+    const impact_h0_modality_mask_t *modality_override,
+    const impact_h0_slam_obstacle_t *slam_obstacles_xy,
+    uint16_t num_slam_obstacles,
+    impact_h0_estimate_out_t *out
+) {
+    if (out == NULL) {
+        return false;
+    }
+    zero_fail_closed(out);
+
+    if (state == NULL || model == NULL || state->fault != 0u || state->filled < 4u
+        || state->filled > IMPACT_H0_RING_LEN) {
+        return false;
+    }
+    if (!weights_are_valid(model->weights)
+        || !surface_nodes_are_valid(model->surface_nodes, model->num_surface_nodes)) {
+        return false;
+    }
+    if (num_slam_obstacles > 0u) {
+        if (slam_obstacles_xy == NULL || num_slam_obstacles > IMPACT_H0_MAX_SLAM_OBSTACLES) {
+            return false;
+        }
+        for (uint16_t i = 0; i < num_slam_obstacles; ++i) {
+            if (!isfinite(slam_obstacles_xy[i].x) || !isfinite(slam_obstacles_xy[i].y)) {
+                return false;
+            }
+        }
+    }
+
+    const uint16_t n = state->filled;
+    for (uint16_t k = 0; k < n; ++k) {
+        if (!sample_is_finite(ring_at(state, k))) {
+            return false;
+        }
+    }
+
+    /* Resolve active modality mask (override or latest frame). */
+    const impact_h0_sample_t *latest = ring_at(state, (uint16_t)(n - 1u));
+    uint8_t imu_valid = (modality_override != NULL) ? modality_override->imu_valid : latest->imu_valid;
+    uint8_t enc_valid = (modality_override != NULL) ? modality_override->encoder_valid : latest->encoder_valid;
+    uint8_t mic_valid = (modality_override != NULL) ? modality_override->mic_valid : latest->mic_valid;
+    uint8_t map_valid = (modality_override != NULL) ? modality_override->map_valid : latest->map_valid;
+    float has_imu = (imu_valid != 0u) ? 1.0f : 0.0f;
+    float has_enc = (enc_valid != 0u) ? 1.0f : 0.0f;
+
+    const float mass = IMPACT_H0_MBOT2_BODY.mass_kg;
+
+    /* 1 & 2. Newton-Euler residuals, onset, pulse duration, and peak jerk extraction. */
+    uint16_t peak_idx = 0u;
+    uint16_t onset_idx = 0u;
+    float pulse_ms = 0.0f;
+    float peak_jerk = 0.0f;
+    compute_residuals_and_onset(state, imu_valid, enc_valid,
+                                &peak_idx, &onset_idx, &pulse_ms, &peak_jerk);
+
     /* 3. Differentiation-free 6D impulse integration over [i0, i1]. */
     uint16_t i0 = (onset_idx > 0u) ? (uint16_t)(onset_idx - 1u) : 0u;
     uint16_t i1 = (uint16_t)(onset_idx + IMPACT_H0_IMPACT_WINDOW_SAMPLES);
@@ -746,52 +965,8 @@ bool impact_h0_estimate(
         i1 = (uint16_t)(i0 + 1u);
     }
 
-    float dv_int[3] = {0.0f, 0.0f, 0.0f};
-    float alpha_pred_int[3] = {0.0f, 0.0f, 0.0f};
-    float gyro_cross_int[3] = {0.0f, 0.0f, 0.0f};
-
-    for (uint16_t k = i0; k <= i1; ++k) {
-        const impact_h0_sample_t *sk = ring_at(state, k);
-        float w_trap = (k == i0 || k == i1) ? (0.5f * dt) : dt;
-
-        float omega[3], a_imu[3], u_up[3], grav_spec[3];
-        unit_up_or_default(sk->up, u_up);
-        for (size_t ax = 0; ax < 3u; ++ax) {
-            omega[ax] = sk->gyro[ax] * has_imu;
-            a_imu[ax] = sk->accel_imu[ax] * has_imu;
-            grav_spec[ax] = IMPACT_H0_MBOT2_BODY.gravity_mps2 * u_up[ax] * has_imu;
-        }
-        float w_cross_d[3], cent[3];
-        vec3_cross(omega, d_lever, w_cross_d);
-        vec3_cross(omega, w_cross_d, cent);
-
-        float i_omega[3], w_cross_iw[3];
-        mat3_mul_vec3(IMPACT_H0_MBOT2_BODY.inertia, omega, i_omega);
-        vec3_cross(omega, i_omega, w_cross_iw);
-
-        for (size_t ax = 0; ax < 3u; ++ax) {
-            float a_int_term = a_imu[ax] - grav_spec[ax] - cent[ax] - state->scratch.a_pred[k][ax];
-            dv_int[ax] += w_trap * a_int_term;
-            alpha_pred_int[ax] += w_trap * state->scratch.alpha_pred[k][ax];
-            gyro_cross_int[ax] += w_trap * w_cross_iw[ax];
-        }
-    }
-
-    const impact_h0_sample_t *s_i0 = ring_at(state, i0);
-    const impact_h0_sample_t *s_i1 = ring_at(state, i1);
-    float delta_omega[3], dw_cross_d[3], delta_omega_res[3];
-    for (size_t ax = 0; ax < 3u; ++ax) {
-        delta_omega[ax] = (s_i1->gyro[ax] - s_i0->gyro[ax]) * has_imu;
-        delta_omega_res[ax] = delta_omega[ax] - alpha_pred_int[ax];
-    }
-    vec3_cross(delta_omega, d_lever, dw_cross_d);
-
-    float J[3], L[3], i_dw[3];
-    mat3_mul_vec3(IMPACT_H0_MBOT2_BODY.inertia, delta_omega_res, i_dw);
-    for (size_t ax = 0; ax < 3u; ++ax) {
-        J[ax] = mass * (dv_int[ax] - dw_cross_d[ax]);
-        L[ax] = i_dw[ax] + gyro_cross_int[ax];
-    }
+    float J[3], L[3];
+    integrate_impulse_6d(state, i0, i1, has_imu, J, L);
     float j_mag = vec3_norm(J);
     float l_mag = vec3_norm(L);
     float j_horiz = hypotf(J[0], J[1]);
@@ -1096,6 +1271,7 @@ bool impact_h0_estimate(
             }
         }
         out->impact_sector = best_sec;
+        populate_virtual_bumper_fields(out, &nodes[best_node], J);
     } else {
         out->contact_point_m[0] = 0.0f;
         out->contact_point_m[1] = 0.0f;
@@ -1105,6 +1281,7 @@ bool impact_h0_estimate(
         out->contact_normal[2] = 0.0f;
         out->localization_confidence = 0.0f;
         out->impact_sector = (uint8_t)IMPACT_SECTOR_NONE;
+        populate_virtual_bumper_fields(out, NULL, J);
     }
 
     /* Final fail-closed check on all outputs. */
@@ -1114,11 +1291,798 @@ bool impact_h0_estimate(
             return false;
         }
     }
-    if (!isfinite(out->surface_entropy_nats) || !isfinite(out->localization_confidence)) {
+    if (!isfinite(out->surface_entropy_nats) || !isfinite(out->localization_confidence)
+        || !isfinite(out->contact_normal_xy[0]) || !isfinite(out->contact_normal_xy[1])) {
         zero_fail_closed(out);
         return false;
     }
 
     out->valid = true;
     return true;
+}
+
+static void fill_safe_no_imu(impact_h0_result_t *out, uint16_t m_nodes) {
+    zero_fail_closed(out);
+    out->num_surface_probs = m_nodes;
+    if (m_nodes > 0u) {
+        float u_node = 1.0f / (float)m_nodes;
+        for (uint16_t i = 0; i < m_nodes; ++i) {
+            out->surface_probs[i] = u_node;
+        }
+    }
+    float u_sec = 1.0f / (float)IMPACT_H0_NUM_EXTERIOR_SECTORS;
+    for (size_t s = 0; s < IMPACT_H0_NUM_EXTERIOR_SECTORS; ++s) {
+        out->sector_probs[s] = u_sec;
+    }
+    for (size_t c = 0; c < IMPACT_H0_NUM_HYPOTHESES; ++c) {
+        out->hypothesis_probs[c] = 0.08f;
+    }
+    out->hypothesis_probs[IMPACT_HYP_UNKNOWN] = 1.0f - 0.08f * (float)(IMPACT_H0_NUM_HYPOTHESES - 1u);
+    out->top_hypothesis = (uint8_t)IMPACT_HYP_UNKNOWN;
+    out->slam_action = (uint8_t)IMPACT_SLAM_NONE;
+    out->impact_sector = (uint8_t)IMPACT_SECTOR_NONE;
+    out->bumper_zone = (uint8_t)IMPACT_SECTOR_NONE;
+    out->height_band = (uint8_t)IMPACT_HEIGHT_NONE;
+    out->is_contact = false;
+    out->valid = true;
+}
+
+bool impact_h04_estimate_ex(
+    impact_h0_state_t *state,
+    const impact_h04_model_t *model,
+    const impact_h0_modality_mask_t *modality_override,
+    const float (*slam_obstacles_body)[2],
+    size_t num_slam_obstacles,
+    impact_h0_result_t *out
+) {
+    if (out == NULL) {
+        return false;
+    }
+    zero_fail_closed(out);
+
+    if (state == NULL || model == NULL || state->fault != 0u || state->filled < 4u
+        || state->filled > IMPACT_H0_RING_LEN) {
+        return false;
+    }
+    if (!weights_h04_are_valid(model->weights)
+        || !surface_nodes_are_valid(model->surface_nodes, model->num_surface_nodes)) {
+        return false;
+    }
+    if (num_slam_obstacles > 0u) {
+        if (slam_obstacles_body == NULL || num_slam_obstacles > (size_t)IMPACT_H0_MAX_SLAM_OBSTACLES) {
+            return false;
+        }
+        for (size_t i = 0; i < num_slam_obstacles; ++i) {
+            if (!isfinite(slam_obstacles_body[i][0]) || !isfinite(slam_obstacles_body[i][1])) {
+                return false;
+            }
+        }
+    }
+
+    const uint16_t n = state->filled;
+    uint16_t clip_cnt = 0u;
+    for (uint16_t k = 0; k < n; ++k) {
+        const impact_h0_sample_t *sk = ring_at(state, k);
+        if (!sample_is_finite(sk)) {
+            return false;
+        }
+        if (fabsf(sk->accel_imu[0]) >= 77.0f
+            || fabsf(sk->accel_imu[1]) >= 77.0f
+            || fabsf(sk->accel_imu[2]) >= 77.0f) {
+            clip_cnt++;
+        }
+    }
+
+    const impact_h0_sample_t *latest = ring_at(state, (uint16_t)(n - 1u));
+    uint8_t imu_valid = (modality_override != NULL) ? modality_override->imu_valid : latest->imu_valid;
+    uint8_t enc_valid = (modality_override != NULL) ? modality_override->encoder_valid : latest->encoder_valid;
+    uint8_t mic_valid = (modality_override != NULL) ? modality_override->mic_valid : latest->mic_valid;
+    uint8_t map_valid = (modality_override != NULL) ? modality_override->map_valid : latest->map_valid;
+
+    const impact_h04_weights_t *w = model->weights;
+    const impact_h0_surface_node_t *nodes = model->surface_nodes;
+    const uint16_t m_nodes = model->num_surface_nodes;
+
+    if (imu_valid == 0u) {
+        fill_safe_no_imu(out, m_nodes);
+        return true;
+    }
+
+    float clip_frac = (float)clip_cnt / (float)n;
+    float r_imu = clampf_h0(1.0f - 0.45f * fminf(clip_frac * 5.0f, 1.0f), 0.35f, 1.0f);
+    float r_enc = (enc_valid != 0u) ? 1.0f : 0.0f;
+    float r_mic = (mic_valid != 0u) ? 1.0f : 0.0f;
+    float r_map = (map_valid != 0u && slam_obstacles_body != NULL && num_slam_obstacles > 0u) ? 1.0f : 0.0f;
+
+    const float mass = IMPACT_H0_MBOT2_BODY.mass_kg;
+    const float dt = IMPACT_H0_DT_S;
+
+    /* 1 & 2. Newton-Euler residuals, onset, pulse width, and peak jerk. */
+    uint16_t peak_idx = 0u;
+    uint16_t onset_idx = 0u;
+    float pulse_ms = 0.0f;
+    float peak_jerk = 0.0f;
+    compute_residuals_and_onset(state, imu_valid, enc_valid,
+                                &peak_idx, &onset_idx, &pulse_ms, &peak_jerk);
+
+    /* 3. Impulsive 6D impulse [i0, i1] AND sustained-window 6D impulse [si0, si1]. */
+    uint16_t i0 = (onset_idx > 0u) ? (uint16_t)(onset_idx - 1u) : 0u;
+    uint16_t i1 = (uint16_t)(onset_idx + IMPACT_H0_IMPACT_WINDOW_SAMPLES);
+    if (i1 >= n) {
+        i1 = (uint16_t)(n - 1u);
+        if (i1 > IMPACT_H0_IMPACT_WINDOW_SAMPLES) {
+            uint16_t min_i0 = (uint16_t)(i1 - IMPACT_H0_IMPACT_WINDOW_SAMPLES);
+            if (i0 > min_i0) {
+                i0 = min_i0;
+            }
+        } else {
+            i0 = 0u;
+        }
+    }
+    if (i1 <= i0 && i1 + 1u < n) {
+        i1 = (uint16_t)(i0 + 1u);
+    }
+
+    float J[3], L[3];
+    integrate_impulse_6d(state, i0, i1, 1.0f, J, L);
+    float j_mag = vec3_norm(J);
+    float l_mag = vec3_norm(L);
+    float j_horiz = hypotf(J[0], J[1]);
+
+    /* Half-peak pulse width on acceleration residual (argmax of a_mag). */
+    uint16_t pk_a = 0u;
+    float pk_a_val = state->scratch.a_mag[0];
+    for (uint16_t k = 1u; k < n; ++k) {
+        if (state->scratch.a_mag[k] > pk_a_val) {
+            pk_a_val = state->scratch.a_mag[k];
+            pk_a = k;
+        }
+    }
+    float half_pk_a = 0.5f * fmaxf(pk_a_val, 1e-6f);
+    uint16_t la = pk_a;
+    while (la > 0u && state->scratch.a_mag[la - 1u] >= half_pk_a) {
+        la--;
+    }
+    uint16_t ra = pk_a;
+    while (ra + 1u < n && state->scratch.a_mag[ra + 1u] >= half_pk_a) {
+        ra++;
+    }
+    float pulse_ms_sust = (ra > la) ? ((float)(ra - la) * dt * 1000.0f) : (dt * 1000.0f);
+
+    /* When an ongoing sustained push is evaluated causally at the right edge of the ring,
+     * onset_idx (capped to 4-sample lookback) sits near n-1; anchor the sustained window
+     * at the left half-peak boundary la so the full accumulated push in the ring is integrated. */
+    uint16_t sust_onset = (onset_idx + IMPACT_H04_SUST_WINDOW_SAMPLES >= n && la < onset_idx)
+                        ? la : onset_idx;
+    uint16_t si0 = (sust_onset > 0u) ? (uint16_t)(sust_onset - 1u) : 0u;
+    uint16_t si1 = (uint16_t)(sust_onset + IMPACT_H04_SUST_WINDOW_SAMPLES);
+    if (si1 >= n) {
+        si1 = (uint16_t)(n - 1u);
+    }
+    if (si1 <= si0 && si0 + 1u < n) {
+        si1 = (uint16_t)(si0 + 1u);
+    }
+    float J_sust[3], L_sust[3];
+    integrate_impulse_6d(state, si0, si1, 1.0f, J_sust, L_sust);
+    float j_sust_mag = vec3_norm(J_sust);
+    float j_sust_horiz = hypotf(J_sust[0], J_sust[1]);
+
+    /* 4. Pre/impact/post/sustained window statistics & work-energy invariants. */
+    uint16_t pre_count = (uint16_t)(onset_idx + 1u);
+    uint16_t imp_end = (uint16_t)(onset_idx + IMPACT_H0_IMPACT_WINDOW_SAMPLES);
+    if (imp_end >= n) {
+        imp_end = (uint16_t)(n - 1u);
+    }
+    uint16_t post_start = imp_end;
+    uint16_t post_end = (uint16_t)(post_start + IMPACT_H04_SUST_WINDOW_SAMPLES);
+    if (post_end >= n) {
+        post_end = (uint16_t)(n - 1u);
+    }
+    uint16_t sust_end = (uint16_t)(sust_onset + IMPACT_H04_SUST_WINDOW_SAMPLES);
+    if (sust_end >= n) {
+        sust_end = (uint16_t)(n - 1u);
+    }
+
+    float v_pre = 0.0f;
+    float w_pre = 0.0f;
+    float v_post = 0.0f;
+    float cmd_v_pre = 0.0f;
+    float cmd_w_pre = 0.0f;
+    if (enc_valid != 0u) {
+        for (uint16_t k = 0; k < pre_count; ++k) {
+            state->scratch.sort_tmp[k] = ring_at(state, k)->wheel_v_mps;
+        }
+        v_pre = median_small(state->scratch.sort_tmp, pre_count);
+        for (uint16_t k = 0; k < pre_count; ++k) {
+            state->scratch.sort_tmp[k] = ring_at(state, k)->wheel_w_rads;
+        }
+        w_pre = median_small(state->scratch.sort_tmp, pre_count);
+        for (uint16_t k = 0; k < pre_count; ++k) {
+            state->scratch.sort_tmp[k] = ring_at(state, k)->cmd_v_mps;
+        }
+        cmd_v_pre = median_small(state->scratch.sort_tmp, pre_count);
+        for (uint16_t k = 0; k < pre_count; ++k) {
+            state->scratch.sort_tmp[k] = ring_at(state, k)->cmd_w_rads;
+        }
+        cmd_w_pre = median_small(state->scratch.sort_tmp, pre_count);
+
+        float vp_sum = 0.0f;
+        uint16_t post_cnt = (uint16_t)(post_end - post_start + 1u);
+        for (uint16_t k = post_start; k <= post_end; ++k) {
+            vp_sum += ring_at(state, k)->wheel_v_mps;
+        }
+        v_post = vp_sum / (float)post_cnt;
+    }
+
+    uint16_t c_lo = (onset_idx > 12u) ? (uint16_t)(onset_idx - 12u) : 0u;
+    uint16_t c_hi = (onset_idx + 12u < n) ? (uint16_t)(onset_idx + 12u) : (uint16_t)(n - 1u);
+    float cmd_step_v = 0.0f;
+    float cmd_step_w = 0.0f;
+    float cmd_step_v_s = 0.0f;
+    float cmd_step_w_s = 0.0f;
+    if (enc_valid != 0u) {
+        float cv_min = ring_at(state, c_lo)->cmd_v_mps;
+        float cv_max = cv_min;
+        float cw_min = ring_at(state, c_lo)->cmd_w_rads;
+        float cw_max = cw_min;
+        for (uint16_t k = (uint16_t)(c_lo + 1u); k <= c_hi; ++k) {
+            float cv = ring_at(state, k)->cmd_v_mps;
+            float cw = ring_at(state, k)->cmd_w_rads;
+            if (cv < cv_min) cv_min = cv;
+            if (cv > cv_max) cv_max = cv;
+            if (cw < cw_min) cw_min = cw;
+            if (cw > cw_max) cw_max = cw;
+        }
+        cmd_step_v = cv_max - cv_min;
+        cmd_step_w = cw_max - cw_min;
+
+        uint16_t cs_lo = (onset_idx > 16u) ? (uint16_t)(onset_idx - 16u) : 0u;
+        uint16_t cs_hi = sust_end;
+        float csv_min = ring_at(state, cs_lo)->cmd_v_mps;
+        float csv_max = csv_min;
+        float csw_min = ring_at(state, cs_lo)->cmd_w_rads;
+        float csw_max = csw_min;
+        for (uint16_t k = (uint16_t)(cs_lo + 1u); k <= cs_hi; ++k) {
+            float cv = ring_at(state, k)->cmd_v_mps;
+            float cw = ring_at(state, k)->cmd_w_rads;
+            if (cv < csv_min) csv_min = cv;
+            if (cv > csv_max) csv_max = cv;
+            if (cw < csw_min) csw_min = cw;
+            if (cw > csw_max) csw_max = cw;
+        }
+        cmd_step_v_s = csv_max - csv_min;
+        cmd_step_w_s = csw_max - csw_min;
+    }
+
+    float v_pre_vec[3] = {v_pre, 0.0f, 0.0f};
+    float w_pre_vec[3] = {0.0f, 0.0f, w_pre};
+    float inv_i_l[3];
+    mat3_mul_vec3(IMPACT_H0_MBOT2_BODY.inv_inertia, L, inv_i_l);
+    float k_imp = 0.5f * vec3_dot(J, J) / mass + 0.5f * vec3_dot(L, inv_i_l);
+    float delta_k = vec3_dot(v_pre_vec, J) + vec3_dot(w_pre_vec, L) + k_imp;
+    float rho_k = clampf_h0(delta_k / fmaxf(k_imp, 1e-9f), -4.0f, 4.0f);
+
+    float inv_i_ls[3];
+    mat3_mul_vec3(IMPACT_H0_MBOT2_BODY.inv_inertia, L_sust, inv_i_ls);
+    float k_sust = 0.5f * vec3_dot(J_sust, J_sust) / mass + 0.5f * vec3_dot(L_sust, inv_i_ls);
+    float dk_sust = vec3_dot(v_pre_vec, J_sust) + vec3_dot(w_pre_vec, L_sust) + k_sust;
+    float rho_sust = clampf_h0(dk_sust / fmaxf(k_sust, 1e-9f), -2.0f, 2.5f);
+
+    float pre_speed = fabsf(v_pre) + IMPACT_H0_MBOT2_BODY.body_radius_m * fabsf(w_pre);
+    bool is_top_like = (J[2] < -0.015f) && (fabsf(J[2]) > 0.9f * fmaxf(j_horiz, 1e-6f));
+    float p_ext;
+    if (is_top_like) {
+        p_ext = 0.95f;
+    } else if (enc_valid != 0u && pre_speed < 0.045f) {
+        p_ext = 0.95f;
+    } else if (enc_valid != 0u) {
+        p_ext = sigmoidf_h0((rho_k - 0.18f) / 0.24f);
+    } else {
+        p_ext = 0.35f;
+    }
+    float w_self = 1.0f - p_ext;
+
+    /* Streaming 4-band acoustic energy summary + pre/impact log-RMS contrast. */
+    float ac_snr = 0.0f;
+    float ac_h2l = 0.5f;
+    float ac_ratio = 0.0f;
+    if (mic_valid != 0u) {
+        uint16_t ac_pre_end = (onset_idx > 0u) ? onset_idx : 1u;
+        float e_pre_sum = 0.0f;
+        for (uint16_t k = 0; k < ac_pre_end; ++k) {
+            e_pre_sum += ring_at(state, k)->acoustic_bands[3];
+        }
+        float e_pre_mean = e_pre_sum / (float)ac_pre_end;
+
+        float sum_low = 0.0f, sum_high = 0.0f, e_imp_sum = 0.0f;
+        uint16_t imp_cnt = (uint16_t)(i1 - i0 + 1u);
+        for (uint16_t k = i0; k <= i1; ++k) {
+            const impact_h0_sample_t *sk = ring_at(state, k);
+            sum_low += sk->acoustic_bands[0];
+            sum_high += sk->acoustic_bands[2];
+            e_imp_sum += sk->acoustic_bands[3];
+        }
+        float e_imp_mean = e_imp_sum / (float)imp_cnt;
+        ac_snr = clampf_h0(10.0f * log10f(fmaxf(e_imp_mean, 1e-9f) / fmaxf(e_pre_mean, 1e-9f)),
+                           -10.0f, 40.0f);
+        ac_h2l = fminf((sum_high + 1e-9f) / (sum_low + 1e-9f), 3.0f);
+        float r_pre_ac = sqrtf(fmaxf(e_pre_mean, 0.0f));
+        float r_imp_ac = sqrtf(fmaxf(e_imp_mean, 0.0f));
+        ac_ratio = clampf_h0(logf((r_imp_ac + 1e-5f) / (r_pre_ac + 1e-5f)), -2.0f, 4.0f);
+    }
+
+    /* Pre/impact/post/sustained residual acceleration & gyro summaries. */
+    float pre_a_sum = 0.0f;
+    float pre_g_sum = 0.0f;
+    for (uint16_t k = 0; k < pre_count; ++k) {
+        pre_a_sum += state->scratch.a_mag[k];
+        pre_g_sum += vec3_norm(ring_at(state, k)->gyro);
+    }
+    float pre_a_mean = pre_a_sum / (float)pre_count;
+    float pre_g_mean = pre_g_sum / (float)pre_count;
+    float pre_a_var = 0.0f;
+    for (uint16_t k = 0; k < pre_count; ++k) {
+        float d = state->scratch.a_mag[k] - pre_a_mean;
+        pre_a_var += d * d;
+    }
+    float pre_a_std = sqrtf(pre_a_var / (float)pre_count);
+
+    float imp_a_sum = 0.0f;
+    float imp_a_peak = 0.0f;
+    uint16_t imp_win_cnt = (uint16_t)(imp_end - onset_idx + 1u);
+    for (uint16_t k = onset_idx; k <= imp_end; ++k) {
+        float am = state->scratch.a_mag[k];
+        imp_a_sum += am;
+        if (am > imp_a_peak) {
+            imp_a_peak = am;
+        }
+    }
+    float imp_a_mean = imp_a_sum / (float)imp_win_cnt;
+
+    float post_a_sum = 0.0f;
+    uint16_t post_win_cnt = (uint16_t)(post_end - post_start + 1u);
+    for (uint16_t k = post_start; k <= post_end; ++k) {
+        post_a_sum += state->scratch.a_mag[k];
+    }
+    float post_a_mean = post_a_sum / (float)post_win_cnt;
+
+    float sust_a_sum = 0.0f;
+    uint16_t sust_win_cnt = (uint16_t)(sust_end - sust_onset + 1u);
+    for (uint16_t k = sust_onset; k <= sust_end; ++k) {
+        sust_a_sum += state->scratch.a_mag[k];
+    }
+    float sust_mean_a = sust_a_sum / (float)sust_win_cnt;
+
+    /* Uncommanded mechanical indicator (purely encoder/command, zero audio). */
+    float uncommanded_ind;
+    if (enc_valid != 0u) {
+        bool quiet_cmd = (fabsf(cmd_v_pre) < 0.08f) && (fabsf(cmd_w_pre) < 0.25f)
+                      && (cmd_step_v_s < 0.10f) && (cmd_step_w_s < 0.35f);
+        bool strong_cmd = (cmd_step_v_s >= 0.15f) || (cmd_step_w_s >= 0.60f);
+        uncommanded_ind = quiet_cmd ? 1.0f : (strong_cmd ? -1.2f : 0.15f);
+    } else {
+        uncommanded_ind = 0.25f;
+    }
+
+    bool is_floor_bump = (J_sust[2] > 0.0f)
+                      && (fabsf(J_sust[2]) > 1.25f * fmaxf(j_sust_horiz, 1e-6f));
+    float not_floor_bump = is_floor_bump ? -2.5f : 1.0f;
+
+    float sust_feat[IMPACT_H04_SUST_DIM];
+    sust_feat[0] = fminf(j_sust_mag / 0.10f, 4.0f);
+    sust_feat[1] = fminf(sust_mean_a / 2.8f, 4.0f);
+    sust_feat[2] = fminf(pulse_ms_sust / 45.0f, 3.0f);
+    sust_feat[3] = uncommanded_ind;
+    sust_feat[4] = not_floor_bump;
+    sust_feat[5] = rho_sust;
+
+    bool sust_mech_ok = false;
+    if (!is_floor_bump && j_sust_mag >= 0.045f) {
+        if (enc_valid != 0u) {
+            sust_mech_ok = (sust_mean_a >= 1.6f) && (uncommanded_ind >= 0.5f);
+        } else {
+            sust_mech_ok = (sust_mean_a >= 2.0f) && (uncommanded_ind >= 0.20f);
+        }
+    }
+
+    /* 5. Minimum line-of-action moment error across CAD nodes (needed for phys_feat[11]). */
+    float min_moment_err = 1e9f;
+    for (uint16_t i = 0; i < m_nodes; ++i) {
+        float r_rel[3] = {
+            nodes[i].x - IMPACT_H0_MBOT2_BODY.com_m[0],
+            nodes[i].y - IMPACT_H0_MBOT2_BODY.com_m[1],
+            nodes[i].z - IMPACT_H0_MBOT2_BODY.com_m[2]
+        };
+        float l_pred[3], l_diff[3];
+        vec3_cross(r_rel, J, l_pred);
+        l_diff[0] = l_pred[0] - L[0];
+        l_diff[1] = l_pred[1] - L[1];
+        l_diff[2] = l_pred[2] - L[2];
+        float merr = vec3_norm(l_diff) / fmaxf(j_mag, 1e-6f);
+        if (merr < min_moment_err) {
+            min_moment_err = merr;
+        }
+    }
+
+    /* 6. 13-D physics features + neutral missing-modality imputation. */
+    float phys_feat[IMPACT_H0_PHYS_FEAT_DIM];
+    phys_feat[0] = j_mag;
+    phys_feat[1] = l_mag * 100.0f;
+    phys_feat[2] = state->scratch.a_mag[peak_idx];
+    phys_feat[3] = peak_jerk * 0.001f;
+    phys_feat[4] = pulse_ms * 0.01f;
+    phys_feat[5] = rho_k;
+    phys_feat[6] = pre_speed;
+    phys_feat[7] = cmd_step_v;
+    phys_feat[8] = cmd_step_w;
+    phys_feat[9] = J[2] / fmaxf(j_horiz, 0.01f);
+    phys_feat[10] = (mic_valid != 0u) ? (ac_snr * 0.1f) : 0.0f;
+    phys_feat[11] = min_moment_err * 100.0f;
+    phys_feat[12] = is_top_like ? 1.0f : 0.0f;
+
+    float xpn[IMPACT_H0_PHYS_FEAT_DIM];
+    for (size_t j = 0; j < IMPACT_H0_PHYS_FEAT_DIM; ++j) {
+        out->phys_features[j] = phys_feat[j];
+        xpn[j] = (phys_feat[j] - w->base.p_mean[j]) / w->base.p_std[j];
+    }
+    xpn[5] *= r_enc;
+    xpn[6] *= r_enc;
+    xpn[7] *= r_enc;
+    xpn[8] *= r_enc;
+    xpn[10] *= r_mic;
+
+    /* 7. 14-D temporal summary + bounded 14->10 residual MLP. */
+    float imp_gyro_delta = 0.0f;
+    if (imp_end > onset_idx) {
+        const impact_h0_sample_t *sg0 = ring_at(state, onset_idx);
+        const impact_h0_sample_t *sg1 = ring_at(state, imp_end);
+        float dg[3] = {
+            sg1->gyro[0] - sg0->gyro[0],
+            sg1->gyro[1] - sg0->gyro[1],
+            sg1->gyro[2] - sg0->gyro[2]
+        };
+        imp_gyro_delta = vec3_norm(dg);
+    }
+    float j_z_ratio = clampf_h0(J_sust[2] / fmaxf(j_sust_horiz, 0.015f), -3.0f, 3.0f);
+    float sust_ratio = clampf_h0(j_sust_mag / fmaxf(j_mag, 0.015f), 0.0f, 6.0f);
+
+    float t_sum[IMPACT_H04_TEMPORAL_DIM];
+    t_sum[0] = pre_a_mean * 0.2f;
+    t_sum[1] = pre_a_std * 0.5f;
+    t_sum[2] = pre_g_mean * 0.5f;
+    t_sum[3] = v_pre * r_enc;
+    t_sum[4] = imp_a_mean * 0.1f;
+    t_sum[5] = imp_a_peak * 0.05f;
+    t_sum[6] = imp_gyro_delta * 0.5f;
+    t_sum[7] = j_z_ratio;
+    t_sum[8] = post_a_mean * 0.2f;
+    t_sum[9] = clampf_h0(post_a_mean / fmaxf(imp_a_peak, 0.5f), 0.0f, 2.0f);
+    t_sum[10] = (v_post - v_pre) * r_enc;
+    t_sum[11] = sust_ratio * 0.25f;
+    t_sum[12] = ac_ratio * r_mic;
+    t_sum[13] = r_enc - 0.5f;
+
+    float tn[IMPACT_H04_TEMPORAL_DIM];
+    for (size_t j = 0; j < IMPACT_H04_TEMPORAL_DIM; ++j) {
+        tn[j] = (t_sum[j] - w->t_mean[j]) / w->t_std[j];
+    }
+
+    float hid[IMPACT_H04_HIDDEN_DIM];
+    for (size_t h = 0; h < IMPACT_H04_HIDDEN_DIM; ++h) {
+        float acc = w->t_b1[h];
+        for (size_t j = 0; j < IMPACT_H04_TEMPORAL_DIM; ++j) {
+            acc += tn[j] * w->t_w1[j][h];
+        }
+        hid[h] = tanhf(acc);
+    }
+
+    float d_hyp[IMPACT_H0_NUM_HYPOTHESES];
+    for (size_t c = 0; c < IMPACT_H0_NUM_HYPOTHESES; ++c) {
+        float acc = w->t_b2_hyp[c];
+        for (size_t h = 0; h < IMPACT_H04_HIDDEN_DIM; ++h) {
+            acc += hid[h] * w->t_w2_hyp[h][c];
+        }
+        d_hyp[c] = 0.85f * tanhf(acc);
+    }
+
+    float d_surf[IMPACT_H0_SURFACE_FEAT_DIM];
+    for (size_t s = 0; s < IMPACT_H0_SURFACE_FEAT_DIM; ++s) {
+        float acc = w->t_b2_surf[s];
+        for (size_t h = 0; h < IMPACT_H04_HIDDEN_DIM; ++h) {
+            acc += hid[h] * w->t_w2_surf[h][s];
+        }
+        d_surf[s] = 0.35f * tanhf(acc);
+    }
+
+    /* 8. Modality-uncertainty-scaled temperature & dual-branch contact fusion. */
+    float t_base = fmaxf(w->base.temperature, 0.15f);
+    float avail = 0.55f * r_imu + 0.25f * r_enc + 0.15f * r_mic + 0.05f * r_map;
+    float t_eff = fmaxf(0.15f, t_base * (1.0f + w->alpha_unc * fmaxf(0.0f, 1.0f - avail)));
+    float inv_t_eff = 1.0f / t_eff;
+
+    float hyp_logits[IMPACT_H0_NUM_HYPOTHESES];
+    for (size_t c = 0; c < IMPACT_H0_NUM_HYPOTHESES; ++c) {
+        float acc = w->base.b_hyp[c];
+        for (size_t j = 0; j < IMPACT_H0_PHYS_FEAT_DIM; ++j) {
+            acc += w->base.w_hyp[c][j] * xpn[j];
+        }
+        hyp_logits[c] = (acc + d_hyp[c]) * inv_t_eff;
+        if (!isfinite(hyp_logits[c])) {
+            zero_fail_closed(out);
+            return false;
+        }
+    }
+    softmax_vec(hyp_logits, out->hypothesis_probs, IMPACT_H0_NUM_HYPOTHESES);
+
+    float p_imp_contact = out->hypothesis_probs[IMPACT_HYP_STATIONARY_OBSTACLE]
+                        + out->hypothesis_probs[IMPACT_HYP_MOVING_EXTERNAL_OBJECT]
+                        + out->hypothesis_probs[IMPACT_HYP_SUSTAINED_EXTERNAL_PUSH];
+    bool imp_triggered = (p_imp_contact >= w->contact_threshold) && (j_mag >= 0.022f);
+
+    float sust_z = w->b_sust;
+    for (size_t j = 0; j < IMPACT_H04_SUST_DIM; ++j) {
+        sust_z += sust_feat[j] * w->w_sust[j];
+    }
+    float p_sust = sigmoidf_h0(sust_z);
+    bool sust_triggered = (p_sust >= w->sust_threshold) && sust_mech_ok;
+    bool is_contact = imp_triggered || sust_triggered;
+
+    bool use_sust_branch = false;
+    if (sust_triggered && ((!imp_triggered)
+        || (pulse_ms_sust >= 42.0f && uncommanded_ind > 0.5f
+            && p_sust >= fmaxf(0.55f, w->sust_threshold)))) {
+        use_sust_branch = true;
+        float bg = (1.0f - p_sust) / (float)(IMPACT_H0_NUM_HYPOTHESES - 1u);
+        float alpha_blend = (!imp_triggered) ? fmaxf(0.65f, p_sust) : 0.72f;
+        float sum_p = 0.0f;
+        for (size_t c = 0; c < IMPACT_H0_NUM_HYPOTHESES; ++c) {
+            float tgt = (c == (size_t)IMPACT_HYP_SUSTAINED_EXTERNAL_PUSH) ? p_sust : bg;
+            out->hypothesis_probs[c] = (1.0f - alpha_blend) * out->hypothesis_probs[c]
+                                     + alpha_blend * tgt;
+            sum_p += out->hypothesis_probs[c];
+        }
+        if (sum_p > 1e-12f && isfinite(sum_p)) {
+            float inv_s = 1.0f / sum_p;
+            for (size_t c = 0; c < IMPACT_H0_NUM_HYPOTHESES; ++c) {
+                out->hypothesis_probs[c] *= inv_s;
+            }
+        }
+    }
+
+    uint8_t top_hyp = 0u;
+    float best_hp = out->hypothesis_probs[0];
+    for (uint8_t c = 1u; c < IMPACT_H0_NUM_HYPOTHESES; ++c) {
+        if (out->hypothesis_probs[c] > best_hp) {
+            best_hp = out->hypothesis_probs[c];
+            top_hyp = c;
+        }
+    }
+
+    float contact_prob = out->hypothesis_probs[IMPACT_HYP_STATIONARY_OBSTACLE]
+                       + out->hypothesis_probs[IMPACT_HYP_MOVING_EXTERNAL_OBJECT]
+                       + out->hypothesis_probs[IMPACT_HYP_SUSTAINED_EXTERNAL_PUSH];
+
+    impact_h0_slam_action_t slam_act = IMPACT_SLAM_NONE;
+    if (is_contact && top_hyp != IMPACT_HYP_INTERNAL_DISTURBANCE
+        && top_hyp != IMPACT_HYP_GROUND_DISTURBANCE) {
+        if (top_hyp == IMPACT_HYP_STATIONARY_OBSTACLE) {
+            slam_act = IMPACT_SLAM_UPDATE_MAP_AND_UNCERTAINTY;
+        } else {
+            slam_act = IMPACT_SLAM_INFLATE_UNCERTAINTY;
+        }
+    }
+
+    /* 9. Modality-gated + temporal-residual-modulated exterior CAD surface fusion. */
+    float gates[IMPACT_H0_SURFACE_FEAT_DIM] = {
+        r_imu * w->w_rel[0],
+        r_imu * w->w_rel[0],
+        r_imu * w->w_rel[0],
+        r_enc * w->w_rel[1],
+        r_enc * w->w_rel[1],
+        r_mic * w->w_rel[2],
+        r_map * w->w_rel[3]
+    };
+    float w_surf_eff[IMPACT_H0_SURFACE_FEAT_DIM];
+    for (size_t f = 0; f < IMPACT_H0_SURFACE_FEAT_DIM; ++f) {
+        float wb = w->base.w_surface[f] * gates[f];
+        float active = (wb > 1e-9f) ? 1.0f : 0.0f;
+        w_surf_eff[f] = clampf_h0(wb + d_surf[f] * active, 0.0f, 6.0f);
+    }
+    if (w_surf_eff[0] < 0.85f * r_imu) {
+        w_surf_eff[0] = 0.85f * r_imu;
+    }
+
+    const float *J_act = use_sust_branch ? J_sust : J;
+    const float *L_act = use_sust_branch ? L_sust : L;
+    const float j_act_mag = use_sust_branch ? j_sust_mag : j_mag;
+    const float mom_sigma = use_sust_branch ? 0.014f : 0.012f;
+
+    float j_hat[3] = {0.0f, 0.0f, 0.0f};
+    if (j_act_mag > 1e-9f) {
+        j_hat[0] = J_act[0] / j_act_mag;
+        j_hat[1] = J_act[1] / j_act_mag;
+        j_hat[2] = J_act[2] / j_act_mag;
+    }
+    float v_scale = fmaxf(0.08f, fabsf(v_pre) + IMPACT_H0_MBOT2_BODY.body_radius_m * fabsf(w_pre));
+
+    for (uint16_t i = 0; i < m_nodes; ++i) {
+        float pt[3] = {nodes[i].x, nodes[i].y, nodes[i].z};
+        float nrm[3] = {nodes[i].nx, nodes[i].ny, nodes[i].nz};
+        float r_rel[3] = {
+            pt[0] - IMPACT_H0_MBOT2_BODY.com_m[0],
+            pt[1] - IMPACT_H0_MBOT2_BODY.com_m[1],
+            pt[2] - IMPACT_H0_MBOT2_BODY.com_m[2]
+        };
+        float l_pred[3], l_diff[3];
+        vec3_cross(r_rel, J_act, l_pred);
+        l_diff[0] = l_pred[0] - L_act[0];
+        l_diff[1] = l_pred[1] - L_act[1];
+        l_diff[2] = l_pred[2] - L_act[2];
+        float moment_err_m = vec3_norm(l_diff) / fmaxf(j_act_mag, 1e-6f);
+        float compression = -vec3_dot(nrm, j_hat);
+
+        float v_app = 0.0f;
+        float v_opp = 0.0f;
+        if (!use_sust_branch) {
+            float w_cross_p[3], v_point[3];
+            vec3_cross(w_pre_vec, pt, w_cross_p);
+            v_point[0] = v_pre_vec[0] + w_cross_p[0];
+            v_point[1] = v_pre_vec[1] + w_cross_p[1];
+            v_point[2] = v_pre_vec[2] + w_cross_p[2];
+            v_app = w_self * tanhf(vec3_dot(v_point, nrm) / v_scale) * r_enc;
+            v_opp = w_self * tanhf(-vec3_dot(v_point, j_hat) / v_scale) * r_enc;
+        }
+
+        float ac_surf_term = 0.0f;
+        if (mic_valid != 0u) {
+            float dm[3] = {
+                pt[0] - IMPACT_H0_MBOT2_BODY.mic_xyz_m[0],
+                pt[1] - IMPACT_H0_MBOT2_BODY.mic_xyz_m[1],
+                pt[2] - IMPACT_H0_MBOT2_BODY.mic_xyz_m[2]
+            };
+            float d_mic = vec3_norm(dm);
+            float expected_h2l = 1.6f * expf(-14.0f * d_mic);
+            float lr = logf((ac_h2l + 0.08f) / (expected_h2l + 0.08f)) / 1.8f;
+            ac_surf_term = -0.5f * lr * lr;
+        }
+
+        float slam_surf_term = 0.0f;
+        if (r_map > 0.5f) {
+            float min_d = 0.15f;
+            for (size_t oi = 0; oi < num_slam_obstacles; ++oi) {
+                float dxy = hypotf(pt[0] - slam_obstacles_body[oi][0],
+                                   pt[1] - slam_obstacles_body[oi][1]);
+                if (dxy < min_d) {
+                    min_d = dxy;
+                }
+            }
+            float ratio = min_d / 0.030f;
+            slam_surf_term = -w_self * 0.5f * ratio * ratio;
+        }
+
+        float comp_pen = fmaxf(0.0f, 0.15f - compression) / 0.16f;
+        float mom_r = moment_err_m / mom_sigma;
+        float sf[IMPACT_H0_SURFACE_FEAT_DIM];
+        sf[0] = -0.5f * mom_r * mom_r;
+        sf[1] = -0.5f * comp_pen * comp_pen;
+        sf[2] = compression;
+        sf[3] = v_app;
+        sf[4] = v_opp;
+        sf[5] = ac_surf_term;
+        sf[6] = slam_surf_term;
+
+        float logit = 0.0f;
+        for (size_t f = 0; f < IMPACT_H0_SURFACE_FEAT_DIM; ++f) {
+            logit += sf[f] * w_surf_eff[f];
+        }
+        state->scratch.surface_logits[i] = logit;
+    }
+
+    softmax_vec(state->scratch.surface_logits, out->surface_probs, (size_t)m_nodes);
+    out->num_surface_probs = m_nodes;
+
+    uint16_t best_node = 0u;
+    float best_p = out->surface_probs[0];
+    float entropy = 0.0f;
+    float sector_sum = 0.0f;
+    for (uint16_t i = 0; i < m_nodes; ++i) {
+        float p = out->surface_probs[i];
+        if (p > best_p) {
+            best_p = p;
+            best_node = i;
+        }
+        entropy -= p * logf(fmaxf(p, 1e-15f));
+        if (nodes[i].sector_id < IMPACT_H0_NUM_EXTERIOR_SECTORS) {
+            out->sector_probs[nodes[i].sector_id] += p;
+            sector_sum += p;
+        }
+    }
+    if (sector_sum > 1e-9f) {
+        for (size_t s = 0; s < IMPACT_H0_NUM_EXTERIOR_SECTORS; ++s) {
+            out->sector_probs[s] /= sector_sum;
+        }
+    }
+    float max_ent = logf((float)((m_nodes > 2u) ? m_nodes : 2u));
+    float loc_conf = clampf_h0(1.0f - entropy / max_ent, 0.0f, 1.0f);
+
+    float map_r[3] = {
+        nodes[best_node].x - IMPACT_H0_MBOT2_BODY.com_m[0],
+        nodes[best_node].y - IMPACT_H0_MBOT2_BODY.com_m[1],
+        nodes[best_node].z - IMPACT_H0_MBOT2_BODY.com_m[2]
+    };
+    float map_lp[3], map_ld[3];
+    vec3_cross(map_r, J_act, map_lp);
+    map_ld[0] = map_lp[0] - L_act[0];
+    map_ld[1] = map_lp[1] - L_act[1];
+    map_ld[2] = map_lp[2] - L_act[2];
+    float line_miss_m = vec3_norm(map_ld) / fmaxf(j_act_mag, 1e-6f);
+
+    out->impulse_6d[0] = J_act[0];
+    out->impulse_6d[1] = J_act[1];
+    out->impulse_6d[2] = J_act[2];
+    out->impulse_6d[3] = L_act[0];
+    out->impulse_6d[4] = L_act[1];
+    out->impulse_6d[5] = L_act[2];
+    out->surface_entropy_nats = entropy;
+    out->line_miss_m = line_miss_m;
+    out->energy_ratio_rho = use_sust_branch ? rho_sust : rho_k;
+    out->contact_probability = contact_prob;
+    out->top_hypothesis = top_hyp;
+    out->slam_action = (uint8_t)slam_act;
+    out->is_contact = is_contact;
+
+    if (is_contact) {
+        out->contact_point_m[0] = nodes[best_node].x;
+        out->contact_point_m[1] = nodes[best_node].y;
+        out->contact_point_m[2] = nodes[best_node].z;
+        out->contact_normal[0] = nodes[best_node].nx;
+        out->contact_normal[1] = nodes[best_node].ny;
+        out->contact_normal[2] = nodes[best_node].nz;
+        out->localization_confidence = loc_conf;
+        uint8_t best_sec = 0u;
+        float best_sp = out->sector_probs[0];
+        for (uint8_t s = 1u; s < IMPACT_H0_NUM_EXTERIOR_SECTORS; ++s) {
+            if (out->sector_probs[s] > best_sp) {
+                best_sp = out->sector_probs[s];
+                best_sec = s;
+            }
+        }
+        out->impact_sector = best_sec;
+        populate_virtual_bumper_fields(out, &nodes[best_node], J_act);
+    } else {
+        out->contact_point_m[0] = 0.0f;
+        out->contact_point_m[1] = 0.0f;
+        out->contact_point_m[2] = 0.0f;
+        out->contact_normal[0] = 0.0f;
+        out->contact_normal[1] = 0.0f;
+        out->contact_normal[2] = 0.0f;
+        out->localization_confidence = 0.0f;
+        out->impact_sector = (uint8_t)IMPACT_SECTOR_NONE;
+        populate_virtual_bumper_fields(out, NULL, J_act);
+    }
+
+    for (size_t i = 0; i < 6u; ++i) {
+        if (!isfinite(out->impulse_6d[i]) || !isfinite(out->hypothesis_probs[i])) {
+            zero_fail_closed(out);
+            return false;
+        }
+    }
+    if (!isfinite(out->surface_entropy_nats) || !isfinite(out->localization_confidence)
+        || !isfinite(out->contact_normal_xy[0]) || !isfinite(out->contact_normal_xy[1])) {
+        zero_fail_closed(out);
+        return false;
+    }
+
+    out->valid = true;
+    return true;
+}
+
+bool impact_h04_estimate(
+    impact_h0_state_t *state,
+    const impact_h04_model_t *model,
+    const float (*slam_obstacles_body)[2],
+    size_t num_slam_obstacles,
+    impact_h0_result_t *out
+) {
+    return impact_h04_estimate_ex(state, model, NULL, slam_obstacles_body, num_slam_obstacles, out);
 }
