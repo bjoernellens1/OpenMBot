@@ -278,14 +278,8 @@ def default_distilled_escape_policy():
     return EscapePolicyFP32(n_hid=6, params=params, name="S1_escape_tiny_6h")
 
 
-def default_distilled_explore_policy():
-    """Return the MuJoCo-validated compact FP32 winner: E1_linear_25p (25 FP32 params = 100 bytes).
-
-    Selected across ~4,500 3D rigid-body MuJoCo multi-room overhang episodes (8 train + 15 multi-seed
-    disjoint held-out episodes + dt=0.001 s convergence; docs/EXPLORE-POLICY.md):
-      - Held-out (15 ep): score 228.43 vs E0 214.89 (+13.5), cov 57.4% vs 52.2%, R1@exit 95.8%,
-        t_R1_85% 12.1 s vs 20.4 s (41% faster), 0/15 falls, max nose dip 0.1 deg.
-    """
+def e1_linear_25p_policy():
+    """Return the prior 25-param (100 B) linear NBV+Sweep policy (E1_linear_25p) for ablations."""
     nbv_p = [
         -0.715134,  # dist_m / 2.5
         -0.181092,  # |heading_err| / pi
@@ -311,6 +305,55 @@ def default_distilled_explore_policy():
         nbv_hid=0, sweep_hid=0, local_hid=0,
         enable_nbv=True, enable_sweep=True, enable_local=False,
         nbv_params=nbv_p, sweep_params=sweep_p, name="E1_linear_25p",
+    )
+
+
+def default_distilled_explore_policy():
+    """Return the procedural MuJoCo-validated compact FP32 winner: E2_proc_tiny_140p (140 params = 560 bytes).
+
+    Evolved and distilled across 32 procedural multi-room training worlds and validated on 15 disjoint
+    unseen procedural held-out worlds (linear, L-shaped, T-branch; 0.46-0.62 m doorways; balconies &
+    stairwell cutouts; 2-5 cylinder chair/table legs) + dt=0.001 s convergence + original H1..H5 suite
+    (docs/EXPLORE-POLICY.md):
+      - 15 unseen procedural worlds: score 242.67 vs E0 229.83 & E1_linear_25p 158.38 (1/15 falls),
+        total cov 63.6%, R1@exit 98.8%, 0/15 falls, 0 hazard re-entries, max nose dip 0.2 deg.
+      - Original H1..H5 held-out: score 238.50 vs E1_linear_25p 234.92, cov 63.0%, R1@exit 97.2%,
+        t_R1_85% 8.0 s vs 13.9 s, 0/5 falls.
+      - dt=0.001 s check (3 unseen procedural worlds): 0/3 falls, 0 re-entries, R1@exit 96.1%, dip 0.11 deg.
+    """
+    nbv_p = [
+        -0.182889, -0.158617, 0.301493, 0.124517, -0.174714, -0.036012, -0.138990, -0.036932, 0.126568, -0.185444,
+        -0.383900, 0.090937, 0.640250, 0.148397, -0.277436, 0.232327, -0.244720, 0.034459, -0.229322, 0.116588,
+        -0.311521, -0.002650, 0.281444, 0.056297, -0.187410, -0.161261, -0.276293, 0.100452, 0.017203, -0.003123,
+        0.284523, 0.138458, -0.800884, -0.517261, 0.224056, -0.057210, 0.255854, -0.130328, -0.008620, -0.096052,
+        -0.013167, 0.141859, -0.180045, 0.165571,
+        0.134683, 0.389417, 0.334473, -0.699184,
+        0.130907,
+    ]
+    sweep_p = [
+        -0.493161, -0.487467, 0.015062, -0.104399, 0.022197, -0.243871,
+        0.922376, 1.270703, -0.094371, 0.057838, -0.498540, 0.615951,
+        0.538255, 0.544128, -0.112647, -0.040001, -0.658681, -0.564746,
+        -0.074989, -0.721654, 0.441457,
+        -0.793777, 1.534271, -0.291700,
+        -0.286169, 0.366689, 1.302907,
+        -0.321835, 0.154376,
+    ]
+    local_p = [
+        0.013356, -4.281634, 1.035876, -0.502610, -0.024673, -0.139057, -0.208472, 0.249165, 0.047522, -0.237585, -0.162856, 0.040143,
+        -0.316023, -4.665216, -1.017546, 0.014194, -0.051864, 0.143354, -0.319426, -0.317770, -0.133622, -0.315780, -0.305231, -0.144593,
+        -1.068228, 0.166278, -2.486634, 0.049016, 0.357592, -0.356758, 0.607824, -0.186336, 0.333051, 0.176568, -0.001208, 0.430514,
+        0.724569, -0.189507, 2.211842, -0.044596, -0.221391, -0.601628, 0.581067, -0.202642, -0.173510, 0.141107, -0.154452, -0.097723,
+        1.275176, -0.840114, 3.360772, -3.157951,
+        2.046565, -2.456608, -1.537073, 1.175985,
+        -0.905405, -1.089739, -1.090374, -1.336833,
+        -1.021138, 0.024759,
+    ]
+    return ExplorePolicyFP32(
+        nbv_hid=4, sweep_hid=3, local_hid=4,
+        enable_nbv=True, enable_sweep=True, enable_local=True,
+        nbv_params=nbv_p, sweep_params=sweep_p, local_params=local_p,
+        name="E2_proc_tiny_140p",
     )
 
 
