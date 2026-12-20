@@ -23,14 +23,23 @@ The 5 CyberPi LEDs mirror the mode. The bar is two AW9523B chips (facts from the
 
 Writes happen only when the mode changes; `stop()` turns every die off. Known open point (needs a robot test): which rail channels feed which LED is undocumented, so a LED whose rail channel is one of the LCD-reserved ones (12, 13, 15) may stay dark, for example LED5. Lighting several dies at once can show a weak glow on a neighbour (crosstalk); there is no Wi-Fi or battery per-LED indication for that reason.
 
-## Scheduling
+## Scheduling & low-latency partial updates
 
-One `_thread` (8 KiB stack) wakes every 500 ms, reads read-only state and flushes 32 KiB only when the shown state changed (about 15 ms at 20 MHz). It does not touch motion or Link objects, so maintenance handover and the REPL are unaffected. `main_wifi.py` passes in its WLAN object (the display never constructs it) and starts the thread before Wi-Fi joins. `status_display.stop()` ends it; a soft reset ends it too.
+One `_thread` (8 KiB stack) reads debounced 8-button edges (`native_core.buttons()`, `< 5 µs` spinlock read of the 25 Hz CPU1 task, zero I2C traffic from Python) adaptively at 10 Hz when idle and 20 Hz when the menu or live steering is active, while keeping idle telemetry collection (`collect()`) at 2 Hz (5 Hz on live sensor views) and LEDs at 10 Hz. `Canvas` uses native C `framebuf.text()` for 1x text and tracks changed vertical strips (`dirty_band()`), flushing only the modified horizontal band over SPI (`Lcd.flush_band()`, zero-copy `memoryview` slice) so menu cursor moves and event toasts transfer ~3–7x fewer bytes (~2–4 ms vs ~15 ms). `main_wifi.py` passes in its WLAN object and starts the thread before Wi-Fi joins. `status_display.stop()` ends it; a soft reset ends it too.
+
+## On-device retro menus, all 8 buttons & event toasts
+
+`firmware/core/device_menu.py` (install as `/device_menu.py` beside `/status_display.py`) adds a Mistral-inspired retro pixel-art menu system, real-time event toast overlays (faults, `H0.4` virtual bumper contacts, gamepad/Wi-Fi/battery transitions, 12-entry history), and dead-man safe joystick steering using all 8 CyberPi physical buttons on AW9523B `0x58` (`P0_0..P0_6` = Left/Up/Right/Middle/Down/B/A, `P1_0` = Home):
+
+- **Home**: open/close menu, back/safe exit; hold 1.4 s = immediate E-stop (when armed/driving) or quick Power menu.
+- **Joystick Up/Down/Left/Right/Middle**: scroll menus (with repeat), adjust inline settings, steer robot in `DRIVE -> STEER` (`MID` arms/stops, releasing stick immediately sends zero twist, 250 ms lease, refuses hijack if Link/Gamepad owns motion), or cycle Status ↔ Sensors ↔ Events when the menu is closed.
+- **A / B**: Confirm / Back inside menus; `A` cycles speed cap (`25/50/75%`) and `B` stops & disarms in Steer mode. While the menu is open, `native_core.panel_menu_active(True)` pauses raw A/B gamepad panel shortcuts so menu actions never accidentally toggle Bluetooth; closing the menu restores all `docs/GAMEPAD.md` A/B shortcuts intact.
+- **Menus**: `DRIVE` (Steer, Operating Mode, Speed Cap, Stop All), `GAMEPAD` (Pair PS, BT Radio, Pad Info, LED Brightness), `TEST` (Run POST, POST Motor toggle, Sonar Live, IMU & Virtual Bumper, Audio Ping + Mic, LED Walk), `DEBUG` (Sys Info, Event Log, Debug Mode, Bus Re-Enum, Ack Errors), and `POWER` (Standby, Restart, Full Reset with 2-step confirm; Factory Config & Wipe Wi-Fi with 1.5 s hold-A confirm).
 
 ## State source
 
-`native_core.status()` (new, read-only) returns `motion_owner` (0 none, 1 USB Link, 2 Python, 3 TCP Link), `driving`, `maintenance`, `stop_reason` (`motion_stop_t`), `usb_frame_age_ms` (None until a valid USB frame; USB has no close event, so it is shown active for 3 s after the last frame), `tcp_open`, `tcp_armed`. Motion values are copied under the motion lock; the TCP flags are single-byte unlocked reads for display only.
+`native_core.status()` (read-only) returns `motion_owner` (0 none, 1 USB Link, 2 Python, 3 TCP Link), `driving`, `maintenance`, `stop_reason` (`motion_stop_t`), `usb_frame_age_ms` (None until a valid USB frame; USB has no close event, so it is shown active for 3 s after the last frame), `tcp_open`, `tcp_armed`. Motion values are copied under the motion lock; the TCP flags are single-byte unlocked reads for display only. `native_core.buttons()` returns `(held, pressed_edges, released_edges)` as 8-bit `BOARD_BTN_*` masks.
 
 ## Preview
 
-`python scripts/render_status_preview.py` writes one PNG per state using the real layout code and a framebuf stand-in; glyphs come from a MicroPython source tree (`--mpy-source`), otherwise text is drawn as blocks.
+`python scripts/render_status_preview.py` writes one PNG per status state (and `render_menu_previews()` renders the retro menus, steer HUD, diagnostics, confirmation dialog and event toast) using the real layout code and a framebuf stand-in; glyphs come from a MicroPython source tree (`--mpy-source`), otherwise text is drawn as blocks.

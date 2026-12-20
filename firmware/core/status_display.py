@@ -280,6 +280,12 @@ GREY = rgb(90, 90, 90)
 BLUE = rgb(30, 90, 220)
 RED = rgb(210, 30, 30)
 DIM = rgb(130, 130, 130)
+# Mistral-inspired warm retro pixel-art accents for on-device menus, symbols & event toasts
+CORAL = rgb(255, 112, 0)
+GOLD = rgb(255, 200, 32)
+CYAN = rgb(0, 210, 220)
+CARD = rgb(22, 24, 34)
+BORDER = rgb(64, 68, 86)
 
 # motion_owner_t values and motion_stop_t values from motion.h
 OWNER_NONE = 0
@@ -292,22 +298,86 @@ _STOP_TEXT = (
 
 
 class Canvas:
-    """RGB565 framebuffer with integer-scaled 8x8 text and a minimal flush to the panel."""
+    """RGB565 framebuffer with dirty-band tracking, fast 1x C text, scaled text & retro pixel sprites."""
 
     def __init__(self, framebuf_module=None):
         fb = framebuf_module or framebuf
         self.buffer = bytearray(WIDTH * HEIGHT * 2)
+        self._mv = memoryview(self.buffer)
         self._fb = fb.FrameBuffer(self.buffer, WIDTH, HEIGHT, fb.RGB565)
         self._glyph_buf = bytearray(8)
         self._glyph = fb.FrameBuffer(self._glyph_buf, 8, 8, fb.MONO_HLSB)
+        self._dirty_y0 = HEIGHT
+        self._dirty_y1 = 0
+
+    def reset_dirty(self):
+        self._dirty_y0 = HEIGHT
+        self._dirty_y1 = 0
+
+    def dirty_band(self):
+        """Return (y0, y1) changed vertical strip (clamped to [0, HEIGHT]), or None if clean."""
+        if self._dirty_y0 >= self._dirty_y1:
+            return None
+        return self._dirty_y0, self._dirty_y1
+
+    def _mark_dirty(self, y, h):
+        if h <= 0:
+            return
+        y0 = 0 if y < 0 else y
+        y1 = HEIGHT if y + h > HEIGHT else y + h
+        if y0 < y1:
+            if y0 < self._dirty_y0:
+                self._dirty_y0 = y0
+            if y1 > self._dirty_y1:
+                self._dirty_y1 = y1
 
     def clear(self, color=BLACK):
         self._fb.fill(color)
+        self._dirty_y0 = 0
+        self._dirty_y1 = HEIGHT
 
     def rect(self, x, y, w, h, color):
         self._fb.fill_rect(x, y, w, h, color)
+        self._mark_dirty(y, h)
+
+    def frame(self, x, y, w, h, color):
+        """1 px rectangular border."""
+        if w <= 0 or h <= 0:
+            return
+        self._fb.fill_rect(x, y, w, 1, color)
+        self._fb.fill_rect(x, y + h - 1, w, 1, color)
+        self._fb.fill_rect(x, y, 1, h, color)
+        self._fb.fill_rect(x + w - 1, y, 1, h, color)
+        self._mark_dirty(y, h)
+
+    def sprite(self, x, y, rows, palette, scale=1):
+        """Draw a compact multi-color retro pixel sprite using horizontal run-length fills."""
+        fill_rect = self._fb.fill_rect
+        n_rows = len(rows)
+        for ry in range(n_rows):
+            line = rows[ry]
+            n_cols = len(line)
+            cx = 0
+            while cx < n_cols:
+                ch = line[cx]
+                color = palette.get(ch)
+                if color is not None:
+                    start = cx
+                    while cx < n_cols and line[cx] == ch:
+                        cx += 1
+                    fill_rect(x + start * scale, y + ry * scale, (cx - start) * scale, scale, color)
+                else:
+                    cx += 1
+        self._mark_dirty(y, n_rows * scale)
 
     def text(self, s, x, y, scale, color):
+        if not s:
+            return
+        if scale == 1:
+            # Direct C framebuf.text path (~20x faster than Python 8x8 bit unrolling on ESP32)
+            self._fb.text(s, x, y, color)
+            self._mark_dirty(y, 8)
+            return
         glyph = self._glyph
         rows = self._glyph_buf
         fill_rect = self._fb.fill_rect
@@ -327,6 +397,7 @@ class Canvas:
                     else:
                         col += 1
             x += 8 * scale
+        self._mark_dirty(y, 8 * scale)
 
 
 def mode_of(st):
@@ -635,6 +706,11 @@ def collect(speed=None, wlan=None):
                 # stays change-driven otherwise (the countdown then ticks once per second)
                 import time
                 st["boot_s"] = time.ticks_diff(time.ticks_ms(), _boot_ms) // 1000
+        vb = _call(getattr(native_core, "virtual_bumper", None))
+        if isinstance(vb, dict):
+            st["bump_seq"] = int(vb.get("events", 0))
+            st["bump_kind"] = str(vb.get("last_kind", "")).upper()
+            st["bump_region"] = str(vb.get("last_region", "")).upper()
     except Exception:
         pass
     try:
@@ -740,15 +816,24 @@ class Lcd:
             self._command(0x29)  # DISPON
             time.sleep_ms(20)
 
-    def flush(self, buffer):
+    def flush_band(self, buffer, y0=0, y1=HEIGHT):
+        """Zero-copy partial horizontal strip SPI flush [y0, y1) for low-latency, low-CPU updates."""
+        y0 = 0 if y0 < 0 else y0
+        y1 = HEIGHT if y1 > HEIGHT else y1
+        if y0 >= y1:
+            return
         self._command(0x2A, bytes([0, _XSTART, 0, _XSTART + WIDTH - 1]))
-        self._command(0x2B, bytes([0, _YSTART, 0, _YSTART + HEIGHT - 1]))
+        self._command(0x2B, bytes([0, _YSTART + y0, 0, _YSTART + y1 - 1]))
         self._cs(0)
         self._pins(clear_bits=_DC)
         self._spi.write(b"\x2C")
         self._pins(set_bits=_DC)
-        self._spi.write(buffer)
+        mv = buffer if isinstance(buffer, memoryview) else memoryview(buffer)
+        self._spi.write(mv[y0 * WIDTH * 2:y1 * WIDTH * 2])
         self._cs(1)
+
+    def flush(self, buffer):
+        self.flush_band(buffer, 0, HEIGHT)
 
 
 class NativeLeds:
@@ -940,6 +1025,24 @@ def _present_screen(mode):
         pass
 
 
+def _reset_dirty(canvas):
+    reset = getattr(canvas, "reset_dirty", None)
+    if reset is not None:
+        reset()
+
+
+def _flush_canvas(canvas, lcd):
+    """Flushes only the dirty vertical strip when supported, else falls back to full flush."""
+    dirty_band = getattr(canvas, "dirty_band", None)
+    flush_band = getattr(lcd, "flush_band", None)
+    if dirty_band is not None and flush_band is not None:
+        band = dirty_band()
+        if band is not None:
+            flush_band(canvas.buffer, band[0], band[1])
+        return
+    lcd.flush(canvas.buffer)
+
+
 def _run():
     global _running, _leds, _boot_ms
     import time
@@ -958,9 +1061,10 @@ def _run():
     car = CarLights()
     shown = None
     st = {}
-    tick = 0
     start_ms = time.ticks_ms()
-    last_led_tick = start_ms
+    last_led_ms = None
+    last_collect_ms = None
+    last_post_ms = None
     _boot_ms = start_ms
     panel_asleep = False
     try:
@@ -972,6 +1076,14 @@ def _run():
     last_led = None
     post_shown = None
     boot_shown = None
+    menu = None
+    try:
+        import device_menu
+        menu = device_menu.DeviceMenu()
+    except ImportError:
+        pass
+    except Exception as e:
+        _report("device_menu", e)
     while _running:
         post = _post
         if post is not None:  # power-on self-test owns the screen and the LEDs (selftest.py)
@@ -981,8 +1093,9 @@ def _run():
                 t_ms = time.ticks_diff(time.ticks_ms(), post["t0"])
                 key = (post.get("phase"), tuple(post["results"]), post.get("needs_power_cycle"))
                 if key != post_shown and not panel_asleep:
+                    _reset_dirty(canvas)
                     render_post(canvas, selftest.screen_model(post))
-                    lcd.flush(canvas.buffer)
+                    _flush_canvas(canvas, lcd)
                     _present_screen("POST")
                     post_shown = key
                 if leds is not None and frame_leds:
@@ -1001,8 +1114,9 @@ def _run():
             if visibility.boot_active() and not panel_asleep:  # boot list: what has started, what failed
                 model = visibility.boot_model()
                 if model != boot_shown:
+                    _reset_dirty(canvas)
                     render_boot(canvas, model)
-                    lcd.flush(canvas.buffer)
+                    _flush_canvas(canvas, lcd)
                     _present_screen("BOOT")
                     boot_shown = model
                 time.sleep_ms(100)
@@ -1015,14 +1129,15 @@ def _run():
         except Exception as e:
             _report("boot screen", e)
         if not _display_open():  # debug mode (docs/DEBUG.md): display and LED bar off the bus
-            tick += 1
             time.sleep_ms(100)
             continue
+        sleep_step = 100
         try:
             level = _power_level()
             if level == "deep":  # the firmware drives the LEDs itself; touch neither LCD nor LEDs
                 last_led = None
                 shown = None
+                time.sleep_ms(100)
                 continue
             standby = level == "standby"
             try:
@@ -1032,33 +1147,48 @@ def _run():
                     shown = None  # redraw after SLPOUT
             except Exception:
                 pass
-            if tick % 5 == 0:
+            now_ms = time.ticks_ms()
+            t_rel_ms = time.ticks_diff(now_ms, start_ms)
+            if last_post_ms is None or time.ticks_diff(now_ms, last_post_ms) >= 500:
                 _poll_selftest()
-            redraw = tick % 5 == 0 and not standby and not panel_asleep
-            if redraw:  # The LCD is sampled at 2 Hz; flush after the LED write.
+                last_post_ms = now_ms
+
+            # Adaptive button poll: 10 Hz idle (low CPU), 20 Hz when menu/steer active (low latency).
+            # Hardware CPU1 task latches sticky pressed bits at 25 Hz so no tap is missed while idle.
+            ui_changed = False
+            if menu is not None and not standby:
+                ui_changed = menu.step(t_rel_ms, st)
+                if menu.active or ui_changed:
+                    sleep_step = 50
+
+            collect_period = 200 if (menu is not None and menu.screen == "view") else 500
+            due_collect = last_collect_ms is None or time.ticks_diff(now_ms, last_collect_ms) >= collect_period
+            sample_now = (due_collect or ui_changed) and not standby and not panel_asleep
+            if sample_now:
                 st = collect(speed, _wlan)
                 if "speed" in st and st["speed"] is not None:
                     st["speed"] = round(st["speed"], 1)
-            if leds is not None:  # LEDs at 10 Hz
+                last_collect_ms = now_ms
+                if menu is not None:
+                    menu.events.update(st, t_rel_ms)
+
+            if leds is not None and (last_led_ms is None or time.ticks_diff(now_ms, last_led_ms) >= 100):
+                elapsed = 0 if last_led_ms is None else max(0, time.ticks_diff(now_ms, last_led_ms))
+                last_led_ms = now_ms
                 if standby and frame_leds:  # one slow breathe on LED 3 only
-                    t_ms = time.ticks_diff(time.ticks_ms(), start_ms)
-                    frame = standby_led_frame(t_ms)
+                    frame = standby_led_frame(t_rel_ms)
                     if frame != last_led:
                         leds.show_frame(frame)
                         last_led = frame
                 else:
                     import native_core
-                    now_ms = time.ticks_ms()
-                    elapsed = max(0, time.ticks_diff(now_ms, last_led_tick))
-                    last_led_tick = now_ms
                     info = native_core.status()
                     # Keep the LCD snapshot separate. Mutating shown would hide changes on its next redraw.
                     led_state = dict(st)
                     _update_led_motion(led_state, info)
                     lights = car.update(native_core.encoders(), led_state.get("driving", False), elapsed)
                     if frame_leds:
-                        t_ms = time.ticks_diff(now_ms, start_ms)
-                        leds.show_frame(led_frame(led_state, lights, t_ms, booting=t_ms < 1500))
+                        leds.show_frame(led_frame(led_state, lights, t_rel_ms, booting=t_rel_ms < 1500))
                         last_led = None
                     else:  # SoftI2C fallback keeps the mode words
                         word = mode_of(led_state)[0]
@@ -1066,17 +1196,35 @@ def _run():
                             word = lights
                         leds.show(word)
                         last_led = None
-            if redraw and st != shown:
-                render(canvas, st)
-                lcd.flush(canvas.buffer)
-                _present_screen(mode_of(st)[0])
-                shown = st
+
+            can_draw = (sample_now or ui_changed or (menu is not None and menu.screen in ("steer", "view"))) and not standby and not panel_asleep
+            if can_draw:
+                if menu is not None:
+                    cur_key = menu.render_key(st, t_rel_ms)
+                    if cur_key != shown:
+                        _reset_dirty(canvas)
+                        menu.render(canvas, _self_module(), st, t_rel_ms)
+                        _flush_canvas(canvas, lcd)
+                        _present_screen(menu.screen.upper() if menu.active else mode_of(st)[0])
+                        shown = cur_key
+                elif st != shown:
+                    _reset_dirty(canvas)
+                    render(canvas, st)
+                    _flush_canvas(canvas, lcd)
+                    _present_screen(mode_of(st)[0])
+                    shown = st
         except Exception:
             shown = None
-        tick += 1
-        time.sleep_ms(100)
+        time.sleep_ms(sleep_step)
+    if menu is not None:
+        menu._close_to_status()
     if leds is not None:
         leds.off()
+
+
+def _self_module():
+    import sys
+    return sys.modules[__name__]
 
 
 def start():
