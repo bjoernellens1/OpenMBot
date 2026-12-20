@@ -99,6 +99,8 @@ class ExploreConfig:
         self.min_frontier_cells = int(kw.get("min_frontier_cells", 4))
         self.room_verify_sweeps = int(kw.get("room_verify_sweeps", 0))
         self.periodic_sweep_dist_m = float(kw.get("periodic_sweep_dist_m", 2.40))
+        # Adaptive 4-layer hybrid map backing (vector walls + coarse sparse + gated 2 cm detail + tactile/cliff vectors)
+        self.use_hybrid_map = bool(kw.get("use_hybrid_map", True))
         self.goal_reach_m = float(kw.get("goal_reach_m", 0.12))
         self.replan_period_s = float(kw.get("replan_period_s", 0.75))
         self.goal_stall_s = float(kw.get("goal_stall_s", 7.0))
@@ -643,6 +645,23 @@ class SafeActiveExplorer:
     def __init__(self, cfg=None, origin_xy=(0.0, 0.0)):
         self.cfg = cfg if cfg is not None else ExploreConfig()
         self.grid = ExploreGrid(self.cfg.grid_n, self.cfg.cell_m, origin_xy)
+        self.hybrid = None
+        if self.cfg.use_hybrid_map:
+            _hm = None
+            try:
+                import hybrid_map as _hm
+            except ImportError:
+                try:
+                    from firmware.core import hybrid_map as _hm
+                except ImportError:
+                    _hm = None
+            if _hm is not None:
+                self.hybrid = _hm.AdaptiveHybridMap(_hm.HybridMapConfig(
+                    coarse_cell_m=self.cfg.cell_m,
+                    sonar_offset_x=self.cfg.sonar_offset_x,
+                    sonar_max_m=self.cfg.sonar_max_m,
+                    sonar_max_free_m=self.cfg.sonar_max_free_m,
+                ))
 
         self.phase = PHASE_SWEEP
         self.room_id = 1
@@ -687,7 +706,7 @@ class SafeActiveExplorer:
         self._verify_sweeps_done = 0
 
     def status_dict(self):
-        return {
+        d = {
             "phase": self.phase,
             "room_id": self.room_id,
             "rooms_completed": self.rooms_completed,
@@ -698,6 +717,14 @@ class SafeActiveExplorer:
             "bump_events": self.bump_events,
             "doorways_crossed": self.doorways_crossed,
         }
+        if self.hybrid is not None:
+            hm = self.hybrid.memory_bytes()
+            d["wall_count"] = hm["wall_count"]
+            d["fine_patches"] = hm["fine_patches"]
+            d["tactile_count"] = hm["tactile_count"]
+            d["hazard_vecs"] = hm["hazard_count"]
+            d["hybrid_bytes"] = hm["total_bytes"]
+        return d
 
     def _update_attitude_and_detect_overhang(self, t_s, dt, pitch_deg, roll_deg, pitch_rate_dps,
                                              edge_blocked, stop_reason):
@@ -757,11 +784,19 @@ class SafeActiveExplorer:
                     depth_m=self.cfg.hazard_stamp_depth_m,
                     half_w_m=self.cfg.hazard_stamp_half_w,
                 )
+                if self.hybrid is not None:
+                    self.hybrid.observe_hazard_edge(
+                        x, y, yaw,
+                        depth_m=self.cfg.hazard_stamp_depth_m,
+                        half_w_m=self.cfg.hazard_stamp_half_w,
+                    )
             self._rec_stage = 0 if self.cfg.active_reverse_recovery else 1
         else:
             self.bump_events += 1
             ca, sa = math.cos(yaw), math.sin(yaw)
             self.grid.stamp_obstacle_point(x + 0.14 * ca, y + 0.14 * sa, radius_m=0.08)
+            if self.hybrid is not None:
+                self.hybrid.observe_tactile(x + 0.11 * ca, y + 0.11 * sa, -ca, -sa, height_band=0)
             self._rec_stage = 0
         self._rec_turn_dir = self.grid.best_escape_turn_sign(x, y, yaw)
 
@@ -858,7 +893,7 @@ class SafeActiveExplorer:
         return False
 
     def step(self, t_s, x, y, yaw, sonar_m=None, pitch_deg=0.0, roll_deg=0.0, pitch_rate_dps=0.0,
-             edge_blocked=False, stop_reason=0, bump_seq=0, bump_kind="", stuck=False):
+             edge_blocked=False, stop_reason=0, bump_seq=0, bump_kind="", stuck=False, pose_std_m=0.015):
         """Advance exploration by one tick; returns (v_mps, w_rps, status_dict)."""
         dt = 0.05 if self._last_t is None else _clamp(t_s - self._last_t, 0.005, 0.25)
         self._last_t = t_s
@@ -876,8 +911,12 @@ class SafeActiveExplorer:
         # Update map with flat floor under drive wheels (only when NOT tilted/hazard!)
         if not is_hazard:
             self.grid.mark_robot_safe(x, y, radius_m=0.09)
+            if self.hybrid is not None:
+                self.hybrid.mark_robot_safe(x, y, radius_m=0.09)
         if sonar_m is not None or self.phase in (PHASE_SWEEP, PHASE_FRONTIER, PHASE_DOORWAY):
             self.grid.observe_sonar(x, y, yaw, sonar_m, self.cfg)
+            if self.hybrid is not None:
+                self.hybrid.observe_sonar(x, y, yaw, sonar_m, pose_std_m=pose_std_m)
 
         # Detect new static virtual-bumper hit
         static_bump = False
@@ -1031,9 +1070,13 @@ class SafeActiveExplorer:
                 w = 0.45 if w >= 0 else -0.45
             return 0.0, w, self.status_dict()
 
-        # Choose cautious speed near unknown floor / known hazards / close obstacles
+        # Choose cautious speed near unknown floor / known hazards / close obstacles / fine-detail clutter
         haz_r = self.cfg.hazard_inflate_cells if self.cfg.use_hazard_map else 0
         cautious = self.grid.is_near_hazard_or_unknown(x, y, yaw, lookahead_m=0.36, haz_r=haz_r)
+        if not cautious and self.hybrid is not None:
+            ca, sa = math.cos(yaw), math.sin(yaw)
+            if self.hybrid.local_clearance_m(x + 0.14 * ca, y + 0.14 * sa, max_r=0.20) < 0.13:
+                cautious = True
         v_cap = self.cfg.v_cautious if cautious else self.cfg.v_cruise
         if sonar_m is not None and sonar_m < self.cfg.sonar_slow_m:
             v_cap = min(v_cap, self.cfg.v_cautious * 0.75)
