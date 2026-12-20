@@ -265,6 +265,20 @@ class EvidentialSonarMap:
 # ------------------------------------------------------------------ M3/M4: Forward-Model Explain-Away EM Sonar Mapper
 
 
+@dataclass(frozen=True)
+class EchoLocalization:
+    """Map-conditioned posterior localization of a single wide-cone (+-15 deg) sonar echo."""
+
+    map_x_m: float
+    map_y_m: float
+    map_ang_rad: float
+    mean_x_m: float
+    mean_y_m: float
+    map_confidence: float
+    outlier_prob: float
+    n_arc_cells: int
+
+
 class ForwardModelEMMap:
     """Thrun-style Forward-Model Explain-Away EM occupancy mapper for wide-cone (+-15 deg) sonar.
 
@@ -295,6 +309,10 @@ class ForwardModelEMMap:
         free_weight: float = 0.65,
         occ_gain: float = 2.6,
         use_hampel: bool = True,
+        near_far_stratified: bool = True,
+        near_range_m: float = 0.85,
+        far_range_m: float = 1.80,
+        kinematic_cone_edge: bool = True,
     ):
         self.x0, self.x1, self.y0, self.y1 = (float(v) for v in bounds)
         self.res = float(res)
@@ -306,6 +324,10 @@ class ForwardModelEMMap:
         self.prior_beta = float(prior_beta)
         self.free_weight = float(free_weight)
         self.occ_gain = float(occ_gain)
+        self.near_far_stratified = bool(near_far_stratified)
+        self.near_range_m = float(near_range_m)
+        self.far_range_m = float(far_range_m)
+        self.kinematic_cone_edge = bool(kinematic_cone_edge)
         self.nx = int(math.ceil((self.x1 - self.x0) / self.res))
         self.ny = int(math.ceil((self.y1 - self.y0) / self.res))
         self._hampel = CausalHampelFilter() if use_hampel else None
@@ -314,14 +336,60 @@ class ForwardModelEMMap:
         ys = self.y0 + (np.arange(self.ny, dtype=np.float32) + 0.5) * self.res
         self._gx, self._gy = np.meshgrid(xs, ys)
 
-        # Stored compact per-beam arc & free-space indices for fast EM iterations
-        self._beams: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []  # (arc_flat_idx, arc_ang_w, free_flat_idx)
+        # Stored compact per-beam arc & foreground indices for fast EM iterations:
+        # [arc_flat_idx, arc_init_w, arc_e_w, arc_ang, r_val, core_fg_idx]
+        self._beams: list[list[object]] = []
+        self._recent_echoes: list[tuple[float, float | None]] = []  # (yaw, range_m) for specular vs open-corridor no-echo
+        self._prev_pose_echo: tuple[float, float, float, float | None, bool] | None = None  # (sx, sy, yaw, r, has_beam)
         self.free_counts = np.zeros(self.ny * self.nx, dtype=np.float32)
         self.raw_hit_counts = np.zeros(self.ny * self.nx, dtype=np.float32)
         self.prob = np.full(self.ny * self.nx, 0.35, dtype=np.float32)
         self.wall_prior = np.zeros(self.ny * self.nx, dtype=np.float32)
         self.tactile_prior = np.zeros(self.ny * self.nx, dtype=np.float32)
         self.em_hit_mass = np.zeros(self.ny * self.nx, dtype=np.float32)
+        self.near_hit_mass = np.zeros(self.ny * self.nx, dtype=np.float32)
+        self.mid_hit_mass = np.zeros(self.ny * self.nx, dtype=np.float32)
+        self.far_hit_mass = np.zeros(self.ny * self.nx, dtype=np.float32)
+        self.min_hit_range = np.full(self.ny * self.nx, np.inf, dtype=np.float32)
+        self.noecho_open_count = 0
+        self.noecho_specular_count = 0
+        self.kinematic_events: dict[str, int] = {
+            "forward_vanish_side": 0,
+            "turn_exit_edge": 0,
+            "turn_enter_edge": 0,
+            "forward_impossible_appear": 0,
+            "forward_approach_center": 0,
+        }
+
+    def _classify_noecho_scale(self, yaw: float) -> float:
+        """Distinguish confirmed open far corridors (>max_range) from grazing specular dropouts near walls."""
+        if not self.near_far_stratified:
+            return 0.12
+        # Count consecutive trailing open/far readings (current None counts as 1)
+        consecutive_open = 1
+        for pyaw, pr in reversed(self._recent_echoes):
+            if abs(math.remainder(yaw - pyaw, math.tau)) > math.radians(24.0):
+                break
+            if pr is None or pr >= 2.0:
+                consecutive_open += 1
+            else:
+                break
+        if consecutive_open >= 3:
+            # Sustained multi-bearing open corridor beyond max range -> carve clear path strongly!
+            self.noecho_open_count += 1
+            return 0.62
+        near_neighbor = any(
+            pr is not None and pr <= 1.15 and abs(math.remainder(yaw - pyaw, math.tau)) <= math.radians(16.0)
+            for pyaw, pr in self._recent_echoes
+        )
+        if near_neighbor:
+            # Isolated/brief no-echo immediately adjacent to a close angled wall -> specular dropout: protect wall!
+            self.noecho_specular_count += 1
+            return 0.03
+        if consecutive_open == 2:
+            self.noecho_open_count += 1
+            return 0.36
+        return 0.14
 
     def add_sample(self, t: float, sx: float, sy: float, yaw: float, range_m: float | None, pivot=None) -> int:
         if self._hampel is not None:
@@ -359,6 +427,73 @@ class ForwardModelEMMap:
         d_c = d[ly, lx]
         ang_c = ang[ly, lx]
 
+        # Kinematic cone-edge inference from pose + range transition relative to previous sample
+        cur_kin_mode = "normal"  # "normal" | "turn_enter_left" | "turn_enter_right" | "impossible_appear" | "approach_center"
+        if self.kinematic_cone_edge and self._prev_pose_echo is not None:
+            psx, psy, pyaw, pr, prev_has_beam = self._prev_pose_echo
+            dx_p, dy_p = sx - psx, sy - psy
+            step_m = math.hypot(dx_p, dy_p)
+            dyaw = math.remainder(yaw - pyaw, math.tau)
+            # Only apply kinematic transitions on continuous motion steps (not teleported sweeps)
+            if step_m <= 0.35 and abs(dyaw) <= math.radians(24.0):
+                ds_fwd = dx_p * math.cos(pyaw) + dy_p * math.sin(pyaw)
+                vanished = pr is not None and (r is None or (r - pr) >= 0.30)
+                appeared = r is not None and (pr is None or (pr - r) >= 0.30)
+
+                if vanished and prev_has_beam and self._beams:
+                    if ds_fwd >= 0.004 and abs(dyaw) <= math.radians(6.0):
+                        # Driving forward (even at 32 Hz -> ~6-8 mm/sample) and echo vanished ->
+                        # the contiguous approaching run exited the outer side edges (+-beam_half), NOT center!
+                        prev_r_ref = pr
+                        reweighted = 0
+                        for b_idx in range(len(self._beams) - 1, max(-1, len(self._beams) - 9), -1):
+                            b = self._beams[b_idx]
+                            b_r = float(b[4])
+                            if abs(b_r - prev_r_ref) > 0.22:
+                                break
+                            p_ang = b[3]
+                            edge_kernel = np.exp(
+                                -0.5 * ((np.abs(p_ang) - 0.88 * self.beam_half) / (0.28 * self.beam_half)) ** 2
+                            ).astype(np.float32)
+                            b[2] = (b[2] * (0.04 + 0.96 * edge_kernel)).astype(np.float32)
+                            prev_r_ref = b_r
+                            reweighted += 1
+                        if reweighted:
+                            self.kinematic_events["forward_vanish_side"] += 1
+                    elif abs(dyaw) >= math.radians(2.8):
+                        # Turning and echo vanished -> reflector exited trailing cone edge!
+                        # Turning left (dyaw > 0) -> trailing right edge (-beam_half); turning right -> (+beam_half)
+                        prev_beam = self._beams[-1]
+                        p_ang = prev_beam[3]
+                        exit_ang = (-0.88 * self.beam_half) if dyaw > 0.0 else (0.88 * self.beam_half)
+                        edge_kernel = np.exp(
+                            -0.5 * ((p_ang - exit_ang) / (0.26 * self.beam_half)) ** 2
+                        ).astype(np.float32)
+                        prev_beam[2] = (prev_beam[2] * (0.04 + 0.96 * edge_kernel)).astype(np.float32)
+                        self.kinematic_events["turn_exit_edge"] += 1
+
+                if appeared:
+                    if abs(dyaw) >= math.radians(2.8):
+                        # Turning and closer echo appeared -> entered leading cone edge!
+                        cur_kin_mode = "turn_enter_left" if dyaw > 0.0 else "turn_enter_right"
+                        self.kinematic_events["turn_enter_edge"] += 1
+                    elif ds_fwd >= 0.004 and abs(dyaw) <= math.radians(4.0) and r is not None and r < 1.35 and (pr is None or (pr - r) >= 0.45):
+                        # Static obstacle cannot enter a strictly straight forward-moving cone laterally!
+                        cur_kin_mode = "impossible_appear"
+                        self.kinematic_events["forward_impossible_appear"] += 1
+                elif (
+                    pr is not None
+                    and r is not None
+                    and ds_fwd >= 0.004
+                    and abs(dyaw) <= math.radians(5.0)
+                    and r < 0.40
+                    and abs((pr - r) - ds_fwd) <= 0.06
+                ):
+                    # Persistent close approaching echo inside robot half-width cone (r*sin(15 deg) <= 0.10 m)
+                    cur_kin_mode = "approach_center"
+                    self.kinematic_events["forward_approach_center"] += 1
+
+        added_beam = False
         if hit:
             assert r is not None
             s = r - d_c
@@ -368,23 +503,53 @@ class ForwardModelEMMap:
             if free_idx.size:
                 np.add.at(self.free_counts, free_idx, self.free_weight * fang_free)
 
+            # Inner-core foreground indices for occlusion consistency check on mid/far echoes
+            fg_m = (s > 1.5 * tol) & (np.abs(ang_c) <= 0.38 * self.beam_half)
+            core_fg_idx = flat[fg_m].astype(np.int32) if (self.near_far_stratified and r > 1.15 and fg_m.any()) else np.empty(0, dtype=np.int32)
+
             occ_m = np.abs(s) <= tol
             if occ_m.any():
                 arc_idx = flat[occ_m].astype(np.int32)
-                ga = np.exp(-0.5 * (ang_c[occ_m] / (self.beam_half / 2.2)) ** 2)
+                arc_ang = ang_c[occ_m].astype(np.float32)
+                ga_init = np.exp(-0.5 * (arc_ang / (self.beam_half / 2.2)) ** 2)
+                # Range-adaptive E-step angular prior + kinematic cone-edge modulation
+                if cur_kin_mode in ("turn_enter_left", "turn_enter_right"):
+                    enter_ang = (0.88 * self.beam_half) if cur_kin_mode == "turn_enter_left" else (-0.88 * self.beam_half)
+                    ga_e = 0.05 + 0.95 * np.exp(-0.5 * ((arc_ang - enter_ang) / (0.28 * self.beam_half)) ** 2)
+                elif cur_kin_mode == "approach_center":
+                    ga_e = np.exp(-0.5 * (arc_ang / (0.38 * self.beam_half)) ** 2)
+                elif self.near_far_stratified and r <= 1.05:
+                    ga_e = np.exp(-0.5 * (arc_ang / (0.72 * self.beam_half)) ** 2)
+                else:
+                    ga_e = ga_init
                 gr = np.exp(-0.5 * (s[occ_m] / max(0.45 * tol, 0.5 * self.res)) ** 2)
-                r_w = 1.0 / (1.0 + (r / 2.0) ** 2)
-                arc_w = (ga * gr * r_w).astype(np.float32)
+                r_w = (1.0 / (1.0 + (r / 2.5) ** 2)) if self.near_far_stratified else (1.0 / (1.0 + (r / 2.0) ** 2))
+                kin_scale = 0.35 if cur_kin_mode == "impossible_appear" else 1.0
+                arc_w = (ga_init * gr * r_w * kin_scale).astype(np.float32)
+                arc_e_w = (ga_e * gr * r_w * kin_scale).astype(np.float32)
                 arc_w_sum = float(arc_w.sum())
                 if arc_w_sum > 1e-6:
-                    # Store normalized angular prior along the arc for EM explain-away
-                    np.add.at(self.raw_hit_counts, arc_idx, arc_w / arc_w_sum)
-                    self._beams.append((arc_idx, arc_w, free_idx.astype(np.int32)))
+                    # Mild initialization compensation for linear arc length growth on far walls (> 1.4 m)
+                    init_gain = (1.0 + 0.22 * max(0.0, r - 1.35) / 0.65) if self.near_far_stratified else 1.0
+                    np.add.at(self.raw_hit_counts, arc_idx, init_gain * kin_scale * arc_w / arc_w_sum)
+                    self._beams.append([arc_idx, arc_w, arc_e_w, arc_ang, float(r), core_fg_idx])
+                    added_beam = True
                     if len(self._beams) > self.max_beams:
                         self._beams.pop(0)
         else:
+            noecho_scale = self._classify_noecho_scale(yaw)
             fang = np.exp(-0.5 * (ang_c / self.beam_half) ** 2).astype(np.float32)
-            np.add.at(self.free_counts, flat, 0.12 * self.free_weight * fang)
+            # Protect already-observed walls against grazing specular no-echo dropouts while
+            # carving unobserved / free open corridors strongly out to max_range_m.
+            if self.near_far_stratified:
+                wall_guard = np.where(self.raw_hit_counts[flat] > 0.35, 0.12, 1.0).astype(np.float32)
+            else:
+                wall_guard = 1.0
+            np.add.at(self.free_counts, flat, noecho_scale * self.free_weight * fang * wall_guard)
+        self._recent_echoes.append((float(yaw), r))
+        if len(self._recent_echoes) > 6:
+            self._recent_echoes.pop(0)
+        self._prev_pose_echo = (float(sx), float(sy), float(yaw), r, added_beam)
         return int(lx.size)
 
     def add_line_slam_walls(self, segments: Sequence[tuple[float, float, float, float]], strength: float = 2.5) -> None:
@@ -430,27 +595,167 @@ class ForwardModelEMMap:
         ).astype(np.float32)
 
         hit_mass = np.zeros_like(p)
-        for _ in range(max(1, n_iters)):
+        near_mass = np.zeros_like(p)
+        mid_mass = np.zeros_like(p)
+        far_mass = np.zeros_like(p)
+        min_r = np.full_like(p, np.inf)
+        n_total = max(1, n_iters)
+
+        for it in range(n_total):
             hit_mass.fill(0.0)
+            is_last = it == n_total - 1
+            if is_last:
+                near_mass.fill(0.0)
+                mid_mass.fill(0.0)
+                far_mass.fill(0.0)
+                min_r.fill(np.inf)
+
+            # Mild 4-neighbor spatial support prior on non-free cells only so existing mapped
+            # walls/corners pull grazing echoes onto the real surface without bleeding into carved doorways.
+            if self.near_far_stratified and it > 0:
+                p2d = p.reshape(self.ny, self.nx)
+                ppad = np.pad(p2d, 1, mode="constant", constant_values=0.0)
+                nbmax = np.maximum.reduce([ppad[1:-1, :-2], ppad[1:-1, 2:], ppad[:-2, 1:-1], ppad[2:, 1:-1]])
+                fc2d = self.free_counts.reshape(self.ny, self.nx)
+                p_supp = np.where(fc2d < 1.5, 0.86 * p2d + 0.14 * nbmax, p2d).reshape(-1)
+            else:
+                p_supp = p
+
             # E-step: each beam's echo is explained away by the highest-probability cells on its arc
             # (or absorbed by the outlier channel p_outlier if the entire arc lies in carved free space).
-            for arc_idx, arc_w, _ in self._beams:
-                p_arc = p[arc_idx]
-                # Sharpen responsibility proportional to p^1.5 * angular_prior so corroborated walls
-                # explain away false arc horns while uncorroborated spikes lose to p_outlier.
-                like = (p_arc ** 1.5) * arc_w
-                denom = float(like.sum()) + self.p_outlier * float(arc_w.max())
-                if denom > 1e-9:
+            for arc_idx, _arc_w, arc_e_w, _arc_ang, r_val, core_fg_idx in self._beams:
+                p_arc = p_supp[arc_idx]
+                like = (p_arc ** 1.5) * arc_e_w
+                like_sum = float(like.sum())
+                if self.near_far_stratified:
+                    # Scale-invariant outlier floor so wide far arcs cannot slip free-space spikes
+                    # past p_outlier, while corroborated far flat walls are compensated for arc length.
+                    out_ref = 0.22 * float(arc_e_w.sum()) + 0.78 * float(arc_e_w.max()) if r_val > 1.35 else float(arc_e_w.max())
+                    denom = like_sum + self.p_outlier * out_ref
+                    if denom <= 1e-9:
+                        continue
                     q = like / denom
-                    np.add.at(hit_mass, arc_idx, q)
+                    # Foreground occlusion check: if a confirmed near obstacle sits squarely on the beam axis
+                    # ahead of a far echo, attenuate spurious multipath behind it.
+                    fg_atten = 1.0
+                    if core_fg_idx.size and r_val > 1.25:
+                        fg_max = float(p[core_fg_idx].max())
+                        if fg_max > 0.80:
+                            fg_atten = max(0.25, 1.0 - 0.70 * (fg_max - 0.80) / 0.20)
+                    # Compensate corroborated far flat surfaces (> 1.45 m) for wide-cone cell dilution
+                    span_gain = 1.0
+                    if r_val > 1.45 and like_sum > 1e-6:
+                        mean_p = float((p_arc * like).sum()) / like_sum
+                        if mean_p >= 0.38:
+                            n_eff = (like_sum * like_sum) / max(float((like * like).sum()), 1e-9)
+                            r_factor = min(1.0, (r_val - 1.45) / 0.98)
+                            span_gain = 1.0 + 0.28 * min(7.5, max(0.0, n_eff - 1.0)) * r_factor
+                    q_eff = q * (fg_atten * span_gain)
+                else:
+                    denom = like_sum + self.p_outlier * float(arc_e_w.max())
+                    if denom <= 1e-9:
+                        continue
+                    q_eff = like / denom
+
+                np.add.at(hit_mass, arc_idx, q_eff)
+                if is_last:
+                    if r_val <= self.near_range_m:
+                        np.add.at(near_mass, arc_idx, q_eff)
+                    elif r_val <= self.far_range_m:
+                        np.add.at(mid_mass, arc_idx, q_eff)
+                    else:
+                        np.add.at(far_mass, arc_idx, q_eff)
+                    sig = q_eff >= 0.035
+                    if sig.any():
+                        s_idx = arc_idx[sig]
+                        min_r[s_idx] = np.minimum(min_r[s_idx], r_val)
+
             # M-step: Beta-Binomial MAP update
             alpha_eff = self.prior_alpha + self.occ_gain * hit_mass + self.wall_prior + self.tactile_prior
             beta_eff = self.prior_beta + self.free_counts
             p = np.clip(alpha_eff / np.maximum(alpha_eff + beta_eff, 1e-6), 0.005, 0.995).astype(np.float32)
 
         self.em_hit_mass = hit_mass
+        self.near_hit_mass = near_mass
+        self.mid_hit_mass = mid_mass
+        self.far_hit_mass = far_mass
+        self.min_hit_range = min_r
         self.prob = p
         return p.reshape(self.ny, self.nx)
+
+    def localize_echo_on_map(
+        self,
+        sx: float,
+        sy: float,
+        yaw: float,
+        range_m: float | None,
+    ) -> EchoLocalization | None:
+        """Use the existing probabilistic map to localize the highest-probability origin of a single sonar echo."""
+        r = _sanitize_sonar_range(range_m, self.max_range_m)
+        if r is None:
+            return None
+        tol = 0.03 + 0.015 * r
+        reach = min(r + tol, self.max_range_m)
+        ix0 = max(0, int(math.floor((sx - reach - self.x0) / self.res)))
+        ix1 = min(self.nx - 1, int(math.floor((sx + reach - self.x0) / self.res)))
+        iy0 = max(0, int(math.floor((sy - reach - self.y0) / self.res)))
+        iy1 = min(self.ny - 1, int(math.floor((sy + reach - self.y0) / self.res)))
+        if ix0 > ix1 or iy0 > iy1:
+            return None
+
+        gx_s = self._gx[iy0:iy1 + 1, ix0:ix1 + 1]
+        gy_s = self._gy[iy0:iy1 + 1, ix0:ix1 + 1]
+        dx = gx_s - sx
+        dy = gy_s - sy
+        d = np.hypot(dx, dy)
+        ang = (np.arctan2(dy, dx) - yaw + math.pi) % (2.0 * math.pi) - math.pi
+        occ_m = (d >= MIN_RANGE_M) & (np.abs(r - d) <= tol) & (np.abs(ang) <= self.beam_half)
+        ly, lx = np.nonzero(occ_m)
+        if not lx.size:
+            return None
+
+        iy, ix = ly + iy0, lx + ix0
+        flat = iy * self.nx + ix
+        ang_c = ang[ly, lx]
+        s_c = r - d[ly, lx]
+        p2d = self.prob.reshape(self.ny, self.nx)
+        ppad = np.pad(p2d, 1, mode="constant", constant_values=0.0)
+        nbmax = np.maximum.reduce([ppad[1:-1, :-2], ppad[1:-1, 2:], ppad[:-2, 1:-1], ppad[2:, 1:-1]])
+        p_supp = (0.78 * p2d + 0.22 * nbmax).reshape(-1)
+        p_arc = p_supp[flat]
+        # Mild beam angular prior so map evidence dominates over center-axis bias
+        ga = np.exp(-0.5 * (ang_c / (0.85 * self.beam_half)) ** 2)
+        gr = np.exp(-0.5 * (s_c / max(0.45 * tol, 0.5 * self.res)) ** 2)
+        like = (p_arc ** 1.5) * ga * gr
+        out_w = self.p_outlier * (0.20 * float((ga * gr).sum()) + 0.80 * float((ga * gr).max()))
+        denom = float(like.sum()) + out_w
+        if denom <= 1e-9:
+            return None
+        q = like / denom
+        outlier_prob = out_w / denom
+
+        xs_c = gx_s[ly, lx]
+        ys_c = gy_s[ly, lx]
+        best_k = int(np.argmax(q))
+        bx, by, bang = float(xs_c[best_k]), float(ys_c[best_k]), float(ang_c[best_k])
+        q_sum = float(q.sum())
+        if q_sum > 1e-9:
+            mx = float((q * xs_c).sum() / q_sum)
+            my = float((q * ys_c).sum() / q_sum)
+        else:
+            mx, my = bx, by
+        near_map = np.hypot(xs_c - bx, ys_c - by) <= 0.085
+        conf = float(q[near_map].sum())
+        return EchoLocalization(
+            map_x_m=round(bx, 4),
+            map_y_m=round(by, 4),
+            map_ang_rad=round(bang, 4),
+            mean_x_m=round(mx, 4),
+            mean_y_m=round(my, 4),
+            map_confidence=round(conf, 4),
+            outlier_prob=round(float(outlier_prob), 4),
+            n_arc_cells=int(lx.size),
+        )
 
     def occupied_mask(self, *, prob_thresh: float = 0.62, min_em_mass: float = 0.45) -> np.ndarray:
         grid_p = self.prob.reshape(self.ny, self.nx)
@@ -459,11 +764,282 @@ class ForwardModelEMMap:
             | (self.wall_prior >= 1.0)
             | (self.tactile_prior >= 1.0)
         ).reshape(self.ny, self.nx)
-        # Light 4-neighbor non-maximum suppression to keep walls thin (1-2 cells)
+        # Range-adaptive 4-neighbor NMS: keep near/mid surfaces crisp (1-2 cells) and collapse
+        # wide far-zone arcs (> 1.55 m) tightly onto their peak so isolated small far objects
+        # don't smear into banana arcs.
         pad = np.pad(grid_p, 1, mode="constant", constant_values=0.0)
         nbmax = np.maximum.reduce([pad[1:-1, :-2], pad[1:-1, 2:], pad[:-2, 1:-1], pad[2:, 1:-1]])
-        peak = grid_p >= nbmax - 0.10
+        if self.near_far_stratified:
+            min_r = self.min_hit_range.reshape(self.ny, self.nx)
+            nms_margin = np.where(np.isfinite(min_r) & (min_r > 1.55), 0.035, 0.10)
+            peak = grid_p >= (nbmax - nms_margin)
+        else:
+            peak = grid_p >= nbmax - 0.10
         return (grid_p >= prob_thresh) & mass_ok & peak
+
+    def range_stratified_masks(
+        self,
+        *,
+        prob_thresh: float = 0.62,
+        min_em_mass: float = 0.45,
+        free_prob_max: float = 0.26,
+        min_free_counts: float = 0.75,
+    ) -> dict[str, np.ndarray]:
+        """Decompose the map into near/mid/far occupied layers plus verified-free vs unknown space."""
+        occ = self.occupied_mask(prob_thresh=prob_thresh, min_em_mass=min_em_mass)
+        min_r = self.min_hit_range.reshape(self.ny, self.nx)
+        grid_p = self.prob.reshape(self.ny, self.nx)
+        fc = self.free_counts.reshape(self.ny, self.nx)
+        near = occ & (min_r <= self.near_range_m)
+        mid = occ & (min_r > self.near_range_m) & (min_r <= self.far_range_m)
+        far = occ & (min_r > self.far_range_m)
+        # Tactile/LineSlam priors without sonar range default to near safety layer
+        prior_only = occ & ~np.isfinite(min_r)
+        near = near | prior_only
+        verified_free = (~occ) & (grid_p <= free_prob_max) & (fc >= min_free_counts)
+        unknown = (~occ) & (~verified_free)
+        return {
+            "occupied": occ,
+            "near_objects": near,
+            "mid_objects": mid,
+            "far_objects": far,
+            "verified_free": verified_free,
+            "unknown": unknown,
+        }
+
+
+# ------------------------------------------------------------------ Near/Far Polar Clear-Path View Extractor
+
+
+@dataclass(frozen=True)
+class PassableGap:
+    """Detected passable opening flanked by near obstacle(s) leading into a deeper clear corridor."""
+
+    center_yaw_rad: float
+    angular_span_rad: float
+    flank_dist_m: float
+    estimated_width_m: float
+    verified_clear_m: float
+    unblocked_m: float
+
+
+@dataclass(frozen=True)
+class PolarClearPathView:
+    """Robot-width swept polar clear-path horizon separating near/mid/far blockers from verified free corridors."""
+
+    bearings_rad: tuple[float, ...]
+    verified_clear_m: tuple[float, ...]
+    unblocked_m: tuple[float, ...]
+    blocker_class: tuple[str, ...]  # "near" | "mid" | "far" | "open_clear" | "unknown_frontier"
+    best_clear_heading_rad: float
+    max_verified_clear_m: float
+    max_unblocked_m: float
+    near_blocked_fraction: float
+    far_visible_fraction: float
+    passable_gaps: tuple[PassableGap, ...]
+
+
+def _mapper_to_occ_and_free_grids(
+    mapper,
+    bounds: tuple[float, float, float, float],
+    res: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """Extract (occupied_mask, verified_free_mask, optional_min_range_grid) for any supported mapper."""
+    x0, x1, y0, y1 = bounds
+    nx = int(math.ceil((x1 - x0) / res))
+    ny = int(math.ceil((y1 - y0) / res))
+    if isinstance(mapper, ForwardModelEMMap):
+        layers = mapper.range_stratified_masks()
+        return layers["occupied"], layers["verified_free"], mapper.min_hit_range.reshape(mapper.ny, mapper.nx)
+    if isinstance(mapper, EvidentialSonarMap):
+        occ = mapper.occupied_mask()
+        vfree = (~occ) & (mapper.m_free >= 0.45) & (mapper.m_occ < 0.25)
+        return occ, vfree, None
+    # SparseMap fallback
+    occ = np.zeros((ny, nx), dtype=bool)
+    vfree = np.zeros((ny, nx), dtype=bool)
+    ox_i = int(math.floor(x0 / res))
+    oy_i = int(math.floor(y0 / res))
+    for (bx, by), blk in mapper.blocks.items():
+        lg = blk[4].reshape(16, 16)
+        hits = blk[5].reshape(16, 16)
+        for mask_src, dst in (((lg >= 1.2) & (hits >= 2), occ), ((lg <= -0.9), vfree)):
+            if not mask_src.any():
+                continue
+            jy, jx = np.nonzero(mask_src)
+            ix_g = bx * 16 + jx - ox_i
+            iy_g = by * 16 + jy - oy_i
+            ok = (ix_g >= 0) & (ix_g < nx) & (iy_g >= 0) & (iy_g < ny)
+            dst[iy_g[ok], ix_g[ok]] = True
+    vfree &= ~occ
+    return occ, vfree, None
+
+
+def extract_clear_path_view(
+    mapper,
+    pose_xyyaw: tuple[float, float, float],
+    *,
+    bounds: tuple[float, float, float, float] | None = None,
+    res: float | None = None,
+    robot_radius_m: float = 0.145,
+    n_bins: int = 72,
+    fov_rad: float = math.tau,
+    max_range_m: float = MAX_RANGE_M,
+    step_m: float = 0.04,
+    near_range_m: float = 0.85,
+    far_range_m: float = 1.80,
+    goal_xy: tuple[float, float] | None = None,
+) -> PolarClearPathView:
+    """Compute a robot-width swept polar clear-path horizon separating near/mid/far blockers and open corridors."""
+    if bounds is None:
+        if hasattr(mapper, "x0"):
+            bounds = (mapper.x0, mapper.x1, mapper.y0, mapper.y1)
+        else:
+            raise ValueError("bounds must be supplied for SparseMap")
+    if res is None:
+        res = float(getattr(mapper, "res", 0.04))
+
+    occ, vfree, _ = _mapper_to_occ_and_free_grids(mapper, bounds, res)
+    ny, nx = occ.shape
+    x0, _, y0, _ = bounds
+    rx, ry, ryaw = (float(pose_xyyaw[0]), float(pose_xyyaw[1]), float(pose_xyyaw[2]))
+
+    if abs(fov_rad - math.tau) < 1e-6:
+        rel_angs = np.linspace(-math.pi, math.pi, n_bins, endpoint=False)
+    else:
+        rel_angs = np.linspace(-0.5 * fov_rad, 0.5 * fov_rad, n_bins)
+    bearings = np.asarray([wrap(ryaw + float(a)) for a in rel_angs], dtype=np.float64)
+
+    dists = np.arange(0.08, max_range_m + 1e-9, step_m, dtype=np.float64)
+    lat_offsets = np.asarray(
+        [-robot_radius_m, -0.5 * robot_radius_m, 0.0, 0.5 * robot_radius_m, robot_radius_m],
+        dtype=np.float64,
+    )
+
+    cos_b = np.cos(bearings)[:, None, None]  # (B, 1, 1)
+    sin_b = np.sin(bearings)[:, None, None]
+    d_grid = dists[None, :, None]            # (1, D, 1)
+    lat_grid = lat_offsets[None, None, :]    # (1, 1, L)
+
+    wx = rx + d_grid * cos_b - lat_grid * sin_b
+    wy = ry + d_grid * sin_b + lat_grid * cos_b
+    ix = np.floor((wx - x0) / res).astype(np.int32)
+    iy = np.floor((wy - y0) / res).astype(np.int32)
+    inside = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+    ix_c = np.clip(ix, 0, nx - 1)
+    iy_c = np.clip(iy, 0, ny - 1)
+
+    occ_hit = (~inside) | occ[iy_c, ix_c]
+    # Space inside the robot's own starting footprint (d <= robot_radius) does not require external
+    # sonar free-carving (still blocked if explicitly occupied).
+    in_self_footprint = d_grid <= (robot_radius_m + 0.02)
+    free_ok = inside & (vfree[iy_c, ix_c] | (in_self_footprint & ~occ[iy_c, ix_c]))
+
+    # Per (bearing, dist): blocked if ANY lateral robot-width sample hits obstacle; verified_free if ALL are verified free
+    step_blocked = occ_hit.any(axis=2)       # (B, D)
+    step_vfree = free_ok.all(axis=2)         # (B, D)
+
+    verified_clear = np.zeros(n_bins, dtype=np.float64)
+    unblocked = np.zeros(n_bins, dtype=np.float64)
+    blocker_cls: list[str] = []
+    near_cnt = 0
+    far_vis_cnt = 0
+
+    for i in range(n_bins):
+        blk_idx = np.nonzero(step_blocked[i])[0]
+        ub = float(dists[blk_idx[0]]) if blk_idx.size else float(max_range_m)
+        non_free = np.nonzero(~step_vfree[i])[0]
+        vc = float(dists[non_free[0]]) if non_free.size else float(max_range_m)
+        vc = min(vc, ub)
+        unblocked[i] = ub
+        verified_clear[i] = vc
+
+        if blk_idx.size:
+            if ub <= near_range_m:
+                cls_i = "near"
+                near_cnt += 1
+            elif ub <= far_range_m:
+                cls_i = "mid"
+            else:
+                cls_i = "far"
+                far_vis_cnt += 1
+        elif vc >= max_range_m - 0.14:
+            cls_i = "open_clear"
+            far_vis_cnt += 1
+        else:
+            cls_i = "unknown_frontier"
+            if vc >= far_range_m:
+                far_vis_cnt += 1
+        blocker_cls.append(cls_i)
+
+    # Detect passable doorways/gaps between near blockers opening into far/deep corridors
+    is_full_360 = abs(fov_rad - math.tau) < 1e-6
+    ang_step = (fov_rad / n_bins) if is_full_360 else (fov_rad / max(n_bins - 1, 1))
+    is_deep = (unblocked >= 1.40) & (verified_clear >= 1.00)
+    gaps: list[PassableGap] = []
+    i = 0
+    while i < n_bins:
+        if not is_deep[i]:
+            i += 1
+            continue
+        j = i
+        while j < n_bins and is_deep[j]:
+            j += 1
+        # Check flanking bearings (within 1-2 bins so 1-bin grazing transitions still detect the near flank)
+        flank_dists: list[float] = []
+        for off in (1, 2):
+            li = (i - off) % n_bins if is_full_360 else (i - off)
+            if 0 <= li < n_bins and blocker_cls[li] == "near":
+                flank_dists.append(float(unblocked[li]))
+                break
+        for off in (0, 1):
+            ri = ((j + off) % n_bins) if is_full_360 else (j + off)
+            if 0 <= ri < n_bins and blocker_cls[ri] == "near":
+                flank_dists.append(float(unblocked[ri]))
+                break
+        if flank_dists:
+            flank_d = float(np.mean(flank_dists))
+            span = max(ang_step, (j - i) * ang_step)
+            mid_idx = i + (j - i) // 2
+            est_w = 2.0 * flank_d * math.sin(min(0.5 * span, 0.45 * math.pi)) + 2.0 * robot_radius_m
+            gaps.append(
+                PassableGap(
+                    center_yaw_rad=float(bearings[mid_idx]),
+                    angular_span_rad=round(span, 4),
+                    flank_dist_m=round(flank_d, 3),
+                    estimated_width_m=round(est_w, 3),
+                    verified_clear_m=round(float(verified_clear[i:j].max()), 3),
+                    unblocked_m=round(float(unblocked[i:j].max()), 3),
+                )
+            )
+        i = j
+
+    # Pick optimal clear-path heading (longest verified corridor + angular safety margin + optional goal bias)
+    # 3-bin smoothed clearance avoids picking a razor-thin 1-bin crack right next to a near corner
+    if abs(fov_rad - math.tau) < 1e-6:
+        vc_smooth = 0.5 * verified_clear + 0.25 * np.roll(verified_clear, 1) + 0.25 * np.roll(verified_clear, -1)
+    else:
+        vc_pad = np.pad(verified_clear, 1, mode="edge")
+        vc_smooth = 0.5 * verified_clear + 0.25 * vc_pad[:-2] + 0.25 * vc_pad[2:]
+    scores = vc_smooth + 0.30 * unblocked
+    if goal_xy is not None:
+        g_yaw = math.atan2(float(goal_xy[1]) - ry, float(goal_xy[0]) - rx)
+        align = np.cos(np.asarray([wrap(float(b) - g_yaw) for b in bearings], dtype=np.float64))
+        scores = scores + 0.55 * align
+    best_i = int(np.argmax(scores))
+
+    return PolarClearPathView(
+        bearings_rad=tuple(round(float(b), 4) for b in bearings),
+        verified_clear_m=tuple(round(float(v), 3) for v in verified_clear),
+        unblocked_m=tuple(round(float(v), 3) for v in unblocked),
+        blocker_class=tuple(blocker_cls),
+        best_clear_heading_rad=float(bearings[best_i]),
+        max_verified_clear_m=round(float(verified_clear.max()), 3),
+        max_unblocked_m=round(float(unblocked.max()), 3),
+        near_blocked_fraction=round(near_cnt / max(n_bins, 1), 4),
+        far_visible_fraction=round(far_vis_cnt / max(n_bins, 1), 4),
+        passable_gaps=tuple(gaps),
+    )
 
 
 # ------------------------------------------------------------------ Reproducible Multi-Room Probabilistic Benchmark
@@ -782,3 +1358,243 @@ def run_probabilistic_mapping_benchmark(
         out["results_by_outlier_rate"][f"{int(round(out_rate * 100))}pct"] = summary_rate
 
     return out
+
+
+# ------------------------------------------------------------------ Near-vs-Far & Farthest Clear-Path Benchmark
+
+
+@dataclass(frozen=True)
+class NearFarScenario:
+    """Scenario testing near-vs-far object separation, doorway passability, specular protection, and clear-path reach."""
+
+    name: str
+    room: ProbMapRoom
+    sweep_poses: tuple[tuple[float, float], ...]
+    eval_pose_xyyaw: tuple[float, float, float]
+    fov_rad: float
+    n_bins: int
+    outlier_prob: float
+    specular_dropout_prob: float = 0.0
+    expect_far_wall: bool = True
+    expect_min_gaps: int = 1
+
+
+def default_near_far_scenarios() -> tuple[NearFarScenario, ...]:
+    """Four tough near-vs-far and farthest clear-path view geometries."""
+    return (
+        NearFarScenario(
+            name="doorway_to_far_hall",
+            room=ProbMapRoom(
+                name="doorway_to_far_hall",
+                bounds=(-0.50, 2.90, -1.20, 1.20),
+                tall_boxes=((0.58, 0.56, 0.05, 0.32), (0.58, -0.56, 0.05, 0.32)),  # 0.48 m doorway at x=0.58
+                low_curbs=(),
+                seed=701,
+            ),
+            sweep_poses=((0.0, 0.0), (0.0, 0.14), (0.0, -0.14)),
+            eval_pose_xyyaw=(0.0, 0.0, 0.0),
+            fov_rad=math.radians(130.0),
+            n_bins=27,
+            outlier_prob=0.08,
+            expect_far_wall=True,
+            expect_min_gaps=1,
+        ),
+        NearFarScenario(
+            name="open_corridor_gt3m",
+            room=ProbMapRoom(
+                name="open_corridor_gt3m",
+                bounds=(-0.40, 3.60, -1.20, 1.20),
+                tall_boxes=((0.55, 0.65, 0.10, 0.35), (0.55, -0.65, 0.10, 0.35)),  # 0.60 m doorway -> >3 m open hall
+                low_curbs=(),
+                seed=702,
+            ),
+            sweep_poses=((0.0, 0.0),),
+            eval_pose_xyyaw=(0.0, 0.0, 0.0),
+            fov_rad=math.radians(130.0),
+            n_bins=27,
+            outlier_prob=0.05,
+            expect_far_wall=False,
+            expect_min_gaps=1,
+        ),
+        NearFarScenario(
+            name="near_pillar_far_wall",
+            room=ProbMapRoom(
+                name="near_pillar_far_wall",
+                bounds=(-0.40, 2.55, -1.20, 1.20),
+                tall_boxes=((0.55, 0.0, 0.04, 0.04),),  # thin 8 cm near pillar at 0.55 m in front of 2.55 m wall
+                low_curbs=(),
+                seed=704,
+            ),
+            sweep_poses=((0.0, 0.0), (0.0, 0.20), (0.0, -0.20)),
+            eval_pose_xyyaw=(0.0, 0.0, 0.0),
+            fov_rad=math.radians(130.0),
+            n_bins=27,
+            outlier_prob=0.05,
+            expect_far_wall=True,
+            expect_min_gaps=2,
+        ),
+        NearFarScenario(
+            name="specular_walls_open_hall",
+            room=ProbMapRoom(
+                name="specular_walls_open_hall",
+                bounds=(-0.40, 3.55, -1.10, 1.10),
+                # Near angled-incidence flanking walls (y=+-0.55) with 0.70 m open corridor > 3.0 m
+                tall_boxes=((0.75, 0.65, 0.35, 0.12), (0.75, -0.65, 0.35, 0.12)),
+                low_curbs=(),
+                seed=705,
+            ),
+            sweep_poses=((0.0, 0.0), (0.12, 0.0)),
+            eval_pose_xyyaw=(0.0, 0.0, 0.0),
+            fov_rad=math.radians(130.0),
+            n_bins=27,
+            outlier_prob=0.05,
+            specular_dropout_prob=0.28,  # 28% grazing specular no-echo dropouts on side walls (|yaw|>28 deg)
+            expect_far_wall=False,
+            expect_min_gaps=1,
+        ),
+    )
+
+
+def _gt_polar_clear_reach(
+    room: ProbMapRoom,
+    pose_xyyaw: tuple[float, float, float],
+    bearings_rad: Sequence[float],
+    *,
+    robot_radius_m: float = 0.145,
+    max_range_m: float = MAX_RANGE_M,
+    step_m: float = 0.04,
+) -> np.ndarray:
+    """Ground-truth swept robot-width clear-path distance along each bearing."""
+    rx, ry, _ = pose_xyyaw
+    dists = np.arange(0.08, max_range_m + 1e-9, step_m)
+    out = np.full(len(bearings_rad), max_range_m, dtype=np.float64)
+    for i, b in enumerate(bearings_rad):
+        cb, sb = math.cos(b), math.sin(b)
+        for d in dists:
+            wx = rx + float(d) * cb
+            wy = ry + float(d) * sb
+            if _surface_distance(wx, wy, room, include_low_curbs=False) <= robot_radius_m:
+                out[i] = float(d)
+                break
+    return out
+
+
+def run_near_far_clear_path_benchmark(
+    *,
+    scenarios: Sequence[NearFarScenario] | None = None,
+    res: float = 0.04,
+) -> dict[str, object]:
+    """Compare M0..M3_v2 on near/far separation, doorway passability, specular protection, and farthest clear-path view."""
+    scenarios = tuple(default_near_far_scenarios() if scenarios is None else scenarios)
+    methods = ("M0_sparse_default", "M1_sparse_tuned", "M2_evidential_ds", "M3_forward_em_v1", "M3_forward_em_near_far")
+    per_method: dict[str, list[dict[str, float]]] = {m: [] for m in methods}
+    per_scenario: dict[str, dict[str, dict[str, float]]] = {}
+
+    for sc in scenarios:
+        rng = np.random.default_rng(sc.room.seed)
+        samples: list[tuple[float, float, float, float, float | None, tuple[float, float]]] = []
+        t = 0.0
+        for px, py in sc.sweep_poses:
+            for ang in np.linspace(-0.5 * sc.fov_rad, 0.5 * sc.fov_rad, 45):
+                r = _ray_cone_echo(px, py, float(ang), sc.room, rng, outlier_prob=sc.outlier_prob)
+                # Inject realistic grazing specular no-echo dropouts on steep side walls
+                if sc.specular_dropout_prob > 0.0 and r is not None and r < 1.15 and abs(ang) > math.radians(28.0):
+                    if rng.random() < sc.specular_dropout_prob:
+                        r = None
+                samples.append((t, px, py, float(ang), r, (px, py)))
+                t += 0.05
+
+        per_scenario[sc.name] = {}
+        for mid in methods:
+            t0 = time.perf_counter()
+            if mid == "M0_sparse_default":
+                mp = SparseMap(resolution_m=res)
+            elif mid == "M1_sparse_tuned":
+                mp = SparseMap.tuned(resolution_m=res) if hasattr(SparseMap, "tuned") else SparseMap(resolution_m=res, sigma_div=5.5, l_free=1.05)
+            elif mid == "M2_evidential_ds":
+                mp = EvidentialSonarMap(sc.room.bounds, res=res)
+            elif mid == "M3_forward_em_v1":
+                mp = ForwardModelEMMap(sc.room.bounds, res=res, near_far_stratified=False)
+            else:
+                mp = ForwardModelEMMap(sc.room.bounds, res=res, near_far_stratified=True)
+
+            for ts, sx, sy, yaw, r, pv in samples:
+                mp.add_sample(ts, sx, sy, yaw, r, pivot=pv)
+            if isinstance(mp, ForwardModelEMMap):
+                mp.solve_em(n_iters=5)
+            view = extract_clear_path_view(
+                mp,
+                sc.eval_pose_xyyaw,
+                bounds=sc.room.bounds,
+                res=res,
+                fov_rad=sc.fov_rad,
+                n_bins=sc.n_bins,
+            )
+            dt_ms = (time.perf_counter() - t0) * 1e3
+
+            gt_reach = _gt_polar_clear_reach(sc.room, sc.eval_pose_xyyaw, view.bearings_rad)
+            gt_max = float(gt_reach.max())
+            vc_arr = np.asarray(view.verified_clear_m, dtype=np.float64)
+            ub_arr = np.asarray(view.unblocked_m, dtype=np.float64)
+            # Safe over-estimation check: did verified_clear_m overshoot ground-truth obstacles by > 12 cm?
+            unsafe_overshoot = int(np.sum((vc_arr - gt_reach) > 0.12))
+            # Near wall preservation on near-blocked ground-truth bearings (gt <= 0.85 m)
+            near_gt = gt_reach <= 0.85
+            near_preserved = float(np.mean(ub_arr[near_gt] <= 1.05)) if near_gt.any() else 1.0
+            # Far wall cell detection when scenario has a far wall inside [1.8, 3.0] m
+            far_cells = 0
+            near_cells = 0
+            if isinstance(mp, ForwardModelEMMap):
+                layers = mp.range_stratified_masks()
+                near_cells = int(layers["near_objects"].sum())
+                far_cells = int(layers["far_objects"].sum())
+            else:
+                occ_g, _, _ = _mapper_to_occ_and_free_grids(mp, sc.room.bounds, res)
+                iy_o, ix_o = np.nonzero(occ_g)
+                if ix_o.size:
+                    ox_w = sc.room.bounds[0] + (ix_o + 0.5) * res
+                    oy_w = sc.room.bounds[2] + (iy_o + 0.5) * res
+                    od = np.hypot(ox_w - sc.eval_pose_xyyaw[0], oy_w - sc.eval_pose_xyyaw[1])
+                    near_cells = int(np.sum(od <= 0.85))
+                    far_cells = int(np.sum(od > 1.80))
+
+            row = {
+                "gt_max_clear_m": round(gt_max, 3),
+                "max_verified_clear_m": view.max_verified_clear_m,
+                "clear_horizon_ratio": round(min(1.0, view.max_verified_clear_m / max(gt_max, 1e-6)), 4),
+                "max_unblocked_m": view.max_unblocked_m,
+                "polar_vclear_mae_cm": round(float(np.mean(np.abs(vc_arr - gt_reach))) * 100.0, 2),
+                "polar_unblk_mae_cm": round(float(np.mean(np.abs(ub_arr - gt_reach))) * 100.0, 2),
+                "unsafe_overshoot_bins": unsafe_overshoot,
+                "near_wall_preservation": round(near_preserved, 4),
+                "near_cells": near_cells,
+                "far_cells": far_cells,
+                "far_wall_detected": float(1.0 if (not sc.expect_far_wall or far_cells >= 4) else 0.0),
+                "gaps_detected": len(view.passable_gaps),
+                "gap_hit": float(1.0 if len(view.passable_gaps) >= sc.expect_min_gaps else 0.0),
+                "runtime_ms": round(dt_ms, 2),
+            }
+            per_scenario[sc.name][mid] = row
+            per_method[mid].append(row)
+
+    summary = {}
+    for mid, rows in per_method.items():
+        summary[mid] = {
+            "mean_max_verified_clear_m": round(float(np.mean([r["max_verified_clear_m"] for r in rows])), 3),
+            "mean_clear_horizon_ratio": round(float(np.mean([r["clear_horizon_ratio"] for r in rows])), 4),
+            "mean_polar_vclear_mae_cm": round(float(np.mean([r["polar_vclear_mae_cm"] for r in rows])), 2),
+            "mean_polar_unblk_mae_cm": round(float(np.mean([r["polar_unblk_mae_cm"] for r in rows])), 2),
+            "total_unsafe_overshoot_bins": int(sum(r["unsafe_overshoot_bins"] for r in rows)),
+            "mean_near_wall_preservation": round(float(np.mean([r["near_wall_preservation"] for r in rows])), 4),
+            "far_wall_detection_rate": round(float(np.mean([r["far_wall_detected"] for r in rows])), 4),
+            "passable_gap_recall": round(float(np.mean([r["gap_hit"] for r in rows])), 4),
+            "mean_runtime_ms": round(float(np.mean([r["runtime_ms"] for r in rows])), 2),
+        }
+
+    return {
+        "schema_version": "openmbot.near_far_clear_path.benchmark.v1",
+        "simulation_only": True,
+        "resolution_m": res,
+        "summary_by_method": summary,
+        "per_scenario": per_scenario,
+    }
