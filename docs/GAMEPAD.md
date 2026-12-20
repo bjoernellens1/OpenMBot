@@ -100,6 +100,15 @@ identify A and B on the AW9523B at address 0x58.
   (`esp_bt_controller_mem_release`, docs/MEMORY.md): turning the mode on (or pairing) then only persists it and
   takes effect after the next reboot (`health()['mem']['bt_released']` and `health()['gamepad_reboot_needed']` show the state). On: HCI powered and the radio policy below. Auto-off after
   `GAMEPAD_IDLE_OFF_MS` (10 min) without a connected controller or `GP_IDLE_OFF_MS` (5 min) with a connected controller that has no stick, trigger or button activity.
+- `native_core.gamepad_auto_wake(on=None)` queries or enables periodic Bluetooth auto-wake polling
+  (persisted in NVS `openmbot`/`gpawake`, default **off** so boot keeps the ~60 KiB BTDM DRAM released).
+  When enabled and a controller is bonded, the ESP32 wakes BT HCI for 600 ms of interlaced page scan
+  every 5 s (`GP_POLL_WINDOW_MS` / `GP_POLL_INTERVAL_MS`, extending up to 3 s if an incoming ACL
+  handshake begins) so pressing **PS** auto-connects in ~1–5 s while keeping Wi-Fi at full ~17 ms speed
+  between checks. Polling pauses immediately whenever a Link TCP session, Wi-Fi OTA, maintenance SoftAP,
+  non-gamepad motion, or `STANDBY`/`DEEP` power level is active. On hardware, soak-test 100+ cycles
+  via `health()['gamepad_poll_cycles']` and `health()['mem']['internal_largest']` before leaving it on
+  permanently.
 - `native_core.gamepad_pair(on)` turns gamepad mode on, then opens or closes the pairing window (auto-closes after 60 s);
   `native_core.gamepad_pairing()` returns the seconds left, 0 when closed.
 - `native_core.health()` adds `gamepad_mode`, `gamepad_powered` (HCI working), `gamepad_connected`, `gamepad_rate_hz` (reports per second) and

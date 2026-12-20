@@ -56,6 +56,7 @@ ALLOWED_ACTIONS = (
     "run_post",
     "clear_errors",
     "bt_on",
+    "bt_auto",
     "bt_off",
     "toggle_debug",
     "mbuild_scan",
@@ -399,10 +400,13 @@ class PortalBackend:
                     k: health.get(k)
                     for k in ("mavlink_tx", "mavlink_rx", "mavlink_peer", "mavlink_rate_profile",
                               "gamepad_mode", "gamepad_powered", "gamepad_connected", "gamepad_sniff",
-                              "gamepad_coex", "gamepad_scan_state", "gamepad_drops")
+                              "gamepad_coex", "gamepad_scan_state", "gamepad_drops",
+                              "gamepad_auto_wake", "gamepad_poll_cycles")
                     if k in health
                 }
                 out["gamepad_mode"] = health.get("gamepad_mode")
+                out["gamepad_auto_wake"] = bool(health.get("gamepad_auto_wake"))
+                out["gamepad_poll_cycles"] = int(health.get("gamepad_poll_cycles") or 0)
                 out["gamepad_connected"] = bool(health.get("gamepad_connected"))
                 out["gamepad_coex"] = health.get("gamepad_coex")
                 out["mavlink_profile"] = health.get("mavlink_rate_profile")
@@ -470,11 +474,24 @@ class PortalBackend:
                 return True, "Bluetooth gamepad mode enabled (auto-off on 5 min idle)"
             except Exception as e:
                 return False, "BT on failed: %s" % type(e).__name__
-        if action == "bt_off":
+        if action == "bt_auto":
             try:
                 import native_core
                 native_core.gamepad_mode(False)
-                return True, "Bluetooth gamepad mode disabled"
+                native_core.gamepad_auto_wake(True)
+                h = native_core.health() if hasattr(native_core, "health") else {}
+                if isinstance(h, dict) and h.get("gamepad_reboot_needed"):
+                    return True, "BT 5s auto-wake saved; reboot to keep BT controller ready"
+                return True, "BT 5s auto-wake enabled (600 ms listen / 5 s, paused on TCP/OTA/AP)"
+            except Exception as e:
+                return False, "BT auto-wake failed: %s" % type(e).__name__
+        if action == "bt_off":
+            try:
+                import native_core
+                if hasattr(native_core, "gamepad_auto_wake"):
+                    native_core.gamepad_auto_wake(False)
+                native_core.gamepad_mode(False)
+                return True, "Bluetooth gamepad mode and auto-wake disabled"
             except Exception as e:
                 return False, "BT off failed: %s" % type(e).__name__
         if action == "toggle_debug":
@@ -952,6 +969,7 @@ class SetupPortal:
             + act_btn("mbuild_scan", "Bus Scan")
             + act_btn("toggle_debug", "Toggle Debug")
             + act_btn("bt_on", "BT On")
+            + act_btn("bt_auto", "BT Auto-Wake")
             + act_btn("bt_off", "BT Off")
             + act_btn("clear_errors", "Clear Errors")
             + "</div><div class=\"row\">"

@@ -21,6 +21,9 @@
 #define GP_LEASE_MS 300           /* renewed at the controller report rate */
 #define GP_IDLE_OFF_MS 300000     /* 5 min of connected-controller inactivity -> deactivate Bluetooth */
 #define GP_TRIGGER_IDLE_MIN 32    /* ~3% analog trigger noise floor for idle detection */
+#define GP_POLL_INTERVAL_MS 5000  /* periodic BT auto-wake cycle period when BT is otherwise off */
+#define GP_POLL_WINDOW_MS 600     /* interlaced page-scan listen burst per cycle (~12% duty) */
+#define GP_POLL_CONNECT_GRACE_MS 3000 /* hold HCI on while an incoming ACL handshake finishes */
 #define GP_PRECISION_PERCENT 25
 #define GP_STANDARD_PERCENT 50
 #define GP_FULL_PERCENT 100
@@ -267,4 +270,72 @@ static inline bool gp_timeout(gp_machine_t *m, uint32_t now_ms) {
 /* Controller idle timeout: true when a connected controller had zero input activity for GP_IDLE_OFF_MS. */
 static inline bool gp_idle_expired(const gp_machine_t *m, uint32_t now_ms) {
     return m->mode != GP_DISCONNECTED && (uint32_t)(now_ms - m->last_activity_ms) >= GP_IDLE_OFF_MS;
+}
+
+/* Periodic Bluetooth auto-wake state machine: briefly wakes HCI for GP_POLL_WINDOW_MS every
+ * GP_POLL_INTERVAL_MS to catch a paging PS controller (which pages for ~10-15 s), while pausing
+ * completely during active Wi-Fi teleop/OTA/SoftAP, non-gamepad motion, or low-power standby. */
+typedef enum { GP_POLL_HOLD = 0, GP_POLL_WAKE = 1, GP_POLL_SLEEP = 2 } gp_poll_act_t;
+
+typedef struct {
+    bool window_open;      /* true while a periodic listen window wants HCI ON */
+    bool connecting;       /* incoming ACL handshake in progress -> extend window */
+    uint32_t phase_ms;     /* timestamp of last window open or close */
+    uint32_t wake_cycles;  /* total wake bursts since boot (for soak telemetry) */
+} gp_poll_t;
+
+typedef struct {
+    uint32_t now_ms;
+    bool enabled;          /* auto-wake policy enabled */
+    bool mode_on;          /* continuous gamepad mode already ON */
+    bool connected;        /* controller currently connected */
+    bool bonded;           /* at least one bonded controller in allowlist */
+    bool connecting;       /* incoming ACL connection currently handshaking */
+    bool wifi_busy;        /* Link TCP session open, OTA active, or SoftAP active */
+    bool motion_busy;      /* another motion owner armed or maintenance active */
+    bool low_power;        /* power level STANDBY / DEEP */
+} gp_poll_in_t;
+
+static inline void gp_poll_reset(gp_poll_t *p, uint32_t now_ms) {
+    p->window_open = false;
+    p->connecting = false;
+    p->phase_ms = now_ms;
+}
+
+static inline gp_poll_act_t gp_poll_step(gp_poll_t *p, const gp_poll_in_t *in) {
+    if (in->mode_on || in->connected) {
+        gp_poll_reset(p, in->now_ms);
+        return GP_POLL_HOLD;
+    }
+    const bool allowed = in->enabled && in->bonded && !in->wifi_busy && !in->motion_busy && !in->low_power;
+    if (!allowed) {
+        if (p->window_open) {
+            gp_poll_reset(p, in->now_ms);
+            return GP_POLL_SLEEP;
+        }
+        p->connecting = false;
+        p->phase_ms = in->now_ms;
+        return GP_POLL_HOLD;
+    }
+    if (!p->window_open) {
+        const uint32_t off_ms = GP_POLL_INTERVAL_MS - GP_POLL_WINDOW_MS;
+        if ((uint32_t)(in->now_ms - p->phase_ms) >= off_ms) {
+            p->window_open = true;
+            p->connecting = in->connecting;
+            p->phase_ms = in->now_ms;
+            ++p->wake_cycles;
+            return GP_POLL_WAKE;
+        }
+        return GP_POLL_HOLD;
+    }
+    if (in->connecting && !p->connecting) {
+        p->connecting = true;
+        p->phase_ms = in->now_ms;
+    }
+    const uint32_t limit = p->connecting ? GP_POLL_CONNECT_GRACE_MS : GP_POLL_WINDOW_MS;
+    if ((uint32_t)(in->now_ms - p->phase_ms) >= limit) {
+        gp_poll_reset(p, in->now_ms);
+        return GP_POLL_SLEEP;
+    }
+    return GP_POLL_HOLD;
 }

@@ -45,6 +45,21 @@ int main(void) {
             in.extra_buttons = extra != 0;
             gp_step(&m, &in);
             printf("%u\n", m.last_activity_ms);
+        } else if (!strcmp(cmd, "poll_reset")) {
+            static gp_poll_t poll;
+            unsigned t; scanf("%u", &t);
+            gp_poll_reset(&poll, t);
+            printf("-\n");
+        } else if (!strcmp(cmd, "poll")) {
+            static gp_poll_t poll;
+            gp_poll_in_t pin = {0};
+            int en, mo, conn, bond, cting, wbusy, mbusy, lp;
+            scanf("%u %d %d %d %d %d %d %d %d", &pin.now_ms, &en, &mo, &conn, &bond, &cting, &wbusy, &mbusy, &lp);
+            pin.enabled = en; pin.mode_on = mo; pin.connected = conn; pin.bonded = bond;
+            pin.connecting = cting; pin.wifi_busy = wbusy; pin.motion_busy = mbusy; pin.low_power = lp;
+            if (en < 0) { gp_poll_reset(&poll, pin.now_ms); poll.wake_cycles = 0; printf("-\n"); continue; }
+            gp_poll_act_t act = gp_poll_step(&poll, &pin);
+            printf("%d %d %u\n", (int)act, (int)poll.window_open, poll.wake_cycles);
         } else if (!strcmp(cmd, "speed")) {
             printf("%d\n", m.speed_percent);
         } else if (!strcmp(cmd, "panel")) {
@@ -603,3 +618,68 @@ def test_connected_controller_idle_deactivates_bluetooth(harness):
     assert "gap_disconnect(active->conn.handle)" in off
     core = (CORE / "native_core.c").read_text()
     assert "MP_QSTR_gamepad_idle_s" in core and "MP_QSTR_gamepad_reboot_needed" in core
+
+
+def test_periodic_bt_auto_wake_poll_state_machine_and_wiring(harness):
+    interval = _logic_constant("GP_POLL_INTERVAL_MS")
+    window = _logic_constant("GP_POLL_WINDOW_MS")
+    grace = _logic_constant("GP_POLL_CONNECT_GRACE_MS")
+    assert interval == 5000 and window == 600 and grace == 3000
+    off_ms = interval - window  # 4400 ms
+
+    def p(t, en=1, mo=0, conn=0, bond=1, cting=0, wbusy=0, mbusy=0, lp=0):
+        return f"poll {t} {en} {mo} {conn} {bond} {cting} {wbusy} {mbusy} {lp}\n"
+
+    # Reset poll at t=0, verify:
+    # 1. Stays asleep for 4399 ms, wakes at 4400 ms (cycle 1), sleeps after 600 ms at 5000 ms
+    # 2. Pauses immediately (returns SLEEP=2) if Wi-Fi teleop/OTA/AP becomes busy during a wake window
+    # 3. Extends wake window up to GP_POLL_CONNECT_GRACE_MS (3000 ms) while an incoming ACL handshake connects
+    # 4. Never wakes when unbonded, low-power, or motion-busy
+    script = (
+        p(0, en=-1)                              # reset poll at t=0
+        + p(off_ms - 1)                          # still asleep -> HOLD(0), open=0, cycles=0
+        + p(off_ms)                              # wake! -> WAKE(1), open=1, cycles=1
+        + p(off_ms + window - 1)                 # still listening -> HOLD(0), open=1
+        + p(off_ms + window)                     # burst done -> SLEEP(2), open=0
+        + p(off_ms + window + off_ms)            # cycle 2 wake -> WAKE(1), open=1, cycles=2
+        + p(off_ms + window + off_ms + 100, wbusy=1)  # Wi-Fi TCP/OTA started -> immediate SLEEP(2)!
+        + p(19900, wbusy=1)                      # stays silent while Wi-Fi busy (phase_ms=19900)
+        + p(20000, wbusy=0)                      # Wi-Fi idle again (100 ms elapsed < 4400 ms -> still asleep)
+        + p(20000 + off_ms, bond=0)              # unbonded -> never wakes
+        + p(30000, lp=1)                         # low power -> never wakes
+        + p(35000, mbusy=1)                      # motion busy -> never wakes
+        + p(40000)                               # idle & allowed (phase reset at 35000, +5000 >= 4400) -> WAKE(1), cycles=3
+        + p(40200, cting=1)                      # incoming PS ACL handshake -> grace extended to 40200+3000!
+        + p(40200 + window + 500, cting=1)       # still open past 600 ms normal window!
+        + p(40200 + grace - 1, cting=1)          # still open 1 ms before grace expires
+        + p(40200 + grace, cting=1)              # grace expired -> SLEEP(2)
+    )
+    res = harness(script)
+    assert res[1] == (0, 0, 0)
+    assert res[2] == (1, 1, 1)
+    assert res[3] == (0, 1, 1)
+    assert res[4] == (2, 0, 1)
+    assert res[5] == (1, 1, 2)
+    assert res[6] == (2, 0, 2)   # immediately yielded to Wi-Fi!
+    assert res[7] == (0, 0, 2)
+    assert res[8] == (0, 0, 2)
+    assert res[9] == (0, 0, 2)   # unbonded
+    assert res[10] == (0, 0, 2)  # low power
+    assert res[11] == (0, 0, 2)  # motion busy
+    assert res[12] == (1, 1, 3)  # cycle 3 wake
+    assert res[13] == (0, 1, 3)  # connecting grace started
+    assert res[14] == (0, 1, 3)  # held open past 600 ms!
+    assert res[15] == (0, 1, 3)
+    assert res[16] == (2, 0, 3)  # closed after 3000 ms grace
+
+    # Static C wiring checks
+    source = _strip(SOURCE.read_text())
+    assert 'NVS_KEY_AUTOWAKE "gpawake"' in source
+    assert "poll_tick(now_ms())" in _function(source, "static void watchdog_fire(")
+    assert "gp_poll_step(&poll_state" in _function(source, "static void poll_tick(uint32_t t_ms) {")
+    assert "openmbot_link_tcp_session_open()" in _function(source, "static bool poll_wifi_busy(")
+    assert "WIFI_MODE_AP" in _function(source, "static bool poll_wifi_busy(")
+    assert "poll_listening" in _function(source, "static uni_error_t platform_on_device_ready(")
+    core = (CORE / "native_core.c").read_text()
+    for q in ("MP_QSTR_gamepad_auto_wake", "MP_QSTR_gamepad_poll_listening", "MP_QSTR_gamepad_poll_cycles"):
+        assert q in core, q

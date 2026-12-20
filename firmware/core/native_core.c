@@ -1252,6 +1252,16 @@ static mp_obj_t core_gamepad_mode(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_gamepad_mode_obj, 0, 1, core_gamepad_mode);
 
+// gamepad_auto_wake(on=None) -> bool: query, or set, periodic BT auto-wake polling (default off).
+static mp_obj_t core_gamepad_auto_wake(size_t n_args, const mp_obj_t *args) {
+    if (n_args > 0 && args[0] != mp_const_none) {
+        openmbot_gamepad_auto_wake_set(mp_obj_is_true(args[0]));
+        return mp_obj_new_bool(mp_obj_is_true(args[0]));
+    }
+    return mp_obj_new_bool(openmbot_gamepad_auto_wake_get());
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_gamepad_auto_wake_obj, 0, 1, core_gamepad_auto_wake);
+
 // gamepad_pairing() -> seconds left in the pairing window, 0 when closed (for the pairing card).
 static mp_obj_t core_gamepad_pairing(void) {
     return mp_obj_new_int_from_uint(openmbot_gamepad_pairing_left_s());
@@ -1974,6 +1984,9 @@ static mp_obj_t core_health(void) {
     UINT(MP_QSTR_gamepad_radio_changes, pad.radio_changes);
     UINT(MP_QSTR_gamepad_idle_s, pad.idle_s);
     STORE(MP_QSTR_gamepad_reboot_needed, mp_obj_new_bool(openmbot_gamepad_reboot_needed()));
+    STORE(MP_QSTR_gamepad_auto_wake, mp_obj_new_bool(pad.auto_wake));
+    STORE(MP_QSTR_gamepad_poll_listening, mp_obj_new_bool(pad.poll_listening));
+    UINT(MP_QSTR_gamepad_poll_cycles, pad.poll_cycles);
     #endif
     #if OPENMBOT_POWER
     STORE(MP_QSTR_power_level, MP_OBJ_NEW_SMALL_INT(openmbot_power_level()));
@@ -2287,6 +2300,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_gamepad_pair), MP_ROM_PTR(&core_gamepad_pair_obj) },
     { MP_ROM_QSTR(MP_QSTR_gamepad_pairing), MP_ROM_PTR(&core_gamepad_pairing_obj) },
     { MP_ROM_QSTR(MP_QSTR_gamepad_mode), MP_ROM_PTR(&core_gamepad_mode_obj) },
+    { MP_ROM_QSTR(MP_QSTR_gamepad_auto_wake), MP_ROM_PTR(&core_gamepad_auto_wake_obj) },
     #endif
     #if OPENMBOT_LINK_TCP
     { MP_ROM_QSTR(MP_QSTR_link_tcp_start), MP_ROM_PTR(&core_link_tcp_start_obj) },

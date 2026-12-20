@@ -36,6 +36,9 @@ typedef struct {
     bool sniff;             /* the controller's ACL link is in sniff mode */
     bool coex_wifi;         /* coexistence prefers Wi-Fi (else balance) */
     uint32_t idle_s;        /* seconds since last stick/button activity while connected (0 when absent) */
+    bool auto_wake;         /* periodic BT auto-wake polling enabled (persisted in NVS) */
+    bool poll_listening;    /* currently inside a short periodic page-scan burst */
+    uint32_t poll_cycles;   /* total periodic wake bursts since boot */
 } openmbot_gamepad_health_t;
 
 /* True while Bluetooth is powered (gamepad mode on and HCI working): the radio is shared with Wi-Fi. */
@@ -53,6 +56,11 @@ void openmbot_gamepad_pair(bool on);
  * a connected controller. gamepad_pair(true) turns it on. */
 void openmbot_gamepad_mode_set(bool on);
 bool openmbot_gamepad_mode_get(void);
+/* Periodic BT auto-wake polling: briefly wakes HCI for GP_POLL_WINDOW_MS every GP_POLL_INTERVAL_MS
+ * when BT mode is off and Wi-Fi teleop/OTA/SoftAP/motion are idle, so pressing PS auto-connects.
+ * Persisted in NVS ("openmbot"/"gpawake"), default off (keeps ~60 KiB BTDM DRAM released). */
+void openmbot_gamepad_auto_wake_set(bool on);
+bool openmbot_gamepad_auto_wake_get(void);
 /* On-board A/B input sampled by the board I2C task. */
 void openmbot_gamepad_panel(bool valid, uint8_t buttons, uint32_t now_ms);
 /* Latest state; false until a controller has connected. */
