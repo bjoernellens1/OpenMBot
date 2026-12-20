@@ -123,9 +123,6 @@ def fit_wall(al, d, beta, r, px, py, iters=10):
         Jd = 1.0 / ce
         Ja = (math.sin(al) * px - math.cos(al) * py) / ce + np.where(e > 0, D * np.sin(np.minimum(e, 1.5)) / ce ** 2 * sgn, 0.0)
         w = 1.0 / sig[inl]
-        # Huber IRLS downweighting on borderline outliers above 2.5 sigma (mirrors slam_core.c)
-        u_hub = np.abs(res[inl]) / (2.5 * sig[inl])
-        w = np.where(u_hub > 1.0, w / np.sqrt(np.maximum(u_hub, 1.0)), w)
         J = np.stack([Ja[inl] * w, Jd[inl] * w], axis=1)
         JtJ = J.T @ J + 1e-9 * np.eye(2)
         det = float(JtJ[0, 0] * JtJ[1, 1] - JtJ[0, 1] * JtJ[1, 0])

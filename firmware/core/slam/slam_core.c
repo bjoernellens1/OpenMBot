@@ -131,9 +131,6 @@ int slam_fit_run(slam_fit_t *f, int budget) {
                 float sgn = -(wb > 0 ? 1.0f : (wb < 0 ? -1.0f : 0.0f));
                 float Ja = (sa * f->px[i] - ca * f->py[i]) / ce + (e > 0 ? D * sinf(ec) / (ce * ce) * sgn : 0.0f);
                 float Jd = 1.0f / ce, w = 1.0f / sig;
-                /* Huber IRLS downweighting on borderline outliers above 2.5 sigma (mirrors slam_lines.py:fit_wall). */
-                float u_hub = fabsf(res) / (2.5f * sig);
-                if (u_hub > 1.0f) w /= sqrtf(u_hub);
                 Ja *= w; Jd *= w; res *= w;
                 f->a11 += Ja * Ja; f->a12 += Ja * Jd; f->a22 += Jd * Jd; f->g1 += Ja * res; f->g2 += Jd * res;
             }
