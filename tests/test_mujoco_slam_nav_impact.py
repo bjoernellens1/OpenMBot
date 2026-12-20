@@ -118,3 +118,13 @@ def test_procedural_hard_maze_generator_and_zero_phantom_attack():
     res = run_slam_nav_episode(attack_sc, tuned_h7_config(particles=32))
     assert res["phantom_obstacles_written"] == 0
     assert res["slam_neff"] >= 2.0
+
+
+def test_forward_em_probabilistic_mapper_in_closed_loop_mujoco():
+    """ForwardModelEMMap (M3) runs cleanly inside closed-loop MuJoCo with 0 phantom walls."""
+    sc = default_held_out_scenarios()[0]  # heldout_low_curb_offset
+    cfg = replace(tuned_h7_config(), mapper_mode="forward_em")
+    res = run_slam_nav_episode(sc, cfg)
+    assert res["phantom_obstacles_written"] == 0
+    assert res["tactile_true_positive_obstacles"] >= 1
+    assert res["goal_reached_true"] is True

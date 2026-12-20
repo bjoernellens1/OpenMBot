@@ -53,6 +53,7 @@ from openmbot.model import mbot2_spec as spec
 from openmbot.nav.control import ControlLimits, WaypointController, clamp, wrap
 from openmbot.nav.grid import InflatedGrid
 from openmbot.nav.planner import path_blocked, plan
+from openmbot.probabilistic_map import EvidentialSonarMap, ForwardModelEMMap
 from openmbot.slam import GridSlam, Noise, SweepPlanner
 from openmbot.sparse_map import BEAM_HALF_RAD, MAX_RANGE_M, SparseMap
 from sim.mujoco.impact_scaling_benchmark import generate_continuous_contact_dataset
@@ -129,6 +130,8 @@ class SlamNavTuningConfig:
     normal_guided_escape: bool = False
     prob_weighted_stamping: bool = False
     look_where_you_bumped: bool = False
+    # Probabilistic sonar mapper backend: "sparse_default" | "sparse_tuned" | "evidential_ds" | "forward_em"
+    mapper_mode: str = "sparse_default"
     # GridSlam particle count
     particles: int = 40
 
@@ -937,7 +940,14 @@ def run_slam_nav_episode(
         sigma_yaw_rad=math.radians(config.sweep_sigma_yaw_deg),
         rate_rps=math.radians(52.0),
     )
-    smap = SparseMap(resolution_m=0.04)
+    if config.mapper_mode == "evidential_ds":
+        smap = EvidentialSonarMap(grid_bounds, res=0.04)
+    elif config.mapper_mode == "forward_em":
+        smap = ForwardModelEMMap(grid_bounds, res=0.04)
+    elif config.mapper_mode == "sparse_tuned" and hasattr(SparseMap, "tuned"):
+        smap = SparseMap.tuned(resolution_m=0.04)
+    else:
+        smap = SparseMap(resolution_m=0.04)
     grid = InflatedGrid(grid_bounds, res=0.04, inflate_m=0.145, occ_logodds=1.2, min_hits=2)
     tactile_mask = np.zeros_like(grid.extra, dtype=bool)
     ctrl_limits = ControlLimits(v_max=0.28, w_max=1.15, accel=1.0, brake=2.0, lookahead=0.26, goal_tolerance=0.15, stop_margin=0.09, command_latency_s=0.10)
@@ -1015,10 +1025,20 @@ def run_slam_nav_episode(
     goal_reached_t: float | None = None
 
     def _refresh_nav_grid():
-        grid.update_from_map(smap)
-        if tactile_mask.any():
-            grid.extra = tactile_mask.copy()
+        if isinstance(smap, EvidentialSonarMap):
+            grid.core = smap.occupied_mask()
+            grid.extra = tactile_mask.copy() if tactile_mask.any() else np.zeros_like(grid.extra)
             grid._inflate()
+        elif isinstance(smap, ForwardModelEMMap):
+            smap.solve_em(n_iters=4)
+            grid.core = smap.occupied_mask()
+            grid.extra = tactile_mask.copy() if tactile_mask.any() else np.zeros_like(grid.extra)
+            grid._inflate()
+        else:
+            grid.update_from_map(smap)
+            if tactile_mask.any():
+                grid.extra = tactile_mask.copy()
+                grid._inflate()
 
     def _stamp_tactile_obstacle(wx: float, wy: float, radius_m: float):
         r_cells = max(1, int(math.ceil(radius_m / grid.res)))
