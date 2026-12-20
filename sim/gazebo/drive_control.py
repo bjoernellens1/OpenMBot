@@ -25,13 +25,15 @@ class DriveTuning:
     feedback: bool = True
     adaptive_grip: bool = False
     grip_reduction: float = 0.78
+    traction_fp32: bool = False
+    traction_fp32_direct: bool = False
 
     def __post_init__(self):
-        flags = {"feedback", "adaptive_grip"}
+        flags = {"feedback", "adaptive_grip", "traction_fp32", "traction_fp32_direct"}
         if any(type(getattr(self, flag)) is not bool for flag in flags):
-            raise ValueError("feedback and adaptive_grip must be boolean")
-        if self.adaptive_grip and not self.feedback:
-            raise ValueError("adaptive grip requires sensor feedback")
+            raise ValueError("boolean tuning flags must be bool")
+        if (self.adaptive_grip or self.traction_fp32) and not self.feedback:
+            raise ValueError("adaptive grip / traction_fp32 requires sensor feedback")
         bounded = flags | {"grip_reduction"}
         values = (getattr(self, field.name) for field in fields(self) if field.name not in bounded)
         if any(not math.isfinite(value) or value <= 0.0 for value in values):
@@ -49,6 +51,11 @@ def load_profile(setting):
         return DriveTuning()
     if setting == "adaptive-grip":
         return DriveTuning(acceleration=2.6, yaw_acceleration=50.0, yaw_gain=0.58, adaptive_grip=True)
+    if setting == "traction-fp32":
+        return DriveTuning(acceleration=2.6, yaw_acceleration=50.0, yaw_gain=0.58, traction_fp32=True)
+    if setting == "traction-fp32-direct":
+        return DriveTuning(acceleration=2.6, yaw_acceleration=50.0, yaw_gain=0.58,
+                           traction_fp32=True, traction_fp32_direct=True)
     return DriveTuning(**json.loads(Path(setting).read_text()))
 
 
@@ -70,6 +77,10 @@ class DriveController:
         self.body_acceleration = 0.0
         self.grip_cap = tuning.acceleration
         self.heading_error = 0.0
+        self.fp32_tracker = None
+        if tuning.traction_fp32:
+            from firmware.core.traction_fp32 import TractionStateTracker
+            self.fp32_tracker = TractionStateTracker(track_m=WHEEL_TRACK_M)
 
     def update(self, now, linear, yaw_rate, imu, wheels, sonar):
         immediate_stop = linear == yaw_rate == 0.0 and (self.linear != 0.0 or self.yaw != 0.0)
@@ -90,6 +101,8 @@ class DriveController:
                 self.heading_error = 0.0
                 if self.turn is not None:
                     self.turn.reset()
+                if self.fp32_tracker is not None:
+                    self.fp32_tracker.reset()
                 self.body_acceleration = 0.0
                 # A stale stream cannot justify accelerating the next burst.
                 if tuning.adaptive_grip:
@@ -118,6 +131,22 @@ class DriveController:
             if abs(self.wheel_acceleration) < 0.45 and abs(math.hypot(*accel) - 9.81) < 0.6:
                 self.pitch += dt / (0.36 + dt) * (measured_pitch - self.pitch)
             forward_accel = accel[0] - 9.81 * math.sin(self.pitch)
+            if self.fp32_tracker is not None:
+                # Zero-shot MuJoCo-distilled TC4_tiny_6h (320 B) traction modulator on real Gazebo IMU+encoders
+                v_mod, w_mod, sv, sw, _ = self.fp32_tracker.step(
+                    linear, yaw_rate, left, right,
+                    forward_accel, accel[1], gyro[2],
+                    imu_hf_vib=0.0, mic_hf_ratio=0.0, dt=dt,
+                )
+                if tuning.traction_fp32_direct:
+                    self.linear = 0.0 if linear == 0.0 else v_mod
+                    self.yaw = 0.0 if yaw_rate == 0.0 else w_mod
+                    return self.linear, self.yaw, {
+                        "scale_v": sv, "scale_w": sw, "pitch_rad": self.pitch,
+                        "wheel_accel_m_s2": self.wheel_acceleration,
+                        "body_accel_m_s2": forward_accel,
+                    }
+                linear, yaw_rate = v_mod, w_mod
             yaw_error = yaw_rate - gyro[2]
             turn_slip = abs((right - left) / WHEEL_TRACK_M - gyro[2])
             self.body_acceleration += dt / (0.055 + dt) * (forward_accel - self.body_acceleration)

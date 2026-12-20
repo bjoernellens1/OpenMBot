@@ -45,6 +45,7 @@ class StackConfig:
     slam_forward_updates: bool = True  # False: LineSlam takes no single-echo EKF updates while driving (sweeps only)
     max_relocalizations: int = 3     # in-place sweeps allowed to bring the pose uncertainty back inside its bound
     validity: ValidityConfig = None   # derived from inflate_m and the controller lookahead when None
+    use_fp32_residual: bool = False  # optional MuJoCo-distilled TrackFP32 lag-aware residual controller
 
 
 class NavStack:
@@ -55,7 +56,7 @@ class NavStack:
         self.smap = SparseMap(resolution_m=cfg.res)
         self.grid = InflatedGrid(cfg.bounds, res=cfg.res, inflate_m=cfg.inflate_m)
         self.marks = {}                                   # (iy, ix) -> (x, y) first-contact sonar evidence
-        self.controller = WaypointController(cfg.limits)
+        self.controller = WaypointController(cfg.limits, use_fp32_residual=cfg.use_fp32_residual)
         self.watchdog = Watchdog(cfg.pose_bound_s, cfg.sonar_bound_s)
         self.gate = CorrectionGate(cfg.gate)
         vcfg = cfg.validity or ValidityConfig(inflate_m=cfg.inflate_m, lookahead_m=cfg.limits.lookahead)
