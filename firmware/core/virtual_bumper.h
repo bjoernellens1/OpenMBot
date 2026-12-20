@@ -13,6 +13,7 @@
 #include "virtual_bumper_logic.h"
 
 void openmbot_virtual_bumper_start(void);
-bool openmbot_virtual_bumper_step(uint64_t time_us, const impact_h0_sample_t *sample);
+bool openmbot_virtual_bumper_step(uint64_t time_us, const impact_h0_sample_t *sample,
+                                  virtual_bumper_event_t *out_event);
 
 extern const mp_obj_fun_builtin_fixed_t openmbot_virtual_bumper_obj;

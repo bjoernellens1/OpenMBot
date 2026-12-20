@@ -59,13 +59,17 @@ void openmbot_virtual_bumper_start(void) {
     portEXIT_CRITICAL(&vb_lock);
 }
 
-bool openmbot_virtual_bumper_step(uint64_t time_us, const impact_h0_sample_t *sample) {
+bool openmbot_virtual_bumper_step(uint64_t time_us, const impact_h0_sample_t *sample,
+                                  virtual_bumper_event_t *out_event) {
     if (!vb_available || vb_state == NULL || sample == NULL) {
         return false;
     }
 
     virtual_bumper_event_t ev;
     bool fired = virtual_bumper_step(vb_state, time_us, sample, &ev);
+    if (fired && out_event != NULL) {
+        *out_event = ev;
+    }
 
     portENTER_CRITICAL(&vb_lock);
     vb_pub.seq = vb_state->seq;

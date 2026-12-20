@@ -28,6 +28,26 @@
 
 #define SLAM_RING 128              // queued sonar samples + sweep markers (about 4 s at 32 Hz)
 #define SLAM_MAX_SAMPLES 320       // samples per sweep (a 7 s turn at 32 Hz gives about 230)
+#define SLAM_MAX_TACTILE 16        // bounded deduplicated world-frame tactile obstacles (virtual bumper)
+
+#ifndef SLAM_IMPACT_ENUM_DEFINED
+#define SLAM_IMPACT_ENUM_DEFINED
+enum {
+    SLAM_IMPACT_NONE = 0,
+    SLAM_IMPACT_INFLATE_ONLY = 1,  // external strike / sustained push: inflate pose covariance + sweep; NEVER add obstacle
+    SLAM_IMPACT_ADD_OBSTACLE = 2   // static obstacle hit: mild covariance inflate + deduplicated tactile obstacle
+};
+#endif
+
+typedef struct {
+    float x, y;                    // building-frame contact point [m]
+    float nx, ny;                  // building-frame unit outward normal
+    float confidence;              // calibrated confidence [0, 1]
+    uint32_t last_t_us;            // device timestamp [us, low 32 bits]
+    uint16_t hits;                 // deduplicated confirmation count
+    uint8_t bumper_zone;           // virtual bumper zone (0..7)
+    uint8_t height_band;           // virtual bumper height band (0=low, 1=mid, 2=top)
+} slam_tactile_obs_t;
 
 typedef struct { float rate_rps, angle_rad; int dir; } slam_turn_t;                   // in-place turn the motion side should execute
 typedef struct { float x0, y0, x1, y1; int k, obs; } slam_wall_t;                     // wall segment in the building frame, normal = k * 90 deg
@@ -46,6 +66,9 @@ void slam_add_sonar(uint32_t t_us, float range_m);
 // The motion side started / finished the in-place turn requested by slam_sweep_request() (queued in order with the samples).
 void slam_sweep_begin(void);
 void slam_sweep_end(void);
+// Virtual bumper 6D impact event (H0.4): queued in order with sonar/sweep records.
+void slam_add_impact(uint32_t t_us, uint8_t action, uint8_t bumper_zone, uint8_t height_band,
+                     float confidence, const float contact_xyz_m[3], const float normal_xy[2]);
 
 // Does at most one bounded unit of work (a few predicts / one fit chunk of <= SLAM_STEP_BUDGET sample visits / one EKF update).
 // Returns 1 while more work is pending (call again soon), 0 when idle.
@@ -54,6 +77,8 @@ int slam_step(void);
 void slam_get_pose(float *x, float *y, float *yaw);                                   // building frame, origin at the start position
 void slam_spread(float *pos_std_m, float *yaw_std_rad);
 int slam_get_walls(slam_wall_t *out, int max, int min_obs);                           // returns the count
+int slam_get_tactile_obstacles(slam_tactile_obs_t *out, int max);                     // returns deduplicated virtual-bumper obstacle count
+void slam_impact_counts(uint32_t *static_obs, uint32_t *external_inflates, uint32_t *ignored);
 int slam_pose_stamp(uint32_t *t_us);   // low bits of the odometry instant actually processed
 void slam_get_cov(float *var_x, float *var_y, float *var_yaw);                       // diagonal of the pose covariance [m^2, m^2, rad^2]
 void slam_calibration(float *wheel_scale, float *gyro_bias_rps);

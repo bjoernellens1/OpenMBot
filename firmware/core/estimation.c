@@ -365,7 +365,21 @@ static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_
             .mic_valid = 0u,
             .map_valid = 0u,
         };
-        openmbot_virtual_bumper_step((uint64_t)imu.sample_us, &vb_sample);
+        virtual_bumper_event_t vb_ev;
+        if (openmbot_virtual_bumper_step((uint64_t)imu.sample_us, &vb_sample, &vb_ev)) {
+            #if OPENMBOT_SLAM
+            uint8_t slam_act = (uint8_t)SLAM_IMPACT_NONE;
+            if (vb_ev.slam_action == (uint8_t)IMPACT_SLAM_UPDATE_MAP_AND_UNCERTAINTY) {
+                slam_act = (uint8_t)SLAM_IMPACT_ADD_OBSTACLE;
+            } else if (vb_ev.slam_action == (uint8_t)IMPACT_SLAM_INFLATE_UNCERTAINTY) {
+                slam_act = (uint8_t)SLAM_IMPACT_INFLATE_ONLY;
+            }
+            if (slam_act != (uint8_t)SLAM_IMPACT_NONE) {
+                slam_feed_impact(imu.sample_us, slam_act, vb_ev.bumper_zone, vb_ev.height_band,
+                                 vb_ev.confidence, vb_ev.contact_xyz_m, vb_ev.contact_normal_xy);
+            }
+            #endif
+        }
     }
     #endif
 }
