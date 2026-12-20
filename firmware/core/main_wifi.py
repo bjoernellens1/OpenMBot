@@ -4,6 +4,7 @@
 # when /selftest.py is installed, runs the power-on self-test synchronously (docs/SELFTEST.md; about 2-4 s).
 # Every failure is recorded (console, native event ring = STATUSTEXT, boot list, status screen): nothing is swallowed.
 _wlan = None
+_portal = None
 _vis = None
 
 try:
@@ -26,48 +27,11 @@ def _err(where, exc):
         print("main:", where, repr(exc))
 
 
-def _start():
-    global _wlan
-    import json
-    import time
-
-    import network
-
-    try:
-        with open("/wifi.json") as f:
-            cfg = json.load(f)
-        with open("/link.key", "rb") as f:
-            key = f.read(32)
-    except OSError as e:
-        _svc("wifi", "warn", "no wifi.json")
-        print("main: no wifi config:", repr(e))
+def _start_network_services(key, ip):
+    if key is None or len(key) != 32:
+        _svc("link", "warn", "no link.key")
+        _svc("mavlink", "warn", "no link.key")
         return
-    if len(key) != 32:
-        _svc("wifi", "warn", "bad link.key")
-        return
-    _svc("wifi", "run", "connecting")
-    wlan = network.WLAN(network.STA_IF)
-    _wlan = wlan
-    try:
-        import status_display
-
-        status_display.set_wlan(wlan)
-    except Exception as e:
-        _err("display wlan", e)
-    wlan.active(True)
-    try:
-        wlan.config(pm=network.WLAN.PM_NONE)
-    except Exception:
-        wlan.config(pm=0)
-    wlan.connect(cfg["ssid"], cfg["psk"])
-    deadline = time.ticks_add(time.ticks_ms(), 15000)
-    while not wlan.isconnected() and time.ticks_diff(deadline, time.ticks_ms()) > 0:
-        time.sleep_ms(100)
-    if not wlan.isconnected():
-        _svc("wifi", "fail", "no connection")
-        return
-    ip = wlan.ifconfig()[0]
-    _svc("wifi", "ok", ip)
     import native_core
 
     _svc("link", "run", "starting")
@@ -92,6 +56,99 @@ def _start():
     except Exception as e:
         _svc("mavlink", "fail", describe_short(e))
         _err("mavlink", e)
+
+
+def _start_hotspot_fallback(sta_wlan, keep_sta=False):
+    global _portal
+    try:
+        import setup_portal
+    except ImportError as e:
+        print("main: no setup_portal:", repr(e))
+        return None
+    except Exception as e:
+        _err("import setup_portal", e)
+        return None
+    try:
+        portal = setup_portal.start_hotspot(sta_wlan=sta_wlan, keep_sta=keep_sta)
+        _portal = portal
+        print("wifi-ap: setup portal on", portal.host, "ssid", portal.ap_ssid)
+        return portal
+    except Exception as e:
+        _err("setup_portal", e)
+        return None
+
+
+def _start():
+    global _wlan
+    import json
+    import time
+
+    import network
+
+    cfg = None
+    key = None
+    try:
+        with open("/wifi.json") as f:
+            cfg = json.load(f)
+    except OSError as e:
+        _svc("wifi", "warn", "no wifi.json")
+        print("main: no wifi config:", repr(e))
+    except Exception as e:
+        _svc("wifi", "fail", "bad wifi.json")
+        _err("wifi.json", e)
+
+    try:
+        with open("/link.key", "rb") as f:
+            key = f.read(32)
+    except OSError as e:
+        print("main: no link.key:", repr(e))
+    except Exception as e:
+        _err("link.key", e)
+
+    if key is not None and len(key) != 32:
+        _svc("wifi", "warn", "bad link.key")
+        key = None
+
+    mode = (cfg.get("mode") if isinstance(cfg, dict) else None) or "auto"
+    if cfg is None or mode == "ap":
+        portal = _start_hotspot_fallback(None, keep_sta=False)
+        if portal is not None:
+            _svc("wifi", "warn", "AP " + portal.host)
+            _start_network_services(key, portal.host)
+        return
+
+    _svc("wifi", "run", "connecting")
+    wlan = network.WLAN(network.STA_IF)
+    _wlan = wlan
+    try:
+        import status_display
+
+        status_display.set_wlan(wlan)
+    except Exception as e:
+        _err("display wlan", e)
+    wlan.active(True)
+    try:
+        wlan.config(pm=network.WLAN.PM_NONE)
+    except Exception:
+        wlan.config(pm=0)
+    wlan.connect(cfg["ssid"], cfg.get("psk", ""))
+    deadline = time.ticks_add(time.ticks_ms(), 15000)
+    while not wlan.isconnected() and time.ticks_diff(deadline, time.ticks_ms()) > 0:
+        time.sleep_ms(100)
+    if not wlan.isconnected():
+        if mode in ("auto", "apsta"):
+            portal = _start_hotspot_fallback(wlan, keep_sta=False)
+            if portal is not None:
+                _svc("wifi", "warn", "AP " + portal.host)
+                _start_network_services(key, portal.host)
+                return
+        _svc("wifi", "fail", "no connection")
+        return
+    ip = wlan.ifconfig()[0]
+    _svc("wifi", "ok", ip)
+    if mode == "apsta":
+        _start_hotspot_fallback(wlan, keep_sta=True)
+    _start_network_services(key, ip)
 
 
 def describe_short(exc):

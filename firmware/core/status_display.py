@@ -145,7 +145,10 @@ def led_frame(st, car, t_ms, booting=False):
         leds = [_ARMED_RGB] * 5
     elif not st.get("ip"):
         low_battery_row = True
-        if t_ms < 20000:  # 1 Hz blue while Wi-Fi is still coming up
+        if st.get("ap_active"):  # maintenance setup hotspot active: slow cyan blink on LED 3
+            if (t_ms // 600) % 2 == 0:
+                leds[2] = _CYAN
+        elif t_ms < 20000:  # 1 Hz blue while Wi-Fi is still coming up
             if (t_ms // 500) % 2 == 0:
                 leds[2] = _BLUE
         elif (t_ms // 1000) % 2 == 0:  # 0.5 Hz red, no Wi-Fi
@@ -572,6 +575,12 @@ def _render_status(canvas, st):
         canvas.text("WIFI", 0, 52, 2, GREEN)
         tail = "." + ip.split(".")[-1]
         canvas.text(tail, WIDTH - 16 * len(tail), 52, 2, WHITE)
+    elif st.get("ap_active"):
+        canvas.text("AP", 0, 52, 2, AMBER)
+        ap_ip = st.get("ap_ip") or "192.168.4.1"
+        tail = "." + ap_ip.split(".")[-1]
+        label = ("AP" + tail) if len(tail) <= 3 else "SETUP"
+        canvas.text(label, WIDTH - 16 * len(label), 52, 2, CYAN)
     else:
         canvas.text("NO WIFI", 0, 52, 2, RED)
 
@@ -716,6 +725,15 @@ def collect(speed=None, wlan=None):
     try:
         if wlan is not None and wlan.isconnected():
             st["ip"] = wlan.ifconfig()[0]
+    except Exception:
+        pass
+    try:
+        portal = _portal
+        if portal is not None and getattr(portal, "active", False):
+            pinfo = portal.info()
+            st["ap_active"] = True
+            st["ap_ssid"] = pinfo.get("ssid", "")
+            st["ap_ip"] = pinfo.get("ip", "")
     except Exception:
         pass
     try:  # services line and the last error (visibility.py)
@@ -927,6 +945,7 @@ class Leds:
 
 _running = False
 _wlan = None
+_portal = None
 _leds = None
 _boot_ms = None  # display-thread start (set by _run), ages the "modules missing" guidance check
 
@@ -974,6 +993,12 @@ def set_wlan(wlan):
     """Hands over the STA interface; the display never constructs it (avoids a driver-init race)."""
     global _wlan
     _wlan = wlan
+
+
+def set_portal(portal):
+    """Registers the cooperative setup_portal.SetupPortal (polled here; zero extra _thread stack)."""
+    global _portal
+    _portal = portal
 
 
 def _service_panel(lcd, asleep):
@@ -1152,6 +1177,17 @@ def _run():
             if last_post_ms is None or time.ticks_diff(now_ms, last_post_ms) >= 500:
                 _poll_selftest()
                 last_post_ms = now_ms
+
+            # Cooperative maintenance webserver poll (zero extra _thread stack; docs/MEMORY.md).
+            portal = _portal
+            if portal is not None and getattr(portal, "active", False):
+                try:
+                    if portal.poll():
+                        sleep_step = 20
+                    else:
+                        sleep_step = min(sleep_step, 40)
+                except Exception as e:
+                    _report("portal", e)
 
             # Adaptive button poll: 10 Hz idle (low CPU), 20 Hz when menu/steer active (low latency).
             # Hardware CPU1 task latches sticky pressed bits at 25 Hz so no tap is missed while idle.
