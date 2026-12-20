@@ -36,9 +36,10 @@ def test_explore_policy_module_is_micropython_safe():
 
 def test_default_distilled_policy_footprint_and_fp32_roundtrip():
     pol = default_distilled_explore_policy()
-    assert pol.name == "E1_linear_25p"
-    assert pol.param_count() == 25
-    assert pol.memory_bytes() == 100
+    assert pol.name == "E2_proc_tiny_140p"
+    assert pol.param_count() == 140
+    assert pol.memory_bytes() == 560
+    assert pol.enable_nbv and pol.enable_sweep and pol.enable_local
 
     # Serialization round-trip + IEEE-754 FP32 quantization stability
     d = pol.to_dict()
@@ -48,10 +49,15 @@ def test_default_distilled_policy_footprint_and_fp32_roundtrip():
 
     nbv_x = (0.3, 0.2, 0.7, 0.5, 0.0, 0.5, 0.4, 0.0, 0.8, 0.3)
     swp_x = (0.6, 0.7, 0.5, 1.0, 0.5, 0.4)
+    loc_x = (0.5, 0.1, 0.99, 0.1, 0.8, 0.7, 0.7, 0.8, 0.0, 1.0, 0.0, 0.0)
     assert math.isclose(pol.score_frontier(nbv_x), pol2.score_frontier(nbv_x), rel_tol=1e-6)
     assert math.isclose(pol.score_frontier(nbv_x), pol_fp32.score_frontier(nbv_x), rel_tol=1e-5)
     assert pol.decide_sweep(swp_x)[0] == pol_fp32.decide_sweep(swp_x)[0]
     assert math.isclose(pol.decide_sweep(swp_x)[1], pol_fp32.decide_sweep(swp_x)[1], rel_tol=1e-5)
+    v1, w1 = pol.compute_local_cmd(loc_x, v_cap=0.075, w_turn=1.35)
+    v2, w2 = pol_fp32.compute_local_cmd(loc_x, v_cap=0.075, w_turn=1.35)
+    assert 0.0 <= v1 <= 0.075 and -1.35 <= w1 <= 1.35
+    assert math.isclose(v1, v2, rel_tol=1e-5) and math.isclose(w1, w2, rel_tol=1e-5)
 
 
 def test_default_policy_prefers_safe_large_frontiers_and_scales_sweep_arc():
@@ -92,8 +98,8 @@ def test_safety_shield_strictly_bounds_adversarial_local_policy():
 def test_explore_auto_loads_default_distilled_policy():
     exp = SafeActiveExplorer(origin_xy=(0.0, 0.0))
     st = exp.status_dict()
-    assert st["policy_name"] == "E1_linear_25p"
-    assert st["policy_bytes"] == 100
+    assert st["policy_name"] == "E2_proc_tiny_140p"
+    assert st["policy_bytes"] == 560
 
     # Classical E0 opt-out remains available for ablations
     exp_e0 = SafeActiveExplorer(ExploreConfig(use_learned_policy=False), origin_xy=(0.0, 0.0))

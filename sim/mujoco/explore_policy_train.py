@@ -32,6 +32,7 @@ from firmware.core.explore_policy_fp32 import (
     NBV_IN,
     SWEEP_IN,
     classical_warm_start_linear,
+    e1_linear_25p_policy,
 )
 from sim.mujoco.active_explore import (
     RectBox,
@@ -768,21 +769,57 @@ def warm_start_local_from_classical(local_hid: int = 8) -> list[float]:
     return _fit_mlp_ridge_adam(X, Y, LOCAL_IN, local_hid, 2, steps=700, lr=0.025, seed=42)
 
 
+def warm_start_local_accurate(local_hid: int = 8) -> list[float]:
+    """Fit LocalManeuverFP32 closely to SafeActiveExplorer pure pursuit + tight-doorway centering."""
+    rng = np.random.default_rng(142)
+    N = 3200
+    dist_wp = rng.uniform(0.05, 1.0, N)
+    herr = rng.uniform(-math.pi, math.pi, N)
+    nherr = np.clip(herr + rng.normal(0.0, 0.30, N), -math.pi, math.pi)
+    sonar = rng.uniform(0.15, 1.0, N)
+    l_clr = rng.uniform(0.08, 1.0, N)
+    r_clr = rng.uniform(0.08, 1.0, N)
+    f_clr = rng.uniform(0.08, 1.0, N)
+    caut = rng.binomial(1, 0.45, N).astype(np.float64)
+    door = rng.binomial(1, 0.30, N).astype(np.float64)
+    prev_w = rng.uniform(-1.0, 1.0, N)
+    bump = rng.uniform(0.0, 1.0, N)
+    X = np.stack([dist_wp, np.sin(herr), np.cos(herr), np.sin(nherr), sonar, l_clr, r_clr, f_clr, caut, door, prev_w, bump], axis=1)
+
+    # Close imitation of classical pure pursuit (turn in place for |herr|>0.42) + flank centering in doorways/clutter
+    v_frac = np.where(
+        np.abs(herr) > 0.44,
+        0.015,
+        np.clip((0.35 + 0.62 * dist_wp) * np.maximum(0.20, np.cos(herr)), 0.05, 0.96),
+    )
+    v_logit = np.log(v_frac / (1.0 - v_frac))
+    # Amplify turning torque when heading error is large (cos(herr) < 0) so robot never stalls near +-pi
+    turn_gain = 1.55 * np.sin(herr) * (1.45 - 0.55 * np.cos(herr))
+    flank_bias = (0.28 + 0.22 * door) * (l_clr - r_clr)
+    w_raw = np.clip(turn_gain + 0.22 * np.sin(nherr) + flank_bias, -0.96, 0.96)
+    w_logit = np.arctanh(w_raw)
+    Y = np.stack([v_logit, w_logit], axis=1)
+    return _fit_mlp_ridge_adam(X, Y, LOCAL_IN, local_hid, 2, steps=800, lr=0.025, seed=142)
+
+
 def run_es_map_elites(pool: ProcessPoolExecutor, worlds: tuple[PolicyWorld, ...],
                       init_pol: ExplorePolicyFP32, gens: int, pop_size: int,
-                      sigma0: float, seed: int, label: str) -> tuple[ExplorePolicyFP32, dict, list[dict]]:
+                      sigma0: float, seed: int, label: str,
+                      batch_size: int | None = None) -> tuple[ExplorePolicyFP32, dict, list[dict]]:
     """Parallel elite-weighted ES + MAP-Elites diversity archive over 3D MuJoCo rollouts."""
     rng = np.random.default_rng(seed)
     mu = np.array(init_pol.get_flat_params(), dtype=np.float64)
     dim = len(mu)
     sigma = float(sigma0)
+    use_batches = batch_size is not None and 0 < batch_size < len(worlds)
 
-    # Evaluate initial seed
+    # Evaluate initial seed on full suite
     best_pol = ExplorePolicyFP32.from_dict(init_pol.to_dict())
     best_agg, best_rows, _ = eval_policy_suite(pool, worlds, best_pol.to_dict())
     best_rob = 0.80 * best_agg["mean_score"] + 0.20 * float(np.min([r["score"] for r in best_rows])) - 0.015 * float(np.mean(mu * mu))
     best_agg["robust_score"] = round(best_rob, 2)
     archive: dict[tuple[int, int], tuple[float, list[float], dict]] = {}
+    top_batch_cands: list[tuple[float, list[float]]] = [(best_rob, mu.tolist())]
     history = [{"gen": 0, **best_agg}]
     print(f"  [{label}] gen 00 | score={best_agg['mean_score']:6.2f} cov={best_agg['mean_total_cov']:.3f} "
           f"R1@ex={best_agg['mean_r1_exit']:.3f} r80={best_agg['mean_rooms_80']:.2f} "
@@ -790,6 +827,12 @@ def run_es_map_elites(pool: ProcessPoolExecutor, worlds: tuple[PolicyWorld, ...]
           f"falls={best_agg['falls']}")
 
     for gen in range(1, gens + 1):
+        if use_batches:
+            offset = ((gen - 1) * batch_size) % len(worlds)
+            gen_worlds = tuple(worlds[(offset + i) % len(worlds)] for i in range(batch_size))
+        else:
+            gen_worlds = worlds
+
         # Antithetic perturbations + 2 archive-recombination elites
         cands: list[np.ndarray] = []
         n_half = max(2, (pop_size - 2) // 2)
@@ -814,11 +857,11 @@ def run_es_map_elites(pool: ProcessPoolExecutor, worlds: tuple[PolicyWorld, ...]
 
         all_tasks = []
         for ci, pd in enumerate(cand_dicts):
-            for w in worlds:
+            for w in gen_worlds:
                 all_tasks.append((w, pd, False))
         all_outs = list(pool.map(_worker_eval, all_tasks))
 
-        n_w = len(worlds)
+        n_w = len(gen_worlds)
         scored = []
         for ci, vec in enumerate(cands):
             rows = [o[0] for o in all_outs[ci * n_w:(ci + 1) * n_w]]
@@ -859,18 +902,49 @@ def run_es_map_elites(pool: ProcessPoolExecutor, worlds: tuple[PolicyWorld, ...]
             ws /= ws.sum()
             new_mu = sum(w_i * s[1] for w_i, s in zip(ws, elites))
             mu = 0.65 * new_mu + 0.35 * mu
-            if elites[0][0] > best_rob:
+            if use_batches:
+                top_batch_cands.append((elites[0][0], elites[0][1].tolist()))
+                top_batch_cands.append((elites[0][0] - 0.01, mu.tolist()))
+            elif elites[0][0] > best_rob:
                 best_rob = elites[0][0]
                 best_agg = elites[0][2]
                 best_pol = ExplorePolicyFP32.from_dict(init_pol.to_dict())
                 best_pol.set_flat_params(elites[0][1].tolist())
 
         sigma = max(0.05, sigma * 0.90)
-        history.append({"gen": gen, **best_agg, "archive_cells": len(archive), "gen_top": scored[0][0]})
-        print(f"  [{label}] gen {gen:02d} | best={best_agg['mean_score']:6.2f} (gen_top={scored[0][0]:6.2f}) "
+        disp = elites[0][2] if (use_batches and elites) else best_agg
+        history.append({"gen": gen, **disp, "archive_cells": len(archive), "gen_top": scored[0][0]})
+        print(f"  [{label}] gen {gen:02d} | score={disp['mean_score']:6.2f} (gen_top={scored[0][0]:6.2f}) "
+              f"cov={disp['mean_total_cov']:.3f} R1@ex={disp['mean_r1_exit']:.3f} "
+              f"r80={disp['mean_rooms_80']:.2f} t85={disp['mean_t_r1_85']:4.1f}s "
+              f"bmp={disp['mean_bumps']:.1f} swp={disp['mean_sweep_frac']:.2f} arch={len(archive)}")
+
+    # When using mini-batches, verify top finalists + final mean on ALL training worlds!
+    if use_batches:
+        finalist_vecs: list[list[float]] = [mu.tolist()]
+        for _, vec_list in sorted(top_batch_cands, key=lambda x: x[0], reverse=True)[:3]:
+            finalist_vecs.append(vec_list)
+        # Deduplicate near-identical vectors
+        uniq_vecs: list[list[float]] = []
+        for v in finalist_vecs:
+            if not any(float(np.linalg.norm(np.array(v) - np.array(u))) < 1e-5 for u in uniq_vecs):
+                uniq_vecs.append(v)
+        for v in uniq_vecs:
+            cand_p = ExplorePolicyFP32.from_dict(init_pol.to_dict())
+            cand_p.set_flat_params(v)
+            agg_f, rows_f, _ = eval_policy_suite(pool, worlds, cand_p.to_dict())
+            if agg_f["falls"] > 0:
+                continue
+            va = np.array(v, dtype=np.float64)
+            rob_f = 0.80 * agg_f["mean_score"] + 0.20 * float(np.min([r["score"] for r in rows_f])) - 0.015 * float(np.mean(va * va))
+            agg_f["robust_score"] = round(rob_f, 2)
+            if rob_f > best_rob:
+                best_rob = rob_f
+                best_agg = agg_f
+                best_pol = cand_p
+        print(f"  [{label}] full-suite verified ({len(worlds)}w) | score={best_agg['mean_score']:6.2f} "
               f"cov={best_agg['mean_total_cov']:.3f} R1@ex={best_agg['mean_r1_exit']:.3f} "
-              f"r80={best_agg['mean_rooms_80']:.2f} t85={best_agg['mean_t_r1_85']:4.1f}s "
-              f"bmp={best_agg['mean_bumps']:.1f} swp={best_agg['mean_sweep_frac']:.2f} arch={len(archive)}")
+              f"falls={best_agg['falls']} reent={best_agg['hazard_reentries']}")
 
     return best_pol, best_agg, history
 
@@ -905,6 +979,250 @@ def distill_student(teacher_pol: ExplorePolicyFP32, trace: dict,
     )
 
 
+def run_procedural_campaign(args) -> dict:
+    """Procedural multi-room (32 train + 15 unseen held-out) E1/E2 campaign + dt=0.001 s check."""
+    from sim.mujoco.procedural_worlds import build_procedural_suites
+
+    t0 = time.monotonic()
+    train_worlds, held_worlds = build_procedural_suites(
+        n_train=args.n_train,
+        n_held_out=args.n_held_out,
+        seed_train=args.seed_train,
+        seed_held=args.seed_held,
+        train_duration_s=args.train_duration_s,
+        held_duration_s=args.held_duration_s,
+    )
+    batch_size = min(args.batch_worlds, len(train_worlds))
+    print(
+        f"MuJoCo Procedural E2 Exploration Campaign: {len(train_worlds)} train ({args.train_duration_s:.0f}s, "
+        f"ES batch={batch_size}) + {len(held_worlds)} unseen held-out ({args.held_duration_s:.0f}s) "
+        f"({args.workers} workers)"
+    )
+
+    results: dict = {
+        "mode": "procedural",
+        "config": {
+            "n_train": len(train_worlds),
+            "n_held_out": len(held_worlds),
+            "seed_train": args.seed_train,
+            "seed_held": args.seed_held,
+            "train_duration_s": args.train_duration_s,
+            "held_duration_s": args.held_duration_s,
+            "gens_e1": args.gens_e1,
+            "gens_e2": args.gens_e2,
+            "pop": args.pop,
+            "batch_worlds": batch_size,
+        },
+        "train_worlds": [w.name for w in train_worlds],
+        "held_out_worlds": [w.name for w in held_worlds],
+        "train": {},
+        "held_out": {},
+        "held_out_per_world": {},
+        "policies": {},
+        "histories": {},
+    }
+
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        # ---- Stage 1: Baselines (E0_classical & default E1_linear_25p) ----
+        print("\n=== STAGE 1: BASELINES ON PROCEDURAL SUITE ===")
+        e0_tr, _, _ = eval_policy_suite(pool, train_worlds, None)
+        e0_ho, e0_rows, _ = eval_policy_suite(pool, held_worlds, None)
+        results["train"]["E0_classical"] = e0_tr
+        results["held_out"]["E0_classical"] = e0_ho
+        results["held_out_per_world"]["E0_classical"] = e0_rows
+        print(
+            f"  E0_classical   | train={e0_tr['mean_score']:6.2f} | held={e0_ho['mean_score']:6.2f} "
+            f"cov={e0_ho['mean_total_cov']:.3f} R1@ex={e0_ho['mean_r1_exit']:.3f} r80={e0_ho['mean_rooms_80']:.2f} "
+            f"t85={e0_ho['mean_t_r1_85']:4.1f}s bmp={e0_ho['mean_bumps']:.1f} falls={e0_ho['falls']} reent={e0_ho['hazard_reentries']}"
+        )
+
+        e1_def = e1_linear_25p_policy()
+        e1_tr, _, _ = eval_policy_suite(pool, train_worlds, e1_def.to_dict())
+        e1_ho, e1_rows, _ = eval_policy_suite(pool, held_worlds, e1_def.to_dict())
+        results["train"]["E1_linear_25p"] = e1_tr
+        results["held_out"]["E1_linear_25p"] = e1_ho
+        results["held_out_per_world"]["E1_linear_25p"] = e1_rows
+        results["policies"]["E1_linear_25p"] = e1_def.to_dict()
+        print(
+            f"  E1_linear_25p  | train={e1_tr['mean_score']:6.2f} | held={e1_ho['mean_score']:6.2f} "
+            f"cov={e1_ho['mean_total_cov']:.3f} R1@ex={e1_ho['mean_r1_exit']:.3f} r80={e1_ho['mean_rooms_80']:.2f} "
+            f"t85={e1_ho['mean_t_r1_85']:4.1f}s bmp={e1_ho['mean_bumps']:.1f} falls={e1_ho['falls']} reent={e1_ho['hazard_reentries']}"
+        )
+
+        # ---- Stage 2: Procedural E1_proc (NBV + Sweep) ----
+        print("\n=== STAGE 2: PROCEDURAL E1_proc (NBV + Active Sweep, 25p / 100 B) ===")
+        e1_proc_seed = ExplorePolicyFP32.from_dict({**e1_def.to_dict(), "name": "E1_proc_linear_25p"})
+        e1_proc_pol, e1_proc_tr, h_e1p = run_es_map_elites(
+            pool, train_worlds, e1_proc_seed, gens=args.gens_e1, pop_size=args.pop,
+            sigma0=0.25, seed=7101, label="E1_proc_25p", batch_size=batch_size,
+        )
+        e1_proc_ho, e1p_rows, _ = eval_policy_suite(pool, held_worlds, e1_proc_pol.to_dict())
+        results["train"]["E1_proc_linear_25p"] = e1_proc_tr
+        results["held_out"]["E1_proc_linear_25p"] = e1_proc_ho
+        results["held_out_per_world"]["E1_proc_linear_25p"] = e1p_rows
+        results["policies"]["E1_proc_linear_25p"] = e1_proc_pol.to_dict()
+        results["histories"]["E1_proc_linear_25p"] = h_e1p
+
+        # ---- Stage 3: Procedural E2_proc Joint Teacher (NBV + Sweep + Local Doorway/Clutter) ----
+        print("\n=== STAGE 3: PROCEDURAL E2_proc JOINT TEACHER (NBV + Sweep + Local, 233p) ===")
+        best_e1_pol = e1_proc_pol if e1_proc_tr["mean_score"] >= e1_tr["mean_score"] else e1_def
+        _, _, tr_e1 = eval_policy_suite(pool, train_worlds, best_e1_pol.to_dict(), record_trace=True)
+        e1_mlp_warm = distill_student(best_e1_pol, tr_e1, nbv_hid=6, sweep_hid=4, local_hid=0, name="E1_proc_warm_mlp")
+        loc_warm = warm_start_local_accurate(local_hid=8)
+        e2_seed = ExplorePolicyFP32(
+            nbv_hid=6, sweep_hid=4, local_hid=8,
+            enable_nbv=True, enable_sweep=True, enable_local=True,
+            nbv_params=e1_mlp_warm.nbv.get_params(),
+            sweep_params=e1_mlp_warm.sweep.get_params(),
+            local_params=loc_warm,
+            name="E2_proc_teacher_233p",
+        )
+        e2_pol, e2_tr, h_e2p = run_es_map_elites(
+            pool, train_worlds, e2_seed, gens=args.gens_e2, pop_size=args.pop,
+            sigma0=0.15, seed=7303, label="E2_proc_teacher", batch_size=batch_size,
+        )
+        e2_ho, e2_rows, _ = eval_policy_suite(pool, held_worlds, e2_pol.to_dict())
+        results["train"]["E2_proc_teacher_233p"] = e2_tr
+        results["held_out"]["E2_proc_teacher_233p"] = e2_ho
+        results["held_out_per_world"]["E2_proc_teacher_233p"] = e2_rows
+        results["policies"]["E2_proc_teacher_233p"] = e2_pol.to_dict()
+        results["histories"]["E2_proc_teacher_233p"] = h_e2p
+
+        # ---- Stage 4: Compact FP32 Student Distillation (<= 220 params / 880 B) ----
+        print("\n=== STAGE 4: COMPACT FP32 DISTILLATION (<= 220 params / 880 B) ===")
+        _, _, teacher_trace = eval_policy_suite(pool, train_worlds, e2_pol.to_dict(), record_trace=True)
+        print(
+            f"  Collected E2 teacher trace across {len(train_worlds)} worlds: "
+            f"nbv={len(teacher_trace['nbv'])}, sweep={len(teacher_trace['sweep'])}, local={len(teacher_trace['local'])}"
+        )
+
+        # All compact students strictly <= 220 params (880 B):
+        #   E2_proc_hybrid_117p: nbv=0 (11p), sweep=0 (14p), local=6 (92p) -> 117 params (468 B)
+        #   E2_proc_tiny_140p:   nbv=4 (49p), sweep=3 (29p), local=4 (62p) -> 140 params (560 B)
+        #   E2_proc_small_203p:  nbv=6 (73p), sweep=4 (38p), local=6 (92p) -> 203 params (812 B)
+        student_specs = [
+            ("E2_proc_hybrid_117p", 0, 0, 6),
+            ("E2_proc_tiny_140p", 4, 3, 4),
+            ("E2_proc_small_203p", 6, 4, 6),
+        ]
+        for s_name, nh, sh, lh in student_specs:
+            stud = distill_student(e2_pol, teacher_trace, nbv_hid=nh, sweep_hid=sh, local_hid=lh, name=s_name)
+            assert stud.param_count() <= 220, f"{s_name} exceeds 220 param budget ({stud.param_count()})"
+            stud_pol, stud_tr, _ = run_es_map_elites(
+                pool, train_worlds, stud, gens=args.polish_gens, pop_size=max(8, args.pop - 2),
+                sigma0=0.09, seed=7500 + nh * 10 + lh, label=s_name, batch_size=batch_size,
+            )
+            stud_ho, stud_rows, _ = eval_policy_suite(pool, held_worlds, stud_pol.to_dict())
+            results["train"][s_name] = stud_tr
+            results["held_out"][s_name] = stud_ho
+            results["held_out_per_world"][s_name] = stud_rows
+            results["policies"][s_name] = stud_pol.to_dict()
+
+        # ---- Stage 5: Beat-or-Reject Gate & Summary Table ----
+        print(f"\n=== FINAL PROCEDURAL HELD-OUT TABLE ({len(held_worlds)} Unseen Worlds, {args.held_duration_s:.0f}s) ===")
+        for k, ho in results["held_out"].items():
+            pc = results["policies"][k]["param_count"] if k in results["policies"] else 0
+            fb = results["policies"][k]["fp32_bytes"] if k in results["policies"] else 0
+            print(
+                f"  {k:22s} ({pc:3d}p / {fb:4d}B) | score={ho['mean_score']:6.2f} cov={ho['mean_total_cov']:.3f} "
+                f"R1@ex={ho['mean_r1_exit']:.3f} r80={ho['mean_rooms_80']:.2f} r90={ho['mean_rooms_90']:.2f} "
+                f"t85={ho['mean_t_r1_85']:4.1f}s bmp={ho['mean_bumps']:.1f} swp={ho['mean_sweep_frac']:.2f} "
+                f"falls={ho['falls']} reent={ho['hazard_reentries']} dip={ho['max_dip_deg']:.1f}deg"
+            )
+
+        proc_compact_keys = [
+            k for k, pd in results["policies"].items()
+            if k != "E1_linear_25p" and pd["param_count"] <= 220
+        ]
+        e1_ho_score = results["held_out"]["E1_linear_25p"]["mean_score"]
+        e1_ho_r1 = results["held_out"]["E1_linear_25p"]["mean_r1_exit"]
+
+        gate_passing = [
+            (k, results["held_out"][k])
+            for k in proc_compact_keys
+            if results["held_out"][k]["falls"] == 0
+            and results["held_out"][k]["hazard_reentries"] == 0
+            and (results["held_out"][k]["mean_r1_exit"] >= 0.93 or results["held_out"][k]["mean_r1_exit"] > e1_ho_r1)
+        ]
+        best_proc_name = None
+        if gate_passing:
+            best_proc_name, best_proc_ho = max(gate_passing, key=lambda x: x[1]["mean_score"])
+            promote = best_proc_ho["mean_score"] > e1_ho_score
+        else:
+            # Pick highest-scoring zero-fall compact procedural candidate for dt=0.001s diagnostic
+            zero_fall_proc = [
+                (k, results["held_out"][k]) for k in proc_compact_keys if results["held_out"][k]["falls"] == 0
+            ]
+            pool_cands = zero_fall_proc if zero_fall_proc else [(k, results["held_out"][k]) for k in proc_compact_keys]
+            best_proc_name, best_proc_ho = max(pool_cands, key=lambda x: x[1]["mean_score"])
+            promote = False
+
+        results["beat_or_reject"] = {
+            "baseline_name": "E1_linear_25p",
+            "baseline_held_score": e1_ho_score,
+            "baseline_held_r1_exit": e1_ho_r1,
+            "best_procedural_name": best_proc_name,
+            "best_procedural_params": results["policies"][best_proc_name]["param_count"],
+            "best_procedural_bytes": results["policies"][best_proc_name]["fp32_bytes"],
+            "best_procedural_held_score": best_proc_ho["mean_score"],
+            "best_procedural_held_r1_exit": best_proc_ho["mean_r1_exit"],
+            "best_procedural_falls": best_proc_ho["falls"],
+            "best_procedural_hazard_reentries": best_proc_ho["hazard_reentries"],
+            "gate_passed": best_proc_name in {k for k, _ in gate_passing},
+            "promote_new_default": promote,
+        }
+        verdict = "PROMOTE" if promote else "KEEP E1_linear_25p (REJECT)"
+        print(
+            f"\n>>> BEAT-OR-REJECT VERDICT: {verdict} | best_proc={best_proc_name} "
+            f"({best_proc_ho['mean_score']:.2f}, falls={best_proc_ho['falls']}, reent={best_proc_ho['hazard_reentries']}, "
+            f"R1@ex={best_proc_ho['mean_r1_exit']:.3f}) vs E1_linear_25p ({e1_ho_score:.2f}, R1@ex={e1_ho_r1:.3f}) <<<"
+        )
+
+        # ---- Stage 6: dt = 0.001 s Physics Convergence Check on 3 Unseen Procedural Worlds ----
+        print("\n=== STAGE 6: dt = 0.001 s PHYSICS CONVERGENCE CHECK (3 Unseen Procedural Worlds) ===")
+        # Select 3 diverse unseen held-out worlds (e.g., linear_2, L_3, T_3 when n_held_out >= 4)
+        dt1_indices = [0, 2, 3] if len(held_worlds) >= 4 else list(range(min(3, len(held_worlds))))
+        dt1_worlds = tuple(
+            replace(held_worlds[i], name=held_worlds[i].name + "_dt1ms", dt=0.001, duration_s=65.0)
+            for i in dt1_indices
+        )
+        dt1_models = [
+            ("E0_classical", None),
+            ("E1_linear_25p", e1_def.to_dict()),
+            (best_proc_name, results["policies"][best_proc_name]),
+        ]
+        dt1_tasks = [(w, pd, False) for _, pd in dt1_models for w in dt1_worlds]
+        dt1_outs = list(pool.map(_worker_eval, dt1_tasks))
+        dt1_summary: dict = {"worlds": [w.name for w in dt1_worlds], "models": {}}
+        nw_dt1 = len(dt1_worlds)
+        for mi, (mname, _) in enumerate(dt1_models):
+            rows = [o[0] for o in dt1_outs[mi * nw_dt1:(mi + 1) * nw_dt1]]
+            agg = {
+                "episodes": len(rows),
+                "falls": sum(1 for r in rows if r["fell"]),
+                "hazard_reentries": sum(r["hazard_reentries"] for r in rows),
+                "mean_r1_exit": round(float(np.mean([r["room1_cov_at_exit"] for r in rows])), 4),
+                "mean_total_cov": round(float(np.mean([r["total_cov"] for r in rows])), 4),
+                "mean_score": round(float(np.mean([r["score"] for r in rows])), 2),
+                "max_dip_deg": round(max(r["max_nose_dip_deg"] for r in rows), 2),
+                "rows": rows,
+            }
+            dt1_summary["models"][mname] = agg
+            print(
+                f"  dt=0.001s {mname:22s} | score={agg['mean_score']:6.2f} cov={agg['mean_total_cov']:.3f} "
+                f"R1@ex={agg['mean_r1_exit']:.3f} falls={agg['falls']}/{agg['episodes']} "
+                f"reent={agg['hazard_reentries']} dip={agg['max_dip_deg']:.2f}deg"
+            )
+        results["dt_1ms_convergence"] = dt1_summary
+
+    results["wall_time_s"] = round(time.monotonic() - t0, 1)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print(f"\nProcedural campaign finished in {results['wall_time_s']}s. Saved to {args.out}")
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser(description="MuJoCo exploration policy search & FP32 distillation")
     ap.add_argument("--workers", type=int, default=min(24, multiprocessing.cpu_count()))
@@ -912,7 +1230,20 @@ def main():
     ap.add_argument("--gens-e2", type=int, default=14)
     ap.add_argument("--pop", type=int, default=16)
     ap.add_argument("--out", type=str, default="/tmp/explore_policy_campaign.json")
+    ap.add_argument("--procedural", action="store_true", help="Run procedural multi-room E1/E2 campaign")
+    ap.add_argument("--n-train", type=int, default=32)
+    ap.add_argument("--n-held-out", type=int, default=15)
+    ap.add_argument("--seed-train", type=int, default=7000)
+    ap.add_argument("--seed-held", type=int, default=9800)
+    ap.add_argument("--train-duration-s", type=float, default=65.0)
+    ap.add_argument("--held-duration-s", type=float, default=80.0)
+    ap.add_argument("--batch-worlds", type=int, default=12)
+    ap.add_argument("--polish-gens", type=int, default=2)
     args = ap.parse_args()
+
+    if args.procedural:
+        run_procedural_campaign(args)
+        return
 
     t0 = time.monotonic()
     train_worlds = build_training_suite()
