@@ -67,6 +67,7 @@ typedef struct {
     uint32_t n_pre, n_at, n_fall;
     int64_t last_event_us;
     edge_event_t last_event;
+    float fp32_cliff_prob;       // distilled FP32 cliff-vs-dark-carpet probability (0..1)
 } edge_t;
 
 void edge_reset(edge_t *e);
