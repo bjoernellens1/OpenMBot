@@ -643,10 +643,11 @@ class ExploreGrid:
 class SafeActiveExplorer:
     """Safe room-first active exploration controller shared by MuJoCo experiments & CyberPi firmware."""
 
-    def __init__(self, cfg=None, origin_xy=(0.0, 0.0), policy_model=None, teacher_trace=None):
+    def __init__(self, cfg=None, origin_xy=(0.0, 0.0), policy_model=None, teacher_trace=None, escape_model=None):
         self.cfg = cfg if cfg is not None else ExploreConfig()
         self.policy_model = policy_model
-        if self.policy_model is None and self.cfg.use_learned_policy:
+        self.escape_model = escape_model
+        if (self.policy_model is None or self.escape_model is None) and self.cfg.use_learned_policy:
             _pm = None
             try:
                 import explore_policy_fp32 as _pm
@@ -656,7 +657,10 @@ class SafeActiveExplorer:
                 except ImportError:
                     _pm = None
             if _pm is not None:
-                self.policy_model = _pm.default_distilled_explore_policy()
+                if self.policy_model is None:
+                    self.policy_model = _pm.default_distilled_explore_policy()
+                if self.escape_model is None:
+                    self.escape_model = _pm.default_distilled_escape_policy()
         self.teacher_trace = teacher_trace  # optional dict {"nbv": [], "sweep": [], "local": []} for distillation
         self.grid = ExploreGrid(self.cfg.grid_n, self.cfg.cell_m, origin_xy)
         self.hybrid = None
@@ -1110,11 +1114,42 @@ class SafeActiveExplorer:
                 return 0.0, 0.0, self.status_dict()
             return 0.0, self._rec_turn_dir * self.cfg.w_turn, self.status_dict()
 
-        # 3. Reactive obstacle/bump avoidance
+        # 3. Reactive obstacle/bump avoidance (closed-loop FP32 escape policy when available, else fixed back+turn)
         if self.phase == PHASE_AVOID:
             elapsed = t_s - self._rec_start_t
+            backed = math.hypot(x - self._rec_start_xy[0], y - self._rec_start_xy[1])
+            dyaw = abs(_wrap(yaw - self._rec_last_yaw))
+            self._rec_last_yaw = yaw
+            self._rec_turn_accum += dyaw
+            if self.escape_model is not None:
+                s_open = sonar_m is None or sonar_m >= 0.42
+                if (backed >= 0.18 and s_open and elapsed >= 0.6) or elapsed >= 3.2:
+                    self.phase = PHASE_FRONTIER
+                    self._last_plan_t = -10.0
+                    return 0.0, 0.0, self.status_dict()
+                l_clr = self._probe_clearance(x + 0.22 * math.cos(yaw + 1.05), y + 0.22 * math.sin(yaw + 1.05), 0.35)
+                r_clr = self._probe_clearance(x + 0.22 * math.cos(yaw - 1.05), y + 0.22 * math.sin(yaw - 1.05), 0.35)
+                rear_clr = self._probe_clearance(x - 0.20 * math.cos(yaw), y - 0.20 * math.sin(yaw), 0.35)
+                prog_rate = ds / max(0.01, dt) if self._last_xy is not None else 0.0
+                s_norm = 1.0 if sonar_m is None else min(1.0, sonar_m / 1.5)
+                efeats = (
+                    min(1.0, elapsed / 4.0),
+                    min(1.0, backed / 0.35),
+                    min(1.0, self._rec_turn_accum / 2.4),
+                    s_norm,
+                    l_clr / 0.35,
+                    r_clr / 0.35,
+                    rear_clr / 0.35,
+                    self._rec_turn_dir,
+                    _clamp((pitch_deg - self._pitch_base) / 10.0, -1.0, 1.0),
+                    min(1.0, prog_rate / 0.15),
+                )
+                v_esc, w_esc = self.escape_model.compute_cmd(
+                    efeats, v_rev_max=0.14, v_fwd_max=self.cfg.v_cautious, w_max=self.cfg.w_turn
+                )
+                self._prev_w = w_esc
+                return v_esc, w_esc, self.status_dict()
             if self._rec_stage == 0:
-                backed = math.hypot(x - self._rec_start_xy[0], y - self._rec_start_xy[1])
                 if backed >= 0.12 or elapsed >= 1.2:
                     self._rec_stage = 1
                     self._rec_last_yaw = yaw
@@ -1122,9 +1157,6 @@ class SafeActiveExplorer:
                     self._rec_turn_dir = self.grid.best_escape_turn_sign(x, y, yaw)
                     return 0.0, self._rec_turn_dir * self.cfg.w_turn, self.status_dict()
                 return -0.11, 0.0, self.status_dict()
-            dyaw = abs(_wrap(yaw - self._rec_last_yaw))
-            self._rec_last_yaw = yaw
-            self._rec_turn_accum += dyaw
             if self._rec_turn_accum >= 1.25 or elapsed >= 3.0:
                 self.phase = PHASE_FRONTIER
                 self._last_plan_t = -10.0
