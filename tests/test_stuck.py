@@ -141,7 +141,8 @@ def test_firmware_wiring():
     assert order[10] == "MOTION_BATTERY_CRITICAL" and order[11:13] == ["MOTION_STUCK", "MOTION_LIFTED"]
     cmd = (CORE / "native_mavlink_cmd.c").read_text()
     assert '"battery critical", "stuck", "lifted"' in cmd
-    telemetry = (ROOT / "openmbot/mavlink_telemetry.py").read_text()
+    import openmbot.mavlink_telemetry as _mt
+    telemetry = pathlib.Path(_mt.__file__).read_text()
     assert '"battery_critical", "stuck", "lifted"' in telemetry
     cmake = (CORE / "micropython.cmake").read_text()
     assert "stuck.c" in cmake and "stuck_logic.c" in cmake
