@@ -7,15 +7,24 @@ from math import atan2, degrees, isfinite, remainder, tau
 from pathlib import Path
 from time import perf_counter
 
-import jax
-import jax.numpy as jnp
+try:
+    import jax
+    import jax.numpy as jnp
+except ModuleNotFoundError:
+    jax = jnp = None
 import mujoco
-from mujoco import mjx
+try:
+    from mujoco import mjx
+except ImportError:
+    mjx = None
 import numpy as np
 
 from sim.mujoco.ball_balance import Ball, SHIELD_DT, Trial, WRITE_DT
 from sim.mujoco.ball_controls import HELD_OUT, imu_attitude_at_rest, preload_placement, support_signature
-from sim.mujoco.mjx_drive import raw_tick, snapshot
+if jax is not None and mjx is not None:
+    from sim.mujoco.mjx_drive import raw_tick, snapshot
+else:
+    raw_tick = snapshot = None
 
 
 TICKS_PER_WRITE = round(WRITE_DT / SHIELD_DT)
