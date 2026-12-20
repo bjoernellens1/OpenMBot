@@ -1,6 +1,7 @@
 # Milestone 4 Pre-January Experiment Freeze Pack (`#127` & `#151`)
 
-- **Pinned baseline code commit:** `426ca5695021ba9ed996286f43edc22f9a20238e` (`main` after PRs `#189`, `#192–#210`)
+- **Pinned baseline code commit:** `3cdb748` (`main` after PRs `#189`, `#192–#219`)
+- **Bounded real-world rollout runbook:** [`docs/REAL-WORLD-ROLLOUT.md`](../../REAL-WORLD-ROLLOUT.md) & gate harness [`scripts/validate_rollout.py`](../../../scripts/validate_rollout.py)
 - **Scope & safety boundary:** Strictly simulation, host C99 verification, and real Xtensa ESP32 LX6 static ELF cross-compilation.
   - `xtensa_lx6_static_elf_measured: true` (`xtensa-esp32-elf-gcc 14.2.0` via `docker.io/espressif/idf:v5.5.6`)
   - `esp32_lx6_runtime_cycles_measured: false` (`pending_disarmed_board_replay_chassis_off_mocked_motors`)
@@ -21,6 +22,13 @@
 | [`ball_distill_b5.h`](ball_distill_b5.h) | Smallest simulation-qualified exported C99 policy header (`symbolic_omp_k6`, `48 B` params) |
 | [`ball_cross_physics_audit.json`](ball_cross_physics_audit.json) | Cross-physics generalization (`rigid`/`compliant`/`elastic`/`flex_calibrated`), `0.5 ms` timestep convergence, and sensitivity-ranked mid-January bench checklist |
 | [`ball_b0_b3_multiseed_summary.json`](ball_b0_b3_multiseed_summary.json) | Multi-seed `B0–B3` impact-aware ball ablation (5-seed `2.0 s` + converged 3-seed `12`-gen `1.4 s`) |
+| [`vb_shootout_summary.json`](vb_shootout_summary.json) | Virtual bumper model shootout (`VB-0..VB-3`), promoting `H0.4` (`PR #213`) |
+| [`slam_nav_impact_tuning.json`](slam_nav_impact_tuning.json) | Closed-loop MuJoCo SLAM + nav + 6D impact tuning (`PR #212`) |
+| [`maze_zero_phantom_benchmark.json`](maze_zero_phantom_benchmark.json) | 24 seeded hard procedural MuJoCo mazes + Newtonian passivity & hard-brake zero-phantom guards (`PR #215`) |
+| [`probabilistic_mapping_benchmark.json`](probabilistic_mapping_benchmark.json) | Offline 3-room wide-cone outlier benchmark (`M0..M4`: `SparseMap`, `EvidentialSonarMap`, `ForwardModelEMMap`) (`PR #218`) |
+| [`near_far_clear_path_benchmark.json`](near_far_clear_path_benchmark.json) | 4-scenario near-vs-far clear-path view, specular protection & 24-maze closed-loop comparison (`PR #219`) |
+| [`mujoco_open_space_clutter_benchmark.json`](mujoco_open_space_clutter_benchmark.json) | 12-world MuJoCo wide-open small-object clutter suite (`16..38` small cylinders & oriented boxes per `8 m × 8 m` world) (`PR #219`) |
+| [`gazebo_procedural_clutter_xval.json`](gazebo_procedural_clutter_xval.json) | 2-world Gazebo Harmonic cross-validation (DART + 19×19 GPU specular sonar + native wheel-drive plugin, seeds `101` & `103`) (`PR #219`) |
 
 ---
 
