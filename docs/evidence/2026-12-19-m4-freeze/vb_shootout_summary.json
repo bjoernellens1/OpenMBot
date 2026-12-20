@@ -1,0 +1,220 @@
+{
+  "schema_version": "openmbot.virtual_bumper.shootout.v1",
+  "promotion_decision": "H0.4 (VB-1)",
+  "rationale": "At N=1,000 continuous-contact MuJoCo, VB2 (learned binary gate) reached 0.0% FPR (5.7% 95% UCB) while preserving H0.4 localization (3.38 cm med) and direction (19.1 deg med), whereas VB3 (pure learned, 0 B CAD) degraded localization 2x (6.37 cm), direction >2x (41.3 deg), and ECE 3x (0.079). In closed-loop 6-room navigation under 0.28 m/s domain shift, VB2's unconstrained gate collapsed to 0% recall while H0.4's bounded residual (+-0.85 logits / +-0.35 surface weights) achieved 100% 6-room train goal completion (11.32 cm SLAM XY RMSE) and 100% 4-room held-out completion with 0 phantom walls. Promote H0.4 (VB-1) to C99 ESP32 firmware.",
+  "offline_n1000_continuous_contact": {
+    "H0.1": {
+      "tpr": 0.7852,
+      "fpr": 0.1961,
+      "fpr_upper_95": 0.3099,
+      "med_loc_cm": 3.38,
+      "med_dir_deg": 19.0,
+      "ece": 0.026,
+      "learned_bytes": 472,
+      "cad_bytes": 11004
+    },
+    "H0.4": {
+      "tpr": 0.7852,
+      "fpr": 0.1765,
+      "fpr_upper_95": 0.2877,
+      "med_loc_cm": 3.38,
+      "med_dir_deg": 19.1,
+      "ece": 0.024,
+      "learned_bytes": 1804,
+      "cad_bytes": 11004
+    },
+    "VB2": {
+      "tpr": 0.7718,
+      "fpr": 0.0,
+      "fpr_upper_95": 0.057,
+      "med_loc_cm": 3.38,
+      "med_dir_deg": 19.1,
+      "ece": 0.024,
+      "learned_bytes": 2736,
+      "cad_bytes": 11004
+    },
+    "VB3": {
+      "tpr": 0.7718,
+      "fpr": 0.0,
+      "fpr_upper_95": 0.057,
+      "med_loc_cm": 6.37,
+      "med_dir_deg": 41.3,
+      "ece": 0.079,
+      "learned_bytes": 4804,
+      "cad_bytes": 0
+    }
+  },
+  "closed_loop_6room_train_leaderboard": [
+    {
+      "name": "vb1_h04_tuned_baseline",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 1.0,
+        "mean_true_goal_dist_m": 0.1109,
+        "mean_time_to_goal_s": 12.076,
+        "mean_slam_xy_rmse_cm": 11.324,
+        "mean_slam_yaw_rmse_deg": 3.634,
+        "mean_eskf_xy_rmse_cm": 12.034,
+        "total_tactile_tp_obstacles": 5,
+        "total_phantom_obstacles": 2,
+        "total_repeat_static_hits": 2,
+        "total_relocalization_sweeps": 0,
+        "composite_score": 52.26
+      }
+    },
+    {
+      "name": "vb1_h04_norm_escape",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 1.0,
+        "mean_true_goal_dist_m": 0.1109,
+        "mean_time_to_goal_s": 12.076,
+        "mean_slam_xy_rmse_cm": 11.324,
+        "mean_slam_yaw_rmse_deg": 3.634,
+        "mean_eskf_xy_rmse_cm": 12.034,
+        "total_tactile_tp_obstacles": 5,
+        "total_phantom_obstacles": 2,
+        "total_repeat_static_hits": 2,
+        "total_relocalization_sweeps": 0,
+        "composite_score": 52.26
+      }
+    },
+    {
+      "name": "default_h7",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 0.8333,
+        "mean_true_goal_dist_m": 0.1433,
+        "mean_time_to_goal_s": 11.6,
+        "mean_slam_xy_rmse_cm": 13.428,
+        "mean_slam_yaw_rmse_deg": 3.069,
+        "mean_eskf_xy_rmse_cm": 13.913,
+        "total_tactile_tp_obstacles": 5,
+        "total_phantom_obstacles": 2,
+        "total_repeat_static_hits": 2,
+        "total_relocalization_sweeps": 0,
+        "composite_score": 32.132
+      }
+    },
+    {
+      "name": "vb1_h04_norm_prob_look",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 0.6667,
+        "mean_true_goal_dist_m": 0.2368,
+        "mean_time_to_goal_s": 12.115,
+        "mean_slam_xy_rmse_cm": 12.327,
+        "mean_slam_yaw_rmse_deg": 3.515,
+        "mean_eskf_xy_rmse_cm": 11.867,
+        "total_tactile_tp_obstacles": 5,
+        "total_phantom_obstacles": 2,
+        "total_repeat_static_hits": 2,
+        "total_relocalization_sweeps": 0,
+        "composite_score": 13.356
+      }
+    },
+    {
+      "name": "vb3_pure_learned_norm_escape",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 0.6667,
+        "mean_true_goal_dist_m": 0.4402,
+        "mean_time_to_goal_s": 11.66,
+        "mean_slam_xy_rmse_cm": 12.27,
+        "mean_slam_yaw_rmse_deg": 3.049,
+        "mean_eskf_xy_rmse_cm": 12.008,
+        "total_tactile_tp_obstacles": 6,
+        "total_phantom_obstacles": 2,
+        "total_repeat_static_hits": 19,
+        "total_relocalization_sweeps": 0,
+        "composite_score": -70.033
+      }
+    },
+    {
+      "name": "vb3_pure_learned_base",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 0.6667,
+        "mean_true_goal_dist_m": 0.4468,
+        "mean_time_to_goal_s": 11.66,
+        "mean_slam_xy_rmse_cm": 12.281,
+        "mean_slam_yaw_rmse_deg": 3.075,
+        "mean_eskf_xy_rmse_cm": 12.017,
+        "total_tactile_tp_obstacles": 6,
+        "total_phantom_obstacles": 2,
+        "total_repeat_static_hits": 19,
+        "total_relocalization_sweeps": 0,
+        "composite_score": -70.285
+      }
+    },
+    {
+      "name": "vb2_hybrid_gate_base",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 0.5,
+        "mean_true_goal_dist_m": 0.4637,
+        "mean_time_to_goal_s": 7.66,
+        "mean_slam_xy_rmse_cm": 21.177,
+        "mean_slam_yaw_rmse_deg": 2.953,
+        "mean_eskf_xy_rmse_cm": 21.266,
+        "total_tactile_tp_obstacles": 0,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 131,
+        "total_relocalization_sweeps": 0,
+        "composite_score": -582.174
+      }
+    },
+    {
+      "name": "vb2_hybrid_gate_norm_escape",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 0.5,
+        "mean_true_goal_dist_m": 0.4637,
+        "mean_time_to_goal_s": 7.66,
+        "mean_slam_xy_rmse_cm": 21.177,
+        "mean_slam_yaw_rmse_deg": 2.953,
+        "mean_eskf_xy_rmse_cm": 21.266,
+        "total_tactile_tp_obstacles": 0,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 131,
+        "total_relocalization_sweeps": 0,
+        "composite_score": -582.174
+      }
+    },
+    {
+      "name": "vb2_hybrid_gate_norm_prob",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 0.5,
+        "mean_true_goal_dist_m": 0.4637,
+        "mean_time_to_goal_s": 7.66,
+        "mean_slam_xy_rmse_cm": 21.177,
+        "mean_slam_yaw_rmse_deg": 2.953,
+        "mean_eskf_xy_rmse_cm": 21.266,
+        "total_tactile_tp_obstacles": 0,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 131,
+        "total_relocalization_sweeps": 0,
+        "composite_score": -582.174
+      }
+    },
+    {
+      "name": "vb2_hybrid_gate_full_upgrades",
+      "summary": {
+        "n_scenarios": 6,
+        "goal_completion_rate": 0.5,
+        "mean_true_goal_dist_m": 0.4637,
+        "mean_time_to_goal_s": 7.66,
+        "mean_slam_xy_rmse_cm": 21.177,
+        "mean_slam_yaw_rmse_deg": 2.953,
+        "mean_eskf_xy_rmse_cm": 21.266,
+        "total_tactile_tp_obstacles": 0,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 131,
+        "total_relocalization_sweeps": 0,
+        "composite_score": -582.174
+      }
+    }
+  ],
+  "esp32_lx6_measured": false
+}

@@ -522,3 +522,33 @@ def test_val_calibrated_threshold_and_h0_2_driving_negative_rejection():
     pred_push_no_enc = h03.predict(silent_push, encoder_valid=False)
     assert pred_push_no_enc["is_contact"] is True
     assert pred_push_no_enc["p_sustained_contact"] >= float(h03._sust_threshold)
+
+
+def test_vb2_and_vb3_virtual_bumper_models_fit_predict_and_footprint():
+    """VB2 (hybrid+learned gate) and VB3 (pure learned, 0 B CAD) fit cleanly and emit bumper fields."""
+    from openmbot.impact_h0_variants import VB2_MAX_LEARNED_BYTES, VB3_MAX_LEARNED_BYTES
+
+    ds = _make_labeled_synthetic_dataset(n_per_kind=3, seed=127)
+    train, val, _ = episode_disjoint_split(ds, seed=127)
+
+    vb2 = build_h0_variant("VB2", seed=127).fit(train, val_trials=val, epochs=60)
+    vb3 = build_h0_variant("VB3", seed=127).fit(train, val_trials=val, epochs=60)
+    assert vb2.learned_param_bytes <= VB2_MAX_LEARNED_BYTES
+    assert vb3.learned_param_bytes <= VB3_MAX_LEARNED_BYTES
+
+    fp2 = complete_esp32_footprint(vb2)
+    fp3 = complete_esp32_footprint(vb3)
+    assert fp2["cad_surface_table_bytes"] > 0
+    assert fp3["cad_surface_table_bytes"] == 0
+
+    for est in (vb2, vb3):
+        out = est.predict(val[0])
+        assert out["bumper_zone"] in {
+            "none", "front", "front_left", "left", "rear_left",
+            "rear", "rear_right", "right", "front_right", "top",
+        }
+        assert out["height_band"] in {"none", "low", "mid", "top"}
+        assert len(out["contact_normal_xy"]) == 2
+        no_imu = est.predict(val[0], imu_valid=False)
+        assert no_imu["is_contact"] is False
+        assert no_imu["bumper_zone"] == "none"

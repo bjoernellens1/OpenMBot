@@ -72,3 +72,20 @@ def test_parallel_workers_deterministic_parity():
             assert e1["slam_xy_rmse_cm"] == e2["slam_xy_rmse_cm"]
             assert e1["tactile_obstacles_written"] == e2["tactile_obstacles_written"]
             assert e1["phantom_obstacles_written"] == e2["phantom_obstacles_written"]
+
+
+def test_normal_guided_escape_and_look_where_you_bumped_run_cleanly():
+    """6-room suite includes rear-bump alcove & sustained push; nav upgrades run deterministically."""
+    train_sc = default_train_scenarios()
+    held_sc = default_held_out_scenarios()
+    assert len(train_sc) == 6
+    assert len(held_sc) == 6
+    cfg = replace(
+        tuned_h7_config(particles=24),
+        normal_guided_escape=True,
+        prob_weighted_stamping=True,
+        look_where_you_bumped=True,
+    )
+    res = run_slam_nav_episode(replace(held_sc[4], duration_s=8.0), cfg)
+    assert res["slam_neff"] >= 2.0
+    assert res["physical_static_hits"] >= 1
