@@ -1,0 +1,4375 @@
+{
+  "scope": "Native MuJoCo replay from zero velocity on the calibrated stock robot and 600 mm hollow sphere with the 23% stock-duty cap. The angle-conditioned launch and stopping variants are research candidates.",
+  "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
+  "phase_scan": {
+    "cases": [
+      {
+        "angle_deg": -2.84,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.0865811175785732,
+        "handoff_s": [
+          1.08
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.46,
+        "observed_drift_at_handoff_m": 0.03995678297563791,
+        "first_return_s": 1.08,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.84,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.08485743771525689,
+        "handoff_s": [
+          1.1
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.48,
+        "observed_drift_at_handoff_m": 0.04100008183075005,
+        "first_return_s": 1.1,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.88,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.08987474503409262,
+        "handoff_s": [
+          1.1
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.42,
+        "observed_drift_at_handoff_m": 0.042725567932271766,
+        "first_return_s": 1.1,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.88,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.08758674105327849,
+        "handoff_s": [
+          1.1
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.42,
+        "observed_drift_at_handoff_m": 0.04240179158547926,
+        "first_return_s": 1.1,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.92,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10075216240736537,
+        "handoff_s": [
+          1.12
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.48,
+        "observed_drift_at_handoff_m": 0.04561650001016379,
+        "first_return_s": 1.12,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.92,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.09462195648369603,
+        "handoff_s": [
+          1.24
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.52,
+        "observed_drift_at_handoff_m": 0.05463490500464579,
+        "first_return_s": 1.24,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.95,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10782394285987354,
+        "handoff_s": [
+          1.1
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.54,
+        "observed_drift_at_handoff_m": 0.044916952475295195,
+        "first_return_s": 1.1,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.95,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10077851620360741,
+        "handoff_s": [
+          1.28
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.58,
+        "observed_drift_at_handoff_m": 0.059054392972083605,
+        "first_return_s": 1.28,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.98,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10028579673289019,
+        "handoff_s": [
+          1.74
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.9,
+        "observed_drift_at_handoff_m": 0.08458315945701533,
+        "first_return_s": 1.74,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -2.98,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.11131987151153935,
+        "handoff_s": [
+          1.96
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 11.24,
+        "observed_drift_at_handoff_m": 0.08960923001711478,
+        "first_return_s": 1.96,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -3.02,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.14316153516655447,
+        "handoff_s": [
+          2.2
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 11.46,
+        "observed_drift_at_handoff_m": 0.10408978691490223,
+        "first_return_s": 2.2,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -3.02,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.12700613860351112,
+        "handoff_s": [
+          2.04
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 4.3,
+        "observed_drift_at_handoff_m": 0.10783659850667769,
+        "first_return_s": 2.04,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -3.06,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.09084974143561131,
+        "handoff_s": [
+          1.12
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.46,
+        "observed_drift_at_handoff_m": 0.046547742016102026,
+        "first_return_s": 1.12,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -3.06,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.09409701022207266,
+        "handoff_s": [
+          1.12
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.46,
+        "observed_drift_at_handoff_m": 0.04676138347305795,
+        "first_return_s": 1.12,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -3.1,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.09810617920270735,
+        "handoff_s": [
+          1.2
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.52,
+        "observed_drift_at_handoff_m": 0.05444419344878632,
+        "first_return_s": 1.2,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -3.1,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.09920685811302589,
+        "handoff_s": [
+          1.16
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.48,
+        "observed_drift_at_handoff_m": 0.05105393663557895,
+        "first_return_s": 1.16,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -3.14,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10579259196867362,
+        "handoff_s": [
+          1.24
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.52,
+        "observed_drift_at_handoff_m": 0.05911623297590579,
+        "first_return_s": 1.24,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": -3.14,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10979625802072503,
+        "handoff_s": [
+          1.86
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 11.28,
+        "observed_drift_at_handoff_m": 0.0873405078253087,
+        "first_return_s": 1.86,
+        "first_pwm_writes": [
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ],
+          [
+            0.23,
+            -0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.84,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.08398656262111488,
+        "handoff_s": [
+          1.12
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.38,
+        "observed_drift_at_handoff_m": 0.04280059478693821,
+        "first_return_s": 1.12,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.84,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.08416622389895441,
+        "handoff_s": [
+          1.12
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.42,
+        "observed_drift_at_handoff_m": 0.04292602341180643,
+        "first_return_s": 1.12,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.88,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.08934561174842931,
+        "handoff_s": [
+          1.32
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.54,
+        "observed_drift_at_handoff_m": 0.05928533237577624,
+        "first_return_s": 1.34,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.88,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.09215390209370838,
+        "handoff_s": [
+          1.08
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.4,
+        "observed_drift_at_handoff_m": 0.04114833766399112,
+        "first_return_s": 1.1,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.92,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.09870308302126367,
+        "handoff_s": [
+          1.3800000000000001
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.64,
+        "observed_drift_at_handoff_m": 0.06546436479034615,
+        "first_return_s": 1.4000000000000001,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.92,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10936050746276876,
+        "handoff_s": [
+          2.04
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 10.78,
+        "observed_drift_at_handoff_m": 0.0861185309736689,
+        "first_return_s": 2.06,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.95,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.12946644802814097,
+        "handoff_s": [
+          0.9400000000000001
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 9.38,
+        "observed_drift_at_handoff_m": 0.032749879849738685,
+        "first_return_s": 0.96,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.95,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.11419803559220648,
+        "handoff_s": [
+          1.08
+        ],
+        "first_turn_exit_s": 0.4,
+        "peak_drift_at_s": 3.58,
+        "observed_drift_at_handoff_m": 0.04316812043902593,
+        "first_return_s": 1.1,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.98,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.0873007543939059,
+        "handoff_s": [
+          1.1400000000000001
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.44,
+        "observed_drift_at_handoff_m": 0.04600331788547609,
+        "first_return_s": 1.16,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 2.98,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.08671476969695305,
+        "handoff_s": [
+          1.12
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.44,
+        "observed_drift_at_handoff_m": 0.044471534086475,
+        "first_return_s": 1.12,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 3.02,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.09367903427878446,
+        "handoff_s": [
+          1.18
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.44,
+        "observed_drift_at_handoff_m": 0.05039443856566694,
+        "first_return_s": 1.2,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 3.02,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.08966788599613527,
+        "handoff_s": [
+          1.12
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.38,
+        "observed_drift_at_handoff_m": 0.04561872965535851,
+        "first_return_s": 1.1400000000000001,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 3.06,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10508828491059437,
+        "handoff_s": [
+          1.1400000000000001
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.5,
+        "observed_drift_at_handoff_m": 0.048581970271815204,
+        "first_return_s": 1.16,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 3.06,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10120628736913109,
+        "handoff_s": [
+          1.12
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 3.48,
+        "observed_drift_at_handoff_m": 0.04692062068565518,
+        "first_return_s": 1.1400000000000001,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 3.1,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.11074725516071157,
+        "handoff_s": [
+          1.98
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 10.5,
+        "observed_drift_at_handoff_m": 0.09190515528817392,
+        "first_return_s": 2.0,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 3.1,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.10262911287347103,
+        "handoff_s": [
+          1.86
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 10.44,
+        "observed_drift_at_handoff_m": 0.0861184699403643,
+        "first_return_s": 1.8800000000000001,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 3.14,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.428,
+          "tire_friction": 0.704,
+          "ground_friction": 0.715,
+          "contact_time_s": 0.071,
+          "contact_damping_ratio": 0.374
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.14215155970247337,
+        "handoff_s": [
+          1.06
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 9.52,
+        "observed_drift_at_handoff_m": 0.045049644828060266,
+        "first_return_s": 1.08,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      },
+      {
+        "angle_deg": 3.14,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.432,
+          "tire_friction": 0.68,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0695,
+          "contact_damping_ratio": 0.397
+        },
+        "support_s": 16.0,
+        "reason": "window_complete",
+        "max_drift_m": 0.13119971255372545,
+        "handoff_s": [
+          0.98
+        ],
+        "first_turn_exit_s": 0.42,
+        "peak_drift_at_s": 9.66,
+        "observed_drift_at_handoff_m": 0.038598488685989925,
+        "first_return_s": 1.0,
+        "first_pwm_writes": [
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ],
+          [
+            -0.23,
+            0.23
+          ]
+        ]
+      }
+    ],
+    "drift_failures": 18,
+    "median_handoff_drift_m_in_drift_failures": 0.0590853129739947,
+    "median_peak_drift_m_in_drift_failures": 0.10957838274174689,
+    "median_time_of_peak_s_in_drift_failures": 6.84
+  },
+  "angle_conditioned_launch": {
+    "method": "Interpolate the side-specific launch profile by initial measured absolute roll. Delay handing off to the existing stop loop while the estimated sphere velocity projects outward or the readiness dwell has yet to elapse.",
+    "parameter_order": [
+      "whole_launch_stretch",
+      "late_knot_stretch",
+      "early_common",
+      "middle_common",
+      "late_common",
+      "early_differential",
+      "middle_differential",
+      "braking_differential_scale",
+      "end_time_offset_s",
+      "roll_rate_trim",
+      "turn_limit_offset_s",
+      "handoff_speed_scale",
+      "anchor_decay_scale",
+      "velocity_lead_scale",
+      "angle_blend_slope",
+      "angle_blend_center_deg",
+      "handoff_speed_mps",
+      "handoff_ready_s",
+      "minimum_handoff_s",
+      "longitudinal_preview_s"
+    ],
+    "train_replays": 2280,
+    "selected_after_full_search": [
+      {
+        "id": 1,
+        "side": -1,
+        "parameters": [
+          0.8736916414823898,
+          1.2008596376235825,
+          -0.011830074696276728,
+          0.08779217841496867,
+          0.10457523582157,
+          0.06687227197160957,
+          0.016168002773108328,
+          1.6318120506842,
+          0.14378244892050188,
+          -0.0627708458624337,
+          0.1322651631024021,
+          1.6293580062668795,
+          0.8128607114306043,
+          0.7787080331581334,
+          0.03762392857829804,
+          3.053051666597283,
+          0.033297980469746254,
+          0.16167808296994934,
+          0.673762739518189,
+          0.011095052323230416
+        ]
+      },
+      {
+        "id": 6,
+        "side": 1,
+        "parameters": [
+          1.156451137040536,
+          0.7847284414498307,
+          0.013812414200220852,
+          0.06349255346250884,
+          0.07129183604337103,
+          0.035722084579067295,
+          0.03311724619843197,
+          1.4165247592604782,
+          0.002955869110626958,
+          0.1359156801917496,
+          0.15441891068164112,
+          0.5,
+          1.7,
+          0.4800475558218653,
+          0.34976720258786187,
+          2.900147725205766,
+          0.012,
+          0.10413512606101004,
+          0.6968492279001977,
+          0.05874098658279209
+        ]
+      }
+    ],
+    "initial_full_search_checks": [
+      {
+        "candidate": 1,
+        "side": -1,
+        "angle_deg": -2.8,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.418,
+          "tire_friction": 0.69,
+          "ground_friction": 0.725,
+          "contact_time_s": 0.0703
+        },
+        "noise": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "seed": 667101,
+        "handoffs": [
+          1.02
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 2.805382395259509,
+        "starting_blend": 0.6651865236714616,
+        "handoff_attempts": 1,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 13.200999999998123,
+        "max_drift_m": 0.0891885330343231,
+        "final_heading_deg": 0.9604355511630328,
+        "peak_tilt_departure_deg": 2.815204104696891,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 1,
+        "side": -1,
+        "angle_deg": -2.95,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.453,
+          "tire_friction": 0.687,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0721
+        },
+        "noise": [
+          0.03,
+          0.003,
+          0.012
+        ],
+        "seed": 667101,
+        "handoffs": [
+          1.08
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 2.9998614667276273,
+        "starting_blend": 0.7082280924649333,
+        "handoff_attempts": 1,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 0.036000000000000025,
+        "max_drift_m": 0.08753080941450928,
+        "final_heading_deg": -0.9968151707704276,
+        "peak_tilt_departure_deg": 2.966303996818424,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 1,
+        "side": -1,
+        "angle_deg": -3.06,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.418,
+          "tire_friction": 0.69,
+          "ground_friction": 0.725,
+          "contact_time_s": 0.0703
+        },
+        "noise": [
+          0.03,
+          0.003,
+          0.012
+        ],
+        "seed": 667101,
+        "handoffs": [
+          2.3000000000000003
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 3.1099590647178394,
+        "starting_blend": 0.7325945875439093,
+        "handoff_attempts": 14,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 0.028000000000000018,
+        "max_drift_m": 0.13339734057109945,
+        "final_heading_deg": -0.4925414203615241,
+        "peak_tilt_departure_deg": 3.632340363876603,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 1,
+        "side": -1,
+        "angle_deg": -3.18,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.474,
+          "tire_friction": 0.716,
+          "ground_friction": 0.69,
+          "contact_time_s": 0.0738
+        },
+        "noise": [
+          0.03,
+          0.003,
+          0.012
+        ],
+        "seed": 667101,
+        "handoffs": [
+          1.24
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 3.2300654893024063,
+        "starting_blend": 0.7591762083695828,
+        "handoff_attempts": 2,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 0.02900000000000002,
+        "max_drift_m": 0.10277671211016598,
+        "final_heading_deg": -0.7353448445650344,
+        "peak_tilt_departure_deg": 3.198845955045551,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 1,
+        "side": -1,
+        "angle_deg": -3.4,
+        "dt": 0.001,
+        "properties": {},
+        "noise": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "seed": 667101,
+        "handoffs": [
+          2.24
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 3.4059145493955403,
+        "starting_blend": 0.7980946347078469,
+        "handoff_attempts": 15,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 10.721999999999497,
+        "max_drift_m": 0.1354742022455221,
+        "final_heading_deg": 0.5252824295508792,
+        "peak_tilt_departure_deg": 3.691150205144351,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 1,
+        "side": -1,
+        "angle_deg": -5.0,
+        "dt": 0.001,
+        "properties": {},
+        "noise": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "seed": 667101,
+        "handoffs": [],
+        "start_count": 1,
+        "launch_angle_deg": 5.007326493226818,
+        "starting_blend": 1.0,
+        "handoff_attempts": 0,
+        "reason": "driven_tire_liftoff",
+        "hold_s": 1.694,
+        "terminal_quiet_s": 0.0,
+        "max_drift_m": 0.23366231351636957,
+        "final_heading_deg": -74.74034100209256,
+        "peak_tilt_departure_deg": 49.79716744440214,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 1,
+        "side": -1,
+        "angle_deg": -5.0,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.453,
+          "tire_friction": 0.687,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0721
+        },
+        "noise": [
+          0.03,
+          0.003,
+          0.012
+        ],
+        "seed": 667101,
+        "handoffs": [],
+        "start_count": 1,
+        "launch_angle_deg": 5.0516724142707075,
+        "starting_blend": 1.0,
+        "handoff_attempts": 0,
+        "reason": "driven_tire_liftoff",
+        "hold_s": 1.695,
+        "terminal_quiet_s": 0.0,
+        "max_drift_m": 0.2334989752232479,
+        "final_heading_deg": -74.70566233769833,
+        "peak_tilt_departure_deg": 49.659423306694535,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 6,
+        "side": 1,
+        "angle_deg": 2.8,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.418,
+          "tire_friction": 0.69,
+          "ground_friction": 0.725,
+          "contact_time_s": 0.0703
+        },
+        "noise": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "seed": 667101,
+        "handoffs": [
+          4.72
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 2.7996057950713373,
+        "starting_blend": 0.5131395903182152,
+        "handoff_attempts": 89,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 17.39799999999828,
+        "max_drift_m": 0.0730251591482411,
+        "final_heading_deg": -0.3534014339673566,
+        "peak_tilt_departure_deg": 2.9143539566335646,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 6,
+        "side": 1,
+        "angle_deg": 2.95,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.453,
+          "tire_friction": 0.687,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0721
+        },
+        "noise": [
+          0.03,
+          0.003,
+          0.012
+        ],
+        "seed": 667101,
+        "handoffs": [
+          4.92
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 2.90539302580465,
+        "starting_blend": 0.7307919653953181,
+        "handoff_attempts": 93,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 0.036000000000000025,
+        "max_drift_m": 0.10334393415519215,
+        "final_heading_deg": -1.7251298588454445,
+        "peak_tilt_departure_deg": 3.293339889190798,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 6,
+        "side": 1,
+        "angle_deg": 3.06,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.418,
+          "tire_friction": 0.69,
+          "ground_friction": 0.725,
+          "contact_time_s": 0.0703
+        },
+        "noise": [
+          0.03,
+          0.003,
+          0.012
+        ],
+        "seed": 667101,
+        "handoffs": [
+          1.3
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 3.0154906248317417,
+        "starting_blend": 0.957312725532647,
+        "handoff_attempts": 1,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 0.036000000000000025,
+        "max_drift_m": 0.09762892653878887,
+        "final_heading_deg": -1.9746410137965456,
+        "peak_tilt_departure_deg": 3.077971052129679,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 6,
+        "side": 1,
+        "angle_deg": 3.18,
+        "dt": 0.001,
+        "properties": {
+          "mass_kg": 1.474,
+          "tire_friction": 0.716,
+          "ground_friction": 0.69,
+          "contact_time_s": 0.0738
+        },
+        "noise": [
+          0.03,
+          0.003,
+          0.012
+        ],
+        "seed": 667101,
+        "handoffs": [
+          4.88
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 3.135597050590571,
+        "starting_blend": 1.0,
+        "handoff_attempts": 75,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 0.035000000000000024,
+        "max_drift_m": 0.1142505580716852,
+        "final_heading_deg": -1.334866755249575,
+        "peak_tilt_departure_deg": 3.500632242634689,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 6,
+        "side": 1,
+        "angle_deg": 3.4,
+        "dt": 0.001,
+        "properties": {},
+        "noise": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "seed": 667101,
+        "handoffs": [
+          5.0200000000000005
+        ],
+        "start_count": 1,
+        "launch_angle_deg": 3.400137955041087,
+        "starting_blend": 1.0,
+        "handoff_attempts": 68,
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 17.566999999998487,
+        "max_drift_m": 0.15513132520700199,
+        "final_heading_deg": -0.4533497990463815,
+        "peak_tilt_departure_deg": 3.9771947294182404,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 6,
+        "side": 1,
+        "angle_deg": 5.0,
+        "dt": 0.001,
+        "properties": {},
+        "noise": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "seed": 667101,
+        "handoffs": [],
+        "start_count": 1,
+        "launch_angle_deg": 5.0015499199120965,
+        "starting_blend": 1.0,
+        "handoff_attempts": 0,
+        "reason": "driven_tire_liftoff",
+        "hold_s": 1.724,
+        "terminal_quiet_s": 0.0,
+        "max_drift_m": 0.23747229042243745,
+        "final_heading_deg": 94.2456921338612,
+        "peak_tilt_departure_deg": 45.752526188859065,
+        "max_applied_duty": 0.23
+      },
+      {
+        "candidate": 6,
+        "side": 1,
+        "angle_deg": 5.0,
+        "dt": 0.0005,
+        "properties": {
+          "mass_kg": 1.453,
+          "tire_friction": 0.687,
+          "ground_friction": 0.71,
+          "contact_time_s": 0.0721
+        },
+        "noise": [
+          0.03,
+          0.003,
+          0.012
+        ],
+        "seed": 667101,
+        "handoffs": [],
+        "start_count": 1,
+        "launch_angle_deg": 4.9572039988682075,
+        "starting_blend": 1.0,
+        "handoff_attempts": 0,
+        "reason": "driven_tire_liftoff",
+        "hold_s": 1.725,
+        "terminal_quiet_s": 0.0,
+        "max_drift_m": 0.2373396414260903,
+        "final_heading_deg": 94.14365707280376,
+        "peak_tilt_departure_deg": 45.63448112387393,
+        "max_applied_duty": 0.23
+      }
+    ],
+    "same_grid_screen": {
+      "source_generation": 5,
+      "summaries": [
+        {
+          "candidate": 0,
+          "side": -1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 3,
+          "median_max_ball_drift_m": 0.10108713050483717,
+          "worst_max_ball_drift_m": 0.13324043570494784,
+          "min_terminal_quiet_s": 2.0369999999998867,
+          "best_terminal_quiet_s": 5.922000000000312,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 4,
+          "median_max_ball_drift_m": 0.09543221064062728,
+          "worst_max_ball_drift_m": 0.13999510362976603,
+          "min_terminal_quiet_s": 1.3819999999999586,
+          "best_terminal_quiet_s": 5.438000000000151,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 2,
+          "side": -1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 3,
+          "median_max_ball_drift_m": 0.09563760309603103,
+          "worst_max_ball_drift_m": 0.12514291982987066,
+          "min_terminal_quiet_s": 0.34600000000000025,
+          "best_terminal_quiet_s": 5.565000000000193,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 3,
+          "side": -1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 2,
+          "median_max_ball_drift_m": 0.10349315050217306,
+          "worst_max_ball_drift_m": 0.12743259861854753,
+          "min_terminal_quiet_s": 2.5729999999998276,
+          "best_terminal_quiet_s": 5.161000000000058,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 4,
+          "side": -1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 3,
+          "median_max_ball_drift_m": 0.10290900819406298,
+          "worst_max_ball_drift_m": 0.12657082183738583,
+          "min_terminal_quiet_s": 2.876999999999794,
+          "best_terminal_quiet_s": 5.157000000000057,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 3,
+          "median_max_ball_drift_m": 0.10097889634726348,
+          "worst_max_ball_drift_m": 0.1488593907060147,
+          "min_terminal_quiet_s": 3.178999999999761,
+          "best_terminal_quiet_s": 5.425000000000146,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.08719724501219542,
+          "worst_max_ball_drift_m": 0.11316886450535722,
+          "min_terminal_quiet_s": 4.0179999999996765,
+          "best_terminal_quiet_s": 14.582999999997357,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 7,
+          "side": 1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 4,
+          "median_max_ball_drift_m": 0.09509836681160982,
+          "worst_max_ball_drift_m": 0.12963508104966187,
+          "min_terminal_quiet_s": 3.3549999999997415,
+          "best_terminal_quiet_s": 14.63199999999733,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 8,
+          "side": 1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.09095755370964462,
+          "worst_max_ball_drift_m": 0.11584869657721575,
+          "min_terminal_quiet_s": 4.782999999999932,
+          "best_terminal_quiet_s": 14.327999999997498,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 9,
+          "side": 1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.08907284425335481,
+          "worst_max_ball_drift_m": 0.11888073241146814,
+          "min_terminal_quiet_s": 6.778000000000598,
+          "best_terminal_quiet_s": 14.626999999997333,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 10,
+          "side": 1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.09172833966578493,
+          "worst_max_ball_drift_m": 0.1136105990125775,
+          "min_terminal_quiet_s": 5.478000000000164,
+          "best_terminal_quiet_s": 14.079999999997636,
+          "longest_support_s": 22.0
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 4,
+          "median_max_ball_drift_m": 0.09686539828896326,
+          "worst_max_ball_drift_m": 0.14403600719127768,
+          "min_terminal_quiet_s": 2.8119999999998013,
+          "best_terminal_quiet_s": 4.816999999999943,
+          "longest_support_s": 22.0
+        }
+      ]
+    },
+    "independent_confirmation": {
+      "note": "The seven clean contact cases and the four noisy cases per direction were scheduled after selecting from the common screening grid. Existing mode uses the original checkpoint.",
+      "profiles": [
+        {
+          "id": 1,
+          "side": -1,
+          "parameters": [
+            0.8851592959275466,
+            1.0839136231051234,
+            -0.03721834951147146,
+            -0.0018550192154703458,
+            0.12,
+            0.0937771037886643,
+            0.04326318319307896,
+            1.5038542062371818,
+            0.14516839588101627,
+            -0.06557118784286224,
+            0.17178179770905078,
+            1.6839297999487295,
+            0.8448811751018821,
+            1.0089234214288483,
+            0.196153148334493,
+            3.1077598496633234,
+            0.03734112451321832,
+            0.16103458579125357,
+            0.623304972461781,
+            0.02724626459135584
+          ]
+        },
+        {
+          "id": 5,
+          "side": -1,
+          "parameters": null
+        },
+        {
+          "id": 6,
+          "side": 1,
+          "parameters": [
+            1.156451137040536,
+            0.7847284414498307,
+            0.013812414200220852,
+            0.06349255346250884,
+            0.07129183604337103,
+            0.035722084579067295,
+            0.03311724619843197,
+            1.4165247592604782,
+            0.002955869110626958,
+            0.1359156801917496,
+            0.15441891068164112,
+            0.5,
+            1.7,
+            0.4800475558218653,
+            0.34976720258786187,
+            2.900147725205766,
+            0.012,
+            0.10413512606101004,
+            0.6968492279001977,
+            0.05874098658279209
+          ]
+        },
+        {
+          "id": 11,
+          "side": 1,
+          "parameters": null
+        }
+      ],
+      "clean_summary": [
+        {
+          "candidate": 1,
+          "side": -1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.09248213028288614,
+          "worst_max_ball_drift_m": 0.13986979723446635,
+          "min_terminal_quiet_s": 10.96899999999936,
+          "best_terminal_quiet_s": 13.595999999997904,
+          "longest_support_s": 30.0
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.09142333961726762,
+          "worst_max_ball_drift_m": 0.11211029132468564,
+          "min_terminal_quiet_s": 12.994999999998237,
+          "best_terminal_quiet_s": 22.432000000004432,
+          "longest_support_s": 30.0
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 2,
+          "median_max_ball_drift_m": 0.10101317050244636,
+          "worst_max_ball_drift_m": 0.15658671602031643,
+          "min_terminal_quiet_s": 10.741999999999486,
+          "best_terminal_quiet_s": 13.058999999998202,
+          "longest_support_s": 30.0
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "replays": 7,
+          "full_duration": 7,
+          "joint_quiet_and_drift_passes": 3,
+          "median_max_ball_drift_m": 0.10914736126978045,
+          "worst_max_ball_drift_m": 0.14724431659931458,
+          "min_terminal_quiet_s": 8.719000000000607,
+          "best_terminal_quiet_s": 13.280999999998079,
+          "longest_support_s": 30.0
+        }
+      ],
+      "noisy_summary": [
+        {
+          "candidate": 1,
+          "side": -1,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.10417801845775798,
+          "worst_max_ball_drift_m": 0.13731447234485916,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.026000000000000016,
+          "longest_support_s": 30.0
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.09234271532126817,
+          "worst_max_ball_drift_m": 0.11212331042118574,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.028000000000000018,
+          "longest_support_s": 30.0
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.10019620900770082,
+          "worst_max_ball_drift_m": 0.14671333834268271,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.025000000000000015,
+          "longest_support_s": 30.0
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.12103473201704473,
+          "worst_max_ball_drift_m": 0.17325138769257314,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.02100000000000001,
+          "longest_support_s": 30.0
+        }
+      ],
+      "clean_cases": [
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -2.8,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.419,
+            "tire_friction": 0.697,
+            "ground_friction": 0.686,
+            "contact_time_s": 0.0719,
+            "contact_damping_ratio": 0.397
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669890,
+          "handoffs": [
+            1.12
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.805382395259509,
+          "starting_blend": 0.371104178431307,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 11.518999999999055,
+          "max_drift_m": 0.09076944380750702,
+          "final_heading_deg": 0.3764726105981871,
+          "peak_tilt_departure_deg": 2.8906530967667163,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -2.89,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.468,
+            "tire_friction": 0.724,
+            "ground_friction": 0.714,
+            "contact_time_s": 0.074,
+            "contact_damping_ratio": 0.366
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669891,
+          "handoffs": [
+            1.08
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.895462293968401,
+          "starting_blend": 0.4750421533336681,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 13.191999999998128,
+          "max_drift_m": 0.08269223438189324,
+          "final_heading_deg": 0.4221890732429842,
+          "peak_tilt_departure_deg": 2.905753754366587,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -2.96,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.438,
+            "tire_friction": 0.711,
+            "ground_friction": 0.697,
+            "contact_time_s": 0.0727,
+            "contact_damping_ratio": 0.377
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669892,
+          "handoffs": [
+            1.1400000000000001
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.9655244198534785,
+          "starting_blend": 0.5558827802240536,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.742999999998377,
+          "max_drift_m": 0.09248213028288614,
+          "final_heading_deg": 0.17428718231541127,
+          "peak_tilt_departure_deg": 2.976497496366122,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -3.0,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.477,
+            "tire_friction": 0.686,
+            "ground_friction": 0.735,
+            "contact_time_s": 0.0711,
+            "contact_damping_ratio": 0.395
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669893,
+          "handoffs": [
+            1.16
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.005559913303739,
+          "starting_blend": 0.6020774160204866,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 13.595999999997904,
+          "max_drift_m": 0.09003892026186111,
+          "final_heading_deg": 0.8676014099058597,
+          "peak_tilt_departure_deg": 3.016781216229116,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -3.06,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.431,
+            "tire_friction": 0.707,
+            "ground_friction": 0.713,
+            "contact_time_s": 0.073,
+            "contact_damping_ratio": 0.367
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669894,
+          "handoffs": [
+            2.4
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.0656131436739504,
+          "starting_blend": 0.6713693584015074,
+          "handoff_attempts": 17,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 10.96899999999936,
+          "max_drift_m": 0.13986979723446635,
+          "final_heading_deg": 0.5385020831067789,
+          "peak_tilt_departure_deg": 3.8547546253586704,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -3.125,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.483,
+            "tire_friction": 0.691,
+            "ground_friction": 0.688,
+            "contact_time_s": 0.0745,
+            "contact_damping_ratio": 0.381
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669895,
+          "handoffs": [
+            1.18
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.130670796388651,
+          "starting_blend": 0.7464356137146871,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.91599999999828,
+          "max_drift_m": 0.09640900086947743,
+          "final_heading_deg": 0.6604906821251427,
+          "peak_tilt_departure_deg": 3.1432586332217234,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -3.18,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.449,
+            "tire_friction": 0.72,
+            "ground_friction": 0.733,
+            "contact_time_s": 0.0707,
+            "contact_damping_ratio": 0.388
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669896,
+          "handoffs": [
+            1.18
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.1857195682585173,
+          "starting_blend": 0.8099532014454023,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.46799999999853,
+          "max_drift_m": 0.10969836161767789,
+          "final_heading_deg": 0.36600178263763367,
+          "peak_tilt_departure_deg": 3.198650029723648,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 2.8,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.419,
+            "tire_friction": 0.697,
+            "ground_friction": 0.686,
+            "contact_time_s": 0.0719,
+            "contact_damping_ratio": 0.397
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669890,
+          "handoffs": [
+            1.08
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.7996057950713373,
+          "starting_blend": 0.5131395903182152,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 13.356999999998036,
+          "max_drift_m": 0.08544013549281525,
+          "final_heading_deg": -0.13670659455079892,
+          "peak_tilt_departure_deg": 2.815506185524063,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 2.89,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.468,
+            "tire_friction": 0.724,
+            "ground_friction": 0.714,
+            "contact_time_s": 0.074,
+            "contact_damping_ratio": 0.366
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669891,
+          "handoffs": [
+            1.16
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.889685694583571,
+          "starting_blend": 0.6984748518581547,
+          "handoff_attempts": 2,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.994999999998237,
+          "max_drift_m": 0.08997503585266765,
+          "final_heading_deg": -0.41968283175237325,
+          "peak_tilt_departure_deg": 2.9063114052111545,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 2.96,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.438,
+            "tire_friction": 0.711,
+            "ground_friction": 0.697,
+            "contact_time_s": 0.0727,
+            "contact_damping_ratio": 0.377
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669892,
+          "handoffs": [
+            4.5600000000000005
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.9597478211109776,
+          "starting_blend": 0.8426244636396122,
+          "handoff_attempts": 65,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 19.84300000000127,
+          "max_drift_m": 0.10162053699244084,
+          "final_heading_deg": -0.21959074699564385,
+          "peak_tilt_departure_deg": 3.2968108008737,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 3.0,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.477,
+            "tire_friction": 0.686,
+            "ground_friction": 0.735,
+            "contact_time_s": 0.0711,
+            "contact_damping_ratio": 0.395
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669893,
+          "handoffs": [
+            4.82
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.9997833149351596,
+          "starting_blend": 0.9249956558696579,
+          "handoff_attempts": 85,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 22.432000000004432,
+          "max_drift_m": 0.07033909423915834,
+          "final_heading_deg": 0.07754468557123678,
+          "peak_tilt_departure_deg": 3.0174834089617133,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 3.06,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.431,
+            "tire_friction": 0.707,
+            "ground_friction": 0.713,
+            "contact_time_s": 0.073,
+            "contact_damping_ratio": 0.367
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669894,
+          "handoffs": [
+            4.72
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.0598365458756307,
+          "starting_blend": 1.0,
+          "handoff_attempts": 89,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 17.20099999999804,
+          "max_drift_m": 0.09142333961726762,
+          "final_heading_deg": 0.48271035090567055,
+          "peak_tilt_departure_deg": 3.2696404760577695,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 3.125,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.483,
+            "tire_friction": 0.691,
+            "ground_friction": 0.688,
+            "contact_time_s": 0.0745,
+            "contact_damping_ratio": 0.381
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669895,
+          "handoffs": [
+            4.7
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.124894199220806,
+          "starting_blend": 1.0,
+          "handoff_attempts": 74,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 19.357000000000674,
+          "max_drift_m": 0.09528176584340829,
+          "final_heading_deg": 0.04696297514502838,
+          "peak_tilt_departure_deg": 3.248849240176509,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 3.18,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.449,
+            "tire_friction": 0.72,
+            "ground_friction": 0.733,
+            "contact_time_s": 0.0707,
+            "contact_damping_ratio": 0.388
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669896,
+          "handoffs": [
+            4.82
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.17994297163446,
+          "starting_blend": 1.0,
+          "handoff_attempts": 76,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 22.11100000000404,
+          "max_drift_m": 0.11211029132468564,
+          "final_heading_deg": -0.4570915661857494,
+          "peak_tilt_departure_deg": 3.404067091624443,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -2.8,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.419,
+            "tire_friction": 0.697,
+            "ground_friction": 0.686,
+            "contact_time_s": 0.0719,
+            "contact_damping_ratio": 0.397
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669890,
+          "handoffs": [
+            0.96
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.658999999998423,
+          "max_drift_m": 0.10029339454209682,
+          "final_heading_deg": 0.2218829302894933,
+          "peak_tilt_departure_deg": 2.9990528843524635,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -2.89,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.468,
+            "tire_friction": 0.724,
+            "ground_friction": 0.714,
+            "contact_time_s": 0.074,
+            "contact_damping_ratio": 0.366
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669891,
+          "handoffs": [
+            1.06
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.84499999999832,
+          "max_drift_m": 0.08253682557471455,
+          "final_heading_deg": 0.32287732338534375,
+          "peak_tilt_departure_deg": 2.905753754366587,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -2.96,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.438,
+            "tire_friction": 0.711,
+            "ground_friction": 0.697,
+            "contact_time_s": 0.0727,
+            "contact_damping_ratio": 0.377
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669892,
+          "handoffs": [
+            1.2
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 11.524999999999052,
+          "max_drift_m": 0.09514403756856027,
+          "final_heading_deg": 0.22896941279843655,
+          "peak_tilt_departure_deg": 2.983249641136308,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -3.0,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.477,
+            "tire_friction": 0.686,
+            "ground_friction": 0.735,
+            "contact_time_s": 0.0711,
+            "contact_damping_ratio": 0.395
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669893,
+          "handoffs": [
+            1.0
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.634999999998437,
+          "max_drift_m": 0.10545791235031846,
+          "final_heading_deg": 0.15073014864664852,
+          "peak_tilt_departure_deg": 3.016781216229116,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -3.06,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.431,
+            "tire_friction": 0.707,
+            "ground_friction": 0.713,
+            "contact_time_s": 0.073,
+            "contact_damping_ratio": 0.367
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669894,
+          "handoffs": [
+            1.48
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.956999999998258,
+          "max_drift_m": 0.15658671602031643,
+          "final_heading_deg": 0.20476800227566905,
+          "peak_tilt_departure_deg": 3.5828533320937925,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -3.125,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.483,
+            "tire_friction": 0.691,
+            "ground_friction": 0.688,
+            "contact_time_s": 0.0745,
+            "contact_damping_ratio": 0.381
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669895,
+          "handoffs": [
+            1.1
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 13.058999999998202,
+          "max_drift_m": 0.10101317050244636,
+          "final_heading_deg": 0.2616832649361521,
+          "peak_tilt_departure_deg": 3.1432586332217234,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -3.18,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.449,
+            "tire_friction": 0.72,
+            "ground_friction": 0.733,
+            "contact_time_s": 0.0707,
+            "contact_damping_ratio": 0.388
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669896,
+          "handoffs": [
+            0.92
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 10.741999999999486,
+          "max_drift_m": 0.1308939290376071,
+          "final_heading_deg": 0.4798275361971959,
+          "peak_tilt_departure_deg": 3.198650029723648,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 2.8,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.419,
+            "tire_friction": 0.697,
+            "ground_friction": 0.686,
+            "contact_time_s": 0.0719,
+            "contact_damping_ratio": 0.397
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669890,
+          "handoffs": [
+            1.1
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 13.280999999998079,
+          "max_drift_m": 0.08700010879531582,
+          "final_heading_deg": -0.2541037557088876,
+          "peak_tilt_departure_deg": 2.815506185524063,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 2.89,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.468,
+            "tire_friction": 0.724,
+            "ground_friction": 0.714,
+            "contact_time_s": 0.074,
+            "contact_damping_ratio": 0.366
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669891,
+          "handoffs": [
+            1.8800000000000001
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 11.56499999999903,
+          "max_drift_m": 0.09578622594428432,
+          "final_heading_deg": -0.557290040512677,
+          "peak_tilt_departure_deg": 3.1038892321203453,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 2.96,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.438,
+            "tire_friction": 0.711,
+            "ground_friction": 0.697,
+            "contact_time_s": 0.0727,
+            "contact_damping_ratio": 0.377
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669892,
+          "handoffs": [
+            0.86
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 8.719000000000607,
+          "max_drift_m": 0.14167757101238568,
+          "final_heading_deg": -1.0754796300269662,
+          "peak_tilt_departure_deg": 3.2172202463488278,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 3.0,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.477,
+            "tire_friction": 0.686,
+            "ground_friction": 0.735,
+            "contact_time_s": 0.0711,
+            "contact_damping_ratio": 0.395
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669893,
+          "handoffs": [
+            1.1
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 13.20699999999812,
+          "max_drift_m": 0.09072007308076918,
+          "final_heading_deg": -0.782953230718922,
+          "peak_tilt_departure_deg": 3.0174834089617133,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 3.06,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.431,
+            "tire_friction": 0.707,
+            "ground_friction": 0.713,
+            "contact_time_s": 0.073,
+            "contact_damping_ratio": 0.367
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669894,
+          "handoffs": [
+            1.1400000000000001
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 12.186999999998685,
+          "max_drift_m": 0.10914736126978045,
+          "final_heading_deg": -0.45933824646484434,
+          "peak_tilt_departure_deg": 3.078235231079817,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 3.125,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.483,
+            "tire_friction": 0.691,
+            "ground_friction": 0.688,
+            "contact_time_s": 0.0745,
+            "contact_damping_ratio": 0.381
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669895,
+          "handoffs": [
+            2.0
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 10.766999999999472,
+          "max_drift_m": 0.11357420885896898,
+          "final_heading_deg": -0.8012880791760938,
+          "peak_tilt_departure_deg": 3.2991961604209057,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 3.18,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.449,
+            "tire_friction": 0.72,
+            "ground_friction": 0.733,
+            "contact_time_s": 0.0707,
+            "contact_damping_ratio": 0.388
+          },
+          "noise": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "seed": 669896,
+          "handoffs": [
+            2.34
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 10.923999999999385,
+          "max_drift_m": 0.14724431659931458,
+          "final_heading_deg": -0.37387579145262606,
+          "peak_tilt_departure_deg": 3.864436348965059,
+          "max_applied_duty": 0.23
+        }
+      ],
+      "noisy_cases": [
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -2.89,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.468,
+            "tire_friction": 0.724,
+            "ground_friction": 0.714,
+            "contact_time_s": 0.074,
+            "contact_damping_ratio": 0.366
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669890,
+          "handoffs": [
+            1.04
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.8667601101833635,
+          "starting_blend": 0.4419243667836074,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.015000000000000006,
+          "max_drift_m": 0.0864175907682099,
+          "final_heading_deg": -0.5582576433198441,
+          "peak_tilt_departure_deg": 2.905753754366587,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -2.96,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.438,
+            "tire_friction": 0.711,
+            "ground_friction": 0.697,
+            "contact_time_s": 0.0727,
+            "contact_damping_ratio": 0.377
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669891,
+          "handoffs": [
+            1.12
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.9819985165873613,
+          "starting_blend": 0.5748912857553365,
+          "handoff_attempts": 5,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.11338149563251475,
+          "final_heading_deg": 5.057858075170919,
+          "peak_tilt_departure_deg": 2.976497496366122,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -3.06,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.431,
+            "tire_friction": 0.707,
+            "ground_friction": 0.713,
+            "contact_time_s": 0.073,
+            "contact_damping_ratio": 0.367
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669892,
+          "handoffs": [
+            2.2600000000000002
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.084907194148255,
+          "starting_blend": 0.6936316451347984,
+          "handoff_attempts": 8,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.13731447234485916,
+          "final_heading_deg": 0.38841763820612973,
+          "peak_tilt_departure_deg": 3.496534472064033,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 1,
+          "side": -1,
+          "angle_deg": -3.125,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.483,
+            "tire_friction": 0.691,
+            "ground_friction": 0.688,
+            "contact_time_s": 0.0745,
+            "contact_damping_ratio": 0.381
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669893,
+          "handoffs": [
+            1.2
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.1812802880426996,
+          "starting_blend": 0.8048309732649807,
+          "handoff_attempts": 1,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.026000000000000016,
+          "max_drift_m": 0.09497454128300123,
+          "final_heading_deg": -0.1659572100745776,
+          "peak_tilt_departure_deg": 3.1432586332217234,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 2.89,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.468,
+            "tire_friction": 0.724,
+            "ground_friction": 0.714,
+            "contact_time_s": 0.074,
+            "contact_damping_ratio": 0.366
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669890,
+          "handoffs": [
+            1.18
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.9183878783686086,
+          "starting_blend": 0.7575282785090679,
+          "handoff_attempts": 2,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.01800000000000001,
+          "max_drift_m": 0.09082290574266405,
+          "final_heading_deg": -1.4705735867498628,
+          "peak_tilt_departure_deg": 2.9063114052111545,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 2.96,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.438,
+            "tire_friction": 0.711,
+            "ground_friction": 0.697,
+            "contact_time_s": 0.0727,
+            "contact_damping_ratio": 0.377
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669891,
+          "handoffs": [
+            5.36
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 2.9432737243770943,
+          "starting_blend": 0.8087297652291877,
+          "handoff_attempts": 99,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.11212331042118574,
+          "final_heading_deg": 4.323779671208238,
+          "peak_tilt_departure_deg": 3.4252271052746526,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 3.06,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.431,
+            "tire_friction": 0.707,
+            "ground_friction": 0.713,
+            "contact_time_s": 0.073,
+            "contact_damping_ratio": 0.367
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669892,
+          "handoffs": [
+            4.5600000000000005
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.040542495401326,
+          "starting_blend": 1.0,
+          "handoff_attempts": 76,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.08979357701576704,
+          "final_heading_deg": 0.17275317025172446,
+          "peak_tilt_departure_deg": 3.1917523990442516,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 6,
+          "side": 1,
+          "angle_deg": 3.125,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.483,
+            "tire_friction": 0.691,
+            "ground_friction": 0.688,
+            "contact_time_s": 0.0745,
+            "contact_damping_ratio": 0.381
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669893,
+          "handoffs": [
+            4.84
+          ],
+          "start_count": 1,
+          "launch_angle_deg": 3.074284707566757,
+          "starting_blend": 1.0,
+          "handoff_attempts": 96,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.028000000000000018,
+          "max_drift_m": 0.09386252489987229,
+          "final_heading_deg": -1.1160744867821584,
+          "peak_tilt_departure_deg": 3.3181647322150516,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -2.89,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.468,
+            "tire_friction": 0.724,
+            "ground_friction": 0.714,
+            "contact_time_s": 0.074,
+            "contact_damping_ratio": 0.366
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669890,
+          "handoffs": [
+            1.02
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.024000000000000014,
+          "max_drift_m": 0.08564505848253498,
+          "final_heading_deg": -0.6896747269614415,
+          "peak_tilt_departure_deg": 2.905753754366587,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -2.96,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.438,
+            "tire_friction": 0.711,
+            "ground_friction": 0.697,
+            "contact_time_s": 0.0727,
+            "contact_damping_ratio": 0.377
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669891,
+          "handoffs": [
+            1.1400000000000001
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.1033910807565642,
+          "final_heading_deg": 5.117957043837615,
+          "peak_tilt_departure_deg": 2.976497496366122,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -3.06,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.431,
+            "tire_friction": 0.707,
+            "ground_friction": 0.713,
+            "contact_time_s": 0.073,
+            "contact_damping_ratio": 0.367
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669892,
+          "handoffs": [
+            1.62
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.14671333834268271,
+          "final_heading_deg": -0.08363340451437298,
+          "peak_tilt_departure_deg": 3.73935329832132,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 5,
+          "side": -1,
+          "angle_deg": -3.125,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.483,
+            "tire_friction": 0.691,
+            "ground_friction": 0.688,
+            "contact_time_s": 0.0745,
+            "contact_damping_ratio": 0.381
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669893,
+          "handoffs": [
+            1.12
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.025000000000000015,
+          "max_drift_m": 0.09700133725883746,
+          "final_heading_deg": -0.7194518555017468,
+          "peak_tilt_departure_deg": 3.1432586332217234,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 2.89,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.468,
+            "tire_friction": 0.724,
+            "ground_friction": 0.714,
+            "contact_time_s": 0.074,
+            "contact_damping_ratio": 0.366
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669890,
+          "handoffs": [
+            1.26
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.02100000000000001,
+          "max_drift_m": 0.09526777639888105,
+          "final_heading_deg": -1.631926900819567,
+          "peak_tilt_departure_deg": 2.9063114052111545,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 2.96,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.438,
+            "tire_friction": 0.711,
+            "ground_friction": 0.697,
+            "contact_time_s": 0.0727,
+            "contact_damping_ratio": 0.377
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669891,
+          "handoffs": [
+            0.92
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.17325138769257314,
+          "final_heading_deg": 4.459041809401032,
+          "peak_tilt_departure_deg": 3.590853223821158,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 3.06,
+          "dt": 0.001,
+          "properties": {
+            "mass_kg": 1.431,
+            "tire_friction": 0.707,
+            "ground_friction": 0.713,
+            "contact_time_s": 0.073,
+            "contact_damping_ratio": 0.367
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669892,
+          "handoffs": [
+            1.1400000000000001
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.11380335522229044,
+          "final_heading_deg": -0.17322496779438087,
+          "peak_tilt_departure_deg": 3.078235231079817,
+          "max_applied_duty": 0.23
+        },
+        {
+          "candidate": 11,
+          "side": 1,
+          "angle_deg": 3.125,
+          "dt": 0.0005,
+          "properties": {
+            "mass_kg": 1.483,
+            "tire_friction": 0.691,
+            "ground_friction": 0.688,
+            "contact_time_s": 0.0745,
+            "contact_damping_ratio": 0.381
+          },
+          "noise": [
+            0.03,
+            0.003,
+            0.012
+          ],
+          "seed": 669893,
+          "handoffs": [
+            0.98
+          ],
+          "start_count": 1,
+          "launch_angle_deg": null,
+          "starting_blend": null,
+          "handoff_attempts": null,
+          "reason": "window_complete",
+          "hold_s": 30.0,
+          "terminal_quiet_s": 0.0,
+          "max_drift_m": 0.128266108811799,
+          "final_heading_deg": -1.4096133495637633,
+          "peak_tilt_departure_deg": 3.144243149658716,
+          "max_applied_duty": 0.23
+        }
+      ],
+      "reproduce": "From repository root, run PYTHONPATH=. python docs/evidence/2026-12-18/replay_static_angle_band.py --case 0. Use --noisy for the separate seeded replay list."
+    }
+  },
+  "stop_control_variants": {
+    "delayed_return": {
+      "chosen": [
+        [
+          -1,
+          [
+            "baseline",
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        [
+          -1,
+          [
+            "quick-lead",
+            0.24,
+            0.43,
+            0.33,
+            0.026,
+            1.0
+          ]
+        ],
+        [
+          -1,
+          [
+            "quick",
+            0.24,
+            0.43,
+            0.13,
+            0.02,
+            1.0
+          ]
+        ],
+        [
+          1,
+          [
+            "baseline",
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        [
+          1,
+          [
+            "quick",
+            0.24,
+            0.43,
+            0.13,
+            0.02,
+            1.0
+          ]
+        ],
+        [
+          1,
+          [
+            "quick-lead",
+            0.24,
+            0.43,
+            0.33,
+            0.026,
+            1.0
+          ]
+        ]
+      ],
+      "heldout": [
+        {
+          "config": "baseline",
+          "noise": false,
+          "replays": 10,
+          "full_duration": 10,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.10362392581504228,
+          "worst_max_ball_drift_m": 0.1409075399431961,
+          "min_terminal_quiet_s": 6.314000000000443,
+          "best_terminal_quiet_s": 13.377999999998025,
+          "longest_support_s": 30.0
+        },
+        {
+          "config": "baseline",
+          "noise": true,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.10933987162698058,
+          "worst_max_ball_drift_m": 0.1285946434263266,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        },
+        {
+          "config": "quick-lead",
+          "noise": false,
+          "replays": 10,
+          "full_duration": 10,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.10366423932973526,
+          "worst_max_ball_drift_m": 0.1411861742102035,
+          "min_terminal_quiet_s": 10.3559999999997,
+          "best_terminal_quiet_s": 13.411999999998006,
+          "longest_support_s": 30.0
+        },
+        {
+          "config": "quick-lead",
+          "noise": true,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.10961403684189888,
+          "worst_max_ball_drift_m": 0.1283586378385083,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        },
+        {
+          "config": "quick",
+          "noise": false,
+          "replays": 10,
+          "full_duration": 10,
+          "joint_quiet_and_drift_passes": 5,
+          "median_max_ball_drift_m": 0.10371013420903659,
+          "worst_max_ball_drift_m": 0.14152378212152336,
+          "min_terminal_quiet_s": 4.5599999999998575,
+          "best_terminal_quiet_s": 13.353999999998038,
+          "longest_support_s": 30.0
+        },
+        {
+          "config": "quick",
+          "noise": true,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.1096282760457741,
+          "worst_max_ball_drift_m": 0.12966744138165504,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        }
+      ]
+    },
+    "capture_point_anchor": {
+      "chosen": [
+        [
+          -1,
+          [
+            "baseline",
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          -1,
+          [
+            "local-slow-heading",
+            0.0,
+            0.33,
+            3.8,
+            0.55
+          ]
+        ],
+        [
+          -1,
+          [
+            "partial-slow-heading",
+            0.27,
+            0.52,
+            3.8,
+            0.55
+          ]
+        ],
+        [
+          1,
+          [
+            "baseline",
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1,
+          [
+            "local-slow-heading",
+            0.0,
+            0.33,
+            3.8,
+            0.55
+          ]
+        ]
+      ],
+      "heldout": [
+        {
+          "mode": "baseline",
+          "noise": false,
+          "replays": 10,
+          "full_duration": 10,
+          "joint_quiet_and_drift_passes": 4,
+          "median_max_ball_drift_m": 0.10306309517899781,
+          "worst_max_ball_drift_m": 0.11560226239368114,
+          "min_terminal_quiet_s": 10.971999999999358,
+          "best_terminal_quiet_s": 14.009999999997675,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "baseline",
+          "noise": true,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.11823541784866676,
+          "worst_max_ball_drift_m": 0.17022551409429826,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "local-slow-heading",
+          "noise": false,
+          "replays": 10,
+          "full_duration": 10,
+          "joint_quiet_and_drift_passes": 1,
+          "median_max_ball_drift_m": 0.11349890348901204,
+          "worst_max_ball_drift_m": 0.12181538178616141,
+          "min_terminal_quiet_s": 12.866999999998308,
+          "best_terminal_quiet_s": 15.991999999996576,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "local-slow-heading",
+          "noise": true,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.13645116212344519,
+          "worst_max_ball_drift_m": 0.17391902560021316,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "partial-slow-heading",
+          "noise": false,
+          "replays": 5,
+          "full_duration": 5,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.11091443928163024,
+          "worst_max_ball_drift_m": 0.12120861556599508,
+          "min_terminal_quiet_s": 14.08999999999763,
+          "best_terminal_quiet_s": 15.571999999996809,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "partial-slow-heading",
+          "noise": true,
+          "replays": 2,
+          "full_duration": 2,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.11684536423341474,
+          "worst_max_ball_drift_m": 0.11946139495718514,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        }
+      ]
+    },
+    "estimated_velocity_brake": {
+      "chosen": [
+        [
+          -1,
+          [
+            "baseline",
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          -1,
+          [
+            "early-soft",
+            0.48,
+            0.21,
+            0.65,
+            0.028,
+            0.064
+          ]
+        ],
+        [
+          1,
+          [
+            "baseline",
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1,
+          [
+            "short-lead",
+            0.5,
+            0.1,
+            1.12,
+            0.044,
+            0.058
+          ]
+        ]
+      ],
+      "heldout": [
+        {
+          "mode": "baseline",
+          "noise": false,
+          "replays": 10,
+          "full_duration": 10,
+          "joint_quiet_and_drift_passes": 4,
+          "median_max_ball_drift_m": 0.105024409916079,
+          "worst_max_ball_drift_m": 0.1314208217646467,
+          "min_terminal_quiet_s": 4.940999999999985,
+          "best_terminal_quiet_s": 14.009999999997675,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "baseline",
+          "noise": true,
+          "replays": 4,
+          "full_duration": 4,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.11823541784866676,
+          "worst_max_ball_drift_m": 0.17022551409429826,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "early-soft",
+          "noise": false,
+          "replays": 5,
+          "full_duration": 5,
+          "joint_quiet_and_drift_passes": 2,
+          "median_max_ball_drift_m": 0.10429065860039055,
+          "worst_max_ball_drift_m": 0.11290317029393458,
+          "min_terminal_quiet_s": 11.283999999999185,
+          "best_terminal_quiet_s": 13.827999999997775,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "early-soft",
+          "noise": true,
+          "replays": 2,
+          "full_duration": 2,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.10051467422493458,
+          "worst_max_ball_drift_m": 0.10281062384816994,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "short-lead",
+          "noise": false,
+          "replays": 5,
+          "full_duration": 5,
+          "joint_quiet_and_drift_passes": 2,
+          "median_max_ball_drift_m": 0.11438961334337533,
+          "worst_max_ball_drift_m": 0.14475264258595008,
+          "min_terminal_quiet_s": 10.203999999999784,
+          "best_terminal_quiet_s": 13.125999999998164,
+          "longest_support_s": 30.0
+        },
+        {
+          "mode": "short-lead",
+          "noise": true,
+          "replays": 2,
+          "full_duration": 2,
+          "joint_quiet_and_drift_passes": 0,
+          "median_max_ball_drift_m": 0.15813928426913265,
+          "worst_max_ball_drift_m": 0.17637165810689398,
+          "min_terminal_quiet_s": 0.0,
+          "best_terminal_quiet_s": 0.0,
+          "longest_support_s": 30.0
+        }
+      ]
+    }
+  }
+}

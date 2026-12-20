@@ -1,0 +1,835 @@
+{
+  "scope": "Native MuJoCo first-stage exploration of motor-only launches from a loaded equilibrium on 450 and 600 mm hollow spheres. Test springier and more damped local contact settings. No imposed wrench or initial velocity.",
+  "method": "Generate repeated motor preloads, identify the contact unloading phase, then explore offsets and pulse lengths on the stock 20 ms write grid. The timing audit requires a 20 ms gap from all robot-to-sphere and robot-to-floor contacts, at least 1 mm of whole-robot center-of-mass rise and at least 0.05 m/s upward speed, with takeoff after the tested pulse and near the sphere top.",
+  "initial_phase_screen": {
+    "total_rollouts": 15537,
+    "full_flips": 0,
+    "note": "Exploratory counts include any qualifying upward flight in the rollout. Use the subsequent controls to attribute a hop to a pulse.",
+    "cases": [
+      {
+        "profile": [
+          450,
+          1.05,
+          0.054,
+          0.2
+        ],
+        "duty_cap": 0.23,
+        "rollout_count": 1562,
+        "tested_pulse_lengths": {
+          "1": 300,
+          "2": 298,
+          "3": 310,
+          "5": 310,
+          "8": 322,
+          "6": 6,
+          "7": 6,
+          "4": 3
+        },
+        "upward_launch_pulse_lengths": {},
+        "in_air_inversions": 0,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          450,
+          1.05,
+          0.054,
+          0.2
+        ],
+        "duty_cap": 1.0,
+        "rollout_count": 1081,
+        "tested_pulse_lengths": {
+          "1": 189,
+          "2": 193,
+          "3": 203,
+          "5": 218,
+          "8": 250,
+          "4": 7,
+          "6": 6,
+          "7": 8
+        },
+        "upward_launch_pulse_lengths": {
+          "5": 2,
+          "8": 5,
+          "4": 1,
+          "6": 1,
+          "7": 1
+        },
+        "in_air_inversions": 0,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          450,
+          1.05,
+          0.054,
+          0.4
+        ],
+        "duty_cap": 0.23,
+        "rollout_count": 1575,
+        "tested_pulse_lengths": {
+          "1": 298,
+          "2": 298,
+          "3": 304,
+          "5": 314,
+          "8": 333,
+          "4": 6,
+          "6": 7,
+          "7": 8
+        },
+        "upward_launch_pulse_lengths": {},
+        "in_air_inversions": 0,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          450,
+          1.05,
+          0.054,
+          0.4
+        ],
+        "duty_cap": 1.0,
+        "rollout_count": 919,
+        "tested_pulse_lengths": {
+          "1": 165,
+          "2": 164,
+          "3": 176,
+          "5": 181,
+          "8": 197,
+          "6": 10,
+          "7": 11,
+          "4": 8
+        },
+        "upward_launch_pulse_lengths": {},
+        "in_air_inversions": 3,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          450,
+          1.05,
+          0.09,
+          0.14
+        ],
+        "duty_cap": 0.23,
+        "rollout_count": 1556,
+        "tested_pulse_lengths": {
+          "1": 299,
+          "2": 303,
+          "3": 303,
+          "5": 309,
+          "8": 321,
+          "4": 3,
+          "6": 7,
+          "7": 4
+        },
+        "upward_launch_pulse_lengths": {},
+        "in_air_inversions": 0,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          450,
+          1.05,
+          0.09,
+          0.14
+        ],
+        "duty_cap": 1.0,
+        "rollout_count": 1009,
+        "tested_pulse_lengths": {
+          "1": 173,
+          "2": 176,
+          "3": 190,
+          "5": 204,
+          "8": 229,
+          "7": 12,
+          "6": 13,
+          "4": 5
+        },
+        "upward_launch_pulse_lengths": {
+          "5": 5,
+          "8": 11,
+          "7": 5,
+          "6": 6,
+          "3": 1
+        },
+        "in_air_inversions": 2,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          600,
+          1.45,
+          0.054,
+          0.2
+        ],
+        "duty_cap": 0.23,
+        "rollout_count": 1586,
+        "tested_pulse_lengths": {
+          "1": 290,
+          "2": 300,
+          "3": 308,
+          "5": 320,
+          "8": 335,
+          "6": 11,
+          "7": 7,
+          "4": 8
+        },
+        "upward_launch_pulse_lengths": {},
+        "in_air_inversions": 0,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          600,
+          1.45,
+          0.054,
+          0.2
+        ],
+        "duty_cap": 1.0,
+        "rollout_count": 1020,
+        "tested_pulse_lengths": {
+          "1": 180,
+          "2": 182,
+          "3": 191,
+          "5": 200,
+          "8": 230,
+          "6": 20,
+          "7": 9,
+          "4": 1
+        },
+        "upward_launch_pulse_lengths": {
+          "5": 2,
+          "8": 4,
+          "6": 4,
+          "7": 3,
+          "3": 1
+        },
+        "in_air_inversions": 0,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          600,
+          1.45,
+          0.054,
+          0.4
+        ],
+        "duty_cap": 0.23,
+        "rollout_count": 1614,
+        "tested_pulse_lengths": {
+          "1": 297,
+          "2": 301,
+          "3": 316,
+          "5": 330,
+          "8": 347,
+          "7": 4,
+          "6": 6,
+          "4": 6
+        },
+        "upward_launch_pulse_lengths": {},
+        "in_air_inversions": 0,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          600,
+          1.45,
+          0.054,
+          0.4
+        ],
+        "duty_cap": 1.0,
+        "rollout_count": 967,
+        "tested_pulse_lengths": {
+          "1": 169,
+          "2": 174,
+          "3": 180,
+          "5": 190,
+          "8": 220,
+          "6": 14,
+          "7": 13
+        },
+        "upward_launch_pulse_lengths": {},
+        "in_air_inversions": 3,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          600,
+          1.45,
+          0.09,
+          0.14
+        ],
+        "duty_cap": 0.23,
+        "rollout_count": 1629,
+        "tested_pulse_lengths": {
+          "1": 314,
+          "2": 313,
+          "3": 319,
+          "5": 326,
+          "8": 332,
+          "4": 10,
+          "6": 6,
+          "7": 2
+        },
+        "upward_launch_pulse_lengths": {},
+        "in_air_inversions": 0,
+        "full_flips": 0
+      },
+      {
+        "profile": [
+          600,
+          1.45,
+          0.09,
+          0.14
+        ],
+        "duty_cap": 1.0,
+        "rollout_count": 1019,
+        "tested_pulse_lengths": {
+          "1": 176,
+          "2": 179,
+          "3": 191,
+          "5": 209,
+          "8": 224,
+          "7": 13,
+          "4": 8,
+          "6": 12
+        },
+        "upward_launch_pulse_lengths": {
+          "3": 40,
+          "5": 49,
+          "8": 48,
+          "1": 38,
+          "2": 37,
+          "7": 6,
+          "6": 7,
+          "4": 4
+        },
+        "in_air_inversions": 1,
+        "full_flips": 0
+      }
+    ]
+  },
+  "timing_audits": {
+    "case-05": {
+      "profile": [
+        450,
+        1.05,
+        0.09,
+        0.14
+      ],
+      "duty_cap": 1.0,
+      "candidate_schedules": 432,
+      "fine_resolution_upward_launches": 150,
+      "fine_resolution_burst_dependent": 150,
+      "tested_starts": [
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "shortest_verified": {
+        "recipe": {
+          "stage": "refinement",
+          "preparation": "pump--1-3",
+          "start_write": 13,
+          "pulse_writes": 1,
+          "direction": -1,
+          "aftermath": "counter",
+          "pulse_fraction": 1.0
+        },
+        "contiguous_kick_writes": 4,
+        "verified_all_resolutions": true,
+        "damping_control": 0.36,
+        "damping_control_result": {
+          "full_backward_flip": false,
+          "inverted_in_air": false,
+          "took_off_above_ball": false,
+          "peak_backward_deg": 19.41100225247257,
+          "peak_airborne_backward_deg": 0.5410257642960481,
+          "max_air_s": 0.008,
+          "rise_after_takeoff_m": 0.00019692481498267966,
+          "peak_airborne_axle_upward_speed_mps": 0.042522530663775475,
+          "peak_ball_drift_m": 0.007213948667877843,
+          "peak_robot_drift_m": 0.009962431864302686,
+          "reason": "chassis_ball_contact",
+          "supported_com_upward_mps": 0.14126929758734308,
+          "qualifying_airborne_com_upward_mps": 0.0,
+          "qualifying_airborne_com_rise_m": 0.0,
+          "upward_launch": false,
+          "qualifying_launch_takeoff_s": null
+        },
+        "resolution_replays": [
+          {
+            "dt_s": 0.001,
+            "tire_segments": 48,
+            "burst_dependent": true,
+            "active": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": true,
+              "peak_backward_deg": 17.574258375043417,
+              "peak_airborne_backward_deg": 10.264849870345149,
+              "max_air_s": 0.03,
+              "rise_after_takeoff_m": 0.0019327715474632412,
+              "peak_airborne_axle_upward_speed_mps": 0.12628983011428493,
+              "peak_ball_drift_m": 0.012697636549745808,
+              "peak_robot_drift_m": 0.3256963448739726,
+              "reason": "robot_floor_contact",
+              "supported_com_upward_mps": 0.23394473811488847,
+              "qualifying_airborne_com_upward_mps": 0.18948592642509254,
+              "qualifying_airborne_com_rise_m": 0.001735841543597294,
+              "upward_launch": true,
+              "qualifying_launch_takeoff_s": 0.3100000000000002
+            },
+            "omitted": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": false,
+              "peak_backward_deg": 17.574258375043417,
+              "peak_airborne_backward_deg": 4.104764797962776,
+              "max_air_s": 0.012,
+              "rise_after_takeoff_m": 0.0010180786357864013,
+              "peak_airborne_axle_upward_speed_mps": 0.03912260099369265,
+              "peak_ball_drift_m": 0.022697718582374186,
+              "peak_robot_drift_m": 0.32155118811530353,
+              "reason": "robot_floor_contact",
+              "supported_com_upward_mps": 0.1846930836625349,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            },
+            "prefix_only": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": true,
+              "peak_backward_deg": 17.574258375043417,
+              "peak_airborne_backward_deg": 5.505480026586092,
+              "max_air_s": 0.18,
+              "rise_after_takeoff_m": 0.0011096065536294053,
+              "peak_airborne_axle_upward_speed_mps": 0.07356248264083323,
+              "peak_ball_drift_m": 0.010008763320603903,
+              "peak_robot_drift_m": 0.33684035623757314,
+              "reason": "robot_floor_contact",
+              "supported_com_upward_mps": 0.1827926780400002,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            },
+            "pulse_only": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": false,
+              "peak_backward_deg": 5.991995699052804,
+              "peak_airborne_backward_deg": 0.0,
+              "max_air_s": 0.0,
+              "rise_after_takeoff_m": 0.0,
+              "peak_airborne_axle_upward_speed_mps": 0.0,
+              "peak_ball_drift_m": 0.015865014593856894,
+              "peak_robot_drift_m": 0.0440454898156002,
+              "reason": "window_complete",
+              "supported_com_upward_mps": 0.013075005117990646,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            }
+          },
+          {
+            "dt_s": 0.0005,
+            "tire_segments": 48,
+            "burst_dependent": true,
+            "active": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": true,
+              "peak_backward_deg": 32.711447431778744,
+              "peak_airborne_backward_deg": 8.457099625491995,
+              "max_air_s": 0.024,
+              "rise_after_takeoff_m": 0.0017231832992135043,
+              "peak_airborne_axle_upward_speed_mps": 0.07918817721608783,
+              "peak_ball_drift_m": 0.06754377362169126,
+              "peak_robot_drift_m": 0.3073582041352586,
+              "reason": "window_complete",
+              "supported_com_upward_mps": 0.2241930192383168,
+              "qualifying_airborne_com_upward_mps": 0.17873758553010877,
+              "qualifying_airborne_com_rise_m": 0.0015394867468812024,
+              "upward_launch": true,
+              "qualifying_launch_takeoff_s": 0.3070000000000002
+            },
+            "omitted": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": false,
+              "peak_backward_deg": 48.978853452462126,
+              "peak_airborne_backward_deg": 3.1222296693394913,
+              "max_air_s": 0.009000000000000001,
+              "rise_after_takeoff_m": 0.0008006044281359537,
+              "peak_airborne_axle_upward_speed_mps": 0.026886249021466788,
+              "peak_ball_drift_m": 0.03215536762990387,
+              "peak_robot_drift_m": 0.23470978996343336,
+              "reason": "window_complete",
+              "supported_com_upward_mps": 0.1780653023314427,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            },
+            "prefix_only": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": false,
+              "peak_backward_deg": 23.41551564021531,
+              "peak_airborne_backward_deg": 5.694502602145455,
+              "max_air_s": 0.017,
+              "rise_after_takeoff_m": 0.0010300505130951265,
+              "peak_airborne_axle_upward_speed_mps": 0.08210939663947711,
+              "peak_ball_drift_m": 0.02392852741129681,
+              "peak_robot_drift_m": 0.13087448515894295,
+              "reason": "window_complete",
+              "supported_com_upward_mps": 0.1785750157492494,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            },
+            "pulse_only": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": false,
+              "peak_backward_deg": 4.9004019822403695,
+              "peak_airborne_backward_deg": 0.0,
+              "max_air_s": 0.0,
+              "rise_after_takeoff_m": 0.0,
+              "peak_airborne_axle_upward_speed_mps": 0.0,
+              "peak_ball_drift_m": 0.014393656811598111,
+              "peak_robot_drift_m": 0.037429580810637436,
+              "reason": "window_complete",
+              "supported_com_upward_mps": 0.013658723634790704,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            }
+          },
+          {
+            "dt_s": 0.0005,
+            "tire_segments": 384,
+            "burst_dependent": true,
+            "active": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": true,
+              "peak_backward_deg": 17.930344426716157,
+              "peak_airborne_backward_deg": 8.26204422685539,
+              "max_air_s": 0.171,
+              "rise_after_takeoff_m": 0.0020212444578016076,
+              "peak_airborne_axle_upward_speed_mps": 0.06920119418042296,
+              "peak_ball_drift_m": 0.013254639952415909,
+              "peak_robot_drift_m": 0.3356120508794406,
+              "reason": "robot_floor_contact",
+              "supported_com_upward_mps": 0.23364298047612309,
+              "qualifying_airborne_com_upward_mps": 0.19367318545998602,
+              "qualifying_airborne_com_rise_m": 0.0018157037306597568,
+              "upward_launch": true,
+              "qualifying_launch_takeoff_s": 0.3120000000000002
+            },
+            "omitted": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": false,
+              "peak_backward_deg": 17.930344426716157,
+              "peak_airborne_backward_deg": 1.8714143059546466,
+              "max_air_s": 0.006,
+              "rise_after_takeoff_m": 0.000630467810341484,
+              "peak_airborne_axle_upward_speed_mps": 0.009776202144391281,
+              "peak_ball_drift_m": 0.02172247017925764,
+              "peak_robot_drift_m": 0.34535983149475524,
+              "reason": "robot_floor_contact",
+              "supported_com_upward_mps": 0.18390964338704796,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            },
+            "prefix_only": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": false,
+              "peak_backward_deg": 17.930344426716157,
+              "peak_airborne_backward_deg": 4.454617569859043,
+              "max_air_s": 0.014,
+              "rise_after_takeoff_m": 0.0011083680136471097,
+              "peak_airborne_axle_upward_speed_mps": 0.04876162430321082,
+              "peak_ball_drift_m": 0.0141679445759279,
+              "peak_robot_drift_m": 0.3278095317502831,
+              "reason": "robot_floor_contact",
+              "supported_com_upward_mps": 0.18193804222077503,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            },
+            "pulse_only": {
+              "full_backward_flip": false,
+              "inverted_in_air": false,
+              "took_off_above_ball": false,
+              "peak_backward_deg": 20.647523685911136,
+              "peak_airborne_backward_deg": 0.0,
+              "max_air_s": 0.0,
+              "rise_after_takeoff_m": 0.0,
+              "peak_airborne_axle_upward_speed_mps": 0.0,
+              "peak_ball_drift_m": 0.010605929896040693,
+              "peak_robot_drift_m": 0.10472293889856936,
+              "reason": "window_complete",
+              "supported_com_upward_mps": 0.013919724537014844,
+              "qualifying_airborne_com_upward_mps": 0.0,
+              "qualifying_airborne_com_rise_m": 0.0,
+              "upward_launch": false,
+              "qualifying_launch_takeoff_s": null
+            }
+          }
+        ],
+        "duty_by_write": [
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            -1.0,
+            -1.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    "case-11": {
+      "profile": [
+        600,
+        1.45,
+        0.09,
+        0.14
+      ],
+      "duty_cap": 1.0,
+      "candidate_schedules": 432,
+      "fine_resolution_upward_launches": 142,
+      "fine_resolution_burst_dependent": 142,
+      "tested_starts": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21
+      ],
+      "shortest_verified": null
+    }
+  },
+  "fine_replay": {
+    "full_backward_flip": false,
+    "inverted_in_air": false,
+    "took_off_above_ball": true,
+    "peak_backward_deg": 17.930344426716157,
+    "peak_airborne_backward_deg": 8.26204422685539,
+    "max_air_s": 0.171,
+    "rise_after_takeoff_m": 0.0020212444578016076,
+    "peak_airborne_axle_upward_speed_mps": 0.06920119418042296,
+    "peak_ball_drift_m": 0.013254639952415909,
+    "peak_robot_drift_m": 0.3356120508794406,
+    "reason": "robot_floor_contact",
+    "supported_com_upward_mps": 0.23364298047612309,
+    "qualifying_airborne_com_upward_mps": 0.19367318545998602,
+    "qualifying_airborne_com_rise_m": 0.0018157037306597568,
+    "upward_launch": true,
+    "qualifying_launch_takeoff_s": 0.3120000000000002,
+    "qualifying_airborne_rotation_deg": 8.26204422685539,
+    "qualifying_airborne_duration_s": 0.024,
+    "upward_launch_with_inversion": false
+  },
+  "finding": "The 450 mm model at extrapolated full motor duty produced a timed hop. The decisive final 20 ms write extended the continuous same-sign kick to 80 ms, followed by a counter-command. A 1.54\u20131.82 mm rise reproduced at all three numerical settings. At 0.5 ms with 384 tread segments, the qualifying flight lasted 24 ms and turned backward 8.3 degrees. Removing the decisive write, removing preload, or restoring higher damping eliminated the qualifying hop. The candidate later contacted the floor. No full flip or landing was qualified."
+}

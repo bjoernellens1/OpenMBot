@@ -1,0 +1,614 @@
+{
+  "scope": "Four continuous native MuJoCo simulations of the stock robot and a hollow 600 mm, 1.45 kg sphere. The course and observer continue through seven stops and restarts without a reset.",
+  "source_commit": "ad0ed3fb081b9e730d14881cca9a0e12b57c2fef",
+  "required_continuous_terminal_quiet_s": 2,
+  "nominal_trace_analysis": {
+    "scope": "Nominal left replay. Compare robot nose to the direction of ball-center translation over a centered one-second window.",
+    "min_commanded_speed_mps": 0.006,
+    "min_measured_ball_speed_mps": 0.002,
+    "moving_fraction_while_commanded": 1.0,
+    "median_abs_heading_to_travel_deg": 2.484863768925326,
+    "p95_abs_heading_to_travel_deg": 3.7059166795050675,
+    "endpoint_path_error_m": 0.01607726569909402,
+    "peak_path_error_by_elapsed_minute_m": [
+      {
+        "from_s": 0,
+        "peak_m": 0.024975669429350325
+      },
+      {
+        "from_s": 60,
+        "peak_m": 0.028016732769252498
+      },
+      {
+        "from_s": 120,
+        "peak_m": 0.03041792937794877
+      },
+      {
+        "from_s": 180,
+        "peak_m": 0.031172029253073677
+      },
+      {
+        "from_s": 240,
+        "peak_m": 0.029633276838477968
+      },
+      {
+        "from_s": 300,
+        "peak_m": 0.022086071472562054
+      },
+      {
+        "from_s": 360,
+        "peak_m": 0.03525453918448649
+      },
+      {
+        "from_s": 420,
+        "peak_m": 0.02737556830643221
+      },
+      {
+        "from_s": 480,
+        "peak_m": 0.024543754559842534
+      },
+      {
+        "from_s": 540,
+        "peak_m": 0.03408076514671231
+      },
+      {
+        "from_s": 600,
+        "peak_m": 0.03582609194718782
+      },
+      {
+        "from_s": 660,
+        "peak_m": 0.022363194139995705
+      },
+      {
+        "from_s": 720,
+        "peak_m": 0.015172029343767582
+      },
+      {
+        "from_s": 780,
+        "peak_m": 0.03736599786462725
+      },
+      {
+        "from_s": 840,
+        "peak_m": 0.029221536648782912
+      },
+      {
+        "from_s": 900,
+        "peak_m": 0.016129481448544283
+      }
+    ]
+  },
+  "replays": [
+    {
+      "name": "nominal-left",
+      "command": "python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 --turns 8 --pause-between-turns 10 --hold-seconds 60 --turn left --dt .001 --trace --out ./nominal-left",
+      "report": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 600,
+          "mass_kg": 1.45,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 910.75,
+        "hold_s": 910.75,
+        "reason": "window_complete",
+        "course_path_m": 7.695,
+        "turn_count": 8,
+        "target_heading_deg": 0.0,
+        "heading_deg": -0.02719036326748021,
+        "distance_m": 7.762455953659095,
+        "signed_forward_m": 7.721833093968115,
+        "peak_path_error_m": 0.03736599786462725,
+        "brake_s": 844.75,
+        "stop_s": 850.75,
+        "terminal_quiet_s": 59.91699999995106,
+        "stop_drift_m": 0.002016498795284237,
+        "max_applied_duty": 0.1838293532832923,
+        "floor_slip_rms_mps": 1.3615268183625136e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.011996478020871266,
+          0.009100872078188117
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.0,
+          "gyro_sd_rad_s": 0.0,
+          "accel_sd_mps2": 0.0,
+          "seed": 0
+        },
+        "pauses": [
+          {
+            "start_s": 87.75,
+            "resume_s": 97.75,
+            "target_heading_deg": 90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.925999999999938,
+            "drift_m": 0.0012361795226361301
+          },
+          {
+            "start_s": 193.75,
+            "resume_s": 203.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.888999999999958,
+            "drift_m": 0.0022356530872254376
+          },
+          {
+            "start_s": 299.75,
+            "resume_s": 309.75,
+            "target_heading_deg": 90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.905999999999949,
+            "drift_m": 0.001315596421353972
+          },
+          {
+            "start_s": 405.75,
+            "resume_s": 415.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.953999999999922,
+            "drift_m": 0.0018884893868960546
+          },
+          {
+            "start_s": 511.75,
+            "resume_s": 521.75,
+            "target_heading_deg": 90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.918999999999942,
+            "drift_m": 0.001622650621624977
+          },
+          {
+            "start_s": 617.75,
+            "resume_s": 627.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.906999999999949,
+            "drift_m": 0.003013902374509318
+          },
+          {
+            "start_s": 723.75,
+            "resume_s": 733.75,
+            "target_heading_deg": 90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.948999999999925,
+            "drift_m": 0.0018668512745727269
+          }
+        ]
+      }
+    },
+    {
+      "name": "nominal-right",
+      "command": "python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 --turns 8 --pause-between-turns 10 --hold-seconds 60 --turn right --dt .0005 --out ./nominal-right",
+      "report": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 600,
+          "mass_kg": 1.45,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.0005,
+        "duration_s": 910.75,
+        "hold_s": 910.75,
+        "reason": "window_complete",
+        "course_path_m": 7.695,
+        "turn_count": 8,
+        "target_heading_deg": 0.0,
+        "heading_deg": 0.9881734748272305,
+        "distance_m": 7.700093757971298,
+        "signed_forward_m": 7.652654985779646,
+        "peak_path_error_m": 0.08585304497537478,
+        "brake_s": 844.75,
+        "stop_s": 850.75,
+        "terminal_quiet_s": 59.93299999995102,
+        "stop_drift_m": 0.0014666820991061924,
+        "max_applied_duty": 0.1832449941620476,
+        "floor_slip_rms_mps": 1.3844336025714635e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.011746553006473755,
+          0.009230566910379257
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          -4.6287662440982507e-05,
+          -0.00017433937919858722,
+          4.262267347685403e-06
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          1.559632581639441e-08,
+          -2.833542421918348e-07,
+          1.6539488045440636e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0011920221687540754,
+        "imu_noise": {
+          "tilt_sd_deg": 0.0,
+          "gyro_sd_rad_s": 0.0,
+          "accel_sd_mps2": 0.0,
+          "seed": 0
+        },
+        "pauses": [
+          {
+            "start_s": 87.75,
+            "resume_s": 97.75,
+            "target_heading_deg": -90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.910999999999946,
+            "drift_m": 0.0011085465835712716
+          },
+          {
+            "start_s": 193.75,
+            "resume_s": 203.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.908999999999947,
+            "drift_m": 0.000857444150684775
+          },
+          {
+            "start_s": 299.75,
+            "resume_s": 309.75,
+            "target_heading_deg": -90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.914999999999944,
+            "drift_m": 0.0017769040661687104
+          },
+          {
+            "start_s": 405.75,
+            "resume_s": 415.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.945999999999927,
+            "drift_m": 0.000829487930972611
+          },
+          {
+            "start_s": 511.75,
+            "resume_s": 521.75,
+            "target_heading_deg": -90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.925999999999938,
+            "drift_m": 0.0015863544141674034
+          },
+          {
+            "start_s": 617.75,
+            "resume_s": 627.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.865999999999971,
+            "drift_m": 0.0007654878202597332
+          },
+          {
+            "start_s": 723.75,
+            "resume_s": 733.75,
+            "target_heading_deg": -90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 9.896999999999954,
+            "drift_m": 0.0014461201193463273
+          }
+        ]
+      }
+    },
+    {
+      "name": "noisy-left",
+      "command": "python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 --turns 8 --pause-between-turns 10 --hold-seconds 60 --turn left --dt .001 --imu-noise .03 .003 .012 --noise-seed 576644 --out ./noisy-left",
+      "report": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 600,
+          "mass_kg": 1.45,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 910.75,
+        "hold_s": 910.75,
+        "reason": "window_complete",
+        "course_path_m": 7.695,
+        "turn_count": 8,
+        "target_heading_deg": 0.0,
+        "heading_deg": 4.726603034846594,
+        "distance_m": 7.948524877224166,
+        "signed_forward_m": 7.660150754381762,
+        "peak_path_error_m": 0.08081293326948681,
+        "brake_s": 844.75,
+        "stop_s": 850.75,
+        "terminal_quiet_s": 0.07600000000000005,
+        "stop_drift_m": 0.009012173662951642,
+        "max_applied_duty": 0.23,
+        "floor_slip_rms_mps": 2.891716038785099e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.011969787141599792,
+          0.009042339969350891
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.03,
+          "gyro_sd_rad_s": 0.003,
+          "accel_sd_mps2": 0.012,
+          "seed": 576644
+        },
+        "pauses": [
+          {
+            "start_s": 87.75,
+            "resume_s": 97.75,
+            "target_heading_deg": 90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.18000000000000013,
+            "drift_m": 0.0005837822019768955
+          },
+          {
+            "start_s": 193.75,
+            "resume_s": 203.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.003,
+            "drift_m": 0.0026474438971348657
+          },
+          {
+            "start_s": 299.75,
+            "resume_s": 309.75,
+            "target_heading_deg": 90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.005,
+            "drift_m": 0.0024400275734973702
+          },
+          {
+            "start_s": 405.75,
+            "resume_s": 415.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.025000000000000015,
+            "drift_m": 0.002098355458175411
+          },
+          {
+            "start_s": 511.75,
+            "resume_s": 521.75,
+            "target_heading_deg": 90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.0,
+            "drift_m": 0.0038235442176261865
+          },
+          {
+            "start_s": 617.75,
+            "resume_s": 627.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.0,
+            "drift_m": 0.0031748286191274166
+          },
+          {
+            "start_s": 723.75,
+            "resume_s": 733.75,
+            "target_heading_deg": 90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.0,
+            "drift_m": 0.002431451224428902
+          }
+        ]
+      }
+    },
+    {
+      "name": "noisy-right",
+      "command": "python -m sim.mujoco.ball_course --diameter 600 --mass 1.45 --turns 8 --pause-between-turns 10 --hold-seconds 60 --turn right --dt .0005 --imu-noise .03 .003 .012 --noise-seed 576651 --out ./noisy-right",
+      "report": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 600,
+          "mass_kg": 1.45,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.0005,
+        "duration_s": 910.75,
+        "hold_s": 910.75,
+        "reason": "window_complete",
+        "course_path_m": 7.695,
+        "turn_count": 8,
+        "target_heading_deg": 0.0,
+        "heading_deg": -0.857877584923318,
+        "distance_m": 7.832421480499127,
+        "signed_forward_m": 7.553959909196046,
+        "peak_path_error_m": 0.1317389626276001,
+        "brake_s": 844.75,
+        "stop_s": 850.75,
+        "terminal_quiet_s": 0.0,
+        "stop_drift_m": 0.0050724708681294355,
+        "max_applied_duty": 0.23,
+        "floor_slip_rms_mps": 2.9209887556817322e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.01185935440158006,
+          0.008886309726859758
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          -4.6287662440982507e-05,
+          -0.00017433937919858722,
+          4.262267347685403e-06
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          1.559632581639441e-08,
+          -2.833542421918348e-07,
+          1.6539488045440636e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0011920221687540754,
+        "imu_noise": {
+          "tilt_sd_deg": 0.03,
+          "gyro_sd_rad_s": 0.003,
+          "accel_sd_mps2": 0.012,
+          "seed": 576651
+        },
+        "pauses": [
+          {
+            "start_s": 87.75,
+            "resume_s": 97.75,
+            "target_heading_deg": -90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.0,
+            "drift_m": 0.002730673415077269
+          },
+          {
+            "start_s": 193.75,
+            "resume_s": 203.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.035000000000000024,
+            "drift_m": 0.002610388208139146
+          },
+          {
+            "start_s": 299.75,
+            "resume_s": 309.75,
+            "target_heading_deg": -90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.009000000000000001,
+            "drift_m": 0.0034794406838648973
+          },
+          {
+            "start_s": 405.75,
+            "resume_s": 415.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.011000000000000003,
+            "drift_m": 0.0017921613678776641
+          },
+          {
+            "start_s": 511.75,
+            "resume_s": 521.75,
+            "target_heading_deg": -90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.004,
+            "drift_m": 0.002366816749355851
+          },
+          {
+            "start_s": 617.75,
+            "resume_s": 627.75,
+            "target_heading_deg": 0.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.05600000000000004,
+            "drift_m": 0.0037698516791308347
+          },
+          {
+            "start_s": 723.75,
+            "resume_s": 733.75,
+            "target_heading_deg": -90.0,
+            "hold_s": 9.999999999999897,
+            "terminal_quiet_s": 0.057000000000000044,
+            "drift_m": 0.001742263193112944
+          }
+        ]
+      }
+    }
+  ]
+}

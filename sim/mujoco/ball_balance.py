@@ -16,6 +16,7 @@ from scipy.spatial.transform import Rotation
 from openmbot.model import mbot2_spec as spec
 from openmbot.model.mass_properties import ASSEMBLED
 from sim.mujoco.drive import MotorPlant, ShieldDrive
+from sim.mujoco.ball_ribs import TEXTURE_NAME, paint_bands
 from sim.mujoco.robot_model import node, stock_model
 
 
@@ -49,6 +50,7 @@ class Ball:
     floor_solref: tuple[float, float] | None = None
     tire_solref: tuple[float, float] | None = None
     caster_solref: tuple[float, float] | None = None
+    axis_scale: tuple[float, float, float] | None = None
 
     def __post_init__(self):
         parameters = (self.contact_time_s, self.contact_damping_ratio)
@@ -59,24 +61,39 @@ class Ball:
         _validate_solref(self.floor_solref, "floor_solref")
         _validate_solref(self.tire_solref, "tire_solref")
         _validate_solref(self.caster_solref, "caster_solref")
+        if self.axis_scale is not None:
+            if len(self.axis_scale) != 3 or not all(math.isfinite(x) and x > 0. for x in self.axis_scale):
+                raise ValueError("Ball axis scales must be three finite positive values")
+            object.__setattr__(self, "axis_scale", tuple(self.axis_scale))
 
     @property
     def radius(self):
         return self.diameter_mm / 2000.
 
 
-def sphere_model(ball, dt=.001, *, visuals=False):
-    """Add an isotropic, free sphere to the stock model without modifying the robot."""
+def sphere_model(ball, dt=.001, *, visuals=False, paint_ribs=False):
+    """Add a free ball to the stock model without modifying the robot."""
     stock_xml, assets = stock_model(dt=dt, visuals=visuals, tire_segments=ball.tire_segments)
     root = ET.fromstring(stock_xml)
     world = root.find("worldbody")
     radius = ball.radius
     body = node(world, "body", name="sphere", pos=(0, 0, radius))
     node(body, "freejoint", name="sphere_free")
-    inertia = ball.inertia_factor * ball.mass_kg * radius**2
-    node(body, "inertial", pos=(0, 0, 0), mass=ball.mass_kg, diaginertia=(inertia,) * 3)
-    node(body, "geom", type="sphere", name="ball", size=radius, contype=4, conaffinity=2,
-         group=0, rgba=(.73, .32, .13, 1.))
+    inertia = (ball.inertia_factor * ball.mass_kg * radius**2,) * 3
+    geom_type, size = "sphere", radius
+    if ball.axis_scale is not None:
+        squared = np.square(ball.axis_scale)
+        inertia = .5 * inertia[0] * (sum(squared) - squared)
+        geom_type, size = "ellipsoid", tuple(radius * np.asarray(ball.axis_scale))
+    node(body, "inertial", pos=(0, 0, 0), mass=ball.mass_kg, diaginertia=tuple(inertia))
+    ball_geom = node(body, "geom", type=geom_type, name="ball", size=size, contype=4,
+                     conaffinity=2, group=0, rgba=(.73, .32, .13, 1.))
+    if paint_ribs:
+        asset = root.find("asset")
+        node(asset, "texture", name=TEXTURE_NAME, type="2d", builtin="flat", width=16, height=1536)
+        node(asset, "material", name=TEXTURE_NAME, texture=TEXTURE_NAME, rgba=(1, 1, 1, 1))
+        ball_geom.set("material", TEXTURE_NAME)
+        ball_geom.set("rgba", "1 1 1 1")
     pairs = node(root, "contact")
     default_solref = (ball.contact_time_s, ball.contact_damping_ratio)
     solrefs = (
@@ -92,12 +109,19 @@ def sphere_model(ball, dt=.001, *, visuals=False):
         node(pairs, "pair", geom1="ball", geom2=geom, condim=6,
              friction=(friction, friction, .001, .00005, .00005),
              solref=solref)
-    return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets)
+    model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets)
+    if paint_ribs:
+        paint_bands(model)
+    return model
 
 
 class Trial:
-    def __init__(self, ball, dt=.001, *, visuals=False):
+    def __init__(self, ball, dt=.001, *, visuals=False, ball_phase_deg=(0., 0., 0.)):
         self.ball = ball
+        if len(ball_phase_deg) != 3 or not all(map(math.isfinite, ball_phase_deg)):
+            raise ValueError("Ball phase must contain three finite Euler angles")
+        self.ball_phase = Rotation.from_euler("xyz", ball_phase_deg, degrees=True)
+        self.ball_axes = ball.radius * np.asarray(ball.axis_scale or (1., 1., 1.))
         self.model = sphere_model(ball, dt, visuals=visuals)
         self.data = mujoco.MjData(self.model)
         self.chassis = self.model.body("chassis").id
@@ -121,11 +145,20 @@ class Trial:
     def gap(self, geom):
         return float(mujoco.mj_geomDistance(self.model, self.data, geom, self.ball_geom, 10., None))
 
+    def floor_arm(self, attitude):
+        """Return the offset from the ball center to its lowest undeformed point."""
+        axes = getattr(self, "ball_axes", self.ball.radius * np.asarray(self.ball.axis_scale or (1., 1., 1.)))
+        up_local = attitude.as_matrix()[2]
+        reach = np.linalg.norm(axes * up_local)
+        return attitude.apply(-np.square(axes) * up_local / reach)
+
     def _find_start(self):
         """Touch three registered support geoms, then align the gravity line."""
         axle = self.base_qpos
         sphere = self.ball_qpos
+        ball_phase = getattr(self, "ball_phase", Rotation.identity())
         self.data.qpos[axle:axle + 3] = 0.
+        self.data.qpos[sphere+3:sphere+7] = ball_phase.as_quat(scalar_first=True)
         radius = self.ball.radius
         reach = spec.WHEEL_RADIUS_M + math.sqrt(max(radius**2 - .049**2, 0.))
 
@@ -140,18 +173,25 @@ class Trial:
         center = fit.x
         from_center = np.asarray(ASSEMBLED.centroid_m) - center
         axis = np.cross(from_center, (0., 0., 1.))
-        angle = math.atan2(np.linalg.norm(axis), from_center[2])
-        attitude = Rotation.from_rotvec(axis * (angle / np.linalg.norm(axis)))
-        ball_world = np.array((0., 0., radius + CONTACT_GAP))
+        axis_norm = np.linalg.norm(axis)
+        angle = math.atan2(axis_norm, from_center[2])
+        attitude = Rotation.from_rotvec(axis * (angle / axis_norm)) if axis_norm else Rotation.identity()
+        ball_attitude = ball_phase
+        floor_reach = radius
+        if self.ball.axis_scale is not None:
+            ball_attitude = attitude * ball_attitude
+            floor_reach = -float(self.floor_arm(ball_attitude)[2])
+        ball_world = np.array((0., 0., floor_reach + CONTACT_GAP))
         self.data.qpos[axle:axle + 7] = (
             *list(ball_world - attitude.apply(center)), *attitude.as_quat(scalar_first=True),
         )
         self.data.qpos[sphere:sphere + 3] = ball_world
+        self.data.qpos[sphere+3:sphere+7] = ball_attitude.as_quat(scalar_first=True)
         mujoco.mj_forward(self.model, self.data)
         return center, self.data.qpos.copy()
 
-    def reset(self, *, roll_deg=0., pitch_deg=0.):
-        """Apply a single initial perturbation about the sphere center and release."""
+    def reset(self, *, roll_deg=0., pitch_deg=0., ball_velocity_xy=(0., 0.)):
+        """Set the chassis lean and independent floor-relative ball motion at release."""
         mujoco.mj_resetData(self.model, self.data)
         self.data.qpos[:] = self.stationary
         if roll_deg or pitch_deg:
@@ -161,6 +201,17 @@ class Trial:
             perturbed = Rotation.from_euler("xy", (roll_deg, -pitch_deg), degrees=True) * initial
             self.data.qpos[axle:axle+3] = self.stationary[sphere:sphere+3] - perturbed.apply(self.sphere_in_axle)
             self.data.qpos[axle+3:axle+7] = perturbed.as_quat(scalar_first=True)
+        if len(ball_velocity_xy) != 2 or not all(map(math.isfinite, ball_velocity_xy)):
+            raise ValueError("Ball velocity must contain two finite horizontal components")
+        vx, vy = ball_velocity_xy
+        if vx or vy:
+            orientation = Rotation.from_quat(self.data.qpos[self.ball_qpos+3:self.ball_qpos+7], scalar_first=True)
+            floor_arm = self.floor_arm(orientation)
+            floor_reach = -floor_arm[2]
+            omega = np.array((-vy / floor_reach, vx / floor_reach, 0.))
+            ball_rate = int(self.model.joint("sphere_free").dofadr[0])
+            self.data.qvel[ball_rate:ball_rate+3] = (vx, vy, -np.cross(omega, floor_arm)[2])
+            self.data.qvel[ball_rate+3:ball_rate+6] = orientation.inv().apply(omega)
         self.drive.reset(self.data.qpos[self.wheel_angles])
         mujoco.mj_forward(self.model, self.data)
 
@@ -176,6 +227,9 @@ class Trial:
             support = next((name for name in contact["parts"] if name in SUPPORTS), None)
             if "ball" in contact["parts"] and support is not None:
                 radial = np.asarray(contact["point_m"]) - self.data.xpos[self.sphere]
+                if self.ball.axis_scale is not None:
+                    frame = self.data.xmat[self.sphere].reshape(3, 3)
+                    radial = frame @ (frame.T @ radial / np.square(self.ball_axes))
                 normals.append(radial / np.linalg.norm(radial))
                 support_names.append(support)
         residual = None

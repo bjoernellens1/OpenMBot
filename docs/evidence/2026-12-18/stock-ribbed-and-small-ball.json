@@ -1,0 +1,2104 @@
+{
+  "scope": "Native MuJoCo screens for a minimally sized sphere, sports-ball-sized models, and a 450 mm gym-ball texture comparison.",
+  "small_ball": {
+    "reproduce": "PYTHONPATH=. python docs/evidence/2026-12-18/probe_small_ball.py --out ./small-ball-probe.json",
+    "initial_geometry_mm": {
+      "48": {
+        "158": -0.2809646209386424,
+        "159": -0.13543502783783246,
+        "160": 0.007457593123025297,
+        "161": 0.14779461196166854,
+        "162": 0.2856525918351477
+      },
+      "384": {
+        "158": -0.22067896196900638,
+        "159": -0.07541684844858398,
+        "160": 0.06719354667304722,
+        "161": 0.20723393097069054,
+        "162": 0.3447920722933484
+      }
+    },
+    "minimum_initial_clear_diameter_mm": {
+      "48": 160,
+      "384": 160
+    },
+    "minimum_clear_three_contact_release_s": {
+      "160": {
+        "0.006": 0.034,
+        "0.072": 0.011
+      },
+      "161": {
+        "0.006": 0.574,
+        "0.072": 0.021
+      },
+      "162": {
+        "0.006": 0.572,
+        "0.072": 0.028
+      },
+      "163": {
+        "0.006": 0.567,
+        "0.072": 0.034
+      },
+      "164": {
+        "0.006": 0.561,
+        "0.072": 0.039
+      },
+      "165": {
+        "0.006": 0.559,
+        "0.072": 0.044
+      },
+      "166": {
+        "0.006": 0.556,
+        "0.072": 0.05
+      },
+      "167": {
+        "0.006": 0.553,
+        "0.072": 0.057
+      },
+      "168": {
+        "0.006": 0.55,
+        "0.072": 0.064
+      },
+      "169": {
+        "0.006": 0.545,
+        "0.072": 0.077
+      },
+      "170": {
+        "0.006": 0.543,
+        "0.072": 0.517
+      },
+      "175": {
+        "0.006": 0.515,
+        "0.072": 0.505
+      },
+      "185": {
+        "0.006": 0.502,
+        "0.072": 0.501
+      },
+      "200": {
+        "0.006": 0.519,
+        "0.072": 0.526
+      },
+      "220": {
+        "0.006": 0.61,
+        "0.072": 0.643
+      },
+      "240": {
+        "0.006": 0.586,
+        "0.072": 0.605
+      }
+    },
+    "trials": [
+      {
+        "diameter_mm": 160,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": -6.003445619892633e-06,
+            "first_ball_chassis_contact": {
+              "time_s": 0.03400000000000002,
+              "clearance_m": -1.715526063983397e-07,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 1.413999999999955,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.413999999999955
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": -5.771938365331519e-06,
+            "first_ball_chassis_contact": {
+              "time_s": 0.03400000000000002,
+              "clearance_m": -5.5220981454162654e-08,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.8260000000000006,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8260000000000006
+          }
+        ]
+      },
+      {
+        "diameter_mm": 160,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": -6.000865433106184e-06,
+            "first_ball_chassis_contact": {
+              "time_s": 0.03400000000000002,
+              "clearance_m": -1.4078148018181746e-07,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": null,
+            "tracked_s": 1.4999999999998903
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": -5.774813740241913e-06,
+            "first_ball_chassis_contact": {
+              "time_s": 0.03400000000000002,
+              "clearance_m": -2.6920604204172527e-08,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.8199999999999651,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8199999999999651
+          }
+        ]
+      },
+      {
+        "diameter_mm": 160,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": -4.0543490646693936e-07,
+            "first_ball_chassis_contact": {
+              "time_s": 0.011000000000000003,
+              "clearance_m": -4.0543490646693936e-07,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.011000000000000003,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 0.011000000000000003
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": -4.839809050610766e-07,
+            "first_ball_chassis_contact": {
+              "time_s": 0.011000000000000003,
+              "clearance_m": -4.839809050610766e-07,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.011000000000000003,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 0.011000000000000003
+          }
+        ]
+      },
+      {
+        "diameter_mm": 160,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": -8.20573763708754e-06,
+            "first_ball_chassis_contact": {
+              "time_s": 0.012000000000000007,
+              "clearance_m": -8.20573763708754e-06,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.012000000000000007,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 0.012000000000000007
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": -8.289841335273884e-06,
+            "first_ball_chassis_contact": {
+              "time_s": 0.012000000000000007,
+              "clearance_m": -8.289841335273884e-06,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.012000000000000007,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 0.012000000000000007
+          }
+        ]
+      },
+      {
+        "diameter_mm": 161,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.00012812888264804312,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 1.2729999999999706,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 1.0839999999999914,
+              "support": [
+                "caster_contact",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.2729999999999706
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.0001281800374354769,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.7610000000000006,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5740000000000004,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.7610000000000006
+          }
+        ]
+      },
+      {
+        "diameter_mm": 161,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.0001281266645425938,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 1.2729999999999153,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 1.0839999999999361,
+              "support": [
+                "caster_contact",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.2729999999999153
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.00012818032253285316,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.7619999999999715,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5819999999999913,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.7619999999999715
+          }
+        ]
+      },
+      {
+        "diameter_mm": 161,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": -1.1446569978285082e-05,
+            "first_ball_chassis_contact": {
+              "time_s": 0.02100000000000001,
+              "clearance_m": -1.1446569978285082e-05,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.02100000000000001,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 0.02100000000000001
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": -1.1697821597558833e-05,
+            "first_ball_chassis_contact": {
+              "time_s": 0.02100000000000001,
+              "clearance_m": -1.1697821597558833e-05,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.02100000000000001,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 0.02100000000000001
+          }
+        ]
+      },
+      {
+        "diameter_mm": 161,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": -5.972964492909072e-06,
+            "first_ball_chassis_contact": {
+              "time_s": 0.021000000000000015,
+              "clearance_m": -5.972964492909072e-06,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.021000000000000015,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 0.021000000000000015
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": -6.218408631020189e-06,
+            "first_ball_chassis_contact": {
+              "time_s": 0.021000000000000015,
+              "clearance_m": -6.218408631020189e-06,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.021000000000000015,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 0.021000000000000015
+          }
+        ]
+      },
+      {
+        "diameter_mm": 169,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.0011701505198748324,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": null,
+            "tracked_s": 1.4999999999999456
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.0011704099042655763,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.7430000000000005,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5470000000000004,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.7430000000000005
+          }
+        ]
+      },
+      {
+        "diameter_mm": 169,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.0011701557370852045,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": null,
+            "tracked_s": 1.4999999999998903
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.0011704539083578352,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.7429999999999736,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5449999999999954,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.7429999999999736
+          }
+        ]
+      },
+      {
+        "diameter_mm": 169,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": -2.673246136769558e-05,
+            "first_ball_chassis_contact": {
+              "time_s": 0.07700000000000005,
+              "clearance_m": -4.007539332051557e-06,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.8350000000000006,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8350000000000006
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": -2.6755243359599667e-05,
+            "first_ball_chassis_contact": {
+              "time_s": 0.07700000000000005,
+              "clearance_m": -4.314177805414543e-06,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.5580000000000004,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.5580000000000004
+          }
+        ]
+      },
+      {
+        "diameter_mm": 169,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": -2.7743612772468396e-05,
+            "first_ball_chassis_contact": {
+              "time_s": 0.07700000000000005,
+              "clearance_m": -2.1075714774637655e-06,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.8339999999999635,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8339999999999635
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": -2.7750021494715726e-05,
+            "first_ball_chassis_contact": {
+              "time_s": 0.07700000000000005,
+              "clearance_m": -2.425111628789889e-06,
+              "part": "deck"
+            },
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 0.5589999999999938,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.5589999999999938
+          }
+        ]
+      },
+      {
+        "diameter_mm": 170,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.0012908227264367828,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 1.3849999999999583,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.4999999999999456
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.0012911580381066712,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.7420000000000005,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5450000000000004,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.7420000000000005
+          }
+        ]
+      },
+      {
+        "diameter_mm": 170,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.0012908275317177476,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 1.3979999999999015,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.4999999999998903
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.001291162919226846,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.7429999999999736,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5429999999999956,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.7429999999999736
+          }
+        ]
+      },
+      {
+        "diameter_mm": 170,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 8.055813732325834e-05,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 1.0179999999999987,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.8650000000000007,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.0179999999999987
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 8.062473671349712e-05,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.6680000000000005,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5170000000000003,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.6680000000000005
+          }
+        ]
+      },
+      {
+        "diameter_mm": 170,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 7.921061555950237e-05,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 1.0149999999999437,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.8619999999999605,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.0149999999999437
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 7.927854080469476e-05,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.6689999999999817,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5169999999999985,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.6689999999999817
+          }
+        ]
+      },
+      {
+        "diameter_mm": 220,
+        "mass_kg": 0.43,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.005591296679113705,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 1.3179999999999656,
+              "support": [
+                "caster_contact"
+              ]
+            },
+            "tracked_s": 1.4999999999999456
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.005591469096481269,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.8600000000000007,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.6120000000000004,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8600000000000007
+          }
+        ]
+      },
+      {
+        "diameter_mm": 220,
+        "mass_kg": 0.43,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.005591293904255709,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 1.329999999999909,
+              "support": [
+                "caster_contact",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.4999999999998903
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.005591501667404186,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.8599999999999607,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.6099999999999882,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8599999999999607
+          }
+        ]
+      },
+      {
+        "diameter_mm": 220,
+        "mass_kg": 0.43,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.00459725536732844,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": null,
+            "tracked_s": 1.4999999999999456
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.0045975847019347205,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.8380000000000006,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.6430000000000005,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8380000000000006
+          }
+        ]
+      },
+      {
+        "diameter_mm": 220,
+        "mass_kg": 0.43,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.004596272799512871,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": null,
+            "tracked_s": 1.4999999999998903
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.004596625410011448,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.838999999999963,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.6429999999999846,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.838999999999963
+          }
+        ]
+      },
+      {
+        "diameter_mm": 240,
+        "mass_kg": 0.62,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.006720625097103389,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": null,
+            "tracked_s": 1.4999999999999456
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.0067208496089501135,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.8580000000000007,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.5860000000000004,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8580000000000007
+          }
+        ]
+      },
+      {
+        "diameter_mm": 240,
+        "mass_kg": 0.62,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.006720628593854416,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": null,
+            "tracked_s": 1.4999999999998903
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.006720855465074366,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.8579999999999609,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.6039999999999889,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8579999999999609
+          }
+        ]
+      },
+      {
+        "diameter_mm": 240,
+        "mass_kg": 0.62,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.001,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.0058221903891557125,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 1.405999999999956,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.4999999999999456
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.005822546855376282,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.8190000000000006,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.6050000000000004,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8190000000000006
+          }
+        ]
+      },
+      {
+        "diameter_mm": 240,
+        "mass_kg": 0.62,
+        "inertia_factor": 0.6666666666666666,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384,
+        "dt_s": 0.0005,
+        "releases": [
+          {
+            "tilt_deg": [
+              0.0,
+              0.0
+            ],
+            "minimum_clearance_m": 0.00582142297433727,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": null,
+            "first_support_loss": {
+              "time_s": 1.4049999999999008,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 1.4999999999998903
+          },
+          {
+            "tilt_deg": [
+              0.44,
+              -0.33
+            ],
+            "minimum_clearance_m": 0.005821768777379138,
+            "first_ball_chassis_contact": null,
+            "first_robot_floor_contact": {
+              "time_s": 0.8189999999999652,
+              "parts": [
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_right"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ],
+                [
+                  "floor",
+                  "side_plate_left"
+                ]
+              ]
+            },
+            "first_support_loss": {
+              "time_s": 0.6049999999999888,
+              "support": [
+                "left_tread",
+                "right_tread"
+              ]
+            },
+            "tracked_s": 0.8189999999999652
+          }
+        ]
+      }
+    ],
+    "result": "160 mm was the first clear initial pose. The 161 mm firm-contact model and 170 mm compliant model were the first to retain three support contacts and clear the deck for at least 0.5 seconds in every release. This is a simulated passive release screen at 1 and 0.5 ms, not a balance result."
+  },
+  "transferred_course_controller": {
+    "170-mm-compliant": {
+      "mujoco": "3.14.0",
+      "ball": {
+        "diameter_mm": 170,
+        "mass_kg": 0.35,
+        "inertia_factor": 0.6666666666666666,
+        "tire_friction": 0.7,
+        "caster_friction": 0.4,
+        "ground_friction": 0.7,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384
+      },
+      "physics_step_s": 0.001,
+      "duration_s": 156.27777777777777,
+      "hold_s": 0.9560000000000001,
+      "reason": "driven_tire_liftoff",
+      "course_path_m": 1.18,
+      "turn_count": 1,
+      "target_heading_deg": -90.0,
+      "heading_deg": 4.03341630322955,
+      "distance_m": 0.06804651329809056,
+      "signed_forward_m": -0.03956350392127279,
+      "peak_path_error_m": 0.039621088628688954,
+      "brake_s": 120.27777777777779,
+      "stop_s": 126.27777777777779,
+      "terminal_quiet_s": 0.0,
+      "stop_drift_m": 0.0,
+      "max_applied_duty": 0.23,
+      "floor_slip_rms_mps": 0.0023715629425089695,
+      "commanded_speeds_mps": [
+        0.012,
+        0.009
+      ],
+      "measured_median_speeds_mps": [
+        null,
+        null
+      ],
+      "injected_accel_bias_mps2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "estimated_accel_bias_mps2": [
+        3.1049621879703095e-05,
+        6.128026578002155e-05,
+        5.663552924869485e-07
+      ],
+      "post_calibration_drift_mps2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "injected_gyro_bias_rad_s": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "estimated_gyro_bias_rad_s": [
+        2.402724175928526e-08,
+        -1.1326548412311405e-07,
+        1.707655521451008e-06
+      ],
+      "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+      "imu_noise": {
+        "tilt_sd_deg": 0.0,
+        "gyro_sd_rad_s": 0.0,
+        "accel_sd_mps2": 0.0,
+        "seed": 0
+      }
+    },
+    "football-220-mm": {
+      "mujoco": "3.14.0",
+      "ball": {
+        "diameter_mm": 220,
+        "mass_kg": 0.43,
+        "inertia_factor": 0.6666666666666666,
+        "tire_friction": 0.7,
+        "caster_friction": 0.4,
+        "ground_friction": 0.7,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384
+      },
+      "physics_step_s": 0.001,
+      "duration_s": 156.27777777777777,
+      "hold_s": 2.154,
+      "reason": "driven_tire_liftoff",
+      "course_path_m": 1.18,
+      "turn_count": 1,
+      "target_heading_deg": -90.0,
+      "heading_deg": 63.74037074920219,
+      "distance_m": 0.07507996284753035,
+      "signed_forward_m": -0.04416266348907224,
+      "peak_path_error_m": 0.04707558917347164,
+      "brake_s": 120.27777777777779,
+      "stop_s": 126.27777777777779,
+      "terminal_quiet_s": 0.0,
+      "stop_drift_m": 0.0,
+      "max_applied_duty": 0.23,
+      "floor_slip_rms_mps": 0.0001989585260379438,
+      "commanded_speeds_mps": [
+        0.012,
+        0.009
+      ],
+      "measured_median_speeds_mps": [
+        null,
+        null
+      ],
+      "injected_accel_bias_mps2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "estimated_accel_bias_mps2": [
+        3.1049621879703095e-05,
+        6.128026578002155e-05,
+        5.663552924869485e-07
+      ],
+      "post_calibration_drift_mps2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "injected_gyro_bias_rad_s": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "estimated_gyro_bias_rad_s": [
+        2.402724175928526e-08,
+        -1.1326548412311405e-07,
+        1.707655521451008e-06
+      ],
+      "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+      "imu_noise": {
+        "tilt_sd_deg": 0.0,
+        "gyro_sd_rad_s": 0.0,
+        "accel_sd_mps2": 0.0,
+        "seed": 0
+      }
+    },
+    "basketball-240-mm": {
+      "mujoco": "3.14.0",
+      "ball": {
+        "diameter_mm": 240,
+        "mass_kg": 0.62,
+        "inertia_factor": 0.6666666666666666,
+        "tire_friction": 0.7,
+        "caster_friction": 0.4,
+        "ground_friction": 0.7,
+        "contact_time_s": 0.006,
+        "contact_damping_ratio": 1.0,
+        "tire_segments": 384
+      },
+      "physics_step_s": 0.001,
+      "duration_s": 156.27777777777777,
+      "hold_s": 2.507,
+      "reason": "driven_tire_liftoff",
+      "course_path_m": 1.18,
+      "turn_count": 1,
+      "target_heading_deg": -90.0,
+      "heading_deg": 116.98472130376678,
+      "distance_m": 0.05711144232092118,
+      "signed_forward_m": -0.0012515913006791908,
+      "peak_path_error_m": 0.024569967469419793,
+      "brake_s": 120.27777777777779,
+      "stop_s": 126.27777777777779,
+      "terminal_quiet_s": 0.0,
+      "stop_drift_m": 0.0,
+      "max_applied_duty": 0.23,
+      "floor_slip_rms_mps": 0.00018418241292048962,
+      "commanded_speeds_mps": [
+        0.012,
+        0.009
+      ],
+      "measured_median_speeds_mps": [
+        null,
+        null
+      ],
+      "injected_accel_bias_mps2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "estimated_accel_bias_mps2": [
+        3.1049621879703095e-05,
+        6.128026578002155e-05,
+        5.663552924869485e-07
+      ],
+      "post_calibration_drift_mps2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "injected_gyro_bias_rad_s": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "estimated_gyro_bias_rad_s": [
+        2.402724175928526e-08,
+        -1.1326548412311405e-07,
+        1.707655521451008e-06
+      ],
+      "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+      "imu_noise": {
+        "tilt_sd_deg": 0.0,
+        "gyro_sd_rad_s": 0.0,
+        "accel_sd_mps2": 0.0,
+        "seed": 0
+      }
+    }
+  },
+  "gym_ball_course": {
+    "command": "python -m sim.mujoco.ball_course --out ./ribbed-35 --diameter 450 --mass 1.05 --turn right --rib-grip-variation .15 --rib-axis-deg 35 --trace",
+    "scope": "Vary the two tangential friction coefficients together by up to 15% above or below the smooth values according to the contact latitude. Use identical mass, inertia, compliance, stock controller and motor cap. The bands approximate grip variation with a spherical collision shape instead of measured protrusion heights or directional traction.",
+    "results": {
+      "gym-smooth": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 156.27777777777777,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "course_path_m": 1.18,
+        "turn_count": 1,
+        "target_heading_deg": -90.0,
+        "heading_deg": -90.42198001447612,
+        "distance_m": 1.1838937327080603,
+        "signed_forward_m": 1.1733993846396038,
+        "peak_path_error_m": 0.03869484222441442,
+        "brake_s": 120.27777777777779,
+        "stop_s": 126.27777777777779,
+        "terminal_quiet_s": 29.95700000001363,
+        "stop_drift_m": 0.0007221695066320947,
+        "max_applied_duty": 0.1613259711336273,
+        "floor_slip_rms_mps": 1.737918195436872e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.01156006052346169,
+          0.009125244696135383
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.0,
+          "gyro_sd_rad_s": 0.0,
+          "accel_sd_mps2": 0.0,
+          "seed": 0
+        }
+      },
+      "gym-ribbed-35": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 156.27777777777777,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "course_path_m": 1.18,
+        "turn_count": 1,
+        "target_heading_deg": -90.0,
+        "heading_deg": -90.02964917706555,
+        "distance_m": 1.1852364097536738,
+        "signed_forward_m": 1.17299484640519,
+        "peak_path_error_m": 0.03910190685537883,
+        "brake_s": 120.27777777777779,
+        "stop_s": 126.27777777777779,
+        "terminal_quiet_s": 29.953000000013624,
+        "stop_drift_m": 0.0012750720723040565,
+        "max_applied_duty": 0.15651824155817462,
+        "floor_slip_rms_mps": 1.759004861178564e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.011586258759739405,
+          0.009142254662220902
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.0,
+          "gyro_sd_rad_s": 0.0,
+          "accel_sd_mps2": 0.0,
+          "seed": 0
+        },
+        "gym_ball_ribs": {
+          "latitude_bands": 24,
+          "sliding_friction_variation": 0.15,
+          "initial_axis_tilt_deg": 35.0
+        }
+      },
+      "gym-ribbed-75": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 450,
+          "mass_kg": 1.05,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 156.27777777777777,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "course_path_m": 1.18,
+        "turn_count": 1,
+        "target_heading_deg": -90.0,
+        "heading_deg": -89.76120960991514,
+        "distance_m": 1.183817486022529,
+        "signed_forward_m": 1.1730967162192436,
+        "peak_path_error_m": 0.03847690177290483,
+        "brake_s": 120.27777777777779,
+        "stop_s": 126.27777777777779,
+        "terminal_quiet_s": 29.968000000013642,
+        "stop_drift_m": 0.001022077736020311,
+        "max_applied_duty": 0.15280029952743218,
+        "floor_slip_rms_mps": 1.7447627062377552e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.011589116063090004,
+          0.009109389706571725
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.0,
+          "gyro_sd_rad_s": 0.0,
+          "accel_sd_mps2": 0.0,
+          "seed": 0
+        },
+        "gym_ball_ribs": {
+          "latitude_bands": 24,
+          "sliding_friction_variation": 0.15,
+          "initial_axis_tilt_deg": 75.0
+        }
+      }
+    }
+  }
+}

@@ -133,6 +133,69 @@ def loaded_equilibrium(trial):
     return min(candidates, key=lambda candidate: candidate[0])[1]
 
 
+def preload_placement(trial):
+    """Fit contact compression at the prescribed chassis lean and ball phase."""
+    model, data = trial.model, trial.data
+    original = data.qpos.copy()
+    velocity = data.qvel.copy()
+    axle = trial.base_qpos
+    ball_z = trial.ball_qpos+2
+    sphere_rate = int(model.joint("sphere_free").dofadr[0])
+    scale = np.array((.004, .004, .004, .003))
+    force = np.zeros(6)
+    loads = np.zeros(len(trial.supports))
+    weights = np.full(model.nv, .05)
+    weights[:3] = 1.
+    weights[sphere_rate:sphere_rate+3] = 1.
+    before = support_signature(trial, force)
+
+    def place(parameters):
+        delta = scale * parameters
+        data.qpos[:] = original
+        data.qpos[axle:axle+3] += delta[:3]
+        data.qpos[ball_z] += delta[3]
+
+    def gap_residual(parameters, depth):
+        place(parameters)
+        mujoco.mj_kinematics(model, data)
+        gaps = [trial.gap(g) for g in trial.supports] + [data.qpos[ball_z]-original[ball_z]]
+        return np.asarray(gaps) - depth * np.array((1., 1., .52, .62))
+
+    def acceleration_residual(parameters):
+        place(parameters)
+        mujoco.mj_forward(model, data)
+        support_signature(trial, force, normal_loads=loads)
+        return np.r_[weights*data.qacc, np.maximum(0., .20-loads)*7., parameters*.04]
+
+    # Fit the loaded geometry at rest, then restore the requested release velocity.
+    data.qvel[:] = 0.
+    best_error = float("inf")
+    best = None
+    for depth in (-.0008, -.002, -.004):
+        bounds = (-2.5, 2.5)
+        start = least_squares(gap_residual, np.zeros(4), args=(depth,), bounds=bounds,
+                              diff_step=.0001, max_nfev=40).x
+        fit = least_squares(acceleration_residual, start, bounds=bounds, jac="3-point",
+                            max_nfev=90)
+        error = np.linalg.norm(acceleration_residual(fit.x))
+        if error < best_error and support_signature(trial, force) == 7:
+            best_error = error
+            best = fit.x
+    parameters = np.zeros(4) if best is None else best
+    place(parameters)
+    data.qvel[:] = velocity
+    mujoco.mj_forward(model, data)
+    after = support_signature(trial, force, normal_loads=loads)
+    return {
+        "fit_found": best is not None,
+        "as_placed_support": before,
+        "release_support": after,
+        "release_loads_n": loads.tolist(),
+        "chassis_shift_xyz_m": (scale[:3]*parameters[:3]).tolist(),
+        "ball_shift_z_m": float(scale[3]*parameters[3]),
+    }
+
+
 def imu_attitude(trial):
     up = trial.data.xmat[trial.chassis, 6:9]
     return np.array((np.arctan2(up[1], up[2]), np.arctan2(up[0], np.hypot(up[1], up[2]))))

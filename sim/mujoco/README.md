@@ -8,7 +8,7 @@ Sonar and quad-colour contacts use their STEP envelopes. The caster is a free
 ball joint. Render meshes carry neither inertia nor contact. The flat floor
 and upright start are the same in every episode.
 
-Install NumPy, MuJoCo, Trimesh and SciPy in the optional simulation environment.
+Install NumPy, MuJoCo 4.2.0, Trimesh and SciPy in the optional simulation environment.
 Install Gymnasium for the RL adapter and ffmpeg for video export.
 
 ## Calibration and limits
@@ -293,6 +293,313 @@ In seven uninterrupted replays at that resolution, both tested controllers
 kept both tyres supported for the course and the 30-second stop window.
 The best terminal steady interval was 0.78 seconds.
 [Tyre mesh convergence and course results](../../docs/evidence/2026-12-17/stock-ball-tread-convergence.json)
+
+#### Ribbed gym ball and smaller spheres
+
+```sh
+python -m sim.mujoco.ball_course --out /tmp/mbot-ribbed-course --turn right \
+  --rib-grip-variation .15 --rib-axis-deg 35 --trace
+```
+
+In native MuJoCo, the 24 latitude bands vary local sliding friction at the two
+tyres, caster and floor. The sphere keeps its smooth collision shape and
+compliant contact settings. The 15% variation is an experimental parameter.
+The smooth and two rib orientations each traveled 1.17 m along the sonar heading,
+turned right and ended with over 29.9 seconds of quiet balance.
+[Ribbed course video](../../docs/evidence/2026-12-18/stock-ribbed-gym-ball-course.mp4)
+
+The 160 mm sphere cleared the deck at initialization and touched it within
+34 ms of release. In the 350 g passive screen, 161 mm with firm contact and
+170 mm with compliant contact retained all three supports without chassis
+contact for at least 0.5 s across the tested releases. The 220 mm football and
+240 mm basketball proxies cleared the chassis at rest. The transferred
+gym-ball controller lost a driven tyre on both within 2.6 s.
+[Geometry and course reports](../../docs/evidence/2026-12-18/stock-ribbed-and-small-ball.json)
+
+#### Backflip on the inflatable ball
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_backflip.py \
+  --out /tmp/mbot-ball-backflip --objective launch --springier
+```
+
+In 4,608 native MuJoCo rollouts, no motor sequence completed an in-place
+backflip on the 450 or 600 mm ball. At the 23% duty cap, the best springier-ball
+attempt turned 103.5°, including 52.3° after leaving the ball. Full simulated
+duty reached an upside-down attitude on the way to the floor. Lower damping
+increased rebound in the 50 mm ball drop test from 3–4 mm to 14–21 mm.
+The tested contact model approximates local deformation. Landing stability
+remains a separate experiment after a full flip.
+[Screen results and commands](../../docs/evidence/2026-12-18/stock-ball-backflip-screen.json)
+· [Side-by-side replay](../../docs/evidence/2026-12-18/stock-ball-backflip-attempts.mp4)
+
+To search shorter launch windows, run the timing screen and use the case
+report to repeat a promising pulse with the same preload and with the pulse
+removed.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/screen_ball_flip_timing.py \
+  --out /tmp/mbot-flip-timing
+PYTHONPATH=. python docs/evidence/2026-12-18/audit_ball_flip_timing.py \
+  --case /tmp/mbot-flip-timing/case-05/timing.json --out /tmp/mbot-flip-audit.json
+```
+
+In the timed-hop replay on the low-damping 450 mm model, one final 20 ms
+command extended an existing push to 80 ms. The same preload without that
+command failed the launch criterion. The fine replay recorded 1.8 mm of
+upward center-of-mass travel and 8.3° of backward rotation over 24 ms
+airborne. This used the extrapolated full-duty motor model. The robot
+subsequently contacted the floor.
+[Timing and matched controls](../../docs/evidence/2026-12-18/stock-ball-timed-hop.json)
+· [Slow-motion hop](../../docs/evidence/2026-12-18/stock-ball-timed-hop.mp4)
+
+The post-pulse screen credited 84 upward launches in 15,535 rollouts.
+Refining the timing around two launch sequences produced hops at an 85%
+simulated duty cap on both diameters. The 600 mm leader rose 2.48 mm and turned
+7.3° during a 26 ms qualifying flight. Repeated fixed-period pumping did not
+produce a qualifying launch in 1,080 rollouts. No full backward flip passed
+the screen.
+[Post-pulse search and launch refinement](../../docs/evidence/2026-12-18/stock-ball-flip-timing-followup.json)
+
+#### Placement drift and a deformable shell
+
+```sh
+python -m sim.mujoco.ball_course --out /tmp/mbot-placement \
+  --ball-axis-scale 1.02 1 .980392 --ball-phase-deg 21 56 123 \
+  --ball-velocity-xy .020 -.010 --trace
+```
+
+The native placement sweep pairs a round ball with a volume-preserving
+ellipsoid at the same mass and diameter. It samples a shape orientation and
+an independent horizontal rolling velocity. With zero velocity, the
+ellipsoid can still roll under gravity because its floor contact sits off
+its centerline. The gyro and encoder controller uses the round-ball
+reference for both shapes. The semiaxis range is an experimental parameter.
+[Unpowered placement replay](../../docs/evidence/2026-12-18/stock-gym-ball-placement-drift.mp4)
+
+The parallel MJX oval-ball experiment uses the same ellipsoid, tyre meshes,
+mass and compliant contacts as the native bench. Its convex contact extension
+uses a single contact point and a local estimate of the penetration distance.
+The native verifier uses MuJoCo's standard collision solver. Both runs
+preload contact compression before release and sample ball phase, chassis
+lean and rolling speed independently of the policy's observations.
+
+```sh
+JAX_PLATFORMS=rocm XLA_PYTHON_CLIENT_PREALLOCATE=false python \
+  docs/evidence/2026-12-18/train_oval_ball_mjx.py \
+  --domain docs/evidence/2026-12-18/stock-inflatable-material-randomization.json \
+  --holdout docs/evidence/2026-12-18/stock-gym-ball-loaded-placement.json \
+  --out /tmp/mbot-oval-mjx
+```
+
+In six unpowered releases, the MJX and native ball centers agreed within
+0.35 mm at 200 ms. The first GPU-trained candidate extended median native
+tyre support from 1.69 s to 1.79 s while increasing heading error. All
+12 holdouts lost support before the 30 s mark.
+[First native transfer and contact measurements](../../docs/evidence/2026-12-18/stock-oval-mjx-first-transfer.json)
+· [Matched rolling-release replay](../../docs/evidence/2026-12-18/stock-oval-mjx-first-transfer.mp4)
+
+The five-generation survival-weighted run evaluated 720 GPU rollouts. Its
+native finalist lost support in every 30 s holdout. Scoring the same native
+candidate trajectories with position, heading and low motion selected a
+different controller. Its median peak heading excursion was 27.8° versus
+37.4° for the survival-selected controller. All holdouts lost support in
+both arms. Use `--pose-reward-fraction .85` to apply the stronger pose score
+to GPU training. A 288-rollout continuation with that score reduced the
+median native heading excursion from 41.8° to 23.9° relative to the original
+initializer. All 12 holdouts lost support before 30 s.
+[Reward comparison](../../docs/evidence/2026-12-18/stock-oval-hold-reward-followup.json)
+· [Paired GPU policy replay](../../docs/evidence/2026-12-18/stock-oval-mjx-pose-reward.mp4)
+
+A six-second MJX curriculum on 0.05–0.25% semiaxis variation still lost
+tyre support on all full-ovality native holdouts. The turn-and-return
+controller with pitch duty during the turn retained support in 3 of 12
+full-ovality releases for 30 s. All three missed the quiet-stop criterion.
+In the matched rolling witness, the ball's median speed over the final
+10 s was 0.74 mm/s and final heading was −2.5°, after a peak excursion
+of 15.5 cm.
+[Curriculum and capture measurements](../../docs/evidence/2026-12-18/stock-oval-curriculum-and-capture.json)
+· [Rolling-release recovery replay](../../docs/evidence/2026-12-18/stock-oval-rolling-turn-recovery.mp4)
+
+The pressurized shell fixture in MuJoCo 4.2 resolves deformation under a
+50 mm drop and under a separately loaded stock tyre. IPC treats the static
+floor. The moving tyre uses the constraint contact solver. Material
+stiffness, wall thickness and gauge pressure are assumed for this probe.
+[Shell drop video](../../docs/evidence/2026-12-18/stock-pressurized-shell-drop.mp4)
+· [Tyre load video](../../docs/evidence/2026-12-18/stock-tyre-loaded-shell.mp4)
+· [Solver and placement results](../../docs/evidence/2026-12-18/stock-ball-mujoco-420-placement.json)
+
+The coupled release fixture uses the stock robot and a 600 mm nominal
+pressurized shell. It fits the initial support against the settled surface
+and removes a virtual placement wrench over 320 ms. At nominal pressure,
+both driven tyres and the caster carried load before the release. Both
+tyres then stayed supported for the 0.78 s observation with zero fixture
+force. Added deformation damping reduced positive shell-to-robot contact
+work by 23% at both timesteps in the nominal pulse runs. Net interface work
+on the robot remained negative. The soft profile showed greater timestep
+sensitivity, and the caster did not carry initial load in every pressure
+profile. The pressure and membrane properties are simulated assumptions.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/release_pressurized_ball.py \
+  --pressure-pa 4000 --out /tmp/mbot-shell-release
+```
+
+The six-onset pulse screen compares each action against its unpowered
+release baseline in both damping arms. The damping-dependent change in
+chassis travel stayed below 0.1 mm at both timesteps in this screen.
+[Matched releases and timing screen](../../docs/evidence/2026-12-18/stock-pressurized-shell-robot-release.json)
+· [Coupled release video](../../docs/evidence/2026-12-18/stock-pressurized-shell-robot-release.mp4)
+
+After the placement wrench was fully removed, the native stock-sensor
+controller stayed supported for all four 30 s shell releases, including
+rolled starts and lateral disturbances. None met the quiet-hold criterion.
+The MJX policy trained on compliant oval balls fell in all four matched
+releases. The short pulse search selected a controller that fell in two
+holdouts and reached a quiet stop in zero.
+
+Two nominal-shell driving trials used the existing two-speed controller
+with signed 12° turns and a braking phase. The left-turn trial fell after
+8.23 s and 17.9 cm of shell-center displacement. The right-turn trial kept
+both tyres supported for 45 s, but finished at +9.0° for a −12° command and
+never met the quiet-hold criterion. The video shows the shell moving on a
+fixed floor grid. Each run retained the 23% duty cap.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/replay_pressurized_balance.py \
+  --course --seconds 45 --out /tmp/mbot-shell-course
+MUJOCO_GL=egl PYTHONPATH=. python docs/evidence/2026-12-18/render_pressurized_release.py \
+  /tmp/mbot-shell-course /tmp/mbot-shell-course.mp4 --course
+```
+
+[Closed-loop measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-closed-loop.json)
+· [Matched steering replay](../../docs/evidence/2026-12-18/stock-pressurized-shell-steering.mp4)
+
+A parallel native search tuned the stopped controller's velocity filter,
+encoder smoothing, and steering corrections using three 8 s training
+releases. The first training finalist retained both tyres across all four
+30 s holdouts. Median total time within the speed, heading, and yaw-rate
+tolerances increased from 2.50 s to 26.84 s. Those periods were intermittent.
+The longest quiet interval at the end of a run was 2.49 s, and peak drift
+ranged from 6.3 to 6.9 cm. The required 10 s continuous quiet and 5 cm drift
+limits were missed in each holdout.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_stop.py \
+  --out /tmp/mbot-shell-stop
+PYTHONPATH=. python docs/evidence/2026-12-18/replay_pressurized_balance.py \
+  --course --seconds 45 --stop-report /tmp/mbot-shell-stop/stop.json \
+  --out /tmp/mbot-shell-course-tuned
+```
+
+[Gain search and holdouts](../../docs/evidence/2026-12-18/stock-pressurized-shell-stop-gain-search.json)
+
+With these stop gains, both nominal steering replays stayed supported for
+45 s at the 0.5 ms step. The left trial finished at +10.6° for a +12° command.
+The right trial finished at +3.3° for a −12° command. The magnitudes of the
+measured forward speeds on the two plateaus stayed below 1.4 mm/s, versus
+commands of 12 and 9 mm/s. Moving the stop controller's position target
+also retained support in the two launch screens, with median forward speeds
+below 0.14 mm/s in magnitude. These runs did not qualify forward travel.
+[Tuned steering measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-tuned-steering.json)
+· [Tuned steering replay](../../docs/evidence/2026-12-18/stock-pressurized-shell-tuned-steering.mp4)
+· [Forward launch screens](../../docs/evidence/2026-12-18/stock-pressurized-shell-launch-screen.json)
+
+At a 0.25 ms step, both the original and the tuned controller fell in all
+four independent holdouts. Reusing the same loaded state at both timesteps
+still produced different nominal and firm outcomes, even with nearly the
+same contact loads on the first step after release. A separate preparation
+transferred the full robot weight to the shell before removing the position
+and attitude guide. The nominal and firm cases then retained support for
+eight seconds in all eight combinations of preparation and integration
+timestep. The soft, tilted case still fell at both integration timesteps.
+Drift in the surviving trials was 11.2–12.0 cm. The fixture applied zero
+force after release in every trial.
+
+When preparation and release used the same timestep, the nominal and firm
+cases kept both tyres supported for 30 s at both steps. Peak drift still
+exceeded 11 cm, and the longest quiet interval at the end of a run was
+0.64 s. The soft, tilted case fell again at both steps.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/compare_pressurized_timesteps.py \
+  --stop-report /tmp/mbot-shell-stop/stop.json --transfer-load \
+  --out /tmp/mbot-shell-load-transfer
+```
+
+[Timestep and placement comparison](../../docs/evidence/2026-12-18/stock-pressurized-shell-timestep-and-load-transfer.json)
+
+After guided weight transfer at nominal pressure, the ball moved about
+10.7 cm forward during the release and capture. The signed common-duty
+pulses changed the final displacement by at most 0.15 mm relative to the
+zero-pulse control at the same timestep. The position-target screen also
+showed little movement under a continuing command. In the 600 mm nominal
+reference, the common-duty gains on chassis and ball position sum to
+0.125 duty per metre. The gains on their forward velocities sum to 12.945
+duty per m/s. A launch screen retained the stopped controller's steering
+correction and varied a signed common-duty velocity reference. Both training
+releases completed with each of the five fractions. Median forward speed
+on the scored plateau was below 0.15 mm/s in magnitude.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_course.py \
+  --velocity --stop-report /tmp/mbot-shell-stop/stop.json \
+  --out /tmp/mbot-shell-velocity-launch
+```
+
+Increasing the shell mesh from 162 to 642 nodes changed both free rolling
+and closed-loop balance. An unloaded nominal shell exposed to a 0.2 N peak
+horizontal pulse translated 66.3 mm with 162 nodes and 3.6 mm with 642 nodes
+using IPC. The corresponding constraint-contact runs translated 58.5 mm
+and 6.7 mm. Mesh resolution affected both contact solvers. Under the robot,
+the 642-node shell fell after 5.60 s at a 0.5 ms step and 5.48 s at 0.25 ms,
+with peak roll over 45° in both cases. The coarse-shell tuning is sensitive
+to contact discretization.
+
+On the supported 162-node shell, full common-duty pulses reached the 23%
+limit and raised wheel speeds. One pulse ended about 17 mm ahead of its
+starting point, and the surviving runs settled within 0.18 mm of
+one another at each timestep. One long negative pulse caused a fall at
+the 0.25 ms step. Increasing common duty therefore produced a transient
+response without a repeatable step forward.
+
+```sh
+PYTHONPATH=. python docs/evidence/2026-12-18/probe_pressurized_floor_mobility.py \
+  --out /tmp/mbot-shell-floor
+PYTHONPATH=. python docs/evidence/2026-12-18/search_pressurized_longitudinal.py \
+  --absolute --pressure-pa 4000 --seed 1 --stop-report /tmp/mbot-shell-stop/stop.json \
+  --out /tmp/mbot-shell-absolute-pulses
+```
+
+[Floor and motor-pulse measurements](../../docs/evidence/2026-12-18/stock-pressurized-shell-floor-and-duty-probes.json)
+· [Traction plots](../../docs/evidence/2026-12-18/stock-pressurized-shell-traction-probes.png)
+
+A speed-scaled lean command tested sustained weight shift with the stock
+sensors. A 6° pitch reference reached 2.15 mm/s at a 0.5 ms step. At a
+0.25 ms step, that reference caused reverse travel and a fall. The remaining
+lean references stayed supported with little forward movement. On the
+642-node shell, all six lateral feedback profiles fell in both training
+conditions. [Lean screen](../../docs/evidence/2026-12-18/stock-pressurized-shell-launch-screen.json)
+· [Fine-mesh feedback search](../../docs/evidence/2026-12-18/stock-pressurized-shell-fine-capture.json)
+
+To improve the fast model, 732 batched MJX rollouts on ROCm fitted rolling
+friction and angular damping to the unloaded 642-node shell responses at
+0.2 N and 1.8 N. At the held-out 0.8 N force, the rigid proxy's displacement
+error dropped from 87.8 to 9.8 mm. Native MuJoCo replayed the same fitted
+rigid model within 0.002 mm at that force. The selected rolling coefficient
+reached the upper grid boundary. The fit covers unloaded floor motion and
+has yet to establish transfer under the robot. The optional `--floor-fit`
+argument on the oval-ball learner applies the rolling resistance and angular
+damping in both training and native replay, scaled by radius and inertia.
+
+```sh
+JAX_PLATFORMS=rocm XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONPATH=. python \
+  docs/evidence/2026-12-18/fit_pressurized_floor_mjx.py \
+  --fixture docs/evidence/2026-12-18/stock-pressurized-shell-floor-and-duty-probes.json \
+  --out /tmp/mbot-shell-mjx-floor-fit
+```
+
+[MJX floor calibration and holdout](../../docs/evidence/2026-12-18/stock-pressurized-mjx-floor-fit.json)
 
 ### Stationary balance on the inflatable sphere
 
@@ -677,13 +984,14 @@ feedback, two-tire capture and chassis strike. These are rollout timings for
 fixed commands. Training would additionally run inference, rewards, reset
 sampling and policy updates.
 
-The recorded Radeon 8060S (gfx1151) run used Python 3.13, MuJoCo/MJX 3.14.0,
-JAX/JAXlib 0.10.0 and ROCm 7.14.1 from an isolated Python environment.
+The recorded throughput figures below used MuJoCo/MJX 3.14.0. The current
+setup uses MuJoCo/MJX 4.2.0 with Python 3.13, JAX/JAXlib 0.10.0 and ROCm 7.14.1.
+Create a fresh environment for the split 4.2 packages.
 
 ```sh
 uv venv --python 3.13 /tmp/mbot-mjx
 uv pip install --python /tmp/mbot-mjx/bin/python \
-  'jax==0.10.0' 'jaxlib==0.10.0' 'mujoco==3.14.0' 'mujoco-mjx==3.14.0' \
+  'jax==0.10.0' 'jaxlib==0.10.0' 'mujoco==4.2.0' 'mujoco-mjx==4.2.0' \
   'trimesh==4.12.2' 'scipy==1.17.1'
 uv pip install --python /tmp/mbot-mjx/bin/python \
   --index https://repo.amd.com/rocm/whl-multi-arch/ \

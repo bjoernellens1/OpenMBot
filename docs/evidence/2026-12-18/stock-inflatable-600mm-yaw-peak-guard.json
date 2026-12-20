@@ -1,0 +1,316 @@
+{
+  "source": "8bd435b440319edc06dd51783dfd2beb8b400833",
+  "scope": "First-stop native branch replays. The trigger uses sampled stock gyroscope and attitude. The scoring accumulator reads native physics every 1 ms.",
+  "before_noise_replay": "stock-inflatable-600mm-noisy-endurance-feedback.json",
+  "first_failed_hold": {
+    "phase": 1,
+    "samples": 20000,
+    "terminal_quiet_s": 0.11,
+    "phase_heading_deg": 106.0,
+    "body_yaw_rms_deg_s": 1.4890674488310112,
+    "max_abs_yaw_deg_s": 5.014785221661121,
+    "fails_yaw_rate": 0.006555555555555556,
+    "fails_heading": 0.0,
+    "fails_translation_speed": 0.0,
+    "yaw_frequency_band_power": {
+      "0.8-5_hz": 0.452894239219937,
+      "5-20_hz": 0.25184223382096005,
+      "20-50_hz": 0.01572338175725689,
+      "50-200_hz": 0.00012313365917328796
+    }
+  },
+  "candidate_for_full_replay": {
+    "name": "peak-early",
+    "current_body_yaw_trigger_rad_s": 0.025,
+    "forecast_yaw_trigger_rad_s": 0.053,
+    "prediction_lead_s": 0.025,
+    "proportional_differential_duty_gain": 0.32,
+    "differential_duty_limit": 0.014,
+    "note": "Investigational. This profile was selected on these first-hold branches. They do not establish its performance on the full course."
+  },
+  "branches": {
+    "ordinary_600_mm": {
+      "route_seed": 714223,
+      "noise_seed": 714229,
+      "physics_step_s": 0.0005,
+      "mass_kg": 1.45
+    },
+    "soft_loaded_600_mm": {
+      "route_seed": 720187,
+      "noise_seed": 720193,
+      "physics_step_s": 0.001,
+      "mass_kg": 1.52,
+      "contact_time_s": 0.077,
+      "contact_damping_ratio": 0.36,
+      "motor_scale": 0.97
+    }
+  },
+  "runs": [
+    {
+      "case": "branch-independent-soft-load",
+      "mode": "baseline",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 3.719,
+      "phase_heading_deg": 126.0,
+      "body_yaw_rms_deg_s": 1.3853120329481905,
+      "max_abs_yaw_deg_s": 4.947862201062806,
+      "fails_yaw_rate": 0.00811111111111111,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.48684744409006764,
+        "5-20_hz": 0.27792517650319537,
+        "20-50_hz": 0.01791325785065244,
+        "50-200_hz": 0.0001304179575550883
+      }
+    },
+    {
+      "case": "branch-independent-soft-load",
+      "mode": "peak-early",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 13.915000000000001,
+      "phase_heading_deg": 126.0,
+      "body_yaw_rms_deg_s": 1.3145412191654566,
+      "max_abs_yaw_deg_s": 4.892877817435297,
+      "fails_yaw_rate": 0.002111111111111111,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.46884893071615746,
+        "5-20_hz": 0.31651594623737334,
+        "20-50_hz": 0.021012955493185236,
+        "50-200_hz": 0.00014155867781796
+      }
+    },
+    {
+      "case": "branch-independent-soft-load",
+      "mode": "peak-inverse",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 9.777000000000001,
+      "phase_heading_deg": 126.0,
+      "body_yaw_rms_deg_s": 1.401154488860016,
+      "max_abs_yaw_deg_s": 6.4796076143041965,
+      "fails_yaw_rate": 0.006833333333333334,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.5826537637775229,
+        "5-20_hz": 0.247315793345099,
+        "20-50_hz": 0.01740114019118143,
+        "50-200_hz": 0.00011830155258392274
+      }
+    },
+    {
+      "case": "branch-independent-soft-load",
+      "mode": "peak-narrow",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 8.694,
+      "phase_heading_deg": 126.0,
+      "body_yaw_rms_deg_s": 1.3751982229083335,
+      "max_abs_yaw_deg_s": 4.981908705416169,
+      "fails_yaw_rate": 0.004611111111111111,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.42305598574429404,
+        "5-20_hz": 0.3119319032639736,
+        "20-50_hz": 0.019839502365337304,
+        "50-200_hz": 0.00013493515775009015
+      }
+    },
+    {
+      "case": "branch-independent-soft-load",
+      "mode": "peak-softer",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 13.918000000000001,
+      "phase_heading_deg": 126.0,
+      "body_yaw_rms_deg_s": 1.2934266007274278,
+      "max_abs_yaw_deg_s": 4.603435136038938,
+      "fails_yaw_rate": 0.0028333333333333335,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.49954285813218857,
+        "5-20_hz": 0.29228003909420786,
+        "20-50_hz": 0.020588153016918423,
+        "50-200_hz": 0.00013700369981940914
+      }
+    },
+    {
+      "case": "branch-independent-soft-load",
+      "mode": "peak-strong",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 9.459,
+      "phase_heading_deg": 126.0,
+      "body_yaw_rms_deg_s": 1.3716234458080434,
+      "max_abs_yaw_deg_s": 5.074849354164228,
+      "fails_yaw_rate": 0.003944444444444445,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.44058051258305864,
+        "5-20_hz": 0.31687934183778776,
+        "20-50_hz": 0.019778633912628032,
+        "50-200_hz": 0.00011809805396314818
+      }
+    },
+    {
+      "case": "branch-independent-soft-load",
+      "mode": "rate-direct",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 4.202,
+      "phase_heading_deg": 126.0,
+      "body_yaw_rms_deg_s": 1.3523632313383485,
+      "max_abs_yaw_deg_s": 4.533907411200311,
+      "fails_yaw_rate": 0.0025555555555555557,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.47610355213205713,
+        "5-20_hz": 0.2874574102677931,
+        "20-50_hz": 0.019530354743220468,
+        "50-200_hz": 0.00013230770170038526
+      }
+    },
+    {
+      "case": "branch-observed-noisy",
+      "mode": "baseline",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 0.11,
+      "phase_heading_deg": 106.0,
+      "body_yaw_rms_deg_s": 1.4890674488310112,
+      "max_abs_yaw_deg_s": 5.014785221661121,
+      "fails_yaw_rate": 0.006555555555555556,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.452894239219937,
+        "5-20_hz": 0.25184223382096005,
+        "20-50_hz": 0.01572338175725689,
+        "50-200_hz": 0.00012313365917328796
+      }
+    },
+    {
+      "case": "branch-observed-noisy",
+      "mode": "peak-early",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 4.714,
+      "phase_heading_deg": 106.0,
+      "body_yaw_rms_deg_s": 1.4251952441554785,
+      "max_abs_yaw_deg_s": 4.5766704570348615,
+      "fails_yaw_rate": 0.004166666666666667,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.4232125120850573,
+        "5-20_hz": 0.2856866211289057,
+        "20-50_hz": 0.01824655721351774,
+        "50-200_hz": 0.00013685947575373385
+      }
+    },
+    {
+      "case": "branch-observed-noisy",
+      "mode": "peak-inverse",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 4.726,
+      "phase_heading_deg": 106.0,
+      "body_yaw_rms_deg_s": 1.5160124218904907,
+      "max_abs_yaw_deg_s": 5.574614956086773,
+      "fails_yaw_rate": 0.011888888888888888,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.5170673937289335,
+        "5-20_hz": 0.22369329244032632,
+        "20-50_hz": 0.017175414045874273,
+        "50-200_hz": 0.00011982213665650778
+      }
+    },
+    {
+      "case": "branch-observed-noisy",
+      "mode": "peak-narrow",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 0.18,
+      "phase_heading_deg": 106.0,
+      "body_yaw_rms_deg_s": 1.4530247280751143,
+      "max_abs_yaw_deg_s": 5.817902467163781,
+      "fails_yaw_rate": 0.005722222222222222,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.4382846681455647,
+        "5-20_hz": 0.26024457625564845,
+        "20-50_hz": 0.020770103786026194,
+        "50-200_hz": 0.0001367777100266672
+      }
+    },
+    {
+      "case": "branch-observed-noisy",
+      "mode": "peak-softer",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 0.096,
+      "phase_heading_deg": 106.0,
+      "body_yaw_rms_deg_s": 1.4509189867947088,
+      "max_abs_yaw_deg_s": 5.720240750451313,
+      "fails_yaw_rate": 0.008444444444444444,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.4169979207282989,
+        "5-20_hz": 0.28532967488187505,
+        "20-50_hz": 0.01885586600371245,
+        "50-200_hz": 0.0001337483649790579
+      }
+    },
+    {
+      "case": "branch-observed-noisy",
+      "mode": "peak-strong",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 9.726,
+      "phase_heading_deg": 106.0,
+      "body_yaw_rms_deg_s": 1.492294283008726,
+      "max_abs_yaw_deg_s": 5.756460798684005,
+      "fails_yaw_rate": 0.005055555555555555,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.3366650795396594,
+        "5-20_hz": 0.37083046269344483,
+        "20-50_hz": 0.017831227159718528,
+        "50-200_hz": 0.000132212231712216
+      }
+    },
+    {
+      "case": "branch-observed-noisy",
+      "mode": "rate-direct",
+      "phase": 1,
+      "samples": 20000,
+      "terminal_quiet_s": 9.149000000000001,
+      "phase_heading_deg": 106.0,
+      "body_yaw_rms_deg_s": 1.496524306140777,
+      "max_abs_yaw_deg_s": 5.4760604016079935,
+      "fails_yaw_rate": 0.005944444444444444,
+      "fails_heading": 0.0,
+      "fails_translation_speed": 0.0,
+      "yaw_frequency_band_power": {
+        "0.8-5_hz": 0.4024065246101765,
+        "5-20_hz": 0.24544246535103237,
+        "20-50_hz": 0.01611741345583984,
+        "50-200_hz": 0.00012173050495859863
+      }
+    }
+  ]
+}
