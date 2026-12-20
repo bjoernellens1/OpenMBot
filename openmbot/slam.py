@@ -652,7 +652,7 @@ class GridSlam:
         if not np.any(self.pool > self.occ_thresh):
             return np.zeros(self.n)
         pred = self._predict(wx, wy, wh)
-        hit = np.isfinite(r)[None, :]
+        hit = np.isfinite(r)[None, :] & (r[None, :] >= 0.03) & (r[None, :] <= self.max_range_m)
         sig = self.range_noise_m + 0.03 * np.where(hit, r[None, :], self.max_range_m)
         known = np.isfinite(pred)
         diff = np.where(hit & known, np.nan_to_num(r)[None, :] - pred, 0.0)
@@ -664,7 +664,7 @@ class GridSlam:
     def _integrate(self, wx, wy, wh, r, chunk=10):
         """Wide-beam inverse sensor model for all particles: free along the cone, occupied arc at the range. Writes only
         into blocks the particle owns (copy-on-write)."""
-        hit = np.isfinite(r)
+        hit = np.isfinite(r) & (r >= 0.03) & (r <= self.max_range_m)
         rr = np.where(hit, r, self.max_range_m)
         tol = 0.03 + 0.01 * rr
         lf = np.where(hit, self.l_free, 0.1)                                # B

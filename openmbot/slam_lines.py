@@ -74,9 +74,19 @@ def ekf_update(x, P, idx, H, y, R, gate=None):
     Returns the squared Mahalanobis distance, or None when it exceeds `gate` (state untouched)."""
     A = P[:, idx] @ H.T                                   # N x m
     S = H @ A[idx] + R
-    Si = np.linalg.inv(S) if S.shape[0] > 1 else (1.0 / S)
-    m2 = float(y @ Si @ y) if S.shape[0] > 1 else float(y[0] * y[0] * Si[0, 0])
-    if gate is not None and m2 > gate:
+    if S.shape[0] > 1:
+        det = float(S[0, 0] * S[1, 1] - S[0, 1] * S[1, 0])
+        if not math.isfinite(det) or abs(det) <= 1e-12:
+            return None
+        Si = np.linalg.inv(S)
+        m2 = float(y @ Si @ y)
+    else:
+        s0 = float(S[0, 0])
+        if not math.isfinite(s0) or s0 <= 1e-12:
+            return None
+        Si = np.array([[1.0 / s0]], dtype=S.dtype)
+        m2 = float(y[0] * y[0] * Si[0, 0])
+    if not math.isfinite(m2) or (gate is not None and m2 > gate):
         return None
     K = A @ Si
     x += K @ y
@@ -115,6 +125,9 @@ def fit_wall(al, d, beta, r, px, py, iters=10):
         w = 1.0 / sig[inl]
         J = np.stack([Ja[inl] * w, Jd[inl] * w], axis=1)
         JtJ = J.T @ J + 1e-9 * np.eye(2)
+        det = float(JtJ[0, 0] * JtJ[1, 1] - JtJ[0, 1] * JtJ[1, 0])
+        if not math.isfinite(det) or abs(det) <= 1e-12:
+            return al, d, inl, None
         step = np.linalg.solve(JtJ, J.T @ (res[inl] * w))
         al += float(np.clip(step[0], -0.1, 0.1))
         d += float(np.clip(step[1], -0.3, 0.3))
@@ -289,6 +302,7 @@ class LineSlam:
         self._z0 = None
         self.gated = 0
         self.floor_rejects = 0
+        self._fwd_hist = []     # last up to 2 (t, range_m) for causal forward-echo spike rejection
 
     # -- interface of GridSlam ------------------------------------------------------------------------------------
     def pose(self):
@@ -323,7 +337,7 @@ class LineSlam:
             if 0.0 < gap < math.radians(10.0):
                 self._sweep_step = 0.9 * self._sweep_step + 0.1 * gap if self._sweep_step > 0.0 else gap
             self._previous_sweep_yaw = self._yaw
-        if range_m is None:
+        if range_m is None or not math.isfinite(range_m) or range_m < 0.03 or range_m > 4.0:
             return
         cp = 1.0
         if att is not None:
@@ -345,7 +359,20 @@ class LineSlam:
         if self.sweeping:
             self._buf.append((t, self._odo[0], self._odo[1], self._yaw, range_m * cp, cp))
         elif self.n:
-            self._forward(range_m * cp)
+            rc = range_m * cp
+            spike = False
+            if len(self._fwd_hist) >= 2:
+                (t0, r0), (t1, r1) = self._fwd_hist[-2], self._fwd_hist[-1]
+                if 0.0 <= (t - t1) <= 0.25 and 0.0 <= (t1 - t0) <= 0.25:
+                    if abs(r1 - r0) <= max(0.15, 0.12 * r0) and abs(rc - r1) > max(0.25, 0.20 * r1):
+                        spike = True
+            self._fwd_hist.append((t, rc))
+            if len(self._fwd_hist) > 2:
+                self._fwd_hist.pop(0)
+            if spike:
+                self.gated += 1
+            else:
+                self._forward(rc)
 
     def add_odometry6(self, t, x, y, z, quat, range_m, jolt=False):
         """MAVLink ODOMETRY input: position, quaternion (w, x, y, z; ZYX, yaw CCW) and the sonar range of the same instant."""
@@ -416,6 +443,15 @@ class LineSlam:
         cx = ((ox - ox1) * c1 + (oy - oy1) * s1) * (1 + kap)
         cy = (-(ox - ox1) * s1 + (oy - oy1) * c1) * (1 + kap)
         px, py = cx + self.sonar_forward_m * cp * np.cos(psi), cy + self.sonar_forward_m * cp * np.sin(psi)
+        # 3-point Hampel spike-only filter on sweep ranges (mirrors firmware/core/slam/slam_pipeline.c)
+        if len(r) >= 3:
+            r_raw = r.copy()
+            for i in range(1, len(r) - 1):
+                if abs(wrap(float(psi[i] - psi[i - 1]))) > math.radians(10.0) or abs(wrap(float(psi[i + 1] - psi[i]))) > math.radians(10.0):
+                    continue
+                med = sorted((float(r_raw[i - 1]), float(r_raw[i]), float(r_raw[i + 1])))[1]
+                if abs(float(r_raw[i]) - med) > max(0.10, 0.08 * med):
+                    r[i] = med
         prior = [k * HALF_PI - float(self.x[2]) for k in range(4)] if self.frame_set else None
         gap = min(math.radians(11.0), 2.2 * self._sweep_step) if sparse else math.radians(5.0)
         walls = extract_walls(psi, r, px, py, prior, gap=gap, project_first_sweep=self.project_first_sweep)
