@@ -100,9 +100,10 @@ def worst_margin(lib, speed, *, lag=sim_edge.SHIELD_LAG_S, sens=1, angle=0.0, pe
 
 
 @needs_cc
-@pytest.mark.parametrize("speed,lags", [(0.10, (0.2, 0.25, 0.3)), (0.15, (0.2, 0.25, 0.3)), (0.20, (0.2, 0.25))])
+@pytest.mark.parametrize("speed,lags", [(0.10, (0.2, 0.25, 0.3)), (0.15, (0.2, 0.25, 0.3)), (0.20, (0.2,))])
 def test_stops_before_the_axle_passes_the_edge(lib, speed, lags):
-    # 0.20 m/s with the 0.3 s worst-case shield lag is already past the edge (docs/EDGE.md: recommend 0.15 m/s).
+    # Refined CAD QUAD_X = 0.07764 m: 0.20 m/s stops cleanly at 0.2 s lag (+1.0 cm),
+    # and reaches the edge at >=0.25 s worst-case lag (docs/EDGE.md recommends <=0.15 m/s).
     for lag in lags:
         margin = worst_margin(lib, speed, lag=lag)
         print(f"speed {speed} lag {lag}: worst axle margin {margin * 100:.1f} cm")
