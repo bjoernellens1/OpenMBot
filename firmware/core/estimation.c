@@ -480,7 +480,7 @@ static void estimate(void *arg) {
                     float ds, dyaw_w, gyro_dt_s = 0.0f, gyro_rps = 0.0f, accel_g = 0.0f, gxy_rps = 0.0f;
                     wheel_increments(left_deg, right_deg, &ds, &dyaw_w);
                     #if OPENMBOT_IMU
-                    imu_window_t window;
+                    imu_window_t window = {0};
                     const int have_window = imu_window(&imu, &base, now, &window);
                     if (have_window > 0) {
                         gyro_dt_s = window.dt_s;
