@@ -24,6 +24,8 @@ class _FixtureWire:
         self.path = path
 
     def sendall(self, data):
+        if not any(data):
+            return  # USB wake preamble (empty Link frames)
         (request,) = [frame for value in data if (frame := self.decoder.push(value)) is not None]
         operation, session, sequence, payload = request
         self.exchanges.append((operation, payload))
@@ -72,7 +74,7 @@ class EmulatedMotionTests(unittest.TestCase):
             self.assertEqual(robot.read_sensors(), SensorSample(None, None, 1.25, 4.0, "host_receipt"))
             for params in (
                 (math.nan, 0.0, 0.1), (0.0, math.inf, 0.1),
-                (0.401, 0.0, 0.1), (0.0, -2.001, 0.1),
+                (0.851, 0.0, 0.1), (0.0, -4.001, 0.1),
                 (0.0, 0.0, 0.0009), (0.0, 0.0, 0.5001),
             ):
                 with self.subTest(params=params), self.assertRaises(ValueError):

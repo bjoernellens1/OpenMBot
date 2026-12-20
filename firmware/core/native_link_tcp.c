@@ -21,6 +21,9 @@
 #include "motion.h"
 #include "native_link.h"
 #include "native_ota.h"
+#if OPENMBOT_AUDIO
+#include "audio_stream.h"
+#endif
 
 enum {
     TCP_CORE = 1,
@@ -47,6 +50,7 @@ static const char label_session[] = "OpenMBot Link TCP v1 session";
 typedef struct {
     int fd;
     bool ota;  // accepted on the OTA port: authenticated sessions go to native_ota.c
+    bool audio;  // accepted on the speech-stream port: sessions go to audio_stream.c
     int64_t deadline_us;
     uint8_t server_nonce[NONCE_BYTES];
     uint8_t buffer[NONCE_BYTES + MAC_BYTES];
@@ -73,6 +77,9 @@ static StackType_t tcp_stack[STACK_BYTES / sizeof(StackType_t)];
 static bool started;
 static uint16_t listen_port;
 static uint16_t ota_port;
+#if OPENMBOT_AUDIO
+static uint16_t audio_port;
+#endif
 static uint8_t link_key[KEY_BYTES];
 static pending_t pending = {.fd = -1};
 static active_t active = {.fd = -1};
@@ -164,13 +171,19 @@ static void close_pending(void) {
     pending.fd = -1;
 }
 
+bool openmbot_link_tcp_session_open(void) {
+    return *(volatile int *)&active.fd >= 0;
+}
+
+bool openmbot_link_tcp_session_armed(void) {
+    return *(volatile bool *)&active.link.armed;
+}
+
 static void close_active(void) {
     if (active.fd >= 0) {
         close(active.fd);
         // Socket close, failure and eviction disarm immediately; HELLO-level state dies with it.
-        #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
         openmbot_motion_disarm_owner(MOTION_LINK_TCP, MOTION_LINK_LOST);
-        #endif
         mbedtls_md_free(&active.tx_md);
         mbedtls_md_free(&active.rx_md);
     }
@@ -181,11 +194,9 @@ static void close_active(void) {
 static void tcp_disarm_silence(void) {
     active.link.armed = false;
     // Motion may already have disarmed (or lost ownership): only a held lease counts as lost.
-    #if OPENMBOT_SIM_MOTION || OPENMBOT_MOTION
     if (openmbot_motion_disarm_owner(MOTION_LINK_TCP, MOTION_LINK_LOST)) {
         count(&health.link_lost);
     }
-    #endif
 }
 
 static bool tcp_sink(void *context, const uint8_t *encoded, size_t length) {
@@ -216,10 +227,11 @@ static bool tcp_sink(void *context, const uint8_t *encoded, size_t length) {
     return true;
 }
 
-static void start_pending(int fd, bool for_ota) {
+static void start_pending(int fd, bool for_ota, bool for_audio) {
     set_options(fd);
     pending.fd = fd;
     pending.ota = for_ota;
+    pending.audio = for_audio;
     pending.deadline_us = esp_timer_get_time() + HANDSHAKE_US;
     esp_fill_random(pending.server_nonce, NONCE_BYTES);
     uint8_t hello[sizeof(magic) - 1 + NONCE_BYTES];
@@ -251,6 +263,17 @@ static void authenticate_pending(void) {
         close_pending();
         return;
     }
+#if OPENMBOT_AUDIO
+    if (pending.audio) {
+        // The speech stream never touches the Link session or motion.
+        int fd = pending.fd;
+        memset(&pending, 0, sizeof(pending));
+        pending.fd = -1;
+        openmbot_audio_stream_open(fd, session_key);
+        count(&health.connections);
+        return;
+    }
+#endif
     if (pending.ota) {
         // OTA sessions leave the Link session alone; native_ota.c blocks motion itself.
         int fd = pending.fd;
@@ -378,13 +401,13 @@ static int open_listener(uint16_t port) {
     return fd;
 }
 
-static void accept_one(int listener, bool for_ota) {
+static void accept_one(int listener, bool for_ota, bool for_audio) {
     int fd = accept(listener, NULL, NULL);
     if (fd >= 0) {
         if (pending.fd >= 0) {
             close(fd);  // one handshake at a time keeps the active session unstarved
         } else {
-            start_pending(fd, for_ota);
+            start_pending(fd, for_ota, for_audio);
         }
     }
 }
@@ -392,6 +415,9 @@ static void accept_one(int listener, bool for_ota) {
 static void serve(void *arg) {
     int listener = -1;
     int ota_listener = -1;
+#if OPENMBOT_AUDIO
+    int audio_listener = -1;
+#endif
     for (;;) {
         if (listener < 0) {
             // Wi-Fi may not be up yet: retry until the stack accepts the bind.
@@ -404,11 +430,21 @@ static void serve(void *arg) {
         if (ota_port != 0 && ota_listener < 0) {
             ota_listener = open_listener(ota_port);
         }
+#if OPENMBOT_AUDIO
+        if (audio_port != 0 && audio_listener < 0) {
+            audio_listener = open_listener(audio_port);
+        }
+#endif
         fd_set readable;
         FD_ZERO(&readable);
         FD_SET(listener, &readable);
         int highest = listener;
+#if OPENMBOT_AUDIO
+        int audio_fd = openmbot_audio_stream_fd();
+        int watched[] = {ota_listener, pending.fd, active.fd, openmbot_ota_fd(), audio_listener, audio_fd};
+#else
         int watched[] = {ota_listener, pending.fd, active.fd, openmbot_ota_fd()};
+#endif
         for (unsigned i = 0; i < sizeof(watched) / sizeof(watched[0]); ++i) {
             if (watched[i] >= 0) {
                 FD_SET(watched[i], &readable);
@@ -421,11 +457,16 @@ static void serve(void *arg) {
             continue;
         }
         if (FD_ISSET(listener, &readable)) {
-            accept_one(listener, false);
+            accept_one(listener, false, false);
         }
         if (ota_listener >= 0 && FD_ISSET(ota_listener, &readable)) {
-            accept_one(ota_listener, true);
+            accept_one(ota_listener, true, false);
         }
+#if OPENMBOT_AUDIO
+        if (audio_listener >= 0 && FD_ISSET(audio_listener, &readable)) {
+            accept_one(audio_listener, false, true);
+        }
+#endif
         if (pending.fd >= 0) {
             service_pending(&readable);
         }
@@ -434,8 +475,17 @@ static void serve(void *arg) {
         }
         int ota_fd = openmbot_ota_fd();
         openmbot_ota_service(ota_fd >= 0 && FD_ISSET(ota_fd, &readable));
+#if OPENMBOT_AUDIO
+        openmbot_audio_stream_service(audio_fd >= 0 && FD_ISSET(audio_fd, &readable));
+#endif
     }
 }
+
+#if OPENMBOT_AUDIO
+void openmbot_audio_stream_set_port(uint16_t port) {
+    audio_port = port;  // before openmbot_link_tcp_start; 0 leaves the speech stream off
+}
+#endif
 
 void openmbot_link_tcp_start(uint16_t port, uint16_t ota, const uint8_t key[KEY_BYTES]) {
     if (started) {

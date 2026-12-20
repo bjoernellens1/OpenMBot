@@ -1,0 +1,211 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="OpenMBot">
+<link rel="manifest" href="/manifest.webmanifest" id="mf"><link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"><link rel="icon" href="/static/icons/icon-192.png">
+<title>OpenMBot Drive</title>
+<script type="importmap">{"imports":{"three":"/static/three/three.module.min.js","three/addons/":"/static/three/addons/"}}</script>
+<style>
+:root{--bg:#0b0f14;--fg:#eef3f8;--mut:#a9b8ca;--cmd:#4cc9f0;--meas:#ffb703;--ok:#2fbf71;--warn:#f59e0b;--bad:#ef4444;--idle:#5b6877;--maint:#a78bfa;
+ --line:rgba(255,255,255,.14);--glass:rgba(14,20,28,.5);--glass2:rgba(30,40,54,.55);--accent:#4cc9f0;--gap:clamp(8px,1.5vmin,16px);--vh:1vh;--hh:60px;
+ --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);--js:min(74vw,calc(var(--vh)*34),400px)}
+@supports (height:1dvh){:root{--vh:1dvh}}
+body[data-mode=sim]{--accent:#22e6d6;--cmd:#22e6d6}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(ellipse 120% 90% at 50% 20%,#17212e 0,#0b0f14 55%,#05070a 100%);color:var(--fg);
+ font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none;overflow:hidden;
+ font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+[hidden]{display:none!important}
+#scene{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;z-index:0}
+#vig{position:fixed;inset:0;pointer-events:none;z-index:1;transition:box-shadow .25s;box-shadow:inset 0 0 0 0 transparent}
+body[data-s=nolink] #vig{box-shadow:inset 0 0 18vmin 3vmin rgba(239,68,68,.5)}
+body[data-s=refused] #vig{box-shadow:inset 0 0 16vmin 2vmin rgba(245,158,11,.4)}
+body[data-s=maint] #vig{box-shadow:inset 0 0 16vmin 2vmin rgba(167,139,250,.35)}
+body[data-mode=sim] #vig{border:2px solid rgba(34,230,214,.35)}
+#wm{position:fixed;left:0;right:0;bottom:calc(var(--sab) + 4px);text-align:center;font-weight:700;letter-spacing:.7em;text-indent:.7em;font-size:11px;color:rgba(34,230,214,.28);pointer-events:none;z-index:1;display:none}
+#perf{position:fixed;z-index:9;right:6px;bottom:4px;padding:2px 8px;border-radius:8px;background:#000a;color:#9fe;font:11px ui-monospace,monospace;pointer-events:none}
+body[data-mode=sim] #wm{display:block}
+.glass{background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);box-shadow:0 8px 30px #0006}
+header{position:fixed;z-index:4;top:calc(var(--sat) + var(--gap));left:calc(var(--sal) + var(--gap));right:calc(var(--sar) + var(--gap));display:flex;align-items:center;gap:clamp(6px,1.4vmin,14px);
+ padding:clamp(5px,1vmin,10px) clamp(8px,1.8vmin,16px);border-radius:18px;pointer-events:auto}
+.brand{font-weight:700;font-size:clamp(15px,2.2vmin,20px);white-space:nowrap}.brand small{color:var(--mut);font-weight:500;margin-left:6px}
+#badge{display:none;padding:2px 9px;border-radius:999px;background:var(--accent);color:#021a24;font-weight:800;font-size:12px;letter-spacing:1px}
+body[data-mode=sim] #badge{display:inline-block}
+#state{margin:0 auto;padding:clamp(3px,.8vmin,7px) clamp(12px,3vmin,24px);border-radius:999px;font-weight:800;font-size:clamp(16px,3.4vmin,26px);letter-spacing:1px;background:var(--idle);color:#fff;
+ display:flex;align-items:center;gap:10px;justify-content:center;transition:background .15s;white-space:nowrap}
+#state::before{content:"";width:.45em;height:.45em;border-radius:50%;background:#fff;opacity:.9}
+#state[data-s=driving]{background:var(--ok);color:#04210f}#state[data-s=driving]::before{background:#04210f}
+#state[data-s=refused]{background:var(--warn);color:#2a1800}#state[data-s=refused]::before{background:#2a1800}
+#state[data-s=nolink]{background:var(--bad)}#state[data-s=maint]{background:var(--maint);color:#150a33}#state[data-s=maint]::before{background:#150a33}
+.meta{display:flex;align-items:center;gap:clamp(6px,1.6vmin,16px);color:var(--mut);font-size:clamp(12px,1.8vmin,15px);white-space:nowrap}
+.meta b{color:var(--fg);font-weight:600}
+#cdot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--idle);margin-right:6px;vertical-align:-1px}
+.bat{display:inline-flex;align-items:center;gap:6px}
+.pw{display:inline-flex;align-items:center;gap:5px;font-size:12px}.pw[hidden],.pw [hidden]{display:none}.pwusb{font-style:normal;font-weight:700;padding:1px 5px;border-radius:8px;background:#2a3340;color:#5b6877}.pwusb[data-u=power_only]{color:#e6edf3}.pwusb[data-u=host_active]{color:#2fbf71}#pwbolt{color:#f59e0b}.pwwarn{padding:1px 6px;border-radius:8px;background:var(--warn);color:#2a1800}.pwwarn[data-l=bad]{background:#ef4444;color:#fff}
+.batic{width:28px;height:14px;border:2px solid var(--mut);border-radius:3px;position:relative;padding:1px}
+.batic::after{content:"";position:absolute;right:-5px;top:2px;width:3px;height:5px;background:var(--mut);border-radius:0 2px 2px 0}
+#batfill{height:100%;width:0;background:var(--ok);border-radius:1px}
+.seg{flex-shrink:0;display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:#0006}
+.seg button{border:0;background:none;padding:5px 12px;cursor:pointer;font-weight:700;font-size:13px;color:var(--mut)}
+.seg button[aria-pressed=true]{background:var(--accent);color:#021a24}
+.hb{flex-shrink:0;border:1px solid var(--line);background:var(--glass2);border-radius:999px;padding:5px 12px;cursor:pointer;font-weight:600;font-size:13px;min-width:38px}
+#segtop{display:inline-flex}
+#hud3d{position:fixed;z-index:3;left:calc(var(--sal) + var(--gap));top:calc(var(--sat) + var(--gap) + var(--hh) + 6px);padding:5px 12px;border-radius:12px;font-size:10px;line-height:1.25;letter-spacing:.4px;text-transform:uppercase;color:var(--mut);display:grid;grid-auto-flow:column;gap:0 14px;pointer-events:none}
+#hud3d span{display:flex;flex-direction:column;min-width:3.6em}
+.sbadge{position:fixed;z-index:4;left:50%;transform:translateX(-50%);top:calc(var(--sat) + var(--gap) + var(--hh) + 34px);padding:4px 12px;border-radius:999px;font-weight:800;font-size:13px;letter-spacing:.8px;pointer-events:none}
+#nodata{background:var(--bad);color:#fff}#standbadge{background:var(--warn);color:#2a1800;top:calc(var(--sat) + var(--gap) + var(--hh) + 64px)}
+.sbadge[hidden]{display:none}
+#hud3d b{color:var(--fg);font-weight:600;font-size:12px;letter-spacing:0;text-transform:none}
+#swatches{flex-direction:row!important;align-items:center;gap:3px;min-width:0!important}.sw{display:inline-block;min-width:11px;height:13px;border-radius:3px;border:1px solid #fff4;font-style:normal;text-align:center;padding:0 1px}
+#stage{position:fixed;z-index:3;left:calc(var(--sal) + var(--gap));right:calc(var(--sar) + var(--gap));bottom:calc(var(--sab) + var(--gap));display:flex;flex-direction:column;align-items:center;gap:var(--gap);pointer-events:none}
+#stage>*{pointer-events:auto}
+#joybase{width:var(--js);height:var(--js);border-radius:50%;position:relative;touch-action:none;cursor:grab;
+ background:radial-gradient(circle,rgba(40,54,72,.45) 0,rgba(14,20,28,.5) 62%,rgba(10,14,20,.6) 100%);border:2px solid var(--line);
+ backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:inset 0 0 40px #0008,0 8px 30px #0006;transition:border-color .15s,box-shadow .15s}
+#joybase::before,#joybase::after{content:"";position:absolute;left:50%;top:50%;border-radius:50%;transform:translate(-50%,-50%);border:1px dashed rgba(255,255,255,.18)}
+#joybase::before{width:66%;height:66%}#joybase::after{width:33%;height:33%}
+#joybase[data-s=driving]{border-color:var(--ok);box-shadow:inset 0 0 40px #0008,0 0 28px #2fbf7155}
+.ax{position:absolute;color:#8da2b8;font-size:calc(var(--js)*.07);font-weight:700;pointer-events:none}
+.ax.n{left:50%;top:4%;transform:translateX(-50%)}.ax.s{left:50%;bottom:4%;transform:translateX(-50%)}
+.ax.w{left:5%;top:50%;transform:translateY(-50%)}.ax.e{right:5%;top:50%;transform:translateY(-50%)}
+#vec{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#knob{width:26%;height:26%;border-radius:50%;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;
+ background:radial-gradient(circle at 35% 30%,#7be3a6,#2fbf71 55%,#1b7a47);box-shadow:0 6px 18px #000a,0 0 0 4px #ffffff18}
+#knob.back{transition:transform .15s ease-out}
+#joybase[data-s=idle] #knob{background:radial-gradient(circle at 35% 30%,#b8c6d6,#7a8aa0 55%,#56616f)}
+#stop{width:min(var(--js),92vw);height:clamp(54px,calc(var(--vh)*8.5),84px);border:0;border-radius:18px;background:rgba(198,40,40,.92);color:#fff;
+ font-size:clamp(24px,calc(var(--vh)*4.2),38px);font-weight:800;letter-spacing:3px;box-shadow:0 6px 0 #7f1717,0 10px 24px #0007;cursor:pointer}
+#stop:active,#stop.flash{transform:translateY(4px);box-shadow:0 2px 0 #7f1717;background:#e53935}
+.chips{display:none;gap:8px;flex-wrap:wrap;justify-content:center;color:var(--mut);font-size:13px}
+kbd{display:inline-block;min-width:26px;text-align:center;padding:2px 7px;border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;background:var(--glass2);color:var(--fg);font:600 12px system-ui}
+kbd.on{background:var(--ok);color:#04210f;border-color:var(--ok)}
+#panel{position:fixed;z-index:6;left:calc(var(--sal) + var(--gap));right:calc(var(--sar) + var(--gap));bottom:calc(var(--sab) + var(--gap));max-height:calc(var(--vh)*70);border-radius:20px;padding:12px;overflow:auto;
+ display:flex;flex-direction:column;gap:10px;touch-action:pan-y;transform:translateY(120%);transition:transform .22s;background:rgba(12,17,24,.78)}
+body.drawer #panel{transform:none}
+.card{background:var(--glass2);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.card h2{margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--mut)}
+.g{margin:5px 0 8px}.g .top{display:flex;justify-content:space-between;align-items:baseline;font-size:14px}
+.g .top b{font-size:20px}.g .top span{color:var(--mut)}
+.bar{position:relative;height:14px;border-radius:8px;background:#0008;border:1px solid var(--line);overflow:hidden}
+.bar .mid{position:absolute;left:50%;top:0;bottom:0;width:2px;background:#5a6b80}
+.bar .cf{position:absolute;top:2px;bottom:2px;background:var(--cmd);border-radius:4px;opacity:.85}
+.bar .mk{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:var(--meas);box-shadow:0 0 6px var(--meas);left:50%}
+.lg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mut)}.lg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+#chart{width:100%;height:120px;display:block;border-radius:8px;background:#0008;border:1px solid var(--line)}
+.sl{display:block;margin:6px 0}.sl .t{display:flex;justify-content:space-between;font-size:14px}
+input[type=range]{width:100%;height:30px;accent-color:var(--cmd);touch-action:pan-y}
+.pre{display:flex;gap:8px;margin:4px 0 8px}
+.pre button,.row button,#addrbtn{flex:1;padding:8px 0;border-radius:10px;border:1px solid var(--line);background:var(--glass2);cursor:pointer;font-weight:600}
+#addrform{margin-top:8px;display:flex;gap:8px;align-items:flex-end}
+#addrform label{flex:1;min-width:0;font-size:13px;color:var(--mut)}
+#addr{display:block;width:100%;margin-top:4px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0008;color:var(--fg);font-size:16px}
+#addrbtn{flex:0 0 auto;padding:10px 14px}
+#addrstat{font-size:12px;color:var(--mut);margin-top:4px;overflow-wrap:anywhere}
+.pre button[aria-pressed=true]{background:var(--cmd);color:#021a24;border-color:var(--cmd)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+#gpad{color:#8fd3ff;font-size:13px}#err{color:#ff8a8a;font-size:13px;margin-top:4px;word-break:break-word}
+#dbg{font-size:12px;color:#c5d0dc}#dbg summary{cursor:pointer;font-size:13px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--mut)}
+#dbg table{border-collapse:collapse;margin-top:8px;width:100%}#dbg td{padding:1px 10px 1px 0;vertical-align:top;word-break:break-all}
+#confirm{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:#0009}
+#confirm .box{padding:20px 22px;border-radius:18px;max-width:min(92vw,360px);text-align:center}
+#confirm .row{margin-top:14px}#cyes{background:var(--bad);border-color:var(--bad)!important}
+.ptr{pointer-events:none}
+.no3d #scene{display:none}
+/* wide: stage column left, panel docked right when there is room */
+@media (min-width:1000px) and (min-height:560px) and (min-aspect-ratio:5/4){
+ :root{--hh:74px;--js:min(calc(var(--stagew) - 8px),calc(var(--vh)*50),440px);--stagew:clamp(250px,24vw,460px)}
+ #stage{right:auto;width:var(--stagew);top:calc(var(--sat) + var(--gap)*2 + var(--hh) + 40px);justify-content:flex-end}
+ .chips{display:flex}#stop{width:var(--js)}
+ #panel{left:auto;width:clamp(300px,23vw,420px);top:calc(var(--sat) + var(--gap)*2 + var(--hh));max-height:none;transform:none;border-radius:20px}
+ #drawerbtn{display:none}
+}
+@media (min-width:1000px) and (min-height:560px) and (min-aspect-ratio:5/4) and (max-width:1179px){
+ #panel{transform:translateX(120%);top:calc(var(--sat) + var(--gap)*2 + var(--hh))}body.drawer #panel{transform:none}#drawerbtn{display:block}
+}
+@media (pointer:coarse){.chips{display:none!important}}
+@media (max-width:899px){.brand,#age{display:none}}
+@media (max-width:699px){.brand,#age,#rtt,#ctext,#bat .batic,body[data-mode=sim] #badge{display:none}#state{font-size:clamp(14px,4.2vw,18px);padding:4px 10px;letter-spacing:.3px;margin:0 auto 0 0}.meta{gap:6px}header{gap:5px;padding:5px 8px}.seg button{padding:5px 8px;font-size:12px}.hb{padding:5px 8px;font-size:12px;min-width:0}#hud3d{top:calc(var(--sat) + var(--gap) + 52px);gap:0 10px}}
+@media (max-height:559px) and (orientation:landscape){
+ :root{--hh:40px;--js:min(calc(var(--vh)*64),34vw)}
+ header{padding:3px 10px;border-radius:14px}.brand,#age,#rtt{display:none}#state{font-size:17px;padding:2px 14px}
+ #hud3d{top:calc(var(--sat) + var(--gap) + 44px)}
+ #stage{flex-direction:row;justify-content:space-between;align-items:flex-end}
+ #stop{width:min(30vw,260px);height:min(calc(var(--vh)*44),170px);font-size:30px}
+ #panel{left:auto;width:min(58vw,520px);top:calc(var(--sat) + var(--gap)*2 + 40px);bottom:calc(var(--sab) + var(--gap));max-height:none;transform:translateX(120%)}
+ body.drawer #panel{transform:none}
+}
+</style></head><body data-mode="sim" data-s="stopped" data-wr="WHEELR" data-wt="WHEELT">
+<canvas id="scene" aria-hidden="true"></canvas><div id="vig"></div><div id="wm">SIMULATION</div><div id="perf" hidden></div>
+<header id="hdr" class="glass">
+<div class="brand">OpenMBot<small>drive</small></div><span id="badge">SIM</span>
+<div id="state" data-s="stopped" role="status" aria-live="polite" aria-label="Robot state">CONNECTING</div>
+<div class="meta">
+ <span title="Link state" id="conn"><span id="cdot"></span><b id="ctext">connecting</b> <span id="rtt"></span></span>
+ <span class="bat" id="bat" title="Battery"><span class="batic" aria-hidden="true"><div id="batfill"></div></span><b id="batpct">--</b></span>
+ <span id="pw" class="pw" hidden><b id="pwbolt" hidden title="Charging">&#9889;</b><i id="pwusb" class="pwusb"></i><b id="pwwarn" class="pwwarn" hidden></b></span>
+ <span id="age" title="Sensor sample age"></span>
+</div>
+<div class="seg" id="segtop" role="group" aria-label="Backend"><button data-mode="real" aria-pressed="false">Robot</button><button data-mode="sim" aria-pressed="true">Sim</button></div>
+<a class="hb" id="studio" href="/static/studio/index.html" style="color:inherit;text-decoration:none">Studio</a>
+<button class="hb" id="camb" aria-label="Camera view">Chase</button>
+<button class="hb" id="drawerbtn" aria-expanded="false" aria-controls="panel" aria-label="Settings">&#9881;</button>
+</header>
+<div id="nodata" class="sbadge" hidden>NO DATA</div><div id="standbadge" class="sbadge" hidden>ON STAND</div>
+<div id="hud3d" class="glass" aria-label="Sensors"><span>roll<b id="hr">--</b></span><span>pitch<b id="hp">--</b></span><span>yaw<b id="hy">--</b></span><span>imu<b id="hi">--</b></span><span>range<b id="hd">--</b></span><span id="swatches" aria-label="Floor sensor readings"><i class="sw"></i><i class="sw"></i><i class="sw"></i><i class="sw"></i></span></div>
+<section id="stage" aria-label="Drive controls">
+ <div id="joybase" role="application" aria-label="Drive joystick: drag up to go forward, left or right to turn" data-s="idle">
+  <span class="ax n">FWD</span><span class="ax s">REV</span><span class="ax w">L</span><span class="ax e">R</span>
+  <svg id="vec" viewBox="0 0 100 100" aria-hidden="true"><line id="vline" x1="50" y1="50" x2="50" y2="50" stroke="#4cc9f0" stroke-width="1.2" stroke-linecap="round" opacity=".8"/></svg>
+  <div id="knob"></div>
+ </div>
+ <button id="stop" aria-label="Stop the robot">STOP</button>
+ <div class="chips" aria-label="Keyboard shortcuts"><span><kbd data-k="w">W</kbd><kbd data-k="a">A</kbd><kbd data-k="s">S</kbd><kbd data-k="d">D</kbd></span>
+  <span><kbd data-k="ArrowLeft">&#8592;</kbd><kbd data-k="ArrowUp">&#8593;</kbd><kbd data-k="ArrowDown">&#8595;</kbd><kbd data-k="ArrowRight">&#8594;</kbd> drive</span>
+  <span><kbd data-k=" ">Space</kbd><kbd data-k="Escape">Esc</kbd> stop</span></div>
+</section>
+<aside id="panel" class="glass" aria-label="Telemetry and settings">
+ <div class="card"><h2>Backend</h2>
+  <div class="seg" role="group" aria-label="Backend"><button data-mode="real" aria-pressed="false">Robot</button><button data-mode="sim" aria-pressed="true">Simulator</button></div>
+  <form id="addrform">
+   <label>Robot IP address
+    <input id="addr" type="text" enterkeyhint="go" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="192.168.1.50" aria-describedby="addrstat"></label>
+   <button id="addrbtn" type="submit">Connect</button>
+  </form>
+  <div id="addrstat" role="status" aria-live="polite"></div>
+  <div class="row" style="margin-top:8px"><button data-simreset>Reset sim</button><button data-mapstyle>Map: Voxels</button><button data-ghost>Arena: Ghost</button><button data-compass>Compass: Off</button><button data-mapclear>Clear map</button></div>
+  <div class="row" style="margin-top:8px"><button data-floor-pattern aria-pressed="true" aria-describedby="floor-pattern-status">Floor pattern: On</button></div>
+  <div class="lg" id="floor-pattern-status"></div>
+  <div class="row" style="margin-top:8px"><button id="park-sound" aria-pressed="false">Park sound: Off</button><button id="robot-wake" disabled>Wake robot</button></div>
+  <div id="robot-wake-status" role="status" aria-live="polite"></div>
+  <div class="lg" style="margin-top:6px"><span id="mapstat"></span></div></div>
+ <div class="card" id="device-slam" hidden><h2>Onboard SLAM preview</h2>
+  <div class="row"><button id="slam-enable">Enable</button><button id="slam-sweep">Record sweep</button><button id="slam-reset">Reset map</button></div>
+  <div class="lg" id="slam-status"></div><div class="lg" id="slam-request" role="status" aria-live="polite"></div>
+ </div>
+ <div class="card"><h2>Velocity</h2>
+  <div class="g"><div class="top"><span>Linear</span><b id="vlin">0.00 m/s</b></div>
+   <div class="bar" role="img" aria-label="Linear velocity commanded and measured"><div class="mid"></div><div class="cf" id="cl"></div><div class="mk" id="ml"></div></div></div>
+  <div class="g"><div class="top"><span>Turn</span><b id="vang">0.00 rad/s</b></div>
+   <div class="bar" role="img" aria-label="Turn rate commanded and measured"><div class="mid"></div><div class="cf" id="ca"></div><div class="mk" id="ma"></div></div></div>
+  <div class="lg"><span><i style="background:var(--cmd)"></i>commanded</span><span><i style="background:var(--meas)"></i>measured</span><span id="enc"></span></div>
+ </div>
+ <div class="card"><h2>Speed, last 10 s</h2><canvas id="chart" width="400" height="120" aria-label="Commanded versus measured speed over the last 10 seconds"></canvas></div>
+ <div class="card"><h2>Limits</h2>
+  <div class="pre" role="group" aria-label="Presets"><button data-p="0.25,0.35" aria-pressed="false">Slow</button><button data-p="0.5,0.55" aria-pressed="false">Normal</button><button data-p="1,1" aria-pressed="false">Fast</button></div>
+  <label class="sl"><span class="t"><span>Max speed</span><b><span id="sv"></span> m/s</b></span><input id="speed" type="range" min="0.02" max="MAXS" step="0.01" value="0.12" aria-label="Maximum speed in metres per second"></label>
+  <label class="sl"><span class="t"><span>Turn rate</span><b><span id="tv"></span> rad/s</b></span><input id="turn" type="range" min="0.1" max="MAXT" step="0.05" value="0.8" aria-label="Maximum turn rate in radians per second"></label>
+ </div>
+ <div class="card"><h2>App</h2><div class="row"><button id="installb" hidden>Install app</button><button id="fsb">Fullscreen</button></div>
+  <div id="ioshint" class="lg" hidden style="margin-top:6px">iPhone/iPad: tap Share, then Add to Home Screen.</div></div>
+ <div class="card" id="xrcard" hidden><h2>Headset</h2><div class="row"><button id="xrvr" hidden>Enter VR</button><button id="xrmr" hidden>Enter MR</button></div><div class="lg" id="xrmsg"></div></div>
+ <div class="card"><h2>Input</h2><div id="gpad">Gamepad: none (left stick drive, right stick turn, RT full speed, B stop)</div><div id="err" role="alert"></div></div>
+ <details id="dbg" class="card"><summary>Debug</summary><table id="dbgt"></table></details>
+</aside>
+<div id="confirm" hidden><div class="box glass" role="alertdialog" aria-label="Confirm real robot"><b style="font-size:20px">Drive the real robot?</b><div class="lg" style="justify-content:center;margin-top:6px">The simulator stops and the robot link is opened.</div>
+ <div class="row"><button id="cno">Cancel</button><button id="cyes">Drive real</button></div></div></div>
+<script type="module" src="/static/ui.js"></script>
+<script type="module" src="/static/scene.js"></script>
+</body></html>

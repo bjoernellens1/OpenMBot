@@ -42,13 +42,17 @@ otherwise.
 
 ## Safety
 
-- The physical Connected profile exposes read-only Link. When built with the motion fixture, OTA reserves the motion authority only if its lease is idle. Both profiles exclude concurrent USB maintenance while a Wi-Fi update is pending.
+- Motion is disarmed and blocked (the same authority as USB maintenance) from BEGIN until the update
+  fails or the new image boots. The update is refused outright while any owner holds the lease.
+- Wi-Fi OTA and USB maintenance reserve flash exclusively. A USB maintenance request can retry after
+  an update fails or the new image boots.
 - Rollback stays enabled: the new image is pending-verify. The host confirms it only after
   reconnecting over Wi-Fi to the new image; if it never does, the next reset rolls back to the old
   slot, exactly like the USB path. `native_core.ota_state()` returns `(running_label, pending_verify)`.
 - Per [SECURITY.md](../SECURITY.md): a verified backup is still required before any destructive
   layout change; this path never touches the partition table, bootloader or LittleFS.
 
-## Validation scope
+## Timings (expected, not yet measured on hardware)
 
-The protocol tests exercise the host upload, acknowledgement, confirmation and error path. A firmware build verifies integration with ESP-IDF. Installing and confirming the Connected image on the physical board is a separate qualification step.
+USB base64 over 115200 baud takes about 5 min. A ~1.5 MB image over Wi-Fi should take on the order of
+10-20 s of transfer plus the reboot (about 10 s) and confirmation.

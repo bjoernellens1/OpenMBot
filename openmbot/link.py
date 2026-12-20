@@ -11,9 +11,17 @@ PING = 2
 STATUS = 3
 MAINTENANCE = 4
 READ_STATE = 5
+REBOOT = 9  # TCP only; ACK/REFUSED byte like ARM, restart ~200 ms after the ACK
+CLOCK = 10  # empty request; reply u64 rx_us, u64 tx_us on the device esp_timer clock (docs/TIMING.md)
+STAMPED_CAPABILITY = 0x10  # HELLO capability bit: CLOCK op and stamped READ_STATE selectors
+STAMPED = 0x80  # READ_STATE selector flag: legacy reply followed by u64 acquisition stamps (us)
 BATTERY_STATE = 0x01
 ENCODER_STATE = 0x02
 RANGE_STATE = 0x04
+FLAGS_STATE = 0x08  # READ_STATE selector: flags byte + u16 maintenance auto-exit seconds
+FLAG_MAINTENANCE = 1
+FLAG_ARMED = 2
+FLAG_DRIVING = 4
 REPLY = 0x80
 NO_SESSION = bytes(8)
 MAX_PAYLOAD = 32
@@ -25,6 +33,9 @@ _CRC_SIZE = 4
 _MAX_ENCODED = _HEADER_SIZE + MAX_PAYLOAD + _CRC_SIZE + 1
 _ENCODER_SELECTOR = bytes((ENCODER_STATE,))
 _RANGE_SELECTOR = bytes((RANGE_STATE,))
+_BATTERY_STAMPED = bytes((BATTERY_STATE | STAMPED,))
+_ENCODER_STAMPED = bytes((ENCODER_STATE | STAMPED,))
+_RANGE_STAMPED = bytes((RANGE_STATE | STAMPED,))
 
 
 def _valid_angle(angle):
@@ -88,7 +99,12 @@ class Decoder:
 class Device:
     """Serve one session of read-only operations without keeping a request queue."""
 
-    def __init__(self, firmware_version, read_status, read_battery=None, read_encoders=None, read_range=None):
+    def __init__(self, firmware_version, read_status, read_battery=None, read_encoders=None, read_range=None,
+                 read_clock=None, read_stamps=None):
+        """read_clock() -> (rx_us, tx_us) enables CLOCK; read_stamps(selector) -> tuple of u64 acquisition
+        stamps enables the stamped READ_STATE selectors (battery 1, encoders 2 (left, right), range 1)."""
+        self._read_clock = read_clock
+        self._read_stamps = read_stamps
         self._firmware_version = bytes(firmware_version)
         self._read_status = read_status
         self._read_battery = read_battery
@@ -105,6 +121,8 @@ class Device:
             capabilities |= ENCODER_STATE
         if self._read_range is not None:
             capabilities |= RANGE_STATE
+        if self._read_clock is not None or self._read_stamps is not None:
+            capabilities |= STAMPED_CAPABILITY
         return capabilities
 
     def _additional_reply(self, operation, sequence, payload):
@@ -144,6 +162,27 @@ class Device:
             ticks, range_mm = self._read_range()
             valid = type(range_mm) is int and 30 <= range_mm < 3000
             body = struct.pack("<IBH", ticks, valid, range_mm if valid else 0)
+        elif operation == CLOCK and not payload and self._read_clock is not None:
+            body = struct.pack("<QQ", *self._read_clock())
+        elif (operation == READ_STATE and self._read_stamps is not None
+              and payload in (_BATTERY_STAMPED, _ENCODER_STAMPED, _RANGE_STAMPED)):
+            selector = payload[0] & ~STAMPED
+            if selector == BATTERY_STATE and self._read_battery is not None:
+                ticks, percent = self._read_battery()
+                valid = type(percent) is int and 0 <= percent <= 100
+                body = struct.pack("<IBB", ticks, valid, percent if valid else 0)
+            elif selector == ENCODER_STATE and self._read_encoders is not None:
+                ticks, left, right = self._read_encoders()
+                left_valid, right_valid = _valid_angle(left), _valid_angle(right)
+                body = struct.pack("<IBii", ticks, left_valid | (right_valid << 1),
+                                   left if left_valid else 0, right if right_valid else 0)
+            elif selector == RANGE_STATE and self._read_range is not None:
+                ticks, range_mm = self._read_range()
+                valid = type(range_mm) is int and 30 <= range_mm < 3000
+                body = struct.pack("<IBH", ticks, valid, range_mm if valid else 0)
+            else:
+                return None
+            body += struct.pack("<%dQ" % (2 if selector == ENCODER_STATE else 1), *self._read_stamps(selector))
         elif operation == MAINTENANCE and not payload:
             body = b""
             self._session = NO_SESSION

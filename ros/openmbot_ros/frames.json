@@ -1,0 +1,1264 @@
+{
+ "schema": 1,
+ "generated_by": "scripts/gen_robot_model.py",
+ "convention": "metres, radians, X forward, Y left, Z up; xyz/rpy/quaternion_xyzw are expressed in base_link with wheel joints at zero; local is parent-relative",
+ "base_frame": "base_link",
+ "dimensions": {
+  "wheel_radius_m": 0.03225,
+  "wheel_width_m": 0.016,
+  "half_track_m": 0.057,
+  "wheel_track_m": 0.114,
+  "body_box_m": [
+   0.176,
+   0.13,
+   0.09493
+  ],
+  "body_radius_m": 0.08
+ },
+ "groups": {
+  "leds": [
+   "cyberpi_led_0",
+   "cyberpi_led_1",
+   "cyberpi_led_2",
+   "cyberpi_led_3",
+   "cyberpi_led_4"
+  ],
+  "eyes": [
+   "sonar_eye_0",
+   "sonar_eye_1",
+   "sonar_eye_2",
+   "sonar_eye_3",
+   "sonar_eye_4",
+   "sonar_eye_5",
+   "sonar_eye_6",
+   "sonar_eye_7"
+  ],
+  "transducers": [
+   "sonar_left",
+   "sonar_right"
+  ],
+  "quad_spots": [
+   "quad_spot_0",
+   "quad_spot_1",
+   "quad_spot_2",
+   "quad_spot_3"
+  ],
+  "wheels": [
+   "left_wheel",
+   "right_wheel"
+  ]
+ },
+ "screen": {
+  "frame": "cyberpi_screen",
+  "width_px": 128,
+  "height_px": 128,
+  "size_m": [
+   0.03,
+   0.03
+  ],
+  "pixel_pitch_m": 0.000234375,
+  "origin": "centre of the visible area, on the emissive surface",
+  "x_axis": "screen right (robot -Y); the viewer stands behind the robot",
+  "y_axis": "screen up (robot +X)",
+  "z_axis": "out of the screen (up)",
+  "pixel_to_frame": "x = (col + 0.5 - w/2) * pitch, y = (h/2 - row - 0.5) * pitch"
+ },
+ "frames": {
+  "base_footprint": {
+   "parent": null,
+   "joint": null,
+   "joint_type": null,
+   "kind": "root",
+   "xyz": [
+    0.0,
+    0.0,
+    -0.03225
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  "base_link": {
+   "parent": "base_footprint",
+   "joint": "base_joint",
+   "joint_type": "fixed",
+   "kind": "body",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.0,
+     0.0,
+     0.03225
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  "left_wheel": {
+   "parent": "base_link",
+   "joint": "left_wheel_joint",
+   "joint_type": "continuous",
+   "kind": "wheel",
+   "xyz": [
+    0.0,
+    0.057,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.0,
+     0.057,
+     0.0
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0,
+    1,
+    0
+   ]
+  },
+  "right_wheel": {
+   "parent": "base_link",
+   "joint": "right_wheel_joint",
+   "joint_type": "continuous",
+   "kind": "wheel",
+   "xyz": [
+    0.0,
+    -0.057,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.0,
+     -0.057,
+     0.0
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "axis": [
+    0,
+    1,
+    0
+   ]
+  },
+  "caster_link": {
+   "parent": "base_link",
+   "joint": "caster_joint",
+   "joint_type": "fixed",
+   "kind": "caster",
+   "xyz": [
+    0.06014,
+    0.0,
+    -0.02425
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.06014,
+     0.0,
+     -0.02425
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  "sonar_link": {
+   "parent": "base_link",
+   "joint": "sonar_joint",
+   "joint_type": "fixed",
+   "kind": "sonar",
+   "xyz": [
+    0.104,
+    0.0,
+    0.02675
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.104,
+     0.0,
+     0.02675
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  "imu_link": {
+   "parent": "base_link",
+   "joint": "imu_joint",
+   "joint_type": "fixed",
+   "kind": "imu",
+   "xyz": [
+    -0.026,
+    -0.002,
+    0.05068
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     -0.026,
+     -0.002,
+     0.05068
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "estimated": true,
+   "orientation_verified": false
+  },
+  "cyberpi_microphone": {
+   "parent": "base_link",
+   "joint": "cyberpi_microphone_joint",
+   "joint_type": "fixed",
+   "kind": "microphone",
+   "xyz": [
+    -0.002,
+    0.022,
+    0.05768
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     -0.002,
+     0.022,
+     0.05768
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "estimated": true,
+   "origin": "estimated exterior acoustic port; not MEMS die"
+  },
+  "sonar_left": {
+   "parent": "base_link",
+   "joint": "sonar_left_joint",
+   "joint_type": "fixed",
+   "kind": "transducer",
+   "xyz": [
+    0.104,
+    0.016,
+    0.02675
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.104,
+     0.016,
+     0.02675
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  "sonar_right": {
+   "parent": "base_link",
+   "joint": "sonar_right_joint",
+   "joint_type": "fixed",
+   "kind": "transducer",
+   "xyz": [
+    0.104,
+    -0.016,
+    0.02675
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.104,
+     -0.016,
+     0.02675
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  "sonar_eye_0": {
+   "parent": "base_link",
+   "joint": "sonar_eye_0_joint",
+   "joint_type": "fixed",
+   "kind": "eye",
+   "xyz": [
+    0.1033,
+    -0.022858936,
+    0.033608936
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.1033,
+     -0.022858936,
+     0.033608936
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 0,
+   "eye": "right",
+   "quarter": 0
+  },
+  "sonar_eye_1": {
+   "parent": "base_link",
+   "joint": "sonar_eye_1_joint",
+   "joint_type": "fixed",
+   "kind": "eye",
+   "xyz": [
+    0.1033,
+    -0.009141064,
+    0.033608936
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.1033,
+     -0.009141064,
+     0.033608936
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 1,
+   "eye": "right",
+   "quarter": 1
+  },
+  "sonar_eye_2": {
+   "parent": "base_link",
+   "joint": "sonar_eye_2_joint",
+   "joint_type": "fixed",
+   "kind": "eye",
+   "xyz": [
+    0.1033,
+    -0.009141064,
+    0.019891064
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.1033,
+     -0.009141064,
+     0.019891064
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 2,
+   "eye": "right",
+   "quarter": 2
+  },
+  "sonar_eye_3": {
+   "parent": "base_link",
+   "joint": "sonar_eye_3_joint",
+   "joint_type": "fixed",
+   "kind": "eye",
+   "xyz": [
+    0.1033,
+    -0.022858936,
+    0.019891064
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.1033,
+     -0.022858936,
+     0.019891064
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 3,
+   "eye": "right",
+   "quarter": 3
+  },
+  "sonar_eye_4": {
+   "parent": "base_link",
+   "joint": "sonar_eye_4_joint",
+   "joint_type": "fixed",
+   "kind": "eye",
+   "xyz": [
+    0.1033,
+    0.009141064,
+    0.033608936
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.1033,
+     0.009141064,
+     0.033608936
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 4,
+   "eye": "left",
+   "quarter": 0
+  },
+  "sonar_eye_5": {
+   "parent": "base_link",
+   "joint": "sonar_eye_5_joint",
+   "joint_type": "fixed",
+   "kind": "eye",
+   "xyz": [
+    0.1033,
+    0.022858936,
+    0.033608936
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.1033,
+     0.022858936,
+     0.033608936
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 5,
+   "eye": "left",
+   "quarter": 1
+  },
+  "sonar_eye_6": {
+   "parent": "base_link",
+   "joint": "sonar_eye_6_joint",
+   "joint_type": "fixed",
+   "kind": "eye",
+   "xyz": [
+    0.1033,
+    0.022858936,
+    0.019891064
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.1033,
+     0.022858936,
+     0.019891064
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 6,
+   "eye": "left",
+   "quarter": 2
+  },
+  "sonar_eye_7": {
+   "parent": "base_link",
+   "joint": "sonar_eye_7_joint",
+   "joint_type": "fixed",
+   "kind": "eye",
+   "xyz": [
+    0.1033,
+    0.009141064,
+    0.019891064
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     0.1033,
+     0.009141064,
+     0.019891064
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 7,
+   "eye": "left",
+   "quarter": 3
+  },
+  "cyberpi_screen": {
+   "parent": "base_link",
+   "joint": "cyberpi_screen_joint",
+   "joint_type": "fixed",
+   "kind": "screen",
+   "xyz": [
+    -0.013,
+    -0.0015,
+    0.05968
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    -1.570796327
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    -0.707106781,
+    0.707106781
+   ],
+   "local": {
+    "xyz": [
+     -0.013,
+     -0.0015,
+     0.05968
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     -1.570796327
+    ]
+   },
+   "width_px": 128,
+   "height_px": 128,
+   "size_m": [
+    0.03,
+    0.03
+   ],
+   "pixel_pitch_m": 0.000234375,
+   "origin": "centre of the visible area, on the emissive surface",
+   "x_axis": "screen right (robot -Y); the viewer stands behind the robot",
+   "y_axis": "screen up (robot +X)",
+   "z_axis": "out of the screen (up)",
+   "pixel_to_frame": "x = (col + 0.5 - w/2) * pitch, y = (h/2 - row - 0.5) * pitch"
+  },
+  "cyberpi_led_0": {
+   "parent": "base_link",
+   "joint": "cyberpi_led_0_joint",
+   "joint_type": "fixed",
+   "kind": "led",
+   "xyz": [
+    -0.0322,
+    0.0136,
+    0.05188
+   ],
+   "rpy": [
+    1.570796327,
+    0.0,
+    -1.570796327
+   ],
+   "quaternion_xyzw": [
+    0.5,
+    -0.5,
+    -0.5,
+    0.5
+   ],
+   "local": {
+    "xyz": [
+     -0.0322,
+     0.0136,
+     0.05188
+    ],
+    "rpy": [
+     1.570796327,
+     0.0,
+     -1.570796327
+    ]
+   },
+   "index": 0,
+   "color": [
+    1.0,
+    0.1,
+    0.1
+   ],
+   "material": "led_red"
+  },
+  "cyberpi_led_1": {
+   "parent": "base_link",
+   "joint": "cyberpi_led_1_joint",
+   "joint_type": "fixed",
+   "kind": "led",
+   "xyz": [
+    -0.0322,
+    0.0068,
+    0.05188
+   ],
+   "rpy": [
+    1.570796327,
+    0.0,
+    -1.570796327
+   ],
+   "quaternion_xyzw": [
+    0.5,
+    -0.5,
+    -0.5,
+    0.5
+   ],
+   "local": {
+    "xyz": [
+     -0.0322,
+     0.0068,
+     0.05188
+    ],
+    "rpy": [
+     1.570796327,
+     0.0,
+     -1.570796327
+    ]
+   },
+   "index": 1,
+   "color": [
+    1.0,
+    0.5,
+    0.1
+   ],
+   "material": "led_orange"
+  },
+  "cyberpi_led_2": {
+   "parent": "base_link",
+   "joint": "cyberpi_led_2_joint",
+   "joint_type": "fixed",
+   "kind": "led",
+   "xyz": [
+    -0.0322,
+    0.0,
+    0.05188
+   ],
+   "rpy": [
+    1.570796327,
+    0.0,
+    -1.570796327
+   ],
+   "quaternion_xyzw": [
+    0.5,
+    -0.5,
+    -0.5,
+    0.5
+   ],
+   "local": {
+    "xyz": [
+     -0.0322,
+     0.0,
+     0.05188
+    ],
+    "rpy": [
+     1.570796327,
+     0.0,
+     -1.570796327
+    ]
+   },
+   "index": 2,
+   "color": [
+    0.1,
+    1.0,
+    0.3
+   ],
+   "material": "led_green"
+  },
+  "cyberpi_led_3": {
+   "parent": "base_link",
+   "joint": "cyberpi_led_3_joint",
+   "joint_type": "fixed",
+   "kind": "led",
+   "xyz": [
+    -0.0322,
+    -0.0068,
+    0.05188
+   ],
+   "rpy": [
+    1.570796327,
+    0.0,
+    -1.570796327
+   ],
+   "quaternion_xyzw": [
+    0.5,
+    -0.5,
+    -0.5,
+    0.5
+   ],
+   "local": {
+    "xyz": [
+     -0.0322,
+     -0.0068,
+     0.05188
+    ],
+    "rpy": [
+     1.570796327,
+     0.0,
+     -1.570796327
+    ]
+   },
+   "index": 3,
+   "color": [
+    0.1,
+    0.9,
+    1.0
+   ],
+   "material": "led_cyan"
+  },
+  "cyberpi_led_4": {
+   "parent": "base_link",
+   "joint": "cyberpi_led_4_joint",
+   "joint_type": "fixed",
+   "kind": "led",
+   "xyz": [
+    -0.0322,
+    -0.0136,
+    0.05188
+   ],
+   "rpy": [
+    1.570796327,
+    0.0,
+    -1.570796327
+   ],
+   "quaternion_xyzw": [
+    0.5,
+    -0.5,
+    -0.5,
+    0.5
+   ],
+   "local": {
+    "xyz": [
+     -0.0322,
+     -0.0136,
+     0.05188
+    ],
+    "rpy": [
+     1.570796327,
+     0.0,
+     -1.570796327
+    ]
+   },
+   "index": 4,
+   "color": [
+    0.7,
+    0.2,
+    1.0
+   ],
+   "material": "led_purple"
+  },
+  "cyberpi_speaker": {
+   "parent": "base_link",
+   "joint": "cyberpi_speaker_joint",
+   "joint_type": "fixed",
+   "kind": "speaker",
+   "xyz": [
+    -0.014,
+    -0.027,
+    0.05768
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "local": {
+    "xyz": [
+     -0.014,
+     -0.027,
+     0.05768
+    ],
+    "rpy": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "estimated": true
+  },
+  "quad_color_link": {
+   "parent": "base_link",
+   "joint": "quad_color_joint",
+   "joint_type": "fixed",
+   "kind": "color_sensor",
+   "xyz": [
+    0.07764,
+    0.0,
+    -0.02125
+   ],
+   "rpy": [
+    3.141592654,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "local": {
+    "xyz": [
+     0.07764,
+     0.0,
+     -0.02125
+    ],
+    "rpy": [
+     3.141592654,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  "quad_spot_0": {
+   "parent": "base_link",
+   "joint": "quad_spot_0_joint",
+   "joint_type": "fixed",
+   "kind": "color_spot",
+   "xyz": [
+    0.07764,
+    -0.0225,
+    -0.02125
+   ],
+   "rpy": [
+    3.141592654,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "local": {
+    "xyz": [
+     0.07764,
+     -0.0225,
+     -0.02125
+    ],
+    "rpy": [
+     3.141592654,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 0
+  },
+  "quad_spot_1": {
+   "parent": "base_link",
+   "joint": "quad_spot_1_joint",
+   "joint_type": "fixed",
+   "kind": "color_spot",
+   "xyz": [
+    0.07764,
+    -0.0075,
+    -0.02125
+   ],
+   "rpy": [
+    3.141592654,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "local": {
+    "xyz": [
+     0.07764,
+     -0.0075,
+     -0.02125
+    ],
+    "rpy": [
+     3.141592654,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 1
+  },
+  "quad_spot_2": {
+   "parent": "base_link",
+   "joint": "quad_spot_2_joint",
+   "joint_type": "fixed",
+   "kind": "color_spot",
+   "xyz": [
+    0.07764,
+    0.0075,
+    -0.02125
+   ],
+   "rpy": [
+    3.141592654,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "local": {
+    "xyz": [
+     0.07764,
+     0.0075,
+     -0.02125
+    ],
+    "rpy": [
+     3.141592654,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 2
+  },
+  "quad_spot_3": {
+   "parent": "base_link",
+   "joint": "quad_spot_3_joint",
+   "joint_type": "fixed",
+   "kind": "color_spot",
+   "xyz": [
+    0.07764,
+    0.0225,
+    -0.02125
+   ],
+   "rpy": [
+    3.141592654,
+    0.0,
+    0.0
+   ],
+   "quaternion_xyzw": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "local": {
+    "xyz": [
+     0.07764,
+     0.0225,
+     -0.02125
+    ],
+    "rpy": [
+     3.141592654,
+     0.0,
+     0.0
+    ]
+   },
+   "index": 3
+  }
+ },
+ "contact_bounds_m": {
+  "chassis": [
+   [
+    -0.068,
+    -0.046,
+    -0.01325
+   ],
+   [
+    0.108,
+    0.046,
+    0.02568
+   ]
+  ],
+  "shield": [
+   [
+    -0.033,
+    -0.042,
+    0.01768
+   ],
+   [
+    0.077,
+    0.04296,
+    0.05668
+   ]
+  ],
+  "cyberpi": [
+   [
+    -0.0315,
+    -0.0425,
+    0.04368
+   ],
+   [
+    0.0035,
+    0.042,
+    0.06268
+   ]
+  ],
+  "sonar": [
+   [
+    0.082,
+    -0.029,
+    0.00375
+   ],
+   [
+    0.104,
+    0.029,
+    0.03975
+   ]
+  ],
+  "quad": [
+   [
+    0.06564,
+    -0.04,
+    -0.02232
+   ],
+   [
+    0.08964,
+    0.04,
+    -0.01207
+   ]
+  ],
+  "left_tire": [
+   [
+    -0.03225,
+    0.049,
+    -0.03225
+   ],
+   [
+    0.03225,
+    0.065,
+    0.03225
+   ]
+  ],
+  "right_tire": [
+   [
+    -0.03225,
+    -0.065,
+    -0.03225
+   ],
+   [
+    0.03225,
+    -0.049,
+    0.03225
+   ]
+  ]
+ }
+}

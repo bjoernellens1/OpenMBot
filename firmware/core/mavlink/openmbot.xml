@@ -1,0 +1,125 @@
+<?xml version="1.0"?>
+<!-- OpenMBot private MAVLink dialect (docs/MAVLINK.md), standalone: it needs no include because it only uses primitive fields. Ids 42000..42099 are this dialect (42100..42149 belong to the M3 command messages, 42150..42199 to the hardware layer: reset, shield state, peripheral power; 42200..42219 to the power-on self-test; 42220..42239 to the power-state model; 42240..42259 are kept free for the performance layer; 42260..42279 belong to the opt-in SLAM test release, docs/SLAM.md "Firmware test release"). -->
+<mavlink>
+  <version>0</version>
+  <dialect>0</dialect>
+  <messages>
+    <message id="42000" name="OPENMBOT_STATE">
+      <description>Estimator and sensor state that has no standard message: gyro-only yaw, quad colour sensor, motion stop reason. Sent on change (at most 10 Hz) and at 1 Hz otherwise.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Robot clock (esp_timer) of the newest sample.</field>
+      <field type="float" name="yaw_gyro" units="rad">Gyro-only yaw, clockwise positive like ATTITUDE.yaw (FRD); 0 until the gyro has contributed.</field>
+      <field type="uint8_t[4]" name="colour">Quad colour sensor get_color BYTE values, raw (meaning not yet mapped by the firmware).</field>
+      <field type="uint8_t" name="quad_light">Last colour-sensor light mode written (0..127), 255 = none yet.</field>
+      <field type="uint8_t" name="stop_reason">motion_stop_t of the latest disarm: 0 idle, 1 requested, 2 expired, 3 encoder stale, 4 wheel stalled, 5 session changed, 6 VM reset, 7 maintenance, 8 watchdog failure, 9 link lost.</field>
+      <field type="uint8_t" name="flags">bit0 driving, bit1 armed, bit2 colour valid (fresh), bit3 gyro yaw valid, bit4 maintenance.</field>
+    </message>
+    <message id="42001" name="OPENMBOT_PRESENTATION">
+      <description>What the robot is presenting: LED frame, eye segments, screen redraw counter and sound events. Sent on change (at most 10 Hz) and at 1 Hz otherwise.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Robot clock (esp_timer) of the newest change.</field>
+      <field type="uint32_t" name="screen_counter">Screen redraws since boot.</field>
+      <field type="uint32_t" name="sound_counter">Sounds started since boot (tone, PCM play, speech stream).</field>
+      <field type="uint16_t" name="screen_tag">16-bit content tag of the last redraw (hash of the mode word).</field>
+      <field type="uint16_t" name="sound_a">Last tone: Hz; 0 for PCM and streams.</field>
+      <field type="uint16_t" name="sound_b" units="ms">Last tone: duration; 0 for PCM and streams.</field>
+      <field type="uint8_t[15]" name="led_rgb">LED 1..5 R,G,B of the last accepted frame, before the global brightness.</field>
+      <field type="uint8_t[8]" name="eyes">Eye segment levels 0..100 (module scale).</field>
+      <field type="uint8_t" name="quad_light">Last colour-sensor light mode written, 255 = none yet.</field>
+      <field type="uint8_t" name="brightness">LED global brightness 0..100.</field>
+      <field type="uint8_t" name="sound_kind">0 none, 1 tone, 2 PCM play, 3 speech stream.</field>
+      <field type="uint8_t" name="flags">bit0 LED frame known, bit1 eyes known.</field>
+    </message>
+    <message id="42150" name="OPENMBOT_HW">
+      <description>Hardware layer state (docs/POWER.md): shield liveness, the last full reset with its per-step result, and the real state and mode of every switchable peripheral. Sent on change (at most 5 Hz) and at 1 Hz otherwise.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Robot clock (esp_timer).</field>
+      <field type="uint32_t" name="reset_ok_mask">Last reset record: bit n set when step n completed (hw_step_t order: motors_stop, mbuild, motors_engage, imu, expander_58, expander_5b, lcd, audio, mic_adc, radio, restart).</field>
+      <field type="uint32_t" name="reset_failed_mask">Last reset record: bit n set when step n failed. Both masks 0 with reset_level 0 = no reset record.</field>
+      <field type="uint32_t" name="shield_since_ms" units="ms">Robot clock at which shield_state last changed.</field>
+      <field type="int16_t" name="chassis_mv" units="mV">Chassis-rail sense (uncalibrated ADC1 reading), -1 = unknown.</field>
+      <field type="uint16_t" name="cpu_mhz" units="MHz">Current CPU frequency.</field>
+      <field type="uint8_t" name="shield_state">0 ok, 1 silent, 2 answering_but_unpowered, 3 chassis_off.</field>
+      <field type="uint8_t" name="shield_flags">bit0 needs_power_cycle (unplug USB, chassis off 10 s, on), bit1 chassis sense used by the classifier, bit2 chassis sense valid, bit3 reset running.</field>
+      <field type="uint8_t" name="shield_attempts">Enumeration attempts since the shield state went bad.</field>
+      <field type="uint8_t" name="reset_level">Level of the last reset record (1 reboot, 3 full); 0 = none.</field>
+      <field type="uint8_t" name="reset_seq">Reset counter of the last record (since power-on).</field>
+      <field type="uint8_t" name="power_level">Power manager level: 0 active, 1 idle, 2 standby, 3 deep.</field>
+      <field type="uint8_t[12]" name="periph_actual">Real state per peripheral (index = periph_id_t: lcd_backlight, lcd_panel, leds, imu, sonar, color, audio, mic, bluetooth, wifi, cpu): 0 off, 1 on, 2 reduced, 3 unknown.</field>
+      <field type="uint8_t[12]" name="periph_mode">Mode per peripheral: 0 auto, 1 on, 2 off.</field>
+    </message>
+    <message id="42200" name="OPENMBOT_POST">
+      <description>Power-on self-test (docs/SELFTEST.md): outcome and the result of every check. Sent when a run changes the record and every 5 s while a record exists.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Robot clock of the last record update.</field>
+      <field type="uint8_t" name="outcome">0 none, 1 ok, 2 warn, 3 fail.</field>
+      <field type="uint8_t" name="trigger">0 power-on, 1 first boot after an install, 2 plain boot, 3 on demand.</field>
+      <field type="uint8_t" name="flags">bit0 the motor twitch was part of the run, bit1 running (results still arriving).</field>
+      <field type="uint8_t" name="seq">Runs since power-on.</field>
+      <field type="uint8_t" name="count_ok">Checks with result ok.</field>
+      <field type="uint8_t" name="count_warn">Checks with result warn.</field>
+      <field type="uint8_t" name="count_fail">Checks with result fail.</field>
+      <field type="uint8_t" name="count_skipped">Checks skipped.</field>
+      <field type="uint8_t[16]" name="results">Per check (cpu, i2c, imu, wifi, mavlink, shield, battery, sonar, color, lcd, leds, motor_left, motor_right, audio, 2 unused): 0 not run, 1 ok, 2 warn, 3 fail, 4 skipped.</field>
+      <field type="uint8_t[16]" name="reasons">Per check reason code: 0 none, 1 absent, 2 out of range, 3 wrong identity, 4 no movement, 5 wrong direction, 6 aborted, 7 busy, 8 prerequisite, 9 battery, 10 tilt, 11 moving, 12 switched off, 13 weak, 14 net displacement, 15 stale, 16 other.</field>
+    </message>
+    <message id="42220" name="OPENMBOT_POWER">
+      <description>Authoritative power-state model (docs/POWER.md "Power state"): operating state, supply, chassis switch, USB, battery with its trend, the evidence bitmask and the raw shield getters (the meaning of getters 119/120/121/123 is tentative, so they are logged raw). Sent on change (at most 5 Hz) and at 1 Hz otherwise.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Robot clock (esp_timer).</field>
+      <field type="uint32_t" name="evidence">Signals supporting the state: bit0 GPIO33 chassis sense, 1 getter 117, 2 getter 118, 3 mBuild modules, 4 getter 119, 5 getter 120, 6 battery fresh, 7 voltage rising, 8 voltage falling, 9 voltage above 4.2 V, 10 running with chassis off (USB must supply), 11 USB Link traffic, 12 shield fault.</field>
+      <field type="uint32_t" name="conflicts">Signals that disagree with the verdict (same bits as evidence); bit16 charge getters disagree with each other or with the voltage trend.</field>
+      <field type="uint32_t" name="since_ms" units="ms">Robot clock at which operating_state last changed.</field>
+      <field type="uint16_t" name="battery_mv" units="mV">Battery voltage (fresh and plausible only), 65535 = unknown.</field>
+      <field type="int16_t" name="trend_mv_min" units="mV">Battery voltage trend per minute over the window; 32767 = not yet known.</field>
+      <field type="int16_t" name="chassis_mv" units="mV">Chassis-rail sense (GPIO33), -1 = unknown.</field>
+      <field type="uint16_t" name="usb_link_age_s" units="s">Seconds since the last Link frame on UART0, 65535 = never.</field>
+      <field type="uint8_t" name="operating_state">0 unknown, 1 usb_only_chassis_off, 2 on_battery, 3 on_usb_charging, 4 on_usb_full, 5 battery_low, 6 battery_critical, 7 shield_fault.</field>
+      <field type="uint8_t" name="supply">0 unknown, 1 battery, 2 usb_charging, 3 usb_full.</field>
+      <field type="uint8_t" name="chassis">0 unknown, 1 on, 2 off.</field>
+      <field type="uint8_t" name="usb">0 none, 1 power_only (a charger or an idle computer), 2 host_active (Link traffic on UART0), 3 unknown.</field>
+      <field type="uint8_t" name="battery_level">0 unknown, 1 full, 2 ok, 3 low (below 3.6 V), 4 critical (below 3.4 V).</field>
+      <field type="uint8_t" name="battery_percent" units="%">0..100 over 3.3..4.2 V, 255 = unknown.</field>
+      <field type="uint8_t" name="confidence" units="%">How well the evidence supports the verdict, 0..100.</field>
+      <field type="uint8_t" name="flags">bit0 chassis signals disagree, bit1 trend valid, bit2 motion refused: chassis off, bit3 motion refused: battery critical.</field>
+      <field type="uint8_t" name="getter_mask">Bit n set when getter_raw[n] holds a reply received within the last 5 s.</field>
+      <field type="uint8_t[8]" name="getter_raw">Raw shield (block 1, 0x6707) getter payload bytes: 117, 118, 119, 120, 121, then the three bytes of 123.</field>
+    </message>
+    <message id="42260" name="OPENMBOT_SLAM_STATE">
+      <description>State of the opt-in passive wall-line SLAM (docs/SLAM.md "Firmware test release"). Published from the worker task's snapshot at 2 Hz and on enable, sweep or generation changes (at most 10 Hz); skipped while the link is congested. Informational: the fused ODOMETRY stream stays the authoritative pose.</description>
+      <field type="uint64_t" name="time_us" units="us">Device clock (esp_timer) when the worker published this snapshot.</field>
+      <field type="uint64_t" name="pose_time_us" units="us">Device clock of the odometry instant the SLAM pose belongs to (host: map from odom at this time).</field>
+      <field type="float" name="x" units="m">Corrected position in the map frame (frame_id).</field>
+      <field type="float" name="y" units="m">Corrected position in the map frame.</field>
+      <field type="float" name="yaw" units="rad">Corrected yaw in the map frame, counter-clockwise positive, wrapped to +-pi.</field>
+      <field type="float" name="cov_x" units="m*m">Covariance diagonal of x.</field>
+      <field type="float" name="cov_y" units="m*m">Covariance diagonal of y.</field>
+      <field type="float" name="cov_yaw" units="rad*rad">Covariance diagonal of yaw.</field>
+      <field type="float" name="wheel_scale">Estimated wheel scale, 1.0 nominal.</field>
+      <field type="float" name="gyro_bias" units="rad/s">Estimated gyro yaw bias.</field>
+      <field type="uint32_t" name="cpu_us_per_s" units="us">Wall time the SLAM task spent working in the last second (includes preemption).</field>
+      <field type="uint32_t" name="sweeps">Sweeps processed in this generation.</field>
+      <field type="uint32_t" name="closures">Loop closures in this generation.</field>
+      <field type="uint32_t" name="rejected">Rejected wall updates in this generation.</field>
+      <field type="uint32_t" name="ring_drops">Records the producer dropped because the feed ring was full (drop-new), since boot.</field>
+      <field type="uint32_t" name="bracket_rejects">Sonar samples rejected for lack of a bracketing pose within 150 ms, since boot.</field>
+      <field type="uint16_t" name="map_generation">Map generation, incremented by RESET, a fresh ENABLE and an automatic session reset; wraps, never 0 while enabled.</field>
+      <field type="uint16_t" name="walls">Walls in the current generation (the length of the list being broadcast).</field>
+      <field type="uint16_t" name="wall_cycle">Sequence number of the wall list snapshot being broadcast as OPENMBOT_SLAM_WALL.</field>
+      <field type="uint16_t" name="stack_free_bytes" units="bytes">Stack high-water mark of the SLAM task (bytes never used).</field>
+      <field type="uint8_t" name="frame_id">1 = SLAM map frame of map_generation: origin at the robot position when the generation started, x forward at the start, y left, metres, yaw counter-clockwise.</field>
+      <field type="uint8_t" name="flags">bit0 enabled, bit1 sweep active (worker applied the begin), bit2 sweep wanted (advisory request of the planner, nothing moves), bit3 pose valid, bit4 feed ring was full in the last second, bit6 sweep auto-ended at the sample cap (latched until the next begin).</field>
+    </message>
+    <message id="42261" name="OPENMBOT_SLAM_WALL">
+      <description>One wall of the current SLAM map, sent round-robin at most 5 Hz. The list is snapshotted at the start of each cycle; a client replaces its wall set when it holds all wall_count entries of one (map_generation, cycle), so a wall missing from a complete cycle is removed. Indices are not stable across cycles.</description>
+      <field type="uint64_t" name="time_us" units="us">Device clock when this cycle's wall snapshot was taken.</field>
+      <field type="uint64_t" name="last_obs_us" units="us">Device clock when the worker last saw this wall's observation count grow (creation time if new).</field>
+      <field type="float" name="x0" units="m">Segment start x in the map frame.</field>
+      <field type="float" name="y0" units="m">Segment start y.</field>
+      <field type="float" name="x1" units="m">Segment end x.</field>
+      <field type="float" name="y1" units="m">Segment end y.</field>
+      <field type="uint16_t" name="obs">Observation count (confidence).</field>
+      <field type="uint16_t" name="map_generation">Map generation of this wall list.</field>
+      <field type="uint16_t" name="cycle">wall_cycle of the state message this list belongs to.</field>
+      <field type="uint8_t" name="wall_index">Index within the cycle, 0..wall_count-1.</field>
+      <field type="uint8_t" name="wall_count">Walls in this cycle.</field>
+      <field type="uint8_t" name="k">Wall normal = k * 90 degrees (0..3).</field>
+      <field type="uint8_t" name="frame_id">Map frame id, as in OPENMBOT_SLAM_STATE.</field>
+    </message>
+  </messages>
+</mavlink>

@@ -1,0 +1,281 @@
+{
+  "scope": "Native MuJoCo replay with both driven tyres on the simulated 600 mm hollow sphere.",
+  "command": "python -m sim.mujoco.ball_course [args] --out <new-directory>",
+  "noise": "Independent Gaussian samples at 200 Hz, added during the course after the simulated flat-floor bias calibration.",
+  "result": "All three courses kept both tyres supported and stopped with less than 5 mm of drift. None satisfied the continuous terminal quiet criterion.",
+  "cases": [
+    {
+      "args": [
+        "--diameter",
+        "600",
+        "--mass",
+        "1.45",
+        "--recover-turns",
+        "--turn",
+        "left",
+        "--turns",
+        "1",
+        "--imu-noise",
+        ".03",
+        ".003",
+        ".012",
+        "--noise-seed",
+        "576495"
+      ],
+      "result": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 600,
+          "mass_kg": 1.45,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 156.27777777777777,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "course_path_m": 1.18,
+        "turn_count": 1,
+        "target_heading_deg": 90.0,
+        "heading_deg": 92.33985838025082,
+        "distance_m": 1.2331813307259991,
+        "signed_forward_m": 1.171119457605032,
+        "peak_path_error_m": 0.030603456038403577,
+        "brake_s": 120.27777777777779,
+        "stop_s": 126.27777777777779,
+        "terminal_quiet_s": 0.0,
+        "stop_drift_m": 0.004583732310834418,
+        "max_applied_duty": 0.23,
+        "floor_slip_rms_mps": 2.709147565916039e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.011624928102223389,
+          0.00914584635552222
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.03,
+          "gyro_sd_rad_s": 0.003,
+          "accel_sd_mps2": 0.012,
+          "seed": 576495
+        },
+        "turn_recovery_starts_s": []
+      }
+    },
+    {
+      "args": [
+        "--diameter",
+        "600",
+        "--mass",
+        "1.45",
+        "--recover-turns",
+        "--turn",
+        "right",
+        "--turns",
+        "1",
+        "--imu-noise",
+        ".03",
+        ".003",
+        ".012",
+        "--noise-seed",
+        "576494"
+      ],
+      "result": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 600,
+          "mass_kg": 1.45,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 156.27777777777777,
+        "hold_s": 156.278,
+        "reason": "window_complete",
+        "course_path_m": 1.18,
+        "turn_count": 1,
+        "target_heading_deg": -90.0,
+        "heading_deg": -91.10075562326476,
+        "distance_m": 1.2196711351966483,
+        "signed_forward_m": 1.1640843067560165,
+        "peak_path_error_m": 0.03589113391218738,
+        "brake_s": 120.27777777777779,
+        "stop_s": 126.27777777777779,
+        "terminal_quiet_s": 0.0,
+        "stop_drift_m": 0.002070152746508537,
+        "max_applied_duty": 0.23,
+        "floor_slip_rms_mps": 2.7095182163891438e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.011826715045536685,
+          0.008990685707927389
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.03,
+          "gyro_sd_rad_s": 0.003,
+          "accel_sd_mps2": 0.012,
+          "seed": 576494
+        },
+        "turn_recovery_starts_s": []
+      }
+    },
+    {
+      "args": [
+        "--diameter",
+        "600",
+        "--mass",
+        "1.45",
+        "--recover-turns",
+        "--turn",
+        "left",
+        "--turns",
+        "6",
+        "--imu-noise",
+        ".03",
+        ".003",
+        ".012",
+        "--noise-seed",
+        "576529"
+      ],
+      "result": {
+        "mujoco": "3.14.0",
+        "ball": {
+          "diameter_mm": 600,
+          "mass_kg": 1.45,
+          "inertia_factor": 0.6666666666666666,
+          "tire_friction": 0.7,
+          "caster_friction": 0.4,
+          "ground_friction": 0.7,
+          "contact_time_s": 0.072,
+          "contact_damping_ratio": 0.38,
+          "tire_segments": 384
+        },
+        "physics_step_s": 0.001,
+        "duration_s": 588.75,
+        "hold_s": 588.75,
+        "reason": "window_complete",
+        "course_path_m": 5.805,
+        "turn_count": 6,
+        "target_heading_deg": 0.0,
+        "heading_deg": -3.730824903979259,
+        "distance_m": 5.778505187384303,
+        "signed_forward_m": 5.671369825966604,
+        "peak_path_error_m": 0.1254415152490315,
+        "brake_s": 552.75,
+        "stop_s": 558.75,
+        "terminal_quiet_s": 0.0,
+        "stop_drift_m": 0.004419254706215578,
+        "max_applied_duty": 0.23,
+        "floor_slip_rms_mps": 3.0465063488839007e-05,
+        "commanded_speeds_mps": [
+          0.012,
+          0.009
+        ],
+        "measured_median_speeds_mps": [
+          0.011821508360260743,
+          0.008919467213723472
+        ],
+        "injected_accel_bias_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_accel_bias_mps2": [
+          3.1049621879703095e-05,
+          6.128026578002155e-05,
+          5.663552924869485e-07
+        ],
+        "post_calibration_drift_mps2": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "injected_gyro_bias_rad_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "estimated_gyro_bias_rad_s": [
+          2.402724175928526e-08,
+          -1.1326548412311405e-07,
+          1.707655521451008e-06
+        ],
+        "calibration_peak_gyro_rad_s": 0.0018299514566012974,
+        "imu_noise": {
+          "tilt_sd_deg": 0.03,
+          "gyro_sd_rad_s": 0.003,
+          "accel_sd_mps2": 0.012,
+          "seed": 576529
+        },
+        "turn_recovery_starts_s": []
+      }
+    }
+  ]
+}

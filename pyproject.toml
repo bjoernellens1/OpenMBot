@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openmbot"
-version = "0.1.0rc1"
+version = "0.1.0rc2"
 description = "Community-maintained robotics foundation, starting with mBot2"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,6 +14,8 @@ license-files = ["LICENSE"]
 
 [project.optional-dependencies]
 stock-usb = ["pyserial==3.5"]
+navigation = ["numpy==2.2.6"]
+test = ["pytest==9.0.3", "pymavlink==2.4.50", "numpy==2.2.6"]
 
 [tool.setuptools]
-packages = ["openmbot"]
+packages = ["openmbot", "openmbot.model", "openmbot.nav"]
