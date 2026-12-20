@@ -1,0 +1,50 @@
+# Learned & Distilled FP32 Active Exploration Policy
+
+OpenMBot trains, evolves, and distills compact FP32 active-exploration policies ([firmware/core/explore_policy_fp32.py](../firmware/core/explore_policy_fp32.py)) that operate **strictly inside** the deterministic overhang/caster-drop safety shield and doorway-gated room-first planner of [SafeActiveExplorer](../firmware/core/explore.py).
+
+> **Hardware safety boundary (`SECURITY.md`):** All results below are from 3D MuJoCo physics simulations and host unit tests (~4,500+ simulated episodes). **No physical robot actuation has been performed.** The deterministic C edge guard, `v_cautious = 0.075 m/s` envelope, brake-then-reverse recovery, and permanent `CELL_HAZARD` keep-out remain hard safety invariants that no learned policy can bypass.
+
+## 1. Architecture & Sub-Policies Evaluated
+
+All features come strictly from stock onboard sensors and on-device maps (`ExploreGrid` + `AdaptiveHybridMap`):
+1. **NBV Frontier Scorer (`10` features → scalar priority):** distance, heading alignment, `sqrt(size)`, unknown density, **hazard proximity**, corner/doorway-jamb proximity, clearance, pocket closure, alignment cosine, and room progress.
+2. **Active Perception Sweep Policy (`6` features → trigger + dynamic arc `120°–370°`):** distance since sweep, unknown ring density around robot, frontier count, doorway-entry flag, forward sonar openness, and time since sweep.
+3. **Optional Local Tight-Doorway / Clutter Controller (`12` features → bounded `(v, w)`):** waypoint geometry, lookahead curvature, left/right/front `2 cm` hybrid-map clearances, cautious/doorway flags, previous `w`, and bump recency — strictly clipped inside `[0, v_cap]` and `[-w_turn, +w_turn]`.
+
+## 2. 3D MuJoCo Training & FP32 Distillation Campaign (~4,500 Episodes)
+
+Run via:
+
+```bash
+python3 -m sim.mujoco.explore_policy_train --workers 24 --gens-e1 8 --gens-e2 10 --pop 16 --out /tmp/explore_policy.json
+```
+
+Evaluated across **8 diverse multi-room + clutter + tight-doorway + cliff training worlds** (`T1..T8`) and **5 disjoint unseen held-out worlds** (`H1..H5`, including `46 cm` dual-door 3-room layouts and a `210 ms` lag + high-drift stress world).
+
+### Single-Seed Disjoint Held-Out Comparison (5 Unseen Worlds)
+
+| Policy | FP32 Params (Bytes) | Held-Out Score | Total Cov | R1@Exit | Rooms ≥ 80% | Rooms ≥ 90% | Time to R1 85% | Bumps | Falls | Re-entries | Max Dip |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `E0_classical` | 0 (0 B) | 212.31 | 51.6% | 95.0% | 1.00 | 0.80 | 15.2 s | 0.2 | 0 | 1 | 0.1° |
+| `E1_mlp_181p` | 177 (708 B) | 214.57 | 49.8% | 93.2% | 1.00 | 0.80 | **9.9 s** | **0.0** | 0 | 0 | 0.1° |
+| `E2_joint_teacher` | 329 (1,316 B) | 219.15 | 52.6% | 94.1% | 1.00 | 0.80 | **9.9 s** | 0.2 | 0 | 0 | 0.1° |
+| `S0_distill_linear` | 51 (204 B) | 222.52 | 55.8% | **96.9%** | 1.00 | **1.00** | 11.6 s | 3.2 | 0 | 0 | 0.1° |
+| `S2_distill_small` | 203 (812 B) | 223.88 | 55.8% | 94.5% | 1.00 | 0.80 | **9.9 s** | 0.4 | 0 | 0 | 0.1° |
+| `S1_distill_tiny` | 140 (560 B) | 228.02 | 56.8% | 95.5% | 1.00 | **1.00** | 11.6 s | 0.8 | 0 | 0 | 0.1° |
+| **`E1_linear_25p` (default)** | **25 (100 B)** | **234.08** | **57.4%** | **95.1%** | **1.20** | **1.00** | **13.9 s** | 0.6 | **0** | **0** | **0.1°** |
+
+### Multi-Seed Disjoint Held-Out Verification (5 Unseen Worlds × 3 Seeds = 15 Episodes Each)
+
+| Policy | FP32 Params (Bytes) | Held-Out Score (Mean ± Std) | Total Cov | R1@Exit | Rooms ≥ 80% | Rooms ≥ 90% | Time to R1 85% | Falls | Max Dip |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `E0_classical` | 0 (0 B) | 214.89 ± 24.3 | 52.2% | 94.0% | 1.00 | 0.80 | 20.4 s | 0 / 15 | 0.1° |
+| `S1_distill_tiny` | 140 (560 B) | 220.24 ± 26.2 | 57.2% | 94.9% | 1.00 | 0.87 | 15.8 s | 0 / 15 | 0.1° |
+| `S2_distill_small` | 203 (812 B) | 224.10 ± 22.0 | 56.4% | 95.7% | 1.00 | 0.93 | **10.3 s** | 0 / 15 | 0.1° |
+| **`E1_linear_25p` (default)** | **25 (100 B)** | **228.43 ± 29.0** | **57.4%** | **95.8%** | **1.13** | **1.00** | **12.1 s** | **0 / 15** | **0.1°** |
+
+- **`dt = 0.001 s` physics convergence (`H1_asymmetric_cliff_pillar_dt1ms`):** `fell = False`, `hazard_reentries = 0`, `R1@exit = 91.4%`, `total_cov = 57.5%`, `max_nose_dip = 0.03°`.
+
+## 3. Key Scientific Takeaways
+1. **Compactness & Distillation Improve Generalization:** `E2_joint_teacher` (`329` params) scored highest on training (`250.64`) but overfit slightly on held-out (`219.15`); distilling it down to `S1_distill_tiny` (`140` params, `560 B`) / `S2_distill_small` (`203` params, `812 B`) recovered held-out generalization (`224–228`), while the ultra-compact **`E1_linear_25p` (`25` FP32 params = `100 B`)** achieved the strongest unseen held-out score (**`228.43` vs `E0 = 214.89`**, **41% faster** to 85% Room 1, **+5.2%** total coverage, **+25%** rooms mapped ≥ 90%, **0/15 falls**).
+2. **Interpretable Learned Strategy:** `E1_linear_25p` explicitly prioritizes large unknown frontiers (`+1.18`), penalizes re-approaching known cliffs (`-0.47`), finishes small local pockets (`+0.26`) and corner/doorway jambs (`+0.13`), and triggers wide `~300–350°` sweeps upon doorway entry (`+1.25`) while using fast partial scans or skipping sweeps in already-open corridors.
+3. **Default Firmware Integration:** `SafeActiveExplorer` automatically loads `default_distilled_explore_policy()` (`100 B`) when `use_learned_policy=True` (default for `room_first` mode), falling back seamlessly to classical `E0` if `explore_policy_fp32.py` is absent.
