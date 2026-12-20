@@ -281,7 +281,13 @@ class EventWatcher:
         if st.get("chassis") == "off" and prev.get("chassis") != "off":
             self.push(t_ms, "amber", "CHASSIS OFF", "MOTORS OFF", "power")
 
-        # 4. Gamepad pairing / connect / disconnect / arm
+        # 4. Gamepad / Bluetooth mode, pairing, connect, disconnect, arm
+        if st.get("pad_mode") is not None and prev.get("pad_mode") is not None:
+            if bool(st.get("pad_mode")) != bool(prev.get("pad_mode")):
+                if st.get("pad_mode"):
+                    self.push(t_ms, "cyan", "BT ACTIVE", "AUTO OFF 5M", "pad")
+                else:
+                    self.push(t_ms, "amber", "BT OFF", "WIFI READY", "pad")
         if bool(st.get("gamepad_pairing")) and not bool(prev.get("gamepad_pairing")):
             self.push(t_ms, "cyan", "PAIR PS PAD", "HOLD SHR+PS", "pad")
         if bool(st.get("pad_connected")) != bool(prev.get("pad_connected")):
@@ -388,6 +394,28 @@ class DeviceBackend:
             return bool(native_core.gamepad_mode(bool(on)))
         except Exception:
             return False
+
+    def bt_status(self):
+        out = {"mode": False, "powered": False, "released": False, "reboot_needed": False, "idle_s": 0}
+        try:
+            import native_core
+            if hasattr(native_core, "gamepad_mode"):
+                out["mode"] = bool(native_core.gamepad_mode())
+            h = native_core.health() if hasattr(native_core, "health") else {}
+            if isinstance(h, dict):
+                out["powered"] = bool(h.get("gamepad_powered", False))
+                out["reboot_needed"] = bool(h.get("gamepad_reboot_needed", False))
+                out["idle_s"] = int(h.get("gamepad_idle_s", 0) or 0)
+                mem = h.get("mem")
+                if isinstance(mem, dict):
+                    out["released"] = bool(mem.get("bt_released", False))
+            if not out["released"] and hasattr(native_core, "mem"):
+                mem = native_core.mem()
+                if isinstance(mem, dict):
+                    out["released"] = bool(mem.get("bt_released", False))
+        except Exception:
+            pass
+        return out
 
     def leds_brightness(self, pct=None):
         try:
@@ -722,9 +750,13 @@ class DeviceMenu:
         """Return list of (id, label, sprite_key, value_str) for the current menu."""
         if self.menu_section is None:
             mode_tag = {"MANUAL": "MAN", "GAMEPAD": "PAD", "EXPLORE": "EXP", "SAFELOCK": "LCK"}.get(self.op_mode, "MAN")
+            bt = getattr(self.hw, "bt_status", lambda: None)() or {}
+            bt_on = bool(bt.get("mode")) or bool(st.get("pad_mode"))
+            bt_rbt = bool(bt.get("reboot_needed")) or bool(st.get("bt_reboot"))
+            bt_tag = "RBT" if bt_rbt else ("ON" if bt_on else "OFF")
             return [
                 ("sec_drive", "DRIVE", "drive", mode_tag),
-                ("sec_gamepad", "GAMEPAD", "pad", "ON" if st.get("pad_mode") else "OFF"),
+                ("sec_gamepad", "GAMEPAD", "pad", bt_tag),
                 ("sec_test", "TEST", "test", ">"),
                 ("sec_debug", "DEBUG", "debug", "%d" % len(self.events.history)),
                 ("sec_power", "POWER", "power", ">"),
@@ -740,11 +772,13 @@ class DeviceMenu:
                 ("sec_back", "BACK", "back", ""),
             ]
         if self.menu_section == "gamepad":
-            bt_on = bool(st.get("pad_mode"))
+            bt = getattr(self.hw, "bt_status", lambda: None)() or {}
+            bt_on = bool(bt.get("mode")) or bool(st.get("pad_mode"))
+            bt_rbt = bool(bt.get("reboot_needed")) or bool(st.get("bt_reboot"))
             pair_s = st.get("pair_s") or 0
             return [
                 ("act_pair_ps", "PAIR PS", "pad", ("%ds" % pair_s) if pair_s else "GO"),
-                ("tog_bt", "BT RADIO", "pad", "ON" if bt_on else "OFF"),
+                ("tog_bt", "BT RADIO", "pad", "RBT" if bt_rbt else ("ON" if bt_on else "OFF")),
                 ("view_pad", "PAD INFO", "pad", "OK" if st.get("pad_connected") else "--"),
                 ("set_led_bri", "LED BRI", "test", "%d%%" % self.led_bright),
                 ("sec_back", "BACK", "back", ""),
@@ -842,17 +876,37 @@ class DeviceMenu:
             self.hw.motion_stop()
             self.events.push(t_ms, "amber", "ALL STOPPED", "DISARMED", "alert")
         elif item_id == "act_pair_ps":
+            bt = getattr(self.hw, "bt_status", lambda: None)() or {}
+            released = bool(bt.get("released")) or bool(st.get("bt_released"))
+            if released and st.get("ota_pending"):
+                self.events.push(t_ms, "amber", "CONFIRM OTA", "BEFORE PAIR", "alert")
+                return
             ok = self.hw.gamepad_pair(True)
+            if ok and released:
+                self._open_confirm("bt_reboot", "PAIR PS PAD?", ("REBOOT TO OPEN", "60S PAIRING?"), hold_ms=0)
+                return
             self.events.push(t_ms, "cyan" if ok else "amber",
                              "PAIRING PS" if ok else "NO BT IMG",
                              "HOLD SHR+PS" if ok else "NEED GP FW", "pad")
             if ok:
                 self._close_to_status()
         elif item_id == "tog_bt":
-            cur = bool(st.get("pad_mode"))
+            bt = getattr(self.hw, "bt_status", lambda: None)() or {}
+            cur = bool(bt.get("mode")) or bool(st.get("pad_mode"))
             target = (lr_delta > 0) if lr_delta else (not cur)
-            self.hw.gamepad_mode(target)
-            self.events.push(t_ms, "cyan", "BT " + ("ON" if target else "OFF"), "", "pad")
+            released = bool(bt.get("released")) or bool(st.get("bt_released"))
+            if target:
+                if released and st.get("ota_pending"):
+                    self.events.push(t_ms, "amber", "CONFIRM OTA", "BEFORE BT ON", "alert")
+                    return
+                self.hw.gamepad_mode(True)
+                if released:
+                    self._open_confirm("bt_reboot", "ENABLE BT?", ("SAVED. REBOOT", "TO START BT?"), hold_ms=0)
+                    return
+                self.events.push(t_ms, "green", "BT ACTIVATED", "IDLE OFF 5M", "pad")
+            else:
+                self.hw.gamepad_mode(False)
+                self.events.push(t_ms, "amber", "BT DISABLED", "WIFI FULL SPD", "pad")
         elif item_id == "set_led_bri":
             step = lr_delta if lr_delta else 1
             idx = (LED_LEVELS.index(self.led_bright) + step) % len(LED_LEVELS)
@@ -938,6 +992,10 @@ class DeviceMenu:
         elif aid == "wipewifi":
             self.events.push(t_ms, "red", "WIFI WIPED", "REBOOTING", "alert")
             self.hw.factory_reset_prefs(wipe_wifi=True)
+            self._close_to_status()
+        elif aid == "bt_reboot":
+            self.events.push(t_ms, "cyan", "STARTING BT", "REBOOTING...", "pad")
+            self.hw.system_reset(1)
             self._close_to_status()
 
     def step(self, t_ms, st, buttons=None):
@@ -1461,14 +1519,21 @@ class DeviceMenu:
             canvas.clear(sd.BLACK)
             self._draw_header(canvas, sd, "PAD STATUS", "pad")
             conn = bool(st.get("pad_connected"))
-            bt = bool(st.get("pad_mode"))
-            canvas.text("BT   : " + ("ON" if bt else "OFF"), 6, 24, 1, sd.GREEN if bt else sd.DIM)
+            bt_info = getattr(self.hw, "bt_status", lambda: None)() or {}
+            bt = bool(bt_info.get("mode")) or bool(st.get("pad_mode"))
+            rbt = bool(bt_info.get("reboot_needed")) or bool(st.get("bt_reboot"))
+            bt_txt = "REBOOT" if rbt else ("ON" if bt else "OFF")
+            canvas.text("BT   : " + bt_txt, 6, 24, 1, sd.AMBER if rbt else (sd.GREEN if bt else sd.DIM))
             canvas.text("LINK : " + ("ONLINE" if conn else "NONE"), 6, 36, 1, sd.GREEN if conn else sd.AMBER)
             canvas.text("STATE: " + ("ARMED" if st.get("pad_armed") else "DISARM"), 6, 48, 1, sd.WHITE)
             sticks = st.get("pad_sticks") or 1
             spd = st.get("pad_speed") or 50
-            canvas.text("MODE : %d STICK" % sticks, 6, 60, 1, sd.CYAN)
-            canvas.text("LIMIT: %d%%" % spd, 6, 72, 1, sd.GOLD)
+            canvas.text("MODE : %dS  %d%%" % (sticks, spd), 6, 60, 1, sd.CYAN)
+            idle_s = int(bt_info.get("idle_s") or st.get("pad_idle_s") or 0)
+            if conn:
+                canvas.text("IDLE : %ds/300s" % idle_s, 6, 72, 1, sd.GOLD)
+            else:
+                canvas.text("IDLE : 5M AUTO", 6, 72, 1, sd.DIM)
             canvas.text("L1+R1:ARM O:STP", 4, 92, 1, sd.DIM)
             self._draw_footer(canvas, sd, "B:BACK  H:HOME")
             return

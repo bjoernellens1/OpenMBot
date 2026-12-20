@@ -28,9 +28,13 @@ Install a gamepad build once (see [Build](#build)). For an existing installation
    starts at 50% in one-stick mode. Hold **L1 + R1 for 1 s** with the sticks centred to arm.
    Both indicators turn green. Press **Circle** or **PS** to stop and disarm.
 4. **Reconnect or switch off.** Press **PS** to reconnect a saved controller. If the screen
-   shows **BT OFF**, tap CyberPi **B** first. Hold CyberPi **A** for about 1.5 s and release to
-   switch Bluetooth off while disarmed. Gamepad mode also switches off after ten minutes
-   with no controller connected.
+   shows **BT OFF**, tap CyberPi **B** (or open **HOME → GAMEPAD → BT RADIO** on the on-device menu,
+   which prompts for a quick reboot if BT DRAM was released at boot). Hold CyberPi **A** for about
+   1.5 s and release (or toggle **GAMEPAD → BT RADIO** off) to switch Bluetooth off while disarmed.
+   Bluetooth also switches off automatically after ten minutes with no controller connected
+   (`GAMEPAD_IDLE_OFF_MS`) or after five minutes of zero stick/button/trigger activity on a connected
+   controller (`GP_IDLE_OFF_MS`, cleanly disconnecting the controller and returning full 2.4 GHz airtime
+   to Wi-Fi).
 
 Only one controller is stored. To pair a different controller, first disconnect the old one,
 then open a new pairing window. If pairing fails, keep the controller within a few metres and
@@ -94,8 +98,8 @@ identify A and B on the AW9523B at address 0x58.
   ESP VHCI transport then disables the controller) and the coexistence preference is Wi-Fi. With the
   mode off at boot the BTstack task is not started and the Bluetooth DRAM is returned to the heap
   (`esp_bt_controller_mem_release`, docs/MEMORY.md): turning the mode on (or pairing) then only persists it and
-  takes effect after the next reboot (`health()['mem']['bt_released']` shows the state). On: HCI powered and the radio policy below. Auto-off after
-  `GAMEPAD_IDLE_OFF_MS` (10 min) without a connected controller.
+  takes effect after the next reboot (`health()['mem']['bt_released']` and `health()['gamepad_reboot_needed']` show the state). On: HCI powered and the radio policy below. Auto-off after
+  `GAMEPAD_IDLE_OFF_MS` (10 min) without a connected controller or `GP_IDLE_OFF_MS` (5 min) with a connected controller that has no stick, trigger or button activity.
 - `native_core.gamepad_pair(on)` turns gamepad mode on, then opens or closes the pairing window (auto-closes after 60 s);
   `native_core.gamepad_pairing()` returns the seconds left, 0 when closed.
 - `native_core.health()` adds `gamepad_mode`, `gamepad_powered` (HCI working), `gamepad_connected`, `gamepad_rate_hz` (reports per second) and

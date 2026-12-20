@@ -1972,6 +1972,8 @@ static mp_obj_t core_health(void) {
     }
     UINT(MP_QSTR_gamepad_pairing_left_s, pad.pairing_left_s);
     UINT(MP_QSTR_gamepad_radio_changes, pad.radio_changes);
+    UINT(MP_QSTR_gamepad_idle_s, pad.idle_s);
+    STORE(MP_QSTR_gamepad_reboot_needed, mp_obj_new_bool(openmbot_gamepad_reboot_needed()));
     #endif
     #if OPENMBOT_POWER
     STORE(MP_QSTR_power_level, MP_OBJ_NEW_SMALL_INT(openmbot_power_level()));

@@ -54,6 +54,7 @@ enum { MODE_SAVED_OFF, MODE_SAVED_ON, MODE_SAVED_PAIR_ON_BOOT };
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_gamepad_t latest;   // guarded by state_lock
 static int64_t latest_us;           // guarded by state_lock
+static int64_t last_activity_us;    // guarded by state_lock (connected controller input activity)
 static uint32_t drops;              // guarded by state_lock
 #if OPENMBOT_AUDIO
 static uint16_t skill_presses;      // report edges, consumed by the board task under state_lock
@@ -201,11 +202,17 @@ static void on_controller_data(uni_hid_device_t *d, uni_controller_t *ctl) {
         .speed_down = (gp->dpad & DPAD_DOWN) != 0,
         .one_stick = (gp->dpad & DPAD_LEFT) != 0,
         .two_sticks = (gp->dpad & DPAD_RIGHT) != 0,
+        .extra_buttons = ((gp->buttons & ~(BUTTON_SHOULDER_L | BUTTON_SHOULDER_R | BUTTON_B)) != 0)
+            || (gp->brake > GP_TRIGGER_IDLE_MIN) || (gp_axis_pm(gp->axis_ry) != 0),
     };
+    const bool active_input = gp_input_active(&in);
     gp_output_t out = gp_step(&machine, &in);
     apply_output(&out);
 
     portENTER_CRITICAL(&state_lock);
+    if (active_input) {
+        last_activity_us = now_us;
+    }
     latest.mode = machine.mode;
     latest.speed_percent = machine.speed_percent;
     latest.steering_sticks = machine.steering_sticks;
@@ -248,6 +255,9 @@ static void watchdog_fire(btstack_timer_source_t *timer) {
     }
     if (mode_on && active == NULL && esp_timer_get_time() - idle_since_us >= (int64_t)GAMEPAD_IDLE_OFF_MS * 1000) {
         mode_set(false, true);  // forgotten gamepad mode: give the radio back to Wi-Fi
+    }
+    if (mode_on && active != NULL && gp_idle_expired(&machine, now_ms())) {
+        mode_set(false, true);  // connected controller idle: disarm, disconnect, give radio back to Wi-Fi
     }
     if (gp_timeout(&machine, now_ms())) {
         openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
@@ -358,6 +368,7 @@ static void mode_power_off(void) {
     pairing = false;
     pair_request = false;
     if (active != NULL) {
+        gap_disconnect(active->conn.handle);  // cleanly drop ACL so the pad sleeps right away
         openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
         gp_disconnect(&machine);
         active = NULL;
@@ -502,6 +513,9 @@ static uni_error_t platform_on_device_ready(uni_hid_device_t *d) {
     sniff_requests = 0;
     drivers_set_present(DRV_GAMEPAD, true, 0, 0);
     previous_report_us = 0;
+    portENTER_CRITICAL(&state_lock);
+    last_activity_us = esp_timer_get_time();
+    portEXIT_CRITICAL(&state_lock);
     gp_connect(&machine, now_ms());
     publish_mode();
     update_lightbar();
@@ -787,7 +801,10 @@ openmbot_gamepad_health_t openmbot_gamepad_health(void) {
     health.radio_changes = radio_changes;
     health.sniff = sniff_active;
     health.coex_wifi = coex_wifi;
-    int64_t left_us = pairing_deadline_us - esp_timer_get_time();
+    int64_t now_us = esp_timer_get_time();
+    health.idle_s = (latest.connected && last_activity_us > 0 && now_us > last_activity_us)
+        ? (uint32_t)((now_us - last_activity_us) / 1000000) : 0;
+    int64_t left_us = pairing_deadline_us - now_us;
     health.pairing_left_s = scan_state == GAMEPAD_SCAN_PAIRING && left_us > 0 ? (uint32_t)((left_us + 999999) / 1000000) : 0;
     portEXIT_CRITICAL(&state_lock);
     bool recent = row.last_us != 0 && esp_timer_get_time() - row.last_us < 2000000;

@@ -35,6 +35,7 @@ typedef struct {
     uint32_t radio_changes; /* scan state transitions since boot */
     bool sniff;             /* the controller's ACL link is in sniff mode */
     bool coex_wifi;         /* coexistence prefers Wi-Fi (else balance) */
+    uint32_t idle_s;        /* seconds since last stick/button activity while connected (0 when absent) */
 } openmbot_gamepad_health_t;
 
 /* True while Bluetooth is powered (gamepad mode on and HCI working): the radio is shared with Wi-Fi. */

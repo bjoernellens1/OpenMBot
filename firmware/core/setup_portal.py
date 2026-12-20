@@ -55,6 +55,7 @@ VALID_WIFI_MODES = ("auto", "sta", "ap", "apsta")
 ALLOWED_ACTIONS = (
     "run_post",
     "clear_errors",
+    "bt_on",
     "bt_off",
     "toggle_debug",
     "mbuild_scan",
@@ -459,6 +460,16 @@ class PortalBackend:
                 return True, "POST finished"
             except Exception as e:
                 return False, "POST failed: %s" % type(e).__name__
+        if action == "bt_on":
+            try:
+                import native_core
+                native_core.gamepad_mode(True)
+                h = native_core.health() if hasattr(native_core, "health") else {}
+                if isinstance(h, dict) and h.get("gamepad_reboot_needed"):
+                    return True, "Bluetooth mode saved; reboot to activate BT controller"
+                return True, "Bluetooth gamepad mode enabled (auto-off on 5 min idle)"
+            except Exception as e:
+                return False, "BT on failed: %s" % type(e).__name__
         if action == "bt_off":
             try:
                 import native_core
@@ -940,6 +951,7 @@ class SetupPortal:
             + act_btn("run_post", "Run Safe POST")
             + act_btn("mbuild_scan", "Bus Scan")
             + act_btn("toggle_debug", "Toggle Debug")
+            + act_btn("bt_on", "BT On")
             + act_btn("bt_off", "BT Off")
             + act_btn("clear_errors", "Clear Errors")
             + "</div><div class=\"row\">"

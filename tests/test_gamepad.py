@@ -36,6 +36,15 @@ int main(void) {
             gp_disconnect(&m); printf("-\n");
         } else if (!strcmp(cmd, "timeout")) {
             unsigned t; scanf("%u", &t); int fired = gp_timeout(&m, t); printf("%d %d\n", fired, m.mode);
+        } else if (!strcmp(cmd, "idle")) {
+            unsigned t; scanf("%u", &t); printf("%d\n", gp_idle_expired(&m, t));
+        } else if (!strcmp(cmd, "extra")) {
+            gp_input_t in = {0};
+            int extra;
+            scanf("%u %d", &in.now_ms, &extra);
+            in.extra_buttons = extra != 0;
+            gp_step(&m, &in);
+            printf("%u\n", m.last_activity_ms);
         } else if (!strcmp(cmd, "speed")) {
             printf("%d\n", m.speed_percent);
         } else if (!strcmp(cmd, "panel")) {
@@ -560,3 +569,37 @@ def test_link_tcp_replies_are_one_nodelay_segment():
     assert "TCP_NODELAY" in tcp
     # A record (length, payload, tag) is assembled first and sent with a single send_all call.
     assert "send_all(connection->fd, record, 1 + payload + TAG_BYTES)" in tcp
+
+
+def test_connected_controller_idle_deactivates_bluetooth(harness):
+    idle_ms = _logic_constant("GP_IDLE_OFF_MS")
+    assert idle_ms == 300000
+
+    # Idle never fires when disconnected.
+    res = harness(
+        f"idle {idle_ms + 1000}\n"
+        f"connect 1000\n"
+        f"idle {1000 + idle_ms - 1}\n"
+        f"step {1000 + idle_ms - 10} 0 0 10 0 0 0 0 0 0\n"   # centred + trigger below noise floor (10 <= 32)
+        f"idle {1000 + idle_ms}\n"                            # continuous centred reports STILL time out!
+        f"step {1000 + idle_ms + 50} -200 0 0 0 0 0 0 0 0\n"  # stick input resets activity timestamp
+        f"idle {1000 + idle_ms + 50 + idle_ms - 1}\n"
+        f"extra {1000 + idle_ms + 50 + idle_ms - 1} 1\n"      # face button / L2 resets activity timestamp
+        f"idle {1000 + idle_ms + 50 + idle_ms + idle_ms - 2}\n"
+        f"idle {1000 + idle_ms + 50 + idle_ms + idle_ms - 1}\n"
+    )
+    assert res[0] == (0,)      # disconnected
+    assert res[2] == (0,)      # 1 ms before idle timeout
+    assert res[4] == (1,)      # exact timeout despite neutral reports
+    assert res[6] == (0,)      # reset by stick movement
+    assert res[8] == (0,)      # reset by extra button press
+    assert res[9] == (1,)      # expired again after GP_IDLE_OFF_MS
+
+    # Static C wiring: watchdog disconnects & turns BT off on connected idle, and mode_power_off calls gap_disconnect.
+    source = _strip(SOURCE.read_text())
+    watchdog = _function(source, "static void watchdog_fire(")
+    assert "active != NULL" in watchdog and "gp_idle_expired(&machine, now_ms())" in watchdog
+    off = _function(source, "static void mode_power_off(")
+    assert "gap_disconnect(active->conn.handle)" in off
+    core = (CORE / "native_core.c").read_text()
+    assert "MP_QSTR_gamepad_idle_s" in core and "MP_QSTR_gamepad_reboot_needed" in core
