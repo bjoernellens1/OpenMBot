@@ -708,6 +708,10 @@ def collect(speed=None, wlan=None):
             st["bt_released"] = True
         if health.get("gamepad_idle_s"):
             st["pad_idle_s"] = int(health["gamepad_idle_s"])
+        if health.get("gamepad_auto_wake"):
+            st["bt_auto_wake"] = True
+        if health.get("gamepad_poll_cycles"):
+            st["bt_poll_cycles"] = int(health["gamepad_poll_cycles"])
         ota = _call(getattr(native_core, "ota_state", None))
         if ota is not None and len(ota) > 1:
             st["ota_pending"] = bool(ota[1])

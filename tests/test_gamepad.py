@@ -38,6 +38,9 @@ int main(void) {
             unsigned t; scanf("%u", &t); int fired = gp_timeout(&m, t); printf("%d %d\n", fired, m.mode);
         } else if (!strcmp(cmd, "idle")) {
             unsigned t; scanf("%u", &t); printf("%d\n", gp_idle_expired(&m, t));
+        } else if (!strcmp(cmd, "coex")) {
+            unsigned t; int sniff; scanf("%u %d", &t, &sniff);
+            printf("%d\n", (int)gp_connected_coex(&m, sniff != 0, t));
         } else if (!strcmp(cmd, "extra")) {
             gp_input_t in = {0};
             int extra;
@@ -45,6 +48,21 @@ int main(void) {
             in.extra_buttons = extra != 0;
             gp_step(&m, &in);
             printf("%u\n", m.last_activity_ms);
+        } else if (!strcmp(cmd, "poll_reset")) {
+            static gp_poll_t poll;
+            unsigned t; scanf("%u", &t);
+            gp_poll_reset(&poll, t);
+            printf("-\n");
+        } else if (!strcmp(cmd, "poll")) {
+            static gp_poll_t poll;
+            gp_poll_in_t pin = {0};
+            int en, mo, conn, bond, cting, wbusy, mbusy, lp;
+            scanf("%u %d %d %d %d %d %d %d %d", &pin.now_ms, &en, &mo, &conn, &bond, &cting, &wbusy, &mbusy, &lp);
+            pin.enabled = en; pin.mode_on = mo; pin.connected = conn; pin.bonded = bond;
+            pin.connecting = cting; pin.wifi_busy = wbusy; pin.motion_busy = mbusy; pin.low_power = lp;
+            if (en < 0) { gp_poll_reset(&poll, pin.now_ms); poll.wake_cycles = 0; printf("-\n"); continue; }
+            gp_poll_act_t act = gp_poll_step(&poll, &pin);
+            printf("%d %d %u\n", (int)act, (int)poll.window_open, poll.wake_cycles);
         } else if (!strcmp(cmd, "speed")) {
             printf("%d\n", m.speed_percent);
         } else if (!strcmp(cmd, "panel")) {
@@ -536,11 +554,37 @@ def test_sniff_requested_on_connect_with_graceful_fallback():
     assert "sniff_active = false;" in _function(source, "static void platform_on_device_disconnected(")
 
 
-def test_coex_follows_sniff_state():
+def test_coex_prioritizes_bt_when_connected_and_yields_when_idle(harness):
+    active_ms = _logic_constant("GP_ACTIVE_COEX_MS")
+    assert active_ms == 10000
+    # 0=WIFI, 1=BALANCE, 2=BT
+    res = harness(
+        f"connect 1000\n"
+        f"coex 1000 1\n"                          # freshly connected -> BT(2) even while sniffing!
+        f"coex {1000 + active_ms - 1} 1\n"        # still active 1 ms before idle threshold -> BT(2)
+        f"coex {1000 + active_ms} 1\n"            # disarmed & idle >= 10 s, sniffing -> WIFI(0)
+        f"coex {1000 + active_ms} 0\n"            # disarmed & idle >= 10 s, not sniffing -> BALANCE(1)
+        f"step {1000 + active_ms + 50} -200 0 0 0 0 0 0 0 0\n"  # stick activity resumes -> BT(2)
+        f"coex {1000 + active_ms + 50} 1\n"
+        f"step {1000 + active_ms + 100} 0 0 0 1 1 0 0 0 0\n"    # start L1+R1 arm hold
+        f"step {1000 + active_ms + 1100} 0 0 0 1 1 0 0 0 0\n"   # armed!
+        f"coex {1000 + active_ms + 1100 + active_ms + 5000} 1\n"  # armed ALWAYS keeps BT(2)!
+    )
+    assert res[1] == (2,)  # BT prioritized on connect
+    assert res[2] == (2,)  # BT prioritized before 10 s idle
+    assert res[3] == (0,)  # yields to Wi-Fi once idle (sniffing)
+    assert res[4] == (1,)  # yields to balance once idle (not sniffing)
+    assert res[6] == (2,)  # immediately returns to BT on input
+    assert res[9] == (2,)  # armed stays BT prioritized
+
     source = _strip(SOURCE.read_text())
     radio = _function(source, "static void apply_radio(")
-    assert "(GP_COEX_SNIFF_WIFI && sniff_active) ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE" in radio
-    assert "coex_wifi = prefer == ESP_COEX_PREFER_WIFI" in radio
+    assert "gp_connected_coex(&machine, sniff_active, now_ms())" in radio
+    assert "ESP_COEX_PREFER_BT" in radio
+    on_data = _function(source, "static void on_controller_data(")
+    assert "ESP_COEX_PREFER_BT" in on_data
+    watchdog = _function(source, "static void watchdog_fire(")
+    assert "gp_is_active(&machine, now_ms())" in watchdog
 
 
 def test_mavlink_rate_profile_switches_on_bluetooth_power():
@@ -603,3 +647,68 @@ def test_connected_controller_idle_deactivates_bluetooth(harness):
     assert "gap_disconnect(active->conn.handle)" in off
     core = (CORE / "native_core.c").read_text()
     assert "MP_QSTR_gamepad_idle_s" in core and "MP_QSTR_gamepad_reboot_needed" in core
+
+
+def test_periodic_bt_auto_wake_poll_state_machine_and_wiring(harness):
+    interval = _logic_constant("GP_POLL_INTERVAL_MS")
+    window = _logic_constant("GP_POLL_WINDOW_MS")
+    grace = _logic_constant("GP_POLL_CONNECT_GRACE_MS")
+    assert interval == 5000 and window == 600 and grace == 3000
+    off_ms = interval - window  # 4400 ms
+
+    def p(t, en=1, mo=0, conn=0, bond=1, cting=0, wbusy=0, mbusy=0, lp=0):
+        return f"poll {t} {en} {mo} {conn} {bond} {cting} {wbusy} {mbusy} {lp}\n"
+
+    # Reset poll at t=0, verify:
+    # 1. Stays asleep for 4399 ms, wakes at 4400 ms (cycle 1), sleeps after 600 ms at 5000 ms
+    # 2. Pauses immediately (returns SLEEP=2) if Wi-Fi teleop/OTA/AP becomes busy during a wake window
+    # 3. Extends wake window up to GP_POLL_CONNECT_GRACE_MS (3000 ms) while an incoming ACL handshake connects
+    # 4. Never wakes when unbonded, low-power, or motion-busy
+    script = (
+        p(0, en=-1)                              # reset poll at t=0
+        + p(off_ms - 1)                          # still asleep -> HOLD(0), open=0, cycles=0
+        + p(off_ms)                              # wake! -> WAKE(1), open=1, cycles=1
+        + p(off_ms + window - 1)                 # still listening -> HOLD(0), open=1
+        + p(off_ms + window)                     # burst done -> SLEEP(2), open=0
+        + p(off_ms + window + off_ms)            # cycle 2 wake -> WAKE(1), open=1, cycles=2
+        + p(off_ms + window + off_ms + 100, wbusy=1)  # Wi-Fi TCP/OTA started -> immediate SLEEP(2)!
+        + p(19900, wbusy=1)                      # stays silent while Wi-Fi busy (phase_ms=19900)
+        + p(20000, wbusy=0)                      # Wi-Fi idle again (100 ms elapsed < 4400 ms -> still asleep)
+        + p(20000 + off_ms, bond=0)              # unbonded -> never wakes
+        + p(30000, lp=1)                         # low power -> never wakes
+        + p(35000, mbusy=1)                      # motion busy -> never wakes
+        + p(40000)                               # idle & allowed (phase reset at 35000, +5000 >= 4400) -> WAKE(1), cycles=3
+        + p(40200, cting=1)                      # incoming PS ACL handshake -> grace extended to 40200+3000!
+        + p(40200 + window + 500, cting=1)       # still open past 600 ms normal window!
+        + p(40200 + grace - 1, cting=1)          # still open 1 ms before grace expires
+        + p(40200 + grace, cting=1)              # grace expired -> SLEEP(2)
+    )
+    res = harness(script)
+    assert res[1] == (0, 0, 0)
+    assert res[2] == (1, 1, 1)
+    assert res[3] == (0, 1, 1)
+    assert res[4] == (2, 0, 1)
+    assert res[5] == (1, 1, 2)
+    assert res[6] == (2, 0, 2)   # immediately yielded to Wi-Fi!
+    assert res[7] == (0, 0, 2)
+    assert res[8] == (0, 0, 2)
+    assert res[9] == (0, 0, 2)   # unbonded
+    assert res[10] == (0, 0, 2)  # low power
+    assert res[11] == (0, 0, 2)  # motion busy
+    assert res[12] == (1, 1, 3)  # cycle 3 wake
+    assert res[13] == (0, 1, 3)  # connecting grace started
+    assert res[14] == (0, 1, 3)  # held open past 600 ms!
+    assert res[15] == (0, 1, 3)
+    assert res[16] == (2, 0, 3)  # closed after 3000 ms grace
+
+    # Static C wiring checks
+    source = _strip(SOURCE.read_text())
+    assert 'NVS_KEY_AUTOWAKE "gpawake"' in source
+    assert "poll_tick(now_ms())" in _function(source, "static void watchdog_fire(")
+    assert "gp_poll_step(&poll_state" in _function(source, "static void poll_tick(uint32_t t_ms) {")
+    assert "openmbot_link_tcp_session_open()" in _function(source, "static bool poll_wifi_busy(")
+    assert "WIFI_MODE_AP" in _function(source, "static bool poll_wifi_busy(")
+    assert "poll_listening" in _function(source, "static uni_error_t platform_on_device_ready(")
+    core = (CORE / "native_core.c").read_text()
+    for q in ("MP_QSTR_gamepad_auto_wake", "MP_QSTR_gamepad_poll_listening", "MP_QSTR_gamepad_poll_cycles"):
+        assert q in core, q

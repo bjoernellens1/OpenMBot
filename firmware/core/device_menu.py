@@ -395,17 +395,38 @@ class DeviceBackend:
         except Exception:
             return False
 
+    def gamepad_auto_wake(self, on=None):
+        try:
+            import native_core
+            if on is None:
+                return bool(native_core.gamepad_auto_wake())
+            return bool(native_core.gamepad_auto_wake(bool(on)))
+        except Exception:
+            return False
+
     def bt_status(self):
-        out = {"mode": False, "powered": False, "released": False, "reboot_needed": False, "idle_s": 0}
+        out = {
+            "mode": False,
+            "powered": False,
+            "released": False,
+            "reboot_needed": False,
+            "idle_s": 0,
+            "auto_wake": False,
+            "poll_cycles": 0,
+        }
         try:
             import native_core
             if hasattr(native_core, "gamepad_mode"):
                 out["mode"] = bool(native_core.gamepad_mode())
+            if hasattr(native_core, "gamepad_auto_wake"):
+                out["auto_wake"] = bool(native_core.gamepad_auto_wake())
             h = native_core.health() if hasattr(native_core, "health") else {}
             if isinstance(h, dict):
                 out["powered"] = bool(h.get("gamepad_powered", False))
                 out["reboot_needed"] = bool(h.get("gamepad_reboot_needed", False))
                 out["idle_s"] = int(h.get("gamepad_idle_s", 0) or 0)
+                out["auto_wake"] = bool(h.get("gamepad_auto_wake", out["auto_wake"]))
+                out["poll_cycles"] = int(h.get("gamepad_poll_cycles", 0) or 0)
                 mem = h.get("mem")
                 if isinstance(mem, dict):
                     out["released"] = bool(mem.get("bt_released", False))
@@ -598,6 +619,7 @@ class DeviceBackend:
     def factory_reset_prefs(self, wipe_wifi=False):
         """Reset user preferences (selftest, menu prefs, gamepad mode) without bricking link keys."""
         self.motion_stop()
+        self.gamepad_auto_wake(False)
         self.gamepad_mode(False)
         targets = ["/selftest.json", PREFS_FILE]
         if wipe_wifi:
@@ -752,8 +774,9 @@ class DeviceMenu:
             mode_tag = {"MANUAL": "MAN", "GAMEPAD": "PAD", "EXPLORE": "EXP", "SAFELOCK": "LCK"}.get(self.op_mode, "MAN")
             bt = getattr(self.hw, "bt_status", lambda: None)() or {}
             bt_on = bool(bt.get("mode")) or bool(st.get("pad_mode"))
+            bt_awake = bool(bt.get("auto_wake")) or bool(st.get("bt_auto_wake"))
             bt_rbt = bool(bt.get("reboot_needed")) or bool(st.get("bt_reboot"))
-            bt_tag = "RBT" if bt_rbt else ("ON" if bt_on else "OFF")
+            bt_tag = "RBT" if bt_rbt else ("ON" if bt_on else ("5S" if bt_awake else "OFF"))
             return [
                 ("sec_drive", "DRIVE", "drive", mode_tag),
                 ("sec_gamepad", "GAMEPAD", "pad", bt_tag),
@@ -774,11 +797,13 @@ class DeviceMenu:
         if self.menu_section == "gamepad":
             bt = getattr(self.hw, "bt_status", lambda: None)() or {}
             bt_on = bool(bt.get("mode")) or bool(st.get("pad_mode"))
+            bt_awake = bool(bt.get("auto_wake")) or bool(st.get("bt_auto_wake"))
             bt_rbt = bool(bt.get("reboot_needed")) or bool(st.get("bt_reboot"))
             pair_s = st.get("pair_s") or 0
             return [
                 ("act_pair_ps", "PAIR PS", "pad", ("%ds" % pair_s) if pair_s else "GO"),
                 ("tog_bt", "BT RADIO", "pad", "RBT" if bt_rbt else ("ON" if bt_on else "OFF")),
+                ("tog_bt_wake", "PS WAKE", "pad", "5S" if bt_awake else "OFF"),
                 ("view_pad", "PAD INFO", "pad", "OK" if st.get("pad_connected") else "--"),
                 ("set_led_bri", "LED BRI", "test", "%d%%" % self.led_bright),
                 ("sec_back", "BACK", "back", ""),
@@ -907,6 +932,26 @@ class DeviceMenu:
             else:
                 self.hw.gamepad_mode(False)
                 self.events.push(t_ms, "amber", "BT DISABLED", "WIFI FULL SPD", "pad")
+        elif item_id == "tog_bt_wake":
+            bt = getattr(self.hw, "bt_status", lambda: None)() or {}
+            cur = bool(bt.get("auto_wake")) or bool(st.get("bt_auto_wake"))
+            target = (lr_delta > 0) if lr_delta else (not cur)
+            released = bool(bt.get("released")) or bool(st.get("bt_released"))
+            wake_fn = getattr(self.hw, "gamepad_auto_wake", None)
+            if target:
+                if released and st.get("ota_pending"):
+                    self.events.push(t_ms, "amber", "CONFIRM OTA", "BEFORE WAKE", "alert")
+                    return
+                if wake_fn is not None:
+                    wake_fn(True)
+                if released:
+                    self._open_confirm("bt_reboot", "PS AUTO-WAKE?", ("SAVED. REBOOT", "FOR 5S BT POLL?"), hold_ms=0)
+                    return
+                self.events.push(t_ms, "cyan", "PS WAKE 5S", "PAUSED ON TCP", "pad")
+            else:
+                if wake_fn is not None:
+                    wake_fn(False)
+                self.events.push(t_ms, "amber", "PS WAKE OFF", "BT STAYS OFF", "pad")
         elif item_id == "set_led_bri":
             step = lr_delta if lr_delta else 1
             idx = (LED_LEVELS.index(self.led_bright) + step) % len(LED_LEVELS)
@@ -1521,17 +1566,21 @@ class DeviceMenu:
             conn = bool(st.get("pad_connected"))
             bt_info = getattr(self.hw, "bt_status", lambda: None)() or {}
             bt = bool(bt_info.get("mode")) or bool(st.get("pad_mode"))
+            awake = bool(bt_info.get("auto_wake")) or bool(st.get("bt_auto_wake"))
             rbt = bool(bt_info.get("reboot_needed")) or bool(st.get("bt_reboot"))
-            bt_txt = "REBOOT" if rbt else ("ON" if bt else "OFF")
-            canvas.text("BT   : " + bt_txt, 6, 24, 1, sd.AMBER if rbt else (sd.GREEN if bt else sd.DIM))
+            bt_txt = "REBOOT" if rbt else ("ON" if bt else ("WAKE 5S" if awake else "OFF"))
+            canvas.text("BT   : " + bt_txt, 6, 24, 1, sd.AMBER if rbt else (sd.GREEN if bt else (sd.CYAN if awake else sd.DIM)))
             canvas.text("LINK : " + ("ONLINE" if conn else "NONE"), 6, 36, 1, sd.GREEN if conn else sd.AMBER)
             canvas.text("STATE: " + ("ARMED" if st.get("pad_armed") else "DISARM"), 6, 48, 1, sd.WHITE)
             sticks = st.get("pad_sticks") or 1
             spd = st.get("pad_speed") or 50
             canvas.text("MODE : %dS  %d%%" % (sticks, spd), 6, 60, 1, sd.CYAN)
             idle_s = int(bt_info.get("idle_s") or st.get("pad_idle_s") or 0)
+            cycles = int(bt_info.get("poll_cycles") or st.get("bt_poll_cycles") or 0)
             if conn:
                 canvas.text("IDLE : %ds/300s" % idle_s, 6, 72, 1, sd.GOLD)
+            elif awake:
+                canvas.text("POLL : %d (5S)" % cycles, 6, 72, 1, sd.CYAN)
             else:
                 canvas.text("IDLE : 5M AUTO", 6, 72, 1, sd.DIM)
             canvas.text("L1+R1:ARM O:STP", 4, 92, 1, sd.DIM)

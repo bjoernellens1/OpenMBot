@@ -394,3 +394,45 @@ def test_menu_bluetooth_activate_deactivate_reboot_and_idle_toast():
     toast = ew.active_toast(600)
     assert toast is not None and toast[2] == "BT OFF"
 
+    # 5. GAMEPAD -> PS WAKE toggles 5 s periodic BT auto-wake (with reboot prompt when bt_released=True)
+    class WakeBackend(BtBackend):
+        def __init__(self, released=False):
+            super().__init__(released=released)
+            self.auto_wake = False
+
+        def bt_status(self):
+            d = super().bt_status()
+            d["auto_wake"] = self.auto_wake
+            d["poll_cycles"] = 7
+            return d
+
+        def gamepad_auto_wake(self, on=None):
+            if on is not None:
+                self.auto_wake = bool(on)
+                if self.auto_wake and self.released:
+                    self.reboot_needed = True
+                self.calls.append(("gamepad_auto_wake", self.auto_wake))
+            return self.auto_wake
+
+    hw_w = WakeBackend(released=False)
+    menu_w = dm.DeviceMenu(hw_w)
+    menu_w._open_menu("gamepad")
+    _tap(menu_w, 100, dm.BTN_DOWN, {})  # row 1 = BT RADIO
+    _tap(menu_w, 150, dm.BTN_DOWN, {})  # row 2 = PS WAKE
+    _tap(menu_w, 200, dm.BTN_A, {})     # enable PS WAKE
+    assert hw_w.auto_wake is True and ("gamepad_auto_wake", True) in hw_w.calls
+    assert menu_w.events.active_toast(250)[2] == "PS WAKE 5S"
+    _tap(menu_w, 300, dm.BTN_A, {})     # disable PS WAKE
+    assert hw_w.auto_wake is False and ("gamepad_auto_wake", False) in hw_w.calls
+
+    # With bt_released=True, enabling PS WAKE prompts for 1-tap reboot
+    hw_wr = WakeBackend(released=True)
+    menu_wr = dm.DeviceMenu(hw_wr)
+    menu_wr._open_menu("gamepad")
+    menu_wr._execute_item("tog_bt_wake", {}, 100)
+    assert hw_wr.auto_wake is True
+    assert menu_wr.screen == "confirm" and menu_wr.confirm_id == "bt_reboot"
+    _tap(menu_wr, 200, dm.BTN_A, {})
+    assert ("system_reset", 1) in hw_wr.calls
+
+

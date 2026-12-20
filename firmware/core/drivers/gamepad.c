@@ -11,6 +11,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "esp_bt.h"
+#include "esp_wifi.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -32,7 +33,11 @@
 #include "gamepad_logic.h"
 #include "motion.h"
 #if OPENMBOT_LINK_TCP
+#include "native_link.h"
 #include "native_ota.h"
+#endif
+#if OPENMBOT_POWER
+#include "power.h"
 #endif
 
 #define BT_TASK_STACK 8192
@@ -49,6 +54,7 @@
 #define GAMEPAD_IDLE_OFF_MS 600000  // 10 min with the mode on and no controller connected
 #define NVS_NAMESPACE "openmbot"
 #define NVS_KEY_MODE "gpmode"
+#define NVS_KEY_AUTOWAKE "gpawake"
 enum { MODE_SAVED_OFF, MODE_SAVED_ON, MODE_SAVED_PAIR_ON_BOOT };
 
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -71,9 +77,12 @@ static uint8_t scan_state = GAMEPAD_SCAN_OFF;  // guarded by state_lock
 static int64_t pairing_deadline_us;            // guarded by state_lock
 static uint32_t radio_changes;                 // guarded by state_lock
 static volatile bool mode_on;                  // gamepad mode, default off, persisted in NVS
+static volatile bool auto_wake;                // periodic BT auto-wake polling, default off, persisted in NVS
+static volatile bool poll_listening;           // currently inside a short periodic page-scan burst
+static volatile uint32_t poll_cycles;          // total periodic wake bursts since boot
 static volatile bool powered;                  // HCI working; written under state_lock
 static volatile bool sniff_active;             // ACL link in sniff mode; written on the BTstack thread
-static volatile bool coex_wifi;                // last coexistence preference was Wi-Fi
+static volatile uint8_t coex_mode;             // gp_coex_mode_t: wifi, balance, or bt (prioritized when active)
 
 // BTstack thread only.
 static gp_machine_t machine;
@@ -83,11 +92,17 @@ static bool pairing;
 static btstack_timer_source_t watchdog;
 static btstack_context_callback_registration_t pair_registration;
 static btstack_context_callback_registration_t mode_registration;
+static btstack_context_callback_registration_t awake_registration;
 static btstack_packet_callback_registration_t hci_registration;
 static uint8_t sniff_requests;       // sniff attempts on the current connection
 static bool hci_on = true;           // uni_init() powers the HCI on
 static int64_t idle_since_us;        // mode on and no controller since then
 static volatile bool mode_request;
+static volatile bool awake_request;
+static gp_poll_t poll_state;
+static bool poll_connecting;
+static bool has_bonded;
+static bool bt_active_coex;          // true while coexistence is prioritizing BT for an active/armed pad
 
 static uint32_t now_ms(void) {
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -242,12 +257,18 @@ static void on_controller_data(uni_hid_device_t *d, uni_controller_t *ctl) {
     if (machine.mode != before) {
         update_lightbar();
     }
+    if ((active_input || machine.mode == GP_ARMED) && !bt_active_coex) {
+        bt_active_coex = true;
+        esp_coex_preference_set(ESP_COEX_PREFER_BT);
+        coex_mode = GP_COEX_BT;
+    }
 }
 
 static void close_pairing(void);
 static void mode_set(bool on, bool persist);
 static void mode_save(void);
 static void mode_power_on(void);
+static void poll_tick(uint32_t t_ms);
 
 static void watchdog_fire(btstack_timer_source_t *timer) {
     if (pairing && esp_timer_get_time() >= pairing_deadline_us) {
@@ -258,11 +279,20 @@ static void watchdog_fire(btstack_timer_source_t *timer) {
     }
     if (mode_on && active != NULL && gp_idle_expired(&machine, now_ms())) {
         mode_set(false, true);  // connected controller idle: disarm, disconnect, give radio back to Wi-Fi
+    } else if (mode_on && active != NULL && bt_active_coex && !gp_is_active(&machine, now_ms())) {
+        // Connected pad went briefly idle (disarmed, >= GP_ACTIVE_COEX_MS): yield BT priority to Wi-Fi.
+        bt_active_coex = false;
+        const gp_coex_mode_t cm = gp_connected_coex(&machine, sniff_active, now_ms());
+        esp_coex_preference_set(cm == GP_COEX_WIFI ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE);
+        coex_mode = (uint8_t)cm;
     }
     if (gp_timeout(&machine, now_ms())) {
         openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
         publish_mode();
         update_lightbar();
+    }
+    if (!mode_on && active == NULL && (auto_wake || poll_listening)) {
+        poll_tick(now_ms());
     }
     btstack_run_loop_set_timer(timer, WATCHDOG_MS);
     btstack_run_loop_add_timer(timer);
@@ -270,9 +300,10 @@ static void watchdog_fire(btstack_timer_source_t *timer) {
 
 // Single place that decides what the radio does (BTstack thread). Connected: no scanning at all and
 // a balanced coexistence preference. Pairing window: inquiry (and BLE scan if enabled) plus page scan.
-// Bonded but absent: page scan only, ~1 % duty, Wi-Fi preferred. Nothing bonded: not even page scan.
+// Bonded but absent: page scan only, ~1 % duty, Wi-Fi preferred (or interlaced during short auto-wake
+// bursts). Nothing bonded: not even page scan.
 static void apply_radio(void) {
-    if (!mode_on || !hci_on || !powered) {
+    if ((!mode_on && !poll_listening) || !hci_on || !powered) {
         return;  // powered off: mode_power_off() owns the radio state; the HCI event re-applies on power on
     }
     uint8_t state;
@@ -282,31 +313,46 @@ static void apply_radio(void) {
     uni_bt_allowlist_get_all(&addresses, &bonded);
     if (active != NULL) {
         state = GAMEPAD_SCAN_OFF;
-        // Sniffing at <= 100 Hz needs little airtime and tolerates a missed anchor (baseband retransmits,
-        // lease expiry is independent), so Wi-Fi wins conflicts; without sniff keep the link stable.
-        prefer = (GP_COEX_SNIFF_WIFI && sniff_active) ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE;
+        // Connected controller: prioritize Bluetooth while active or armed; yield to Wi-Fi (if sniffing)
+        // or balance once idle for GP_ACTIVE_COEX_MS.
+        const gp_coex_mode_t cm = gp_connected_coex(&machine, sniff_active, now_ms());
+        bt_active_coex = cm == GP_COEX_BT;
+        prefer = cm == GP_COEX_BT ? ESP_COEX_PREFER_BT
+            : (cm == GP_COEX_WIFI ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE);
         uni_bt_stop_scanning_unsafe();
         gap_connectable_control(0);
         gap_discoverable_control(0);
     } else if (pairing) {
+        bt_active_coex = false;
         state = GAMEPAD_SCAN_PAIRING;
         prefer = ESP_COEX_PREFER_BALANCE;
         gap_set_page_scan_type(PAGE_SCAN_MODE_INTERLACED);
         gap_connectable_control(1);
         uni_bt_start_scanning_and_autoconnect_unsafe();
+    } else if (poll_listening && bonded > 0) {
+        bt_active_coex = false;
+        // Short 600 ms auto-wake burst: interlaced page scan catches a paging PS controller fast.
+        state = GAMEPAD_SCAN_PAGE;
+        prefer = ESP_COEX_PREFER_BALANCE;
+        uni_bt_stop_scanning_unsafe();
+        gap_set_page_scan_type(PAGE_SCAN_MODE_INTERLACED);
+        gap_connectable_control(1);
     } else if (bonded > 0) {
+        bt_active_coex = false;
         state = GAMEPAD_SCAN_PAGE;
         uni_bt_stop_scanning_unsafe();
         gap_set_page_scan_type(PAGE_SCAN_MODE_STANDARD);
         gap_set_page_scan_activity(PAGE_SCAN_INTERVAL, PAGE_SCAN_WINDOW);
         gap_connectable_control(1);
     } else {
+        bt_active_coex = false;
         state = GAMEPAD_SCAN_OFF;
         uni_bt_stop_scanning_unsafe();
         gap_connectable_control(0);
     }
     esp_coex_preference_set(prefer);
-    coex_wifi = prefer == ESP_COEX_PREFER_WIFI;
+    coex_mode = prefer == ESP_COEX_PREFER_BT ? GP_COEX_BT
+        : (prefer == ESP_COEX_PREFER_WIFI ? GP_COEX_WIFI : GP_COEX_BALANCE);
     portENTER_CRITICAL(&state_lock);
     if (scan_state != state) {
         ++radio_changes;
@@ -325,7 +371,8 @@ static void close_pairing(void) {
     const bd_addr_t *addresses;
     int total = 0;
     uni_bt_allowlist_get_all(&addresses, &total);
-    uni_bt_allowlist_set_enabled(total > 0);
+    has_bonded = total > 0;
+    uni_bt_allowlist_set_enabled(has_bonded);
     apply_radio();
 }
 
@@ -348,6 +395,16 @@ static void set_pairing(void *context) {
     }
 }
 
+static bool save_nvs_u8(const char *key, uint8_t value) {
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        return false;
+    }
+    bool saved = nvs_set_u8(handle, key, value) == ESP_OK && nvs_commit(handle) == ESP_OK;
+    nvs_close(handle);
+    return saved;
+}
+
 static bool save_mode_value(uint8_t value) {
     nvs_handle_t handle;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
@@ -367,6 +424,9 @@ static void mode_save(void) {
 static void mode_power_off(void) {
     pairing = false;
     pair_request = false;
+    poll_listening = false;
+    poll_connecting = false;
+    gp_poll_reset(&poll_state, now_ms());
     if (active != NULL) {
         gap_disconnect(active->conn.handle);  // cleanly drop ACL so the pad sleeps right away
         openmbot_motion_disarm_owner(MOTION_GAMEPAD, MOTION_LINK_LOST);
@@ -380,7 +440,8 @@ static void mode_power_off(void) {
         hci_on = false;
     }
     esp_coex_preference_set(ESP_COEX_PREFER_WIFI);
-    coex_wifi = true;
+    coex_mode = GP_COEX_WIFI;
+    bt_active_coex = false;
     sniff_active = false;
     portENTER_CRITICAL(&state_lock);
     if (scan_state != GAMEPAD_SCAN_OFF) {
@@ -411,6 +472,9 @@ static void mode_set(bool on, bool persist) {
         mode_save();
     }
     if (on) {
+        poll_listening = false;
+        poll_connecting = false;
+        gp_poll_reset(&poll_state, now_ms());
         mode_power_on();
     } else {
         mode_power_off();
@@ -420,6 +484,71 @@ static void mode_set(bool on, bool persist) {
 static void mode_callback(void *context) {
     (void)context;
     mode_set(mode_request, true);
+}
+
+static bool poll_wifi_busy(void) {
+    #if OPENMBOT_LINK_TCP
+    if (openmbot_link_tcp_session_open() || openmbot_ota_fd() >= 0) {
+        return true;
+    }
+    #endif
+    wifi_mode_t wmode = WIFI_MODE_NULL;
+    if (esp_wifi_get_mode(&wmode) == ESP_OK && (wmode == WIFI_MODE_AP || wmode == WIFI_MODE_APSTA)) {
+        return true;  // never contend with maintenance SoftAP setup
+    }
+    return false;
+}
+
+static bool poll_low_power(void) {
+    #if OPENMBOT_POWER
+    const power_level_t lvl = openmbot_power_level();
+    return lvl == POWER_STANDBY || lvl == POWER_DEEP;
+    #else
+    return false;
+    #endif
+}
+
+static void poll_tick(uint32_t t_ms) {
+    const openmbot_motion_status_t motion = openmbot_motion_status();
+    const gp_poll_in_t pin = {
+        .now_ms = t_ms,
+        .enabled = auto_wake,
+        .mode_on = mode_on,
+        .connected = active != NULL,
+        .bonded = has_bonded,
+        .connecting = poll_connecting,
+        .wifi_busy = poll_wifi_busy(),
+        .motion_busy = motion.owner != 0 || motion.maintenance,
+        .low_power = poll_low_power(),
+    };
+    const gp_poll_act_t act = gp_poll_step(&poll_state, &pin);
+    if (act == GP_POLL_WAKE) {
+        poll_listening = true;
+        poll_connecting = false;
+        portENTER_CRITICAL(&state_lock);
+        poll_cycles = poll_state.wake_cycles;
+        portEXIT_CRITICAL(&state_lock);
+        mode_power_on();
+    } else if (act == GP_POLL_SLEEP) {
+        poll_listening = false;
+        poll_connecting = false;
+        mode_power_off();
+    }
+}
+
+static void awake_callback(void *context) {
+    (void)context;
+    const bool on = awake_request;
+    auto_wake = on;
+    save_nvs_u8(NVS_KEY_AUTOWAKE, on ? 1 : 0);
+    if (!on && poll_listening && !mode_on) {
+        poll_listening = false;
+        poll_connecting = false;
+        gp_poll_reset(&poll_state, now_ms());
+        mode_power_off();
+    } else if (on && !mode_on && active == NULL) {
+        gp_poll_reset(&poll_state, now_ms());
+    }
 }
 
 static void hci_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
@@ -466,8 +595,10 @@ static void platform_on_init_complete(void) {
     const bd_addr_t *addresses;
     int total = 0;
     uni_bt_allowlist_get_all(&addresses, &total);
-    uni_bt_allowlist_set_enabled(total > 0);
+    has_bonded = total > 0;
+    uni_bt_allowlist_set_enabled(has_bonded);
     idle_since_us = esp_timer_get_time();
+    gp_poll_reset(&poll_state, now_ms());
     if (pair_request) {
         set_pairing(NULL);
     } else if (mode_on) {
@@ -492,6 +623,9 @@ static uni_error_t platform_on_device_discovered(bd_addr_t addr, const char *nam
 
 static void platform_on_device_connected(uni_hid_device_t *d) {
     ARG_UNUSED(d);
+    if (poll_listening) {
+        poll_connecting = true;  // hold the wake burst open while L2CAP/HID finishes
+    }
 }
 
 static uni_error_t platform_on_device_ready(uni_hid_device_t *d) {
@@ -502,11 +636,19 @@ static uni_error_t platform_on_device_ready(uni_hid_device_t *d) {
         // The controller that completes pairing replaces the stored one.
         uni_bt_allowlist_remove_all();
         uni_bt_allowlist_add_addr(d->conn.btaddr);
+        has_bonded = true;
         uni_bt_allowlist_set_enabled(true);
         pairing = false;
         pair_request = false;
     } else if (!uni_bt_allowlist_is_enabled() || !uni_bt_allowlist_is_allowed_addr(d->conn.btaddr)) {
         return UNI_ERROR_IGNORE_DEVICE;  // never paired through gamepad_pair(True)
+    }
+    if (poll_listening) {
+        // Auto-wake caught a paging controller: promote to active session in RAM (returns to auto-wake on idle).
+        mode_on = true;
+        poll_listening = false;
+        poll_connecting = false;
+        gp_poll_reset(&poll_state, now_ms());
     }
     active = d;
     sniff_active = false;
@@ -587,16 +729,19 @@ void openmbot_gamepad_start(void) {
     }
     nvs_handle_t handle;
     uint8_t stored = 0;
+    uint8_t stored_awake = 0;
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         nvs_get_u8(handle, NVS_KEY_MODE, &stored);
+        nvs_get_u8(handle, NVS_KEY_AUTOWAKE, &stored_awake);
         nvs_close(handle);
     }
     mode_on = stored != MODE_SAVED_OFF;
+    auto_wake = stored_awake != 0;
     // Consume the request before opening discovery. A reboot during pairing must return
     // to the bonded-controller mode, never reopen pairing without a local request.
     pair_request = stored == MODE_SAVED_PAIR_ON_BOOT && save_mode_value(MODE_SAVED_ON);
     drivers_set_present(DRV_GAMEPAD, false, 0, 0);
-    if (!mode_on) {
+    if (!mode_on && !auto_wake) {
         bt_released = esp_bt_controller_mem_release(ESP_BT_MODE_BTDM) == ESP_OK;
         if (bt_released) {
             return;  // no BTstack task, no controller: gamepad mode needs a reboot to start it
@@ -604,6 +749,7 @@ void openmbot_gamepad_start(void) {
     }
     pair_registration.callback = set_pairing;
     mode_registration.callback = mode_callback;
+    awake_registration.callback = awake_callback;
     xTaskCreatePinnedToCore(bt_task, "core_gamepad", BT_TASK_STACK, NULL, BT_TASK_PRIORITY, NULL, BT_TASK_CORE);
 }
 
@@ -657,6 +803,27 @@ bool openmbot_gamepad_bt_released(void) {
 
 bool openmbot_gamepad_mode_get(void) {
     return mode_on;
+}
+
+void openmbot_gamepad_auto_wake_set(bool on) {
+    if (!started) {
+        return;
+    }
+    if (bt_released) {
+        if (save_nvs_u8(NVS_KEY_AUTOWAKE, on ? 1 : 0)) {
+            auto_wake = on;
+            if (on) {
+                reboot_needed = true;
+            }
+        }
+        return;
+    }
+    awake_request = on;
+    btstack_run_loop_execute_on_main_thread(&awake_registration);
+}
+
+bool openmbot_gamepad_auto_wake_get(void) {
+    return auto_wake;
 }
 
 #if OPENMBOT_AUDIO
@@ -800,7 +967,10 @@ openmbot_gamepad_health_t openmbot_gamepad_health(void) {
     health.powered = powered;
     health.radio_changes = radio_changes;
     health.sniff = sniff_active;
-    health.coex_wifi = coex_wifi;
+    health.coex_mode = coex_mode;
+    health.auto_wake = auto_wake;
+    health.poll_listening = poll_listening;
+    health.poll_cycles = poll_cycles;
     int64_t now_us = esp_timer_get_time();
     health.idle_s = (latest.connected && last_activity_us > 0 && now_us > last_activity_us)
         ? (uint32_t)((now_us - last_activity_us) / 1000000) : 0;
