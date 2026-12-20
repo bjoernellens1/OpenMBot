@@ -78,6 +78,8 @@ typedef struct {
     stuck_state_t state;
     float state_s;                    // time in the current state
     float conf, lift_conf;            // fused stuck and lifted confidence, 0..1
+    float fp32_probs[4];              // distilled FP32 [p_ok, p_slip, p_stuck, p_lifted]
+    float slip_prob;                  // continuous wheel-slip probability for SLAM odometry weighting (0..1)
     uint8_t evidence;                 // STUCK_EV_* bits
     float vib_g, floor_g, ref_g;      // vibration RMS above the sensor floor, learned rest floor (RMS), learned driving reference
     uint32_t transitions;             // state changes since reset
