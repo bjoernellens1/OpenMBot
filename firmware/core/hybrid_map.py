@@ -79,6 +79,61 @@ class HybridMapConfig:
         self.max_tactile = int(kw.get("max_tactile", 64))
         self.max_hazards = int(kw.get("max_hazards", 64))
 
+        # Distilled FP32 sonar outlier / floor-echo / multipath filter (mirrors sonar_filter_fp32.h)
+        self.enable_sonar_fp32 = bool(kw.get("enable_sonar_fp32", True))
+        self.sonar_fp32_thresh = float(kw.get("sonar_fp32_thresh", 0.45))
+
+
+class SonarFilterFP32:
+    """Bit-accurate MicroPython-safe mirror of firmware/core/sonar_filter_fp32.h (97p / 388 B)."""
+
+    W1 = (
+        -0.407968, 0.154431, -1.027302, 0.795762, 0.902073, -2.135193, 0.746357, -0.620436,
+        -1.019237, 0.926326, 3.183593, -1.677519, 1.102564, -1.473469, -1.297070, 0.438165,
+        0.302869, 0.474665, -1.624218, -1.156075, -0.208250, 1.142563, 1.810193, 1.811637,
+        1.397043, -2.322787, 0.042020, 1.679166, 0.612359, 0.546874, -0.006502, -0.394774,
+        0.937013, 0.939632, 1.075137, 2.687050, 0.678465, 0.297516, -4.996942, -1.500012,
+        1.756672, -1.230399, -2.906754, 3.193844, -1.761761, -0.029755, 0.083197, -0.099721,
+        -1.006465, -0.164494, -1.092656, -1.815336, -0.321417, 0.665648, -1.731495, -1.020051,
+        0.756567, -0.971580, 1.002440, -0.841932, 0.550035, 2.855881, 0.117496, 0.130043,
+        4.061244, -1.585223, -0.158601, 0.591049, 0.572975, -0.408645, 0.591222, -2.245926,
+        -0.268179, 1.801297, 1.367823, 0.656590, -1.262024, 1.716209, 0.593387, -1.052000,
+    )
+    B1 = (-0.257389, 2.135437, -0.993024, -1.481827, -2.003084, -0.458222, -1.185993, -1.442694)
+    W2 = (-2.118272, -2.633429, -2.462580, -2.636805, -3.057655, -2.945626, -2.580015, 2.758496)
+    B2 = 0.005702
+
+    @classmethod
+    def valid_prob(cls, r_m, r_prev_m, r_prev2_m, v_fwd_mps=0.0, dt_s=0.05,
+                   pitch_rad=0.0, roll_rad=0.0, dpitch_rps=0.0, dyaw_rps=0.0):
+        dr1 = r_m - r_prev_m
+        dr2 = r_m - r_prev2_m
+        prev_ag = abs(r_prev_m - r_prev2_m)
+        kin_res = dr1 + v_fwd_mps * dt_s
+        down_ang = (-pitch_rad + 0.015) if (-pitch_rad + 0.015) > 0.0 else 0.0
+        floor_prox = (r_m * down_ang) / 0.044
+        x = (
+            _clamp(r_m / 3.0, 0.0, 1.5),
+            _clamp(dr1 / 0.5, -2.0, 2.0),
+            _clamp(dr2 / 0.5, -2.0, 2.0),
+            _clamp(prev_ag / 0.5, 0.0, 2.0),
+            _clamp(kin_res / 0.35, -2.0, 2.0),
+            _clamp(pitch_rad / 0.10, -2.0, 2.0),
+            _clamp(abs(roll_rad) / 0.10, 0.0, 2.0),
+            _clamp(dpitch_rps / 1.0, -2.0, 2.0),
+            _clamp(abs(dyaw_rps) / 2.0, 0.0, 2.0),
+            _clamp(floor_prox, 0.0, 2.0),
+        )
+        logit = cls.B2
+        for h in range(8):
+            acc = cls.B1[h]
+            base = h * 10
+            for i in range(10):
+                acc += cls.W1[base + i] * x[i]
+            logit += cls.W2[h] * math.tanh(acc)
+        logit = _clamp(logit, -14.0, 14.0)
+        return 1.0 / (1.0 + math.exp(-logit))
+
 
 class WallLine:
     """Layer 1 compact vector wall segment (~24 B conceptual C struct)."""
@@ -208,6 +263,9 @@ class AdaptiveHybridMap:
         self.hazards = []
 
         self._step_count = 0
+        self._sonar_hist = []
+        self._last_pose = None
+        self.sonar_outliers_rejected = 0
 
     # ------------------------------------------------------------------ Coordinates & Storage
 
@@ -723,13 +781,49 @@ class AdaptiveHybridMap:
                         patch.set_cell(fx, fy, CELL_FREE, min(_PACK_CONF_MAX, patch.get_conf(fx, fy) + 3))
             d += step
 
-    def observe_sonar(self, rx, ry, yaw, range_m, pose_std_m=0.015):
-        """Ingest one sonar measurement across all active layers with evidence & pose-uncertainty gating."""
+    def observe_sonar(self, rx, ry, yaw, range_m, pose_std_m=0.015,
+                      pitch_rad=0.0, roll_rad=0.0, pitch_rate=0.0, yaw_rate=None, v_fwd=None, dt_s=0.05):
+        """Ingest one sonar measurement across all active layers with FP32 outlier & uncertainty gating."""
         self._step_count += 1
         ca, sa = math.cos(yaw), math.sin(yaw)
         sx = rx + self.cfg.sonar_offset_x * ca
         sy = ry + self.cfg.sonar_offset_x * sa
         has_hit = range_m is not None and 0.03 <= range_m <= self.cfg.sonar_max_m
+
+        # Causal FP32 floor-echo / multipath / glitch filter (before ray carving or occupancy writes)
+        if self.cfg.enable_sonar_fp32 and has_hit:
+            dt_use = dt_s if dt_s > 0.005 else 0.05
+            dy_step = 0.0
+            if self._last_pose is not None:
+                prx, pry, pyaw = self._last_pose
+                dy_step = math.atan2(math.sin(yaw - pyaw), math.cos(yaw - pyaw))
+                if v_fwd is None:
+                    v_fwd = ((rx - prx) * ca + (ry - pry) * sa) / dt_use
+                if yaw_rate is None:
+                    yaw_rate = dy_step / dt_use
+            # If beam jumped >22 deg with level pitch, prior echoes observed a non-overlapping direction
+            if abs(dy_step) > 0.38 and abs(pitch_rad) < 0.01 and abs(pitch_rate) < 0.1:
+                self._sonar_hist.clear()
+            v_use = 0.0 if v_fwd is None else float(v_fwd)
+            w_use = 0.0 if yaw_rate is None else float(yaw_rate)
+            is_outlier = False
+            if len(self._sonar_hist) >= 2:
+                p_valid = SonarFilterFP32.valid_prob(
+                    range_m, self._sonar_hist[-1], self._sonar_hist[-2],
+                    v_use, dt_use, pitch_rad, roll_rad, pitch_rate, w_use,
+                )
+                if p_valid < self.cfg.sonar_fp32_thresh:
+                    is_outlier = True
+            self._sonar_hist.append(range_m)
+            if len(self._sonar_hist) > 2:
+                self._sonar_hist.pop(0)
+            self._last_pose = (rx, ry, yaw)
+            if is_outlier:
+                self.sonar_outliers_rejected += 1
+                return
+        else:
+            self._last_pose = (rx, ry, yaw)
+
         free_len = min(range_m - 0.05, self.cfg.sonar_max_free_m) if has_hit else self.cfg.sonar_max_free_m
 
         # Layer 2: Coarse ray carving (with wide-cone doorway un-smearing, hazard-safe)

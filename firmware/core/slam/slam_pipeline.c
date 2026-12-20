@@ -2,6 +2,7 @@
 // float32, static memory, math.h + string.h only, no recursion; every loop is bounded by a compile-time maximum.
 #include "slam.h"
 #include "mbot2_sonar_geometry.h"
+#include "../sonar_filter_fp32.h"
 #include <math.h>
 #include <string.h>
 #include "slam_attr.h"
@@ -78,9 +79,10 @@ static SLAM_BSS struct {
     int ntactile;
     uint32_t imp_static, imp_ext, imp_ign, last_impact_us, jolt_until_us;
     int has_last_impact, jolt_active;
-    // causal 3-echo Hampel forward spike buffer (avoids isolated multipath spikes without dropping step transitions)
+    // causal sonar FP32 outlier / floor-echo / multipath filter state (in SLAM_BSS)
     float fwd_hist[2];
     uint32_t fwd_hist_us[2];
+    float fwd_last_pitch, fwd_last_yaw, fwd_last_ox, fwd_last_oy;
     int fwd_hist_n;
     slam_stats_t st;
 } G;
@@ -399,17 +401,24 @@ static void consume_sonar(const rec_t *r) {
         sw_r[i] = r->range * cp; sw_cp[i] = cp;
     } else if (G.n) {
         float rc = r->range * cp;
-        /* Causal 3-point Hampel spike gate on forward echoes:
-         * drops an isolated single-sample spike (>25 cm / 20%) whose two neighbors agree,
-         * while letting clean doorway/corner step transitions pass untouched. */
+        /* Distilled C99 FP32 sonar confidence filter (sonar_filter_fp32.h, 97p / 388 B .rodata):
+         * rejects hard-brake floor echoes, oblique specular multipath spikes, and isolated glitches
+         * while preserving clean forward wall updates and real doorway/jamb step transitions. */
         int spike = 0;
         if (G.fwd_hist_n >= 2
             && (uint32_t)(r->t_us - G.fwd_hist_us[1]) <= 250000u
             && (uint32_t)(G.fwd_hist_us[1] - G.fwd_hist_us[0]) <= 250000u) {
-            float r0 = G.fwd_hist[0], r1 = G.fwd_hist[1];
-            float tol0 = maxf(0.25f, 0.20f * r1);
-            /* If current echo jumps wildly away from two mutually-consistent prior echoes, gate it. */
-            if (fabsf(r1 - r0) <= maxf(0.15f, 0.12f * r0) && fabsf(rc - r1) > tol0) {
+            float dt_s = (float)(uint32_t)(r->t_us - G.fwd_hist_us[1]) * 1e-6f;
+            if (dt_s < 0.005f) dt_s = 0.005f;
+            float dpitch_rps = (pitch - G.fwd_last_pitch) / dt_s;
+            float dyaw_rps = wrapf(yaw - G.fwd_last_yaw) / dt_s;
+            float dx = G.ox - G.fwd_last_ox;
+            float dy = G.oy - G.fwd_last_oy;
+            float v_fwd = (dx * cosf(yaw) + dy * sinf(yaw)) / dt_s;
+            float p_valid = sonar_fp32_valid_prob(
+                rc, G.fwd_hist[1], G.fwd_hist[0],
+                v_fwd, dt_s, pitch, roll, dpitch_rps, dyaw_rps);
+            if (p_valid < SONAR_FP32_THRESH) {
                 spike = 1;
             }
         }
@@ -420,6 +429,10 @@ static void consume_sonar(const rec_t *r) {
             G.fwd_hist_us[0] = (G.fwd_hist_n == 1) ? G.fwd_hist_us[0] : G.fwd_hist_us[1];
             G.fwd_hist[1] = rc; G.fwd_hist_us[1] = r->t_us; G.fwd_hist_n = 2;
         }
+        G.fwd_last_pitch = pitch;
+        G.fwd_last_yaw = yaw;
+        G.fwd_last_ox = G.ox;
+        G.fwd_last_oy = G.oy;
         if (!spike) {
             ATTR_IN(A_FORWARD);
             forward(rc);
