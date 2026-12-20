@@ -324,3 +324,73 @@ def test_all_retro_menu_previews_render_valid_pngs():
         assert len(paths) == 6
         for p in paths:
             assert Path(p).read_bytes().startswith(b"\x89PNG")
+
+
+def test_menu_bluetooth_activate_deactivate_reboot_and_idle_toast():
+    dm = preview.load_device_menu()
+
+    class BtBackend(FakeBackend):
+        def __init__(self, released=False):
+            super().__init__()
+            self.released = released
+            self.reboot_needed = False
+
+        def bt_status(self):
+            return {
+                "mode": self.bt_mode,
+                "powered": self.bt_mode and not self.released,
+                "released": self.released,
+                "reboot_needed": self.reboot_needed,
+                "idle_s": 42,
+            }
+
+        def gamepad_mode(self, on=None):
+            if on is not None:
+                self.bt_mode = bool(on)
+                if self.bt_mode and self.released:
+                    self.reboot_needed = True
+                self.calls.append(("gamepad_mode", self.bt_mode))
+            return self.bt_mode
+
+    # 1. BT stack already active (bt_released=False): immediate ON and OFF toggle from GAMEPAD -> BT RADIO
+    hw = BtBackend(released=False)
+    menu = dm.DeviceMenu(hw)
+    menu._open_menu("gamepad")
+    _tap(menu, 100, dm.BTN_DOWN, {})  # row 1 = BT RADIO
+    _tap(menu, 200, dm.BTN_A, {})     # activate BT immediately
+    assert hw.bt_mode is True and menu.screen == "menu"
+    assert ("gamepad_mode", True) in hw.calls
+    assert menu.events.active_toast(250)[2] == "BT ACTIVATED"
+
+    _tap(menu, 300, dm.BTN_A, {})     # deactivate BT immediately
+    assert hw.bt_mode is False
+    assert ("gamepad_mode", False) in hw.calls
+    assert menu.events.active_toast(350)[2] == "BT DISABLED"
+
+    # 2. Booted with BT DRAM released (bt_released=True): activating BT persists NVS and prompts for reboot
+    hw_rel = BtBackend(released=True)
+    menu_rel = dm.DeviceMenu(hw_rel)
+    menu_rel._open_menu("gamepad")
+    _tap(menu_rel, 100, dm.BTN_DOWN, {})
+    _tap(menu_rel, 200, dm.BTN_A, {})
+    assert hw_rel.bt_mode is True
+    assert menu_rel.screen == "confirm" and menu_rel.confirm_id == "bt_reboot"
+    _tap(menu_rel, 300, dm.BTN_A, {})  # confirm reboot
+    assert ("system_reset", 1) in hw_rel.calls
+
+    # 3. Unconfirmed OTA blocks BT activation reboot safely
+    hw_ota = BtBackend(released=True)
+    menu_ota = dm.DeviceMenu(hw_ota)
+    menu_ota._open_menu("gamepad")
+    _tap(menu_ota, 100, dm.BTN_DOWN, {"ota_pending": True})
+    _tap(menu_ota, 200, dm.BTN_A, {"ota_pending": True})
+    assert hw_ota.bt_mode is False and menu_ota.screen == "menu"
+    assert menu_ota.events.active_toast(250)[2] == "CONFIRM OTA"
+
+    # 4. EventWatcher surfaces automatic controller-idle BT deactivation
+    ew = dm.EventWatcher()
+    ew.update({"pad_mode": True}, 0)
+    ew.update({"pad_mode": False}, 500)
+    toast = ew.active_toast(600)
+    assert toast is not None and toast[2] == "BT OFF"
+

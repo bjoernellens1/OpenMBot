@@ -19,6 +19,8 @@
 #define GP_ARM_HOLD_MS 1000
 #define GP_STALE_MS 250
 #define GP_LEASE_MS 300           /* renewed at the controller report rate */
+#define GP_IDLE_OFF_MS 300000     /* 5 min of connected-controller inactivity -> deactivate Bluetooth */
+#define GP_TRIGGER_IDLE_MIN 32    /* ~3% analog trigger noise floor for idle detection */
 #define GP_PRECISION_PERCENT 25
 #define GP_STANDARD_PERCENT 50
 #define GP_FULL_PERCENT 100
@@ -104,6 +106,7 @@ typedef struct {
     uint8_t steering_sticks;
     uint32_t hold_start_ms;
     uint32_t last_report_ms;
+    uint32_t last_activity_ms;
 } gp_machine_t;
 
 typedef struct {
@@ -112,6 +115,7 @@ typedef struct {
     bool l1, r1, circle, ps;
     bool speed_up, speed_down;
     bool one_stick, two_sticks;
+    bool extra_buttons;      /* face/L2/ry activity that resets controller idle timeout */
 } gp_input_t;
 
 typedef struct {
@@ -157,6 +161,7 @@ static inline void gp_connect(gp_machine_t *m, uint32_t now_ms) {
     m->speed_percent = GP_STANDARD_PERCENT;
     m->steering_sticks = GP_ONE_STICK;
     m->last_report_ms = now_ms;
+    m->last_activity_ms = now_ms;
 }
 
 static inline void gp_disconnect(gp_machine_t *m) {
@@ -172,6 +177,15 @@ static inline void gp_disarm(gp_machine_t *m) {
     m->driving = false;
 }
 
+/* True when any stick leaves deadzone, a trigger exceeds noise floor, or any button is pressed. */
+static inline bool gp_input_active(const gp_input_t *in) {
+    return gp_axis_pm(in->lx) != 0 || gp_axis_pm(in->ly) != 0 || gp_axis_pm(in->rx) != 0
+        || in->r2 > GP_TRIGGER_IDLE_MIN
+        || in->l1 || in->r1 || in->circle || in->ps
+        || in->speed_up || in->speed_down || in->one_stick || in->two_sticks
+        || in->extra_buttons;
+}
+
 /* One controller report. GP_ACT_ARMED reports the transition only; GP_ACT_STOP means the twist
  * returned to zero and the motion lease should be released. */
 static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
@@ -180,6 +194,9 @@ static inline gp_output_t gp_step(gp_machine_t *m, const gp_input_t *in) {
         return out;
     }
     m->last_report_ms = in->now_ms;
+    if (gp_input_active(in)) {
+        m->last_activity_ms = in->now_ms;
+    }
     enum { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8 };
     unsigned direction = (in->speed_up ? UP : 0) | (in->speed_down ? DOWN : 0)
         | (in->one_stick ? LEFT : 0) | (in->two_sticks ? RIGHT : 0);
@@ -245,4 +262,9 @@ static inline bool gp_timeout(gp_machine_t *m, uint32_t now_ms) {
         return true;
     }
     return false;
+}
+
+/* Controller idle timeout: true when a connected controller had zero input activity for GP_IDLE_OFF_MS. */
+static inline bool gp_idle_expired(const gp_machine_t *m, uint32_t now_ms) {
+    return m->mode != GP_DISCONNECTED && (uint32_t)(now_ms - m->last_activity_ms) >= GP_IDLE_OFF_MS;
 }

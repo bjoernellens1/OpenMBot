@@ -70,9 +70,12 @@ class FakeBackend:
 
     def run_action(self, action):
         self.actions.append(action)
-        if action not in ("run_post", "clear_errors", "bt_off", "toggle_debug", "mbuild_scan",
+        if action not in ("run_post", "clear_errors", "bt_on", "bt_off", "toggle_debug", "mbuild_scan",
                           "restart", "full_reset", "wipe_wifi", "factory_prefs"):
             return False, "Unknown action"
+        if action == "bt_on":
+            self.bt_on = True
+            return True, "Bluetooth gamepad mode enabled"
         if action == "bt_off":
             self.bt_on = False
             return True, "Bluetooth gamepad mode disabled"
@@ -301,6 +304,10 @@ def test_wifi_setup_link_key_and_safe_actions(sp, tmp_path):
         portal.handle_raw_request(_req("POST", "/action", f"csrf={csrf}&act=bt_off", {"om_sid": sid}))
     )
     assert st_bt == "HTTP/1.1 200 OK" and hw.bt_on is False
+    st_bton, _, _, _ = _parse_http(
+        portal.handle_raw_request(_req("POST", "/action", f"csrf={csrf}&act=bt_on", {"om_sid": sid}))
+    )
+    assert st_bton == "HTTP/1.1 200 OK" and hw.bt_on is True
 
     st_badact, _, _, _ = _parse_http(
         portal.handle_raw_request(_req("POST", "/action", f"csrf={csrf}&act=drive_forward", {"om_sid": sid}))

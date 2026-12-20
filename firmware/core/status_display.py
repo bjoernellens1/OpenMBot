@@ -699,8 +699,15 @@ def collect(speed=None, wlan=None):
             if color and any(color):
                 st["pad_rgb"] = color
         st["pad_mode"] = _call(getattr(native_core, "gamepad_mode", None))
-        if (_call(getattr(native_core, "health", None)) or {}).get("gamepad_connected"):
+        health = _call(getattr(native_core, "health", None)) or {}
+        if health.get("gamepad_connected"):
             st["pad_connected"] = True
+        if health.get("gamepad_reboot_needed"):
+            st["bt_reboot"] = True
+        if isinstance(health.get("mem"), dict) and health["mem"].get("bt_released"):
+            st["bt_released"] = True
+        if health.get("gamepad_idle_s"):
+            st["pad_idle_s"] = int(health["gamepad_idle_s"])
         ota = _call(getattr(native_core, "ota_state", None))
         if ota is not None and len(ota) > 1:
             st["ota_pending"] = bool(ota[1])
