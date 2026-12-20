@@ -64,14 +64,16 @@ float slam_update(float *x, float *P, int n, const int *idx, int k, int m, const
         }
     float m2;
     if (m == 1) {
+        if (!isfinite(Sm[0]) || Sm[0] <= 1e-12f) { ATTR_CNT(C_UPD_GATED, 1); return -1.0f; }
         Si[0] = 1.0f / Sm[0];
         m2 = y[0] * y[0] * Si[0];
     } else {
         float det = Sm[0] * Sm[3] - Sm[1] * Sm[2];
+        if (!isfinite(det) || fabsf(det) <= 1e-12f) { ATTR_CNT(C_UPD_GATED, 1); return -1.0f; }
         Si[0] = Sm[3] / det; Si[1] = -Sm[1] / det; Si[2] = -Sm[2] / det; Si[3] = Sm[0] / det;
         m2 = y[0] * (Si[0] * y[0] + Si[1] * y[1]) + y[1] * (Si[2] * y[0] + Si[3] * y[1]);
     }
-    if (gate >= 0.0f && m2 > gate) { ATTR_CNT(C_UPD_GATED, 1); return -1.0f; }
+    if (!isfinite(m2) || (gate >= 0.0f && m2 > gate)) { ATTR_CNT(C_UPD_GATED, 1); return -1.0f; }
     ATTR_CNT(C_UPD_MAC, N * m * m + N * m + (N * (N + 1) / 2) * m); ATTR_CNT(C_UPD_PELEMS, N * (N + 1) / 2);
     for (int i = 0; i < N; i++)
         for (int b = 0; b < m; b++) {
@@ -129,6 +131,9 @@ int slam_fit_run(slam_fit_t *f, int budget) {
                 float sgn = -(wb > 0 ? 1.0f : (wb < 0 ? -1.0f : 0.0f));
                 float Ja = (sa * f->px[i] - ca * f->py[i]) / ce + (e > 0 ? D * sinf(ec) / (ce * ce) * sgn : 0.0f);
                 float Jd = 1.0f / ce, w = 1.0f / sig;
+                /* Huber IRLS downweighting on borderline outliers above 2.5 sigma (mirrors slam_lines.py:fit_wall). */
+                float u_hub = fabsf(res) / (2.5f * sig);
+                if (u_hub > 1.0f) w /= sqrtf(u_hub);
                 Ja *= w; Jd *= w; res *= w;
                 f->a11 += Ja * Ja; f->a12 += Ja * Jd; f->a22 += Jd * Jd; f->g1 += Ja * res; f->g2 += Jd * res;
             }
@@ -139,6 +144,7 @@ int slam_fit_run(slam_fit_t *f, int budget) {
             if (f->cnt < 8) { ATTR_CNT(C_FIT_FAIL, 1); f->result = 0; f->stage = 2; break; }
             float a11 = f->a11 + 1e-9f, a22 = f->a22 + 1e-9f, a12 = f->a12;
             float det = a11 * a22 - a12 * a12;
+            if (!isfinite(det) || fabsf(det) <= 1e-12f) { ATTR_CNT(C_FIT_FAIL, 1); f->result = 0; f->stage = 2; break; }
             float s1 = (a22 * f->g1 - a12 * f->g2) / det, s2 = (-a12 * f->g1 + a11 * f->g2) / det;
             f->al += s1 < -0.1f ? -0.1f : (s1 > 0.1f ? 0.1f : s1);
             f->d += s2 < -0.3f ? -0.3f : (s2 > 0.3f ? 0.3f : s2);

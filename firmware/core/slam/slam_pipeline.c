@@ -78,6 +78,10 @@ static SLAM_BSS struct {
     int ntactile;
     uint32_t imp_static, imp_ext, imp_ign, last_impact_us, jolt_until_us;
     int has_last_impact, jolt_active;
+    // causal 3-echo Hampel forward spike buffer (avoids isolated multipath spikes without dropping step transitions)
+    float fwd_hist[2];
+    uint32_t fwd_hist_us[2];
+    int fwd_hist_n;
     slam_stats_t st;
 } G;
 
@@ -284,9 +288,11 @@ static float mahal(const int *idx, int k, int m, const float *H, const float *y,
                 for (int e = 0; e < k; e++) v += H[a * k + c] * G.P[idx[c] * S + idx[e]] * H[b * k + e];
             Sm[a * m + b] = v;
         }
-    if (m == 1) return y[0] * y[0] / Sm[0];
+    if (m == 1) return (!isfinite(Sm[0]) || Sm[0] <= 1e-12f) ? 1e9f : (y[0] * y[0] / Sm[0]);
     float det = Sm[0] * Sm[3] - Sm[1] * Sm[2];
-    return (y[0] * (Sm[3] * y[0] - Sm[1] * y[1]) + y[1] * (-Sm[2] * y[0] + Sm[0] * y[1])) / det;
+    if (!isfinite(det) || fabsf(det) <= 1e-12f) return 1e9f;
+    float res = (y[0] * (Sm[3] * y[0] - Sm[1] * y[1]) + y[1] * (-Sm[2] * y[0] + Sm[0] * y[1])) / det;
+    return isfinite(res) ? res : 1e9f;
 }
 
 static float upd(const int *idx, int k, int m, const float *H, const float *y, const float *R, float gate) {
@@ -374,7 +380,7 @@ static void consume_sonar(const rec_t *r) {
         }
         G.previous_sweep_yaw = yaw;
     }
-    if (!(r->range > 0.0f) || isinf(r->range)) return;
+    if (!isfinite(r->range) || r->range < 0.03f || r->range > 4.0f) return;
     if (G.jolt_active) {
         if ((uint32_t)(G.jolt_until_us - r->t_us) < 0x80000000u) { G.st.gated++; return; }
         G.jolt_active = 0;
@@ -392,9 +398,35 @@ static void consume_sonar(const rec_t *r) {
         sw_t[i] = (float)(uint32_t)(r->t_us - G.sw_t0) * 1e-6f; sw_ox[i] = G.ox; sw_oy[i] = G.oy; sw_yaw[i] = G.yaw_rel - G.sw_yaw0;
         sw_r[i] = r->range * cp; sw_cp[i] = cp;
     } else if (G.n) {
-        ATTR_IN(A_FORWARD);
-        forward(r->range * cp);
-        ATTR_OUT();
+        float rc = r->range * cp;
+        /* Causal 3-point Hampel spike gate on forward echoes:
+         * drops an isolated single-sample spike (>25 cm / 20%) whose two neighbors agree,
+         * while letting clean doorway/corner step transitions pass untouched. */
+        int spike = 0;
+        if (G.fwd_hist_n >= 2
+            && (uint32_t)(r->t_us - G.fwd_hist_us[1]) <= 250000u
+            && (uint32_t)(G.fwd_hist_us[1] - G.fwd_hist_us[0]) <= 250000u) {
+            float r0 = G.fwd_hist[0], r1 = G.fwd_hist[1];
+            float tol0 = maxf(0.25f, 0.20f * r1);
+            /* If current echo jumps wildly away from two mutually-consistent prior echoes, gate it. */
+            if (fabsf(r1 - r0) <= maxf(0.15f, 0.12f * r0) && fabsf(rc - r1) > tol0) {
+                spike = 1;
+            }
+        }
+        if (G.fwd_hist_n == 0) {
+            G.fwd_hist[0] = rc; G.fwd_hist_us[0] = r->t_us; G.fwd_hist_n = 1;
+        } else {
+            G.fwd_hist[0] = (G.fwd_hist_n == 1) ? G.fwd_hist[0] : G.fwd_hist[1];
+            G.fwd_hist_us[0] = (G.fwd_hist_n == 1) ? G.fwd_hist_us[0] : G.fwd_hist_us[1];
+            G.fwd_hist[1] = rc; G.fwd_hist_us[1] = r->t_us; G.fwd_hist_n = 2;
+        }
+        if (!spike) {
+            ATTR_IN(A_FORWARD);
+            forward(rc);
+            ATTR_OUT();
+        } else {
+            G.st.gated++;
+        }
     }
 }
 
@@ -867,6 +899,22 @@ static void ph_asm(void) {
     }
     G.cur = end;
     if (end < n) return;
+    /* 3-point Hampel spike-only filter on sweep ranges (mirrors openmbot/slam_lines.py):
+     * leaves clean plateaus and 1/cos shoulders untouched while healing isolated multipath spikes. */
+    if (n >= 3) {
+        for (int i = 0; i < n; i++) tmpf[i] = sw_r[i];
+        for (int i = 1; i < n - 1; i++) {
+            if (fabsf(wrapf(sw_t[i] - sw_t[i - 1])) > D2R(10.0f)
+                || fabsf(wrapf(sw_t[i + 1] - sw_t[i])) > D2R(10.0f)) {
+                continue;
+            }
+            float a = tmpf[i - 1], b = tmpf[i], c = tmpf[i + 1];
+            float med = (a <= b) ? ((b <= c) ? b : ((a <= c) ? c : a))
+                                 : ((a <= c) ? a : ((b <= c) ? c : b));
+            float h_tol = maxf(0.10f, 0.08f * med);
+            if (fabsf(b - med) > h_tol) sw_r[i] = med;
+        }
+    }
     G.nst = G.ncand = G.nwall = 0; G.cur = 0;
     G.ph = PH_STARTS;
 }
