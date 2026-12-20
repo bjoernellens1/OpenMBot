@@ -99,8 +99,9 @@ class ExploreConfig:
         self.min_frontier_cells = int(kw.get("min_frontier_cells", 4))
         self.room_verify_sweeps = int(kw.get("room_verify_sweeps", 0))
         self.periodic_sweep_dist_m = float(kw.get("periodic_sweep_dist_m", 2.40))
-        # Adaptive 4-layer hybrid map backing (vector walls + coarse sparse + gated 2 cm detail + tactile/cliff vectors)
+        # Adaptive 4-layer hybrid map & compact FP32 NBV/sweep policy (100 B, MuJoCo-tuned inside safety shield)
         self.use_hybrid_map = bool(kw.get("use_hybrid_map", True))
+        self.use_learned_policy = bool(kw.get("use_learned_policy", self.policy == "room_first"))
         self.goal_reach_m = float(kw.get("goal_reach_m", 0.12))
         self.replan_period_s = float(kw.get("replan_period_s", 0.75))
         self.goal_stall_s = float(kw.get("goal_stall_s", 7.0))
@@ -642,8 +643,21 @@ class ExploreGrid:
 class SafeActiveExplorer:
     """Safe room-first active exploration controller shared by MuJoCo experiments & CyberPi firmware."""
 
-    def __init__(self, cfg=None, origin_xy=(0.0, 0.0)):
+    def __init__(self, cfg=None, origin_xy=(0.0, 0.0), policy_model=None, teacher_trace=None):
         self.cfg = cfg if cfg is not None else ExploreConfig()
+        self.policy_model = policy_model
+        if self.policy_model is None and self.cfg.use_learned_policy:
+            _pm = None
+            try:
+                import explore_policy_fp32 as _pm
+            except ImportError:
+                try:
+                    from firmware.core import explore_policy_fp32 as _pm
+                except ImportError:
+                    _pm = None
+            if _pm is not None:
+                self.policy_model = _pm.default_distilled_explore_policy()
+        self.teacher_trace = teacher_trace  # optional dict {"nbv": [], "sweep": [], "local": []} for distillation
         self.grid = ExploreGrid(self.cfg.grid_n, self.cfg.cell_m, origin_xy)
         self.hybrid = None
         if self.cfg.use_hybrid_map:
@@ -678,10 +692,15 @@ class SafeActiveExplorer:
 
         # Sweep state
         self._sweep_accum = 0.0
+        self._sweep_target_rad = 2.0 * math.pi + 0.15
         self._sweep_last_yaw = None
         self._sweep_dir = 1.0
         self._sweep_after_room_verify = False
         self._dist_since_sweep = 0.0
+        self._last_sweep_t = 0.0
+        self._last_bump_t = -10.0
+        self._prev_w = 0.0
+        self._last_frontier_count = 0
         self._last_xy = None
 
         # Recovery / obstacle-avoid state
@@ -724,6 +743,9 @@ class SafeActiveExplorer:
             d["tactile_count"] = hm["tactile_count"]
             d["hazard_vecs"] = hm["hazard_count"]
             d["hybrid_bytes"] = hm["total_bytes"]
+        if self.policy_model is not None:
+            d["policy_name"] = self.policy_model.name
+            d["policy_bytes"] = self.policy_model.memory_bytes()
         return d
 
     def _update_attitude_and_detect_overhang(self, t_s, dt, pitch_deg, roll_deg, pitch_rate_dps,
@@ -793,6 +815,7 @@ class SafeActiveExplorer:
             self._rec_stage = 0 if self.cfg.active_reverse_recovery else 1
         else:
             self.bump_events += 1
+            self._last_bump_t = t_s
             ca, sa = math.cos(yaw), math.sin(yaw)
             self.grid.stamp_obstacle_point(x + 0.14 * ca, y + 0.14 * sa, radius_m=0.08)
             if self.hybrid is not None:
@@ -800,14 +823,128 @@ class SafeActiveExplorer:
             self._rec_stage = 0
         self._rec_turn_dir = self.grid.best_escape_turn_sign(x, y, yaw)
 
-    def _start_sweep(self, yaw, verify_room=False):
+    def _start_sweep(self, yaw, verify_room=False, target_rad=None, t_s=None):
         self.phase = PHASE_SWEEP
         self._sweep_accum = 0.0
+        self._sweep_target_rad = (2.0 * math.pi + 0.15) if target_rad is None else float(target_rad)
         self._sweep_last_yaw = yaw
         self._sweep_dir = 1.0 if (self.room_id % 2 == 1) else -1.0
         self._sweep_after_room_verify = verify_room
         self._dist_since_sweep = 0.0
+        if t_s is not None:
+            self._last_sweep_t = t_s
         self._path = []
+
+    def _extract_nbv_features(self, f, x, y, yaw):
+        """Extract 10 normalized stock-sensor/map features for one candidate frontier cluster."""
+        tx, ty = f["target_xy"]
+        dist_m = max(0.08, f["dist_cells"] * self.cfg.cell_m)
+        rel_ang = _wrap(math.atan2(ty - y, tx - x) - yaw)
+        gx, gy = f["target_cell"]
+        g = self.grid
+        unk_cnt = 0
+        free_cnt = 0
+        occ_cnt = 0
+        haz_near = 0.0
+        # 5x5 coarse neighborhood (~0.30 m x 0.30 m)
+        for dy in (-2, -1, 0, 1, 2):
+            for dx in (-2, -1, 0, 1, 2):
+                c = g.get(gx + dx, gy + dy)
+                if c == CELL_UNKNOWN:
+                    unk_cnt += 1
+                elif c == CELL_FREE:
+                    free_cnt += 1
+                elif c == CELL_OCC:
+                    occ_cnt += 1
+                elif c == CELL_HAZARD:
+                    haz_near = 1.0
+        if haz_near == 0.0 and self.hybrid is not None and self.hybrid.hazards:
+            for h in self.hybrid.hazards:
+                hd = h.dist_to_point(tx, ty)
+                if hd < 1.0:
+                    haz_near = max(haz_near, 1.0 - hd)
+        corner_jamb = 0.0
+        if self.hybrid is not None and self.hybrid.walls:
+            if self.hybrid._near_wall_endpoint(tx, ty, 0.28):
+                corner_jamb = 1.0
+        elif occ_cnt >= 2:
+            corner_jamb = 0.5
+        pocket = 1.0 if (f["size"] <= 10 and dist_m <= 0.80) else 0.0
+        return (
+            min(1.0, dist_m / 2.5),
+            abs(rel_ang) / math.pi,
+            min(1.0, math.sqrt(float(f["size"])) / 6.0),
+            unk_cnt / 25.0,
+            haz_near,
+            corner_jamb,
+            free_cnt / 25.0,
+            pocket,
+            math.cos(rel_ang),
+            min(1.0, g.free_count / 450.0),
+        )
+
+    def _extract_sweep_features(self, t_s, x, y, sonar_m, just_crossed_doorway):
+        """Extract 6 normalized stock-sensor/map features for active perception sweep decisions."""
+        g = self.grid
+        rx, ry = g.world_to_cell(x, y)
+        unk = 0
+        tot = 0
+        # Ring at ~0.48..0.84 m around robot (12 angular probes)
+        for k in range(12):
+            a = k * (math.pi / 6.0)
+            ca, sa = math.cos(a), math.sin(a)
+            for rad in (8, 12):
+                tot += 1
+                if g.get(rx + int(round(rad * ca)), ry + int(round(rad * sa))) == CELL_UNKNOWN:
+                    unk += 1
+        s_norm = 1.0 if sonar_m is None else min(1.0, sonar_m / 2.0)
+        return (
+            min(1.0, self._dist_since_sweep / 2.5),
+            unk / float(max(1, tot)),
+            min(1.0, self._last_frontier_count / 6.0),
+            1.0 if just_crossed_doorway else 0.0,
+            s_norm,
+            min(1.0, max(0.0, t_s - self._last_sweep_t) / 20.0),
+        )
+
+    def _probe_clearance(self, px, py, max_r=0.35):
+        if self.hybrid is not None:
+            return self.hybrid.local_clearance_m(px, py, max_r=max_r)
+        gx, gy = self.grid.world_to_cell(px, py)
+        c = self.grid.get(gx, gy)
+        return 0.03 if (c == CELL_OCC or c == CELL_HAZARD) else max_r
+
+    def _extract_local_features(self, t_s, x, y, yaw, sonar_m, cautious):
+        """Extract 12 normalized local sensor/hybrid-map features for doorway & clutter maneuvering."""
+        wx, wy = self._path[0]
+        dist_wp = math.hypot(wx - x, wy - y)
+        herr = _wrap(math.atan2(wy - y, wx - x) - yaw)
+        if len(self._path) >= 2:
+            nx, ny = self._path[1]
+            nherr = _wrap(math.atan2(ny - y, nx - x) - yaw)
+        else:
+            nherr = herr
+        ca, sa = math.cos(yaw), math.sin(yaw)
+        al, ar = yaw + 0.66, yaw - 0.66  # +/-38 deg forward flanks
+        l_clr = self._probe_clearance(x + 0.18 * math.cos(al), y + 0.18 * math.sin(al), 0.35)
+        r_clr = self._probe_clearance(x + 0.18 * math.cos(ar), y + 0.18 * math.sin(ar), 0.35)
+        f_clr = self._probe_clearance(x + 0.17 * ca, y + 0.17 * sa, 0.35)
+        s_norm = 1.0 if sonar_m is None else min(1.0, sonar_m / 1.5)
+        bump_rec = max(0.0, 1.0 - (t_s - self._last_bump_t) / 3.0)
+        return (
+            min(1.0, dist_wp / 0.60),
+            math.sin(herr),
+            math.cos(herr),
+            math.sin(nherr),
+            s_norm,
+            l_clr / 0.35,
+            r_clr / 0.35,
+            f_clr / 0.35,
+            1.0 if cautious else 0.0,
+            1.0 if self.phase == PHASE_DOORWAY else 0.0,
+            _clamp(self._prev_w / max(0.1, self.cfg.w_turn), -1.0, 1.0),
+            bump_rec,
+        )
 
     def _select_frontier(self, t_s, x, y, yaw):
         """Select next frontier target and compute safe collision-/hazard-free path."""
@@ -818,8 +955,17 @@ class SafeActiveExplorer:
 
         in_room = [f for f in in_room if f["target_cell"] not in self._blacklist]
         portals = [f for f in portals if f["target_cell"] not in self._blacklist]
+        self._last_frontier_count = len(in_room) + len(portals)
+
+        use_nbv = self.policy_model is not None and self.policy_model.enable_nbv
 
         def score_cluster(f):
+            if use_nbv:
+                feats = self._extract_nbv_features(f, x, y, yaw)
+                sc = self.policy_model.score_frontier(feats)
+                if self.teacher_trace is not None:
+                    self.teacher_trace["nbv"].append((feats, sc))
+                return sc
             tx, ty = f["target_xy"]
             dist_m = max(0.08, f["dist_cells"] * self.cfg.cell_m)
             ang = abs(_wrap(math.atan2(ty - y, tx - x) - yaw))
@@ -1000,17 +1146,20 @@ class SafeActiveExplorer:
                 return -0.10, 0.0, self.status_dict()
             return self.cfg.v_cruise, 0.0, self.status_dict()
 
-        # 5. 360-degree perception sweep (initial, room-verify, or new-room entry)
+        # 5. Perception sweep (initial 360 deg, room-entry, or policy-selected partial/full sweep)
         if self.phase == PHASE_SWEEP:
             if self._sweep_last_yaw is None:
                 self._sweep_last_yaw = yaw
             self._sweep_accum += abs(_wrap(yaw - self._sweep_last_yaw))
             self._sweep_last_yaw = yaw
-            if self._sweep_accum >= 2.0 * math.pi + 0.15:
+            if self._sweep_accum >= self._sweep_target_rad:
                 self.phase = PHASE_FRONTIER
                 self._last_plan_t = -10.0
+                self._last_sweep_t = t_s
                 return 0.0, 0.0, self.status_dict()
-            return 0.0, self._sweep_dir * self.cfg.w_sweep, self.status_dict()
+            w_sw = self._sweep_dir * self.cfg.w_sweep
+            self._prev_w = w_sw
+            return 0.0, w_sw, self.status_dict()
 
         if self.phase in (PHASE_DONE, PHASE_FAULT):
             return 0.0, 0.0, self.status_dict()
@@ -1024,10 +1173,24 @@ class SafeActiveExplorer:
             self._enter_recovery(t_s, x, y, yaw, is_hazard=False)
             return -0.10, 0.0, self.status_dict()
 
-        # Periodic 360-degree sweep after traveling far inside a room to close corner blind spots
-        if self.phase == PHASE_FRONTIER and self._dist_since_sweep >= self.cfg.periodic_sweep_dist_m:
-            self._start_sweep(yaw, verify_room=False)
-            return 0.0, self._sweep_dir * self.cfg.w_sweep, self.status_dict()
+        # Active perception sweep check (policy-driven partial/full sweep or classical distance-based 360 sweep)
+        if self.phase == PHASE_FRONTIER:
+            if self.policy_model is not None and self.policy_model.enable_sweep:
+                if (t_s - self._last_sweep_t) >= 3.5 and self._dist_since_sweep >= 0.45:
+                    sf = self._extract_sweep_features(t_s, x, y, sonar_m, False)
+                    do_sw, arc_rad = self.policy_model.decide_sweep(sf)
+                    if self.teacher_trace is not None:
+                        self.teacher_trace["sweep"].append((sf, self.policy_model.sweep.forward(sf)))
+                    if do_sw:
+                        self._start_sweep(yaw, verify_room=False, target_rad=arc_rad, t_s=t_s)
+                        w_sw = self._sweep_dir * self.cfg.w_sweep
+                        self._prev_w = w_sw
+                        return 0.0, w_sw, self.status_dict()
+            elif self._dist_since_sweep >= self.cfg.periodic_sweep_dist_m:
+                self._start_sweep(yaw, verify_room=False, t_s=t_s)
+                w_sw = self._sweep_dir * self.cfg.w_sweep
+                self._prev_w = w_sw
+                return 0.0, w_sw, self.status_dict()
 
         # 7. Replan frontier path when empty, stalled, or periodic refresh
         stalled_goal = self._target_cell is not None and (t_s - self._goal_start_t) > self.cfg.goal_stall_s
@@ -1052,23 +1215,24 @@ class SafeActiveExplorer:
 
         if not self._path:
             if self._target_is_portal:
-                # Just crossed a doorway into a new room: do a full 360 deg entry sweep!
+                # Just crossed a doorway into a new room: do entry sweep (arc selectable by SweepTriggerFP32!)
                 self._target_is_portal = False
-                self._start_sweep(yaw, verify_room=False)
-                return 0.0, self._sweep_dir * self.cfg.w_sweep, self.status_dict()
+                arc_rad = None
+                if self.policy_model is not None and self.policy_model.enable_sweep:
+                    sf = self._extract_sweep_features(t_s, x, y, sonar_m, True)
+                    _, arc_rad = self.policy_model.decide_sweep(sf)
+                    if self.teacher_trace is not None:
+                        self.teacher_trace["sweep"].append((sf, self.policy_model.sweep.forward(sf)))
+                self._start_sweep(yaw, verify_room=False, target_rad=arc_rad, t_s=t_s)
+                w_sw = self._sweep_dir * self.cfg.w_sweep
+                self._prev_w = w_sw
+                return 0.0, w_sw, self.status_dict()
             self._last_plan_t = -10.0
             return 0.0, 0.0, self.status_dict()
 
         wx, wy = self._path[0]
         dist_wp = math.hypot(wx - x, wy - y)
         heading_err = _wrap(math.atan2(wy - y, wx - x) - yaw)
-
-        # Turn in place first if heading error is large (keeps caster & sonar pointed forward!)
-        if abs(heading_err) > 0.42:
-            w = _clamp(2.2 * heading_err, -self.cfg.w_turn, self.cfg.w_turn)
-            if abs(w) < 0.45:
-                w = 0.45 if w >= 0 else -0.45
-            return 0.0, w, self.status_dict()
 
         # Choose cautious speed near unknown floor / known hazards / close obstacles / fine-detail clutter
         haz_r = self.cfg.hazard_inflate_cells if self.cfg.use_hazard_map else 0
@@ -1081,6 +1245,27 @@ class SafeActiveExplorer:
         if sonar_m is not None and sonar_m < self.cfg.sonar_slow_m:
             v_cap = min(v_cap, self.cfg.v_cautious * 0.75)
 
+        # Optional learned FP32 local doorway/clutter controller strictly bounded inside [0, v_cap] safety shield!
+        if self.policy_model is not None and self.policy_model.enable_local:
+            lf = self._extract_local_features(t_s, x, y, yaw, sonar_m, cautious)
+            v, w = self.policy_model.compute_local_cmd(lf, v_cap, self.cfg.w_turn)
+            if self.teacher_trace is not None:
+                self.teacher_trace["local"].append((lf, self.policy_model.local.forward(lf)))
+            # Hard heading safety gate: if facing nearly opposite (> 95 deg), rotate in place safely
+            if abs(heading_err) > 1.65:
+                v = 0.0
+            self._prev_w = w
+            return v, w, self.status_dict()
+
+        # Turn in place first if heading error is large (keeps caster & sonar pointed forward!)
+        if abs(heading_err) > 0.42:
+            w = _clamp(2.2 * heading_err, -self.cfg.w_turn, self.cfg.w_turn)
+            if abs(w) < 0.45:
+                w = 0.45 if w >= 0 else -0.45
+            self._prev_w = w
+            return 0.0, w, self.status_dict()
+
         v = min(v_cap, 0.65 * dist_wp + 0.05) * max(0.2, math.cos(heading_err))
         w = _clamp(2.0 * heading_err, -self.cfg.w_turn, self.cfg.w_turn)
+        self._prev_w = w
         return v, w, self.status_dict()
