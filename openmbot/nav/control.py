@@ -70,11 +70,16 @@ class LagAwareTrackFP32:
 
 
 class WaypointController:
-    """Pure pursuit with turn-in-place, optional lag-aware FP32 residual, and bounded, slew-limited outputs."""
+    """Pure pursuit with turn-in-place, optional lag-aware FP32 residual / traction control, and slew-limited outputs."""
 
-    def __init__(self, limits=None, use_fp32_residual=False):
+    def __init__(self, limits=None, use_fp32_residual=False, traction_fp32=None):
         self.lim = limits or ControlLimits()
         self.use_fp32_residual = bool(use_fp32_residual)
+        if traction_fp32 is True:
+            from firmware.core.traction_fp32 import TractionControlFP32
+            self.traction_fp32 = TractionControlFP32
+        else:
+            self.traction_fp32 = traction_fp32
         self.v = 0.0
         self.w = 0.0
         self.last_t = None
@@ -117,7 +122,7 @@ class WaypointController:
             if i >= len(path) - 1:
                 return path[-1]
 
-    def command(self, t, pose, path, front_range=None, measured_twist=None):
+    def command(self, t, pose, path, front_range=None, measured_twist=None, traction_feats=None):
         """Return (v, w, done). `front_range` is the latest forward sonar range (None: no echo in range)."""
         lim = self.lim
         dt = 0.02 if self.last_t is None else clamp(t - self.last_t, 1e-3, 0.1)
@@ -169,6 +174,11 @@ class WaypointController:
             # largest v with v * latency + v^2 / (2 brake) <= room (non-bypassable deterministic braking guard)
             lat = lim.command_latency_s
             v_cmd = min(v_cmd, lim.brake * (math.sqrt(lat * lat + 2.0 * max(0.0, room) / lim.brake) - lat))
+        if self.traction_fp32 is not None and traction_feats is not None:
+            # Non-bypassable traction attenuation strictly inside deterministic speed & braking bounds
+            v_mod, w_mod = self.traction_fp32.modulate(traction_feats, v_cmd, w)
+            v_cmd = clamp(v_mod, 0.0, max(0.0, v_cmd)) if v_cmd >= 0.0 else clamp(v_mod, v_cmd, 0.0)
+            w = clamp(w_mod, -abs(w), abs(w))
         # slew limits (a zero request still ramps down quickly through `brake`)
         step = (lim.accel if v_cmd > self.v else lim.brake) * dt
         self.v += clamp(v_cmd - self.v, -step, step)
