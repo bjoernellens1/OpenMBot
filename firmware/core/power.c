@@ -170,8 +170,19 @@ static void power_gather(power_inputs_t *inputs) {
         }
     }
     #endif
-    wifi_ap_record_t access_point;
-    inputs->wifi_connected = esp_wifi_sta_get_ap_info(&access_point) == ESP_OK;
+    wifi_mode_t wifi_mode = WIFI_MODE_NULL;
+    bool wifi_up = false;
+    if (esp_wifi_get_mode(&wifi_mode) == ESP_OK) {
+        if (wifi_mode == WIFI_MODE_STA || wifi_mode == WIFI_MODE_APSTA) {
+            wifi_ap_record_t access_point;
+            wifi_up = esp_wifi_sta_get_ap_info(&access_point) == ESP_OK;
+        }
+        if (!wifi_up && (wifi_mode == WIFI_MODE_AP || wifi_mode == WIFI_MODE_APSTA)) {
+            wifi_sta_list_t clients;
+            wifi_up = esp_wifi_ap_get_sta_list(&clients) == ESP_OK && clients.num > 0;
+        }
+    }
+    inputs->wifi_connected = wifi_up;
     uint32_t usb_age = openmbot_link_usb_frame_age_ms();
     inputs->usb_link_active = usb_age != UINT32_MAX && usb_age < POWER_USB_ACTIVE_MS;
     inputs->maintenance = openmbot_link_maintenance;

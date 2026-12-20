@@ -84,23 +84,45 @@ static void build_context(periph_context_t *ctx) {
 }
 
 static void apply_wifi(periph_state_t want, power_level_t level, periph_mode_t mode) {
+    wifi_mode_t wifi_mode = WIFI_MODE_NULL;
+    const bool initialized = esp_wifi_get_mode(&wifi_mode) == ESP_OK && wifi_mode != WIFI_MODE_NULL;
+    const bool has_sta = wifi_mode == WIFI_MODE_STA || wifi_mode == WIFI_MODE_APSTA;
+    const bool has_ap = wifi_mode == WIFI_MODE_AP || wifi_mode == WIFI_MODE_APSTA;
     if (want == PERIPH_OFF) {
-        wifi_ap_record_t access_point;
-        if (esp_wifi_sta_get_ap_info(&access_point) == ESP_OK) {
-            openmbot_event_post(6, "goodbye Wi-Fi off");
-            vTaskDelay(pdMS_TO_TICKS(100));  // allow a MAVLink transmit tick before stopping the radio
+        if (!initialized) {
+            return;
         }
-        esp_wifi_disconnect();
+        if (has_sta) {
+            wifi_ap_record_t access_point;
+            if (esp_wifi_sta_get_ap_info(&access_point) == ESP_OK) {
+                openmbot_event_post(6, "goodbye Wi-Fi off");
+                vTaskDelay(pdMS_TO_TICKS(100));  // allow a MAVLink transmit tick before stopping the radio
+            }
+            esp_wifi_disconnect();
+        }
         esp_wifi_stop();
         return;
     }
-    wifi_mode_t wifi_mode;
-    if (esp_wifi_get_mode(&wifi_mode) != ESP_OK) {
-        return;  // never initialised (no /wifi.json)
+    if (!initialized) {
+        return;  // never initialised (no /wifi.json and no maintenance AP)
     }
-    if (mode == PERIPH_MODE_ON && esp_wifi_set_ps(WIFI_PS_NONE) == ESP_ERR_WIFI_NOT_STARTED) {
-        esp_wifi_start();  // only an explicit "on" restarts a radio that was stopped
-        esp_wifi_connect();
+    if (mode == PERIPH_MODE_ON) {
+        wifi_ps_type_t ps;
+        esp_err_t probe = has_sta ? esp_wifi_get_ps(&ps) : ESP_OK;
+        if (has_ap && !has_sta) {
+            wifi_sta_list_t clients;
+            probe = esp_wifi_ap_get_sta_list(&clients);
+        }
+        if (probe == ESP_ERR_WIFI_NOT_STARTED) {
+            esp_wifi_start();  // only an explicit "on" restarts a radio that was stopped
+            if (has_sta) {
+                esp_wifi_connect();
+            }
+        }
+    }
+    // SoftAP beacons cannot modem-sleep; only adjust STA power-save in pure STA mode.
+    if (!has_sta || has_ap) {
+        return;
     }
     if (want == PERIPH_REDUCED) {
         esp_wifi_set_ps(level == POWER_STANDBY || level == POWER_DEEP ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
@@ -243,6 +265,14 @@ static periph_state_t read_actual(periph_id_t id) {
         wifi_mode_t mode;
         if (esp_wifi_get_mode(&mode) != ESP_OK) {
             return PERIPH_UNKNOWN;
+        }
+        if (mode == WIFI_MODE_NULL) {
+            return PERIPH_OFF;
+        }
+        if (mode == WIFI_MODE_AP) {
+            wifi_sta_list_t clients;
+            const esp_err_t ap_err = esp_wifi_ap_get_sta_list(&clients);
+            return ap_err == ESP_ERR_WIFI_NOT_STARTED ? PERIPH_OFF : ap_err == ESP_OK ? PERIPH_ON : PERIPH_UNKNOWN;
         }
         wifi_ps_type_t ps;
         const esp_err_t error = esp_wifi_get_ps(&ps);

@@ -294,7 +294,12 @@ class EventWatcher:
                       "PAD ARMED" if st.get("pad_armed") else "PAD DISARMED",
                       "LIM %s%%" % st.get("pad_speed", 50), "pad")
 
-        # 5. Wi-Fi & Link TCP transitions
+        # 5. Wi-Fi, Hotspot & Link TCP transitions
+        if bool(st.get("ap_active")) != bool(prev.get("ap_active")):
+            if st.get("ap_active"):
+                self.push(t_ms, "cyan", "HOTSPOT ON", st.get("ap_ip", "192.168.4.1"), "ok")
+            else:
+                self.push(t_ms, "amber", "HOTSPOT OFF", "", "ok")
         if bool(st.get("ip")) != bool(prev.get("ip")):
             if st.get("ip"):
                 self.push(t_ms, "green", "WIFI READY", "." + st["ip"].split(".")[-1], "ok")
@@ -467,6 +472,36 @@ class DeviceBackend:
             import led
             led.play("scanner", 2.0)
             return True
+        except Exception:
+            return False
+
+    def hotspot_info(self):
+        try:
+            import setup_portal
+            p = setup_portal.active_portal()
+            if p is not None and p.active:
+                return p.info()
+        except Exception:
+            pass
+        return {"active": False, "ssid": "", "pass": "", "pin": "", "ip": "192.168.4.1", "port": 80}
+
+    def hotspot_toggle(self, on=None):
+        try:
+            import setup_portal
+            cur = setup_portal.active_portal()
+            is_on = cur is not None and cur.active
+            want = (not is_on) if on is None else bool(on)
+            if want:
+                wlan = None
+                try:
+                    import status_display
+                    wlan = getattr(status_display, "_wlan", None)
+                except Exception:
+                    pass
+                setup_portal.start_hotspot(sta_wlan=wlan, keep_sta=False)
+                return True
+            setup_portal.stop_hotspot()
+            return False
         except Exception:
             return False
 
@@ -727,8 +762,12 @@ class DeviceMenu:
             ]
         if self.menu_section == "debug":
             dbg = self.hw.debug_mode()
+            ap_info = getattr(self.hw, "hotspot_info", lambda: {"active": False})() or {}
+            ap_on = bool(ap_info.get("active")) or bool(st.get("ap_active"))
             return [
                 ("view_sys", "SYS INFO", "debug", ">"),
+                ("view_ap", "SETUP AP", "ok" if ap_on else "debug", "ON" if ap_on else "OFF"),
+                ("tog_ap", "HOTSPOT", "ok" if ap_on else "debug", "ON" if ap_on else "OFF"),
                 ("view_events", "EVENTS", "alert", "%d" % len(self.events.history)),
                 ("tog_debug", "DEBUG", "debug", "ON" if dbg else "OFF"),
                 ("act_reenum", "BUS SCAN", "debug", "GO"),
@@ -834,6 +873,15 @@ class DeviceMenu:
         elif item_id == "act_led_walk":
             self.hw.led_walk()
             self.events.push(t_ms, "green", "LED WALK", "2 SECONDS", "ok")
+        elif item_id == "tog_ap":
+            ap_info = getattr(self.hw, "hotspot_info", lambda: {"active": False})() or {}
+            cur = bool(ap_info.get("active")) or bool(st.get("ap_active"))
+            nxt = (lr_delta > 0) if lr_delta else (not cur)
+            toggle_fn = getattr(self.hw, "hotspot_toggle", None)
+            res = bool(toggle_fn(nxt)) if toggle_fn is not None else False
+            self.events.push(t_ms, "cyan" if res else "amber",
+                             "HOTSPOT ON" if res else "HOTSPOT OFF",
+                             "192.168.4.1" if res else "", "ok")
         elif item_id == "tog_debug":
             cur = self.hw.debug_mode()
             nxt = (lr_delta > 0) if lr_delta else (not cur)
@@ -849,7 +897,7 @@ class DeviceMenu:
             self.hw.ack_errors()
             self.events.ack_toast()
             self.events.push(t_ms, "green", "ERRORS ACKED", "", "ok")
-        elif item_id in ("view_pad", "view_sonar", "view_imu", "view_audio", "view_sys", "view_events"):
+        elif item_id in ("view_pad", "view_sonar", "view_imu", "view_audio", "view_sys", "view_ap", "view_events"):
             self.screen = "view"
             self.view_name = item_id[5:]
             self.view_scroll = 0
@@ -1422,6 +1470,25 @@ class DeviceMenu:
             canvas.text("MODE : %d STICK" % sticks, 6, 60, 1, sd.CYAN)
             canvas.text("LIMIT: %d%%" % spd, 6, 72, 1, sd.GOLD)
             canvas.text("L1+R1:ARM O:STP", 4, 92, 1, sd.DIM)
+            self._draw_footer(canvas, sd, "B:BACK  H:HOME")
+            return
+        if self.view_name == "ap":
+            canvas.clear(sd.BLACK)
+            self._draw_header(canvas, sd, "SETUP AP", "debug")
+            info = getattr(self.hw, "hotspot_info", lambda: None)() or {}
+            if info.get("active"):
+                canvas.text("SSID:", 4, 22, 1, sd.DIM)
+                canvas.text(str(info.get("ssid", ""))[:15], 4, 32, 1, sd.GOLD)
+                canvas.text("WPA2:", 4, 46, 1, sd.DIM)
+                canvas.text(str(info.get("pass", ""))[:15], 4, 56, 1, sd.WHITE)
+                canvas.text("PIN :", 4, 70, 1, sd.DIM)
+                canvas.text(str(info.get("pin", ""))[:15], 4, 80, 1, sd.CYAN)
+                canvas.text("HTTP://" + str(info.get("ip", "192.168.4.1"))[:9], 4, 96, 1, sd.GREEN)
+            else:
+                canvas.text("HOTSPOT IS OFF", 8, 44, 1, sd.AMBER)
+                canvas.text("USE DEBUG ->", 12, 62, 1, sd.DIM)
+                canvas.text("HOTSPOT TO", 20, 74, 1, sd.DIM)
+                canvas.text("ENABLE SETUP", 16, 86, 1, sd.WHITE)
             self._draw_footer(canvas, sd, "B:BACK  H:HOME")
             return
         # "sys" info page
