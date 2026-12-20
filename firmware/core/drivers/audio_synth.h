@@ -52,6 +52,7 @@ typedef struct {
     uint32_t pos;
     uint32_t total;
     uint32_t attack, decay, release;
+    uint32_t attack_step, decay_step, release_step;  // Q16 per-sample envelope slopes (avoids 64-bit div per sample)
     int32_t sustain_q15;
     uint32_t phase;
     int32_t inc;
@@ -82,6 +83,24 @@ typedef struct {
     uint32_t slot;
 } audio_level_t;
 
+/* Low-latency 10 ms streaming acoustic features (pure integer, zero float, zero allocation).
+ * Computed once per 160-sample DMA block for impact/virtual-bumper & diagnostics. */
+typedef struct {
+    uint16_t rms;       // 10 ms block AC RMS (0..32767)
+    uint16_t peak;      // 10 ms block peak |sample - mean| (0..32767)
+    uint16_t hf;        // mean |s[i] - s[i-1]| high-frequency transient energy
+    uint16_t band[4];   // 4 shift-only IIR sub-band mean-abs energies (low -> high)
+    uint32_t seq;       // monotonically increasing block sequence
+    int64_t stamp_us;   // block receipt timestamp (esp_timer us)
+} audio_mic_features_t;
+
+typedef struct {
+    int32_t dc;
+    int32_t lp1, lp2, lp3;
+    int32_t prev;
+    audio_mic_features_t latest;
+} audio_mic_feat_state_t;
+
 void audio_synth_init(void);  // builds the sine table once (uses libm)
 // Parking cadence from a fresh sonar distance in mm. Zero means silent.
 uint32_t audio_park_period_ms(int32_t range_mm, bool already_near);
@@ -108,3 +127,5 @@ void audio_level_init(audio_level_t *l);
 void audio_level_push(audio_level_t *l, const int16_t *samples, uint32_t n);
 uint32_t audio_level_rms(const audio_level_t *l);  // RMS about the mean over the window
 uint32_t audio_isqrt64(uint64_t v);
+void audio_mic_feat_init(audio_mic_feat_state_t *s);
+void audio_mic_feat_push(audio_mic_feat_state_t *s, const int16_t *samples, uint32_t n, int64_t stamp_us);

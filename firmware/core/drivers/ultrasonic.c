@@ -35,23 +35,31 @@ void ultrasonic_configure(ultrasonic_t *u, uint8_t mode, uint32_t period_ms) {
 }
 
 size_t ultrasonic_config_frame(ultrasonic_t *u, int64_t now_us, uint8_t *out) {
-    if (u->block == 0) {
+    drivers_lock();
+    const uint8_t block = u->block;
+    const uint8_t mode = u->mode;
+    const uint32_t period_ms = u->period_ms;
+    const bool configured = u->configured;
+    const int64_t last_config_us = u->last_config_us;
+    const int64_t last_push_us = u->last_push_us;
+    if (block == 0) {
+        drivers_unlock();
         return 0;  // not enumerated: keep the proven polling at block 1
     }
-    bool retry = u->configured && u->mode != MBUILD_REPORT_OFF
-        && now_us - u->last_config_us >= ULTRASONIC_RECONFIGURE_US
-        && (u->last_push_us == 0 || now_us - u->last_push_us >= 2 * (int64_t)u->period_ms * 1000);
-    if (u->configured && !retry) {
+    bool retry = configured && mode != MBUILD_REPORT_OFF
+        && now_us - last_config_us >= ULTRASONIC_RECONFIGURE_US
+        && (last_push_us == 0 || now_us - last_push_us >= 2 * (int64_t)period_ms * 1000);
+    if (configured && !retry) {
+        drivers_unlock();
         return 0;
     }
-    drivers_lock();
     u->configured = true;
     u->configured_us = now_us;
     u->last_config_us = now_us;
     drivers_unlock();
-    return mbuild_frame_report_mode(out, u->block, MBUILD_TYPE_LED_ULTRASONIC,
-        MBUILD_CMD_ULTRASONIC_REPORT, u->mode,
-        u->mode == MBUILD_REPORT_OFF ? 0 : u->period_ms);
+    return mbuild_frame_report_mode(out, block, MBUILD_TYPE_LED_ULTRASONIC,
+        MBUILD_CMD_ULTRASONIC_REPORT, mode,
+        mode == MBUILD_REPORT_OFF ? 0 : period_ms);
 }
 
 bool ultrasonic_on_frame(ultrasonic_t *u, const uint8_t *body, size_t length, int64_t now_us,
@@ -81,12 +89,14 @@ bool ultrasonic_on_frame(ultrasonic_t *u, const uint8_t *body, size_t length, in
 }
 
 bool ultrasonic_push_active(ultrasonic_t *u, int64_t now_us) {
+    drivers_lock();
     bool active = u->block != 0 && u->mode != MBUILD_REPORT_OFF && u->configured
         && u->last_push_us != 0 && now_us - u->last_push_us < 2 * (int64_t)u->period_ms * 1000;
     if (u->pushing && !active) {
         ++u->fallbacks;
     }
     u->pushing = active;
+    drivers_unlock();
     return active;
 }
 

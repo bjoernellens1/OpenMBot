@@ -45,6 +45,9 @@
 #include "estimation.h"
 #include "imu.h"
 #endif
+#if OPENMBOT_SLAM
+#include "slam_feed.h"
+#endif
 #if OPENMBOT_IMPACT_H0
 #include "virtual_bumper.h"
 #endif
@@ -388,6 +391,26 @@ static void acquire(void *arg) {
         // Waits for the next byte (at most one tick) only when the bus is idle.
         mbuild_completion_t done[MBUILD_COMPLETIONS_MAX];
         size_t finished = mbuild_poll(now_us, g_quad_color.poll_pending && (gates & DEBUG_GATE_QUAD_COLOR) ? 1 : 0, 1, done, MBUILD_COMPLETIONS_MAX);
+        bool sonar_updated = false;
+        if (gates & DEBUG_GATE_ULTRASONIC) {
+            // Publish any pushed sonar frame received inside mbuild_poll() immediately (<50 us vs waiting a tick).
+            mbuild_result_t pushed;
+            int32_t millimeters;
+            int64_t receipt_us, stamp_us;
+            if (ultrasonic_take(&g_ultrasonic, &pushed, &millimeters, &receipt_us, &stamp_us)) {
+                portENTER_CRITICAL(&snapshot_lock);
+                core_sample_t *sample = &samples[MBUILD_SONAR];
+                sample->result = pushed;
+                sample->wire_value = millimeters;
+                sample->receipt_us = receipt_us;
+                sample->stamp_us = stamp_us;
+                sample->rtt_us = 0;
+                ++sample->sequence;
+                portEXIT_CRITICAL(&snapshot_lock);
+                drivers_note_ok(DRV_ULTRASONIC, receipt_us);
+                sonar_updated = true;
+            }
+        }
         for (size_t i = 0; i < finished; ++i) {
             const mbuild_completion_t *completion = &done[i];
             int64_t end_us = esp_timer_get_time();
@@ -406,6 +429,9 @@ static void acquire(void *arg) {
                 sample->stamp_us = completion->stamp_us;
                 sample->rtt_us = completion->rtt_us;
                 ++sample->sequence;
+                if (completion->sensor == MBUILD_SONAR) {
+                    sonar_updated = true;
+                }
             }
             #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
             ++profile.attempts;
@@ -421,12 +447,25 @@ static void acquire(void *arg) {
             portEXIT_CRITICAL(&snapshot_lock);
         }
         #if OPENMBOT_ESTIMATION
+        bool notify_est = false;
         for (size_t i = 0; i < finished; ++i) {
             if (done[i].sensor == MBUILD_LEFT_ENCODER || done[i].sensor == MBUILD_RIGHT_ENCODER) {
-                openmbot_estimation_notify();  // event-driven estimator; its timeout is the fallback
+                notify_est = true;
                 break;
             }
         }
+        #if OPENMBOT_SLAM
+        if (sonar_updated && slam_ctl_enabled()) {
+            notify_est = true;
+        }
+        #else
+        (void)sonar_updated;
+        #endif
+        if (notify_est) {
+            openmbot_estimation_notify();  // event-driven estimator; its timeout is the fallback
+        }
+        #else
+        (void)sonar_updated;
         #endif
     }
 }
@@ -788,6 +827,53 @@ static mp_obj_t core_imu_read_mode(size_t n_args, const mp_obj_t *args) {
     return mp_obj_new_int(openmbot_imu_read_mode((int)mode));
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_imu_read_mode_obj, 0, 1, core_imu_read_mode);
+
+// imu_rate([hz]) -> target_hz: query or set IMU ODR (200, 250, 333, 500, 1000 Hz).
+// Automatically capped to 200 Hz if burst validation fails (byte-wise I2C safety).
+static mp_obj_t core_imu_rate(size_t n_args, const mp_obj_t *args) {
+    mp_int_t hz = n_args > 0 && args[0] != mp_const_none ? mp_obj_get_int(args[0]) : 0;
+    if (n_args > 0 && args[0] != mp_const_none && !imu_rate_valid((int)hz)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("hz must be 200, 250, 333, 500 or 1000"));
+    }
+    return MP_OBJ_NEW_SMALL_INT(openmbot_imu_set_rate_hz((int)hz));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_imu_rate_obj, 0, 1, core_imu_rate);
+
+// imu_samples([cursor[, max_n]]) -> (packed_bytes, next_cursor): drain unread high-rate IMU samples
+// from the 64-sample ring packed as little-endian <q6h (20 bytes/sample: stamp_us, ax..az, gx..gz).
+static uint32_t imu_samples_cursor;
+static mp_obj_t core_imu_samples(size_t n_args, const mp_obj_t *args) {
+    uint32_t cursor = (n_args > 0 && args[0] != mp_const_none)
+        ? (uint32_t)mp_obj_get_int_truncated(args[0]) : imu_samples_cursor;
+    mp_int_t max_n = (n_args > 1 && args[1] != mp_const_none) ? mp_obj_get_int(args[1]) : 32;
+    if (max_n < 1 || max_n > IMU_SAMPLE_RING_CAP) {
+        mp_raise_ValueError(MP_ERROR_TEXT("max_n 1..64"));
+    }
+    openmbot_imu_sample_t buf[IMU_SAMPLE_RING_CAP];
+    const size_t n = openmbot_imu_drain(&cursor, buf, (size_t)max_n);
+    if (n_args == 0 || args[0] == mp_const_none) {
+        imu_samples_cursor = cursor;
+    }
+    vstr_t vstr;
+    vstr_init_len(&vstr, n * 20u);
+    uint8_t *dst = (uint8_t *)vstr.buf;
+    for (size_t i = 0; i < n; ++i) {
+        memcpy(dst, &buf[i].stamp_us, 8);
+        memcpy(dst + 8, &buf[i].ax, 2);
+        memcpy(dst + 10, &buf[i].ay, 2);
+        memcpy(dst + 12, &buf[i].az, 2);
+        memcpy(dst + 14, &buf[i].gx, 2);
+        memcpy(dst + 16, &buf[i].gy, 2);
+        memcpy(dst + 18, &buf[i].gz, 2);
+        dst += 20;
+    }
+    mp_obj_t items[2] = {
+        mp_obj_new_bytes_from_vstr(&vstr),
+        mp_obj_new_int_from_uint(cursor),
+    };
+    return mp_obj_new_tuple(2, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_imu_samples_obj, 0, 2, core_imu_samples);
 
 static mp_obj_t core_imu_reg(size_t n_args, const mp_obj_t *args) {
     mp_int_t reg = mp_obj_get_int(args[0]);
@@ -1759,6 +1845,11 @@ static mp_obj_t core_health(void) {
         dict_put(row, "read_us_max", mp_obj_new_int_from_uint(imu.read_us_max));
         dict_put(row, "guard_trips", mp_obj_new_int_from_uint(imu.burst_guard_trips));
         dict_put(row, "rate_hz", mp_obj_new_float(imu.rate_hz));
+        dict_put(row, "target_hz", mp_obj_new_int_from_uint(imu.target_hz));
+        dict_put(row, "active_hz", mp_obj_new_int_from_uint(imu.active_hz));
+        dict_put(row, "dlpf", mp_obj_new_int_from_uint(imu.dlpf));
+        dict_put(row, "poll_ms", mp_obj_new_int_from_uint(imu.poll_ms));
+        dict_put(row, "ring_seq", mp_obj_new_int_from_uint(imu.ring_seq));
         dict_put(row, "fifo", mp_obj_new_bool(imu.mode == 1));  // FIFO mode active (else 100 Hz register polling)
         dict_put(row, "fifo_count", mp_obj_new_int_from_uint(imu.fifo_count_max));  // high-water, bytes of 1024
         dict_put(row, "fifo_stage", mp_obj_new_int_from_uint(imu.fifo_stage));  // 0 ok; else where bring-up ended
@@ -2032,6 +2123,8 @@ static const mp_rom_map_elem_t core_globals[] = {
     #if OPENMBOT_IMU
     { MP_ROM_QSTR(MP_QSTR_imu_hold), MP_ROM_PTR(&core_imu_hold_obj) },
     { MP_ROM_QSTR(MP_QSTR_imu_read_mode), MP_ROM_PTR(&core_imu_read_mode_obj) },
+    { MP_ROM_QSTR(MP_QSTR_imu_rate), MP_ROM_PTR(&core_imu_rate_obj) },
+    { MP_ROM_QSTR(MP_QSTR_imu_samples), MP_ROM_PTR(&core_imu_samples_obj) },
     { MP_ROM_QSTR(MP_QSTR_imu_reg), MP_ROM_PTR(&core_imu_reg_obj) },
     { MP_ROM_QSTR(MP_QSTR_imu_reg_write), MP_ROM_PTR(&core_imu_reg_write_obj) },
     { MP_ROM_QSTR(MP_QSTR_motion_event), MP_ROM_PTR(&core_motion_event_obj) },
@@ -2090,6 +2183,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_audio_status), MP_ROM_PTR(&openmbot_audio_status_obj) },
     { MP_ROM_QSTR(MP_QSTR_audio_probe_tone), MP_ROM_PTR(&openmbot_audio_probe_tone_obj) },
     { MP_ROM_QSTR(MP_QSTR_mic_level), MP_ROM_PTR(&openmbot_mic_level_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mic_features), MP_ROM_PTR(&openmbot_mic_features_obj) },
     { MP_ROM_QSTR(MP_QSTR_mic_read), MP_ROM_PTR(&openmbot_mic_read_obj) },
     { MP_ROM_QSTR(MP_QSTR_mic_probe), MP_ROM_PTR(&openmbot_mic_probe_obj) },
     #endif

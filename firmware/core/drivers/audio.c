@@ -65,9 +65,12 @@ typedef struct {
 static audio_engine_t *E;
 static audio_ring_t *mic_ring_p;
 static audio_level_t *level_p;
+static audio_mic_feat_state_t *mic_feat_p;
 #define engine (*E)
 #define mic_ring (*mic_ring_p)
 #define level (*level_p)
+#define mic_feat (*mic_feat_p)
+static portMUX_TYPE mic_feat_mux = portMUX_INITIALIZER_UNLOCKED;
 static int16_t *pcm_storage;
 static int16_t *mic_storage;
 static TaskHandle_t task;
@@ -449,13 +452,21 @@ static void audio_task(void *arg) {
         if (want_rx) {
             if (rx_chan != NULL) {
                 size_t frame_bytes = rx_stereo ? 4 : 2;
-                size_t got = 0;
-                i2s_channel_read(rx_chan, capture, AUDIO_BLOCK * frame_bytes, &got, busy ? 0 : IO_TIMEOUT_MS);
-                size_t frames = got / frame_bytes;
-                if (frames > 0) {
+                // Drain up to 2 ready blocks when TX is also busy so RX never lags or overruns.
+                int max_reads = busy ? 2 : 1;
+                for (int r = 0; r < max_reads; ++r) {
+                    size_t got = 0;
+                    uint32_t timeout = (busy || r > 0) ? 0 : IO_TIMEOUT_MS;
+                    i2s_channel_read(rx_chan, capture, AUDIO_BLOCK * frame_bytes, &got, timeout);
+                    size_t frames = got / frame_bytes;
+                    if (frames == 0) {
+                        break;
+                    }
+                    int64_t rx_us = esp_timer_get_time();
                     if (rx_stereo) {
+                        const size_t off = active_pins.mic_right ? 1 : 0;
                         for (size_t i = 0; i < frames; ++i) {
-                            mono[i] = capture[2 * i + (active_pins.mic_right ? 1 : 0)];
+                            mono[i] = capture[2 * i + off];
                         }
                     } else {
                         memcpy(mono, capture, frames * sizeof(int16_t));
@@ -464,10 +475,11 @@ static void audio_task(void *arg) {
                         ++mic_overruns;
                     }
                     if (frames == AUDIO_BLOCK) {
+                        portENTER_CRITICAL(&mic_feat_mux);
                         audio_level_push(&level, mono, AUDIO_BLOCK);
-                        if (level.slot == 0) {
-                            mic_ready = true;
-                        }
+                        audio_mic_feat_push(&mic_feat, mono, AUDIO_BLOCK, rx_us);
+                        mic_ready = true;  // valid on first 10 ms block (~15 ms cold-start vs 100+ ms)
+                        portEXIT_CRITICAL(&mic_feat_mux);
                     }
                 }
             } else if (!busy) {
@@ -548,22 +560,26 @@ static bool ensure(void) {
     E = heap_caps_calloc(1, sizeof(*E), MALLOC_CAP_8BIT);
     mic_ring_p = heap_caps_calloc(1, sizeof(*mic_ring_p), MALLOC_CAP_8BIT);
     level_p = heap_caps_calloc(1, sizeof(*level_p), MALLOC_CAP_8BIT);
-    if (pcm_storage == NULL || mic_storage == NULL || E == NULL || mic_ring_p == NULL || level_p == NULL) {
+    mic_feat_p = heap_caps_calloc(1, sizeof(*mic_feat_p), MALLOC_CAP_8BIT);
+    if (pcm_storage == NULL || mic_storage == NULL || E == NULL || mic_ring_p == NULL || level_p == NULL || mic_feat_p == NULL) {
         heap_caps_free(pcm_storage);
         heap_caps_free(mic_storage);
         heap_caps_free(E);
         heap_caps_free(mic_ring_p);
         heap_caps_free(level_p);
+        heap_caps_free(mic_feat_p);
         pcm_storage = mic_storage = NULL;
         E = NULL;
         mic_ring_p = NULL;
         level_p = NULL;
+        mic_feat_p = NULL;
         init_state = 3;
         return false;
     }
     audio_engine_init(&engine, pcm_storage, PCM_RING_SAMPLES);
     audio_ring_init(&mic_ring, mic_storage, MIC_RING_SAMPLES);
     audio_level_init(&level);
+    audio_mic_feat_init(&mic_feat);
     producer_lock = xSemaphoreCreateMutexStatic(&producer_lock_buffer);
     task = NULL;
     xTaskCreatePinnedToCore(audio_task, "audio", AUDIO_STACK_BYTES, NULL, AUDIO_PRIORITY, &task, AUDIO_CORE);
@@ -619,10 +635,51 @@ static void touch_mic(void) {
     mic_use_us = now;
     if (was_off) {
         audio_ring_discard(&mic_ring);
+        portENTER_CRITICAL(&mic_feat_mux);
         audio_level_init(&level);
+        audio_mic_feat_init(&mic_feat);
         mic_ready = false;
+        portEXIT_CRITICAL(&mic_feat_mux);
         wake();
     }
+}
+
+bool openmbot_audio_mic_keepalive(uint32_t hold_ms) {
+    if (hold_ms == 0 || power_blocked_rx || !ensure()) {
+        return false;
+    }
+    int64_t now = esp_timer_get_time();
+    int64_t cap_us = AUDIO_IDLE_US;
+    int64_t req_us = (int64_t)hold_ms * 1000LL;
+    if (req_us > cap_us) {
+        req_us = cap_us;
+    }
+    // Store an adjusted mic_use_us so want_rx stays true for at least req_us.
+    int64_t target_mark = now - (cap_us - req_us);
+    bool was_off = mic_use_us == 0 || now - mic_use_us >= cap_us;
+    if (was_off || target_mark > mic_use_us) {
+        mic_use_us = target_mark;
+    }
+    if (was_off) {
+        audio_ring_discard(&mic_ring);
+        portENTER_CRITICAL(&mic_feat_mux);
+        audio_level_init(&level);
+        audio_mic_feat_init(&mic_feat);
+        mic_ready = false;
+        portEXIT_CRITICAL(&mic_feat_mux);
+        wake();
+    }
+    return true;
+}
+
+bool openmbot_audio_mic_features(audio_mic_features_t *out) {
+    if (out == NULL || __atomic_load_n(&init_state, __ATOMIC_ACQUIRE) != 2 || !mic_ready) {
+        return false;
+    }
+    portENTER_CRITICAL(&mic_feat_mux);
+    *out = mic_feat.latest;
+    portEXIT_CRITICAL(&mic_feat_mux);
+    return out->seq != 0u;
 }
 
 static void wait_applied(uint32_t timeout_ms) {
@@ -886,22 +943,38 @@ static mp_obj_t audio_play_fn(size_t n_args, const mp_obj_t *args) {
     uint32_t take = in_n < fit ? in_n : (uint32_t)fit;
     uint32_t out_n = (uint32_t)((uint64_t)take * AUDIO_RATE / (uint32_t)rate);
     atomic_store(&engine.ring.ended, false);
-    int16_t block[128];
-    uint32_t j = 0;
-    while (j < out_n) {
-        uint32_t m = out_n - j < 128 ? out_n - j : 128;
-        for (uint32_t k = 0; k < m; ++k) {
-            uint64_t pos = (uint64_t)(j + k) * (uint32_t)rate * 65536u / AUDIO_RATE;
-            uint32_t i0 = (uint32_t)(pos >> 16);
-            uint32_t i1 = i0 + 1 < take ? i0 + 1 : i0;
-            int16_t s0, s1;
-            memcpy(&s0, src + i0 * 2, 2);
-            memcpy(&s1, src + i1 * 2, 2);
-            int32_t frac = (int32_t)(pos & 0xFFFF);
-            block[k] = (int16_t)(s0 + (((int32_t)s1 - s0) * frac >> 16));
+    if (rate == AUDIO_RATE) {
+        // Fast path for native 16 kHz PCM: no per-sample 64-bit division or interpolation.
+        if (((uintptr_t)src & 1u) == 0u) {
+            audio_ring_write(&engine.ring, (const int16_t *)src, take);
+        } else {
+            int16_t block[128];
+            uint32_t j = 0;
+            while (j < take) {
+                uint32_t m = take - j < 128 ? take - j : 128;
+                memcpy(block, src + j * 2, m * 2);
+                audio_ring_write(&engine.ring, block, m);
+                j += m;
+            }
         }
-        audio_ring_write(&engine.ring, block, m);
-        j += m;
+    } else {
+        int16_t block[128];
+        uint32_t j = 0;
+        while (j < out_n) {
+            uint32_t m = out_n - j < 128 ? out_n - j : 128;
+            for (uint32_t k = 0; k < m; ++k) {
+                uint64_t pos = (uint64_t)(j + k) * (uint32_t)rate * 65536u / AUDIO_RATE;
+                uint32_t i0 = (uint32_t)(pos >> 16);
+                uint32_t i1 = i0 + 1 < take ? i0 + 1 : i0;
+                int16_t s0, s1;
+                memcpy(&s0, src + i0 * 2, 2);
+                memcpy(&s1, src + i1 * 2, 2);
+                int32_t frac = (int32_t)(pos & 0xFFFF);
+                block[k] = (int16_t)(s0 + (((int32_t)s1 - s0) * frac >> 16));
+            }
+            audio_ring_write(&engine.ring, block, m);
+            j += m;
+        }
     }
     if (end && take == in_n) {
         atomic_store(&engine.ring.ended, true);
@@ -1033,16 +1106,47 @@ static mp_obj_t audio_probe_tone_fn(size_t n_args, const mp_obj_t *args) {
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(openmbot_audio_probe_tone_obj, 1, 4, audio_probe_tone_fn);
 
-// mic_level() -> RMS (0..32767) of the last 100 ms. Starts the microphone on first use.
+// mic_level() -> RMS (0..32767) of the rolling window (valid after first 10 ms block). Starts the microphone on first use.
 static mp_obj_t mic_level_fn(void) {
     ensure_raise();
     touch_mic();
-    for (int waited = 0; !mic_ready && waited < 300; waited += 10) {
-        mp_hal_delay_ms(10);
+    for (int waited = 0; !mic_ready && waited < 300; waited += 5) {
+        mp_hal_delay_ms(5);
     }
-    return mp_obj_new_int_from_uint(mic_ready ? audio_level_rms(&level) : 0);
+    if (!mic_ready) {
+        return MP_OBJ_NEW_SMALL_INT(0);
+    }
+    audio_level_t snap;
+    portENTER_CRITICAL(&mic_feat_mux);
+    snap = level;
+    portEXIT_CRITICAL(&mic_feat_mux);
+    return mp_obj_new_int_from_uint(audio_level_rms(&snap));
 }
 MP_DEFINE_CONST_FUN_OBJ_0(openmbot_mic_level_obj, mic_level_fn);
+
+// mic_features() -> (rms, peak, hf, b0, b1, b2, b3, seq, stamp_us) for the newest 10 ms DMA block.
+static mp_obj_t mic_features_fn(void) {
+    ensure_raise();
+    touch_mic();
+    for (int waited = 0; !mic_ready && waited < 100; waited += 5) {
+        mp_hal_delay_ms(5);
+    }
+    audio_mic_features_t f = {0};
+    openmbot_audio_mic_features(&f);
+    mp_obj_t items[9] = {
+        MP_OBJ_NEW_SMALL_INT(f.rms),
+        MP_OBJ_NEW_SMALL_INT(f.peak),
+        MP_OBJ_NEW_SMALL_INT(f.hf),
+        MP_OBJ_NEW_SMALL_INT(f.band[0]),
+        MP_OBJ_NEW_SMALL_INT(f.band[1]),
+        MP_OBJ_NEW_SMALL_INT(f.band[2]),
+        MP_OBJ_NEW_SMALL_INT(f.band[3]),
+        mp_obj_new_int_from_uint(f.seq),
+        mp_obj_new_int_from_ll(f.stamp_us),
+    };
+    return mp_obj_new_tuple(9, items);
+}
+MP_DEFINE_CONST_FUN_OBJ_0(openmbot_mic_features_obj, mic_features_fn);
 
 // mic_read(n_samples, flush=False) -> bytes (s16le, 16 kHz); returns what is buffered, never blocks.
 static mp_obj_t mic_read_fn(size_t n_args, const mp_obj_t *args) {
@@ -1059,16 +1163,21 @@ static mp_obj_t mic_read_fn(size_t n_args, const mp_obj_t *args) {
     n = n < (uint32_t)want ? n : (uint32_t)want;
     vstr_t vstr;
     vstr_init_len(&vstr, n * 2);
-    int16_t block[128];
     uint32_t done = 0;
-    while (done < n) {
-        uint32_t m = n - done < 128 ? n - done : 128;
-        m = audio_ring_read(&mic_ring, block, m);
-        if (m == 0) {
-            break;
+    if (n > 0 && ((uintptr_t)vstr.buf & 1u) == 0u) {
+        // Direct copy from PSRAM ring into Python bytes buffer (no intermediate stack bounce).
+        done = audio_ring_read(&mic_ring, (int16_t *)vstr.buf, n);
+    } else {
+        int16_t block[128];
+        while (done < n) {
+            uint32_t m = n - done < 128 ? n - done : 128;
+            m = audio_ring_read(&mic_ring, block, m);
+            if (m == 0) {
+                break;
+            }
+            memcpy(vstr.buf + done * 2, block, m * 2);
+            done += m;
         }
-        memcpy(vstr.buf + done * 2, block, m * 2);
-        done += m;
     }
     vstr.len = done * 2;
     return mp_obj_new_bytes_from_vstr(&vstr);
@@ -1102,7 +1211,15 @@ static mp_obj_t mic_probe_fn(size_t n_args, const mp_obj_t *args) {
     for (mp_int_t i = 0; i < windows; ++i) {
         mp_hal_delay_ms((uint32_t)window_ms);
         touch_mic();
-        items[i] = mp_obj_new_int_from_uint(mic_ready ? audio_level_rms(&level) : 0);
+        uint32_t rms = 0;
+        if (mic_ready) {
+            audio_level_t snap;
+            portENTER_CRITICAL(&mic_feat_mux);
+            snap = level;
+            portEXIT_CRITICAL(&mic_feat_mux);
+            rms = audio_level_rms(&snap);
+        }
+        items[i] = mp_obj_new_int_from_uint(rms);
     }
     portENTER_CRITICAL(&pins_mux);
     pins = saved;
