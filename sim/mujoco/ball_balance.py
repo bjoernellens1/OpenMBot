@@ -147,16 +147,18 @@ class Trial:
 
     def floor_arm(self, attitude):
         """Return the offset from the ball center to its lowest undeformed point."""
+        axes = getattr(self, "ball_axes", self.ball.radius * np.asarray(self.ball.axis_scale or (1., 1., 1.)))
         up_local = attitude.as_matrix()[2]
-        reach = np.linalg.norm(self.ball_axes * up_local)
-        return attitude.apply(-np.square(self.ball_axes) * up_local / reach)
+        reach = np.linalg.norm(axes * up_local)
+        return attitude.apply(-np.square(axes) * up_local / reach)
 
     def _find_start(self):
         """Touch three registered support geoms, then align the gravity line."""
         axle = self.base_qpos
         sphere = self.ball_qpos
+        ball_phase = getattr(self, "ball_phase", Rotation.identity())
         self.data.qpos[axle:axle + 3] = 0.
-        self.data.qpos[sphere+3:sphere+7] = self.ball_phase.as_quat(scalar_first=True)
+        self.data.qpos[sphere+3:sphere+7] = ball_phase.as_quat(scalar_first=True)
         radius = self.ball.radius
         reach = spec.WHEEL_RADIUS_M + math.sqrt(max(radius**2 - .049**2, 0.))
 
@@ -174,7 +176,7 @@ class Trial:
         axis_norm = np.linalg.norm(axis)
         angle = math.atan2(axis_norm, from_center[2])
         attitude = Rotation.from_rotvec(axis * (angle / axis_norm)) if axis_norm else Rotation.identity()
-        ball_attitude = self.ball_phase
+        ball_attitude = ball_phase
         floor_reach = radius
         if self.ball.axis_scale is not None:
             ball_attitude = attitude * ball_attitude
