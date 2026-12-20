@@ -198,6 +198,16 @@ Adaptive fusion is a core architectural and research target, not an additional a
 
 Use [Core's estimator contract](docs/CORE.md#one-authoritative-multisensor-state-estimate) as the sole detailed design, and the [C5 replay evidence](docs/ODOMETRY-QUALIFICATION.md) as the benchmark baseline. Follow MAVLink 2 migration (#132, #134) and the shared digital twin (#133) using one native state, not new wire formats, renderers or estimators. Keep mode changes and confidence visible; a 6DoF output does not imply observable unconstrained 3D position. Promote the adaptive estimator only after the physical baseline and held-out comparisons; retain the simpler fallback where useful.
 
+## Uncertainty-aware sparse mapping and teleop visualization (follow-up)
+
+Extend the existing sparse-sensing SLAM and 3D teleop mapping work in #134 and the C5 follow-up queue #127, after their relevant slices land; no new milestone, map stack or viewer. Reuse the current sparse occupancy/TSDF blocks, hit evidence, snapshot/diff stream and instanced teleop wall renderer. See the [map visualization contract](docs/ARCHITECTURE.md#uncertainty-aware-map-visualization).
+
+1. **Viewer-first:** represent uncertain occupied hypotheses as tall, coarse, translucent volumes; increasingly well-constrained occupied evidence becomes shorter, narrower/more defined and more opaque/solid. Keep unknown, free, provisional and confirmed distinct. Provide a legend and separate colour modes for uncertainty and accepted independent hit count; retain distance colouring as an option. No artificial Z allocation or firmware compute.
+2. **Evidence-driven visual resolution:** aggregate neighbouring uncertain cells in the existing block projection, split back to native cell resolution where independent viewpoints, pose quality and consistent evidence support detail. Use bounded dirty-block updates and the existing instance pool. Do not invent sub-cell precision or change safety/planner occupancy.
+3. **Optional storage refinement:** only if matched profiling shows benefit, evaluate bounded multiresolution tiles within the existing sparse map (coarse unknown/free and uncertain areas; finer supported boundaries). Preserve uncertainty and conservative occupancy through split/merge, deterministic replay, wire compatibility and map quality; no octree/second map or mandatory embedded port. Reuse the existing mapping quality tests and real/sim recordings.
+
+First acceptance is one live/replay demo in the existing teleop viewer with unchanged localization/occupancy outputs, clear visual semantics and measured incremental bytes, update cost and render frame time. No new sensor, dependency, transport or hardware qualification gate for presentation-only changes.
+
 ## Release gate
 
 - Required Host tests pass; relevant clean-install/demo and affected integration evidence.
