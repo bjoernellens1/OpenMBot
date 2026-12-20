@@ -34,7 +34,7 @@ typedef struct {
     uint32_t pairing_left_s;
     uint32_t radio_changes; /* scan state transitions since boot */
     bool sniff;             /* the controller's ACL link is in sniff mode */
-    bool coex_wifi;         /* coexistence prefers Wi-Fi (else balance) */
+    uint8_t coex_mode;      /* gp_coex_mode_t: 0 wifi, 1 balance, 2 bt */
     uint32_t idle_s;        /* seconds since last stick/button activity while connected (0 when absent) */
     bool auto_wake;         /* periodic BT auto-wake polling enabled (persisted in NVS) */
     bool poll_listening;    /* currently inside a short periodic page-scan burst */

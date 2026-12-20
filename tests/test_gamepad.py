@@ -38,6 +38,9 @@ int main(void) {
             unsigned t; scanf("%u", &t); int fired = gp_timeout(&m, t); printf("%d %d\n", fired, m.mode);
         } else if (!strcmp(cmd, "idle")) {
             unsigned t; scanf("%u", &t); printf("%d\n", gp_idle_expired(&m, t));
+        } else if (!strcmp(cmd, "coex")) {
+            unsigned t; int sniff; scanf("%u %d", &t, &sniff);
+            printf("%d\n", (int)gp_connected_coex(&m, sniff != 0, t));
         } else if (!strcmp(cmd, "extra")) {
             gp_input_t in = {0};
             int extra;
@@ -551,11 +554,37 @@ def test_sniff_requested_on_connect_with_graceful_fallback():
     assert "sniff_active = false;" in _function(source, "static void platform_on_device_disconnected(")
 
 
-def test_coex_follows_sniff_state():
+def test_coex_prioritizes_bt_when_connected_and_yields_when_idle(harness):
+    active_ms = _logic_constant("GP_ACTIVE_COEX_MS")
+    assert active_ms == 10000
+    # 0=WIFI, 1=BALANCE, 2=BT
+    res = harness(
+        f"connect 1000\n"
+        f"coex 1000 1\n"                          # freshly connected -> BT(2) even while sniffing!
+        f"coex {1000 + active_ms - 1} 1\n"        # still active 1 ms before idle threshold -> BT(2)
+        f"coex {1000 + active_ms} 1\n"            # disarmed & idle >= 10 s, sniffing -> WIFI(0)
+        f"coex {1000 + active_ms} 0\n"            # disarmed & idle >= 10 s, not sniffing -> BALANCE(1)
+        f"step {1000 + active_ms + 50} -200 0 0 0 0 0 0 0 0\n"  # stick activity resumes -> BT(2)
+        f"coex {1000 + active_ms + 50} 1\n"
+        f"step {1000 + active_ms + 100} 0 0 0 1 1 0 0 0 0\n"    # start L1+R1 arm hold
+        f"step {1000 + active_ms + 1100} 0 0 0 1 1 0 0 0 0\n"   # armed!
+        f"coex {1000 + active_ms + 1100 + active_ms + 5000} 1\n"  # armed ALWAYS keeps BT(2)!
+    )
+    assert res[1] == (2,)  # BT prioritized on connect
+    assert res[2] == (2,)  # BT prioritized before 10 s idle
+    assert res[3] == (0,)  # yields to Wi-Fi once idle (sniffing)
+    assert res[4] == (1,)  # yields to balance once idle (not sniffing)
+    assert res[6] == (2,)  # immediately returns to BT on input
+    assert res[9] == (2,)  # armed stays BT prioritized
+
     source = _strip(SOURCE.read_text())
     radio = _function(source, "static void apply_radio(")
-    assert "(GP_COEX_SNIFF_WIFI && sniff_active) ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE" in radio
-    assert "coex_wifi = prefer == ESP_COEX_PREFER_WIFI" in radio
+    assert "gp_connected_coex(&machine, sniff_active, now_ms())" in radio
+    assert "ESP_COEX_PREFER_BT" in radio
+    on_data = _function(source, "static void on_controller_data(")
+    assert "ESP_COEX_PREFER_BT" in on_data
+    watchdog = _function(source, "static void watchdog_fire(")
+    assert "gp_is_active(&machine, now_ms())" in watchdog
 
 
 def test_mavlink_rate_profile_switches_on_bluetooth_power():

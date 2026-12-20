@@ -1973,7 +1973,11 @@ static mp_obj_t core_health(void) {
     STORE(MP_QSTR_gamepad_rate_hz, mp_obj_new_float(pad.rate_hz));
     STORE(MP_QSTR_gamepad_report_hz, mp_obj_new_float(pad.rate_hz));
     STORE(MP_QSTR_gamepad_sniff, mp_obj_new_bool(pad.sniff));
-    STORE(MP_QSTR_gamepad_coex, mp_obj_new_str(pad.coex_wifi ? "wifi" : "balance", pad.coex_wifi ? 4 : 7));
+    {
+        static const char *const coex_names[] = {"wifi", "balance", "bt"};
+        const char *cname = coex_names[pad.coex_mode <= 2 ? pad.coex_mode : 0];
+        STORE(MP_QSTR_gamepad_coex, mp_obj_new_str(cname, strlen(cname)));
+    }
     UINT(MP_QSTR_gamepad_drops, pad.drops);
     {
         static const char *const names[] = {"off", "page_scan", "pairing"};

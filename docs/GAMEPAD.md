@@ -176,7 +176,7 @@ gap calls, no Bluepad32 patch; BLE stays off by default):
 |---|---|---|---|
 | `pairing` | `gamepad_pair(True)`, closes after 60 s or when a controller completes pairing | inquiry (and BLE scan if enabled) plus page scan | balance |
 | `page_scan` | a controller is bonded but not connected | page scan only, interval 1.28 s, window 11.25 ms (~1 %, standard not interlaced), no inquiry, not discoverable | prefer Wi-Fi |
-| `off` | a controller is connected, or nothing is bonded | no scanning, not connectable | balance when connected, prefer Wi-Fi otherwise |
+| `off` | a controller is connected, or nothing is bonded | no scanning, not connectable | **prefer BT** while connected & active/armed; yields to prefer Wi-Fi (if sniffing) or balance after 10 s idle (`GP_ACTIVE_COEX_MS`), and powers BT off after 5 min idle (`GP_IDLE_OFF_MS`) |
 
 The preference is set with `esp_coex_preference_set()` (deprecated in IDF 5.5 in favour of status
 bits that only exist for BLE mesh and A2DP, so it is the only knob for this case).
@@ -211,12 +211,12 @@ unmeasured on the robot.
 |---|---|---|---|
 | DS4 report rate | `GP_DS4_POLL_MS` | 10 (100 Hz) | Output report 0x11 byte 2 is `0xC0 \| interval_ms` (the field Bluepad32 hard-codes to `0xC4`, 4 ms, 250 Hz; Linux `hid-sony` exposes the same field as `bt_poll_interval`, 1..62 ms). Sent with lightbar and rumble flags clear after every lightbar write, because Bluepad32 resets it in each of its own output reports. 0 disables. |
 | Sniff mode | `GP_SNIFF_ENABLE`, `GP_SNIFF_MIN/MAX_SLOTS`, `GP_SNIFF_ATTEMPT/TIMEOUT` | on, 10-15 ms, attempt 2, timeout 1 | `gap_sniff_mode_enter()` once the controller is ready (Bluepad32 already allows sniff in the default link policy). At most 15 ms added latency. A refusal leaves the link active; a peer-initiated exit is re-requested up to `GP_SNIFF_MAX_REQUESTS` times. |
-| Coexistence | `GP_COEX_SNIFF_WIFI` | prefer Wi-Fi when sniff is confirmed, balance otherwise | HID at 100 Hz in sniff needs little airtime and baseband retransmits cover a missed anchor, so Wi-Fi wins conflicts. Without sniff (refused) balance keeps the link stable. Pairing always balances. |
+| Coexistence | `GP_ACTIVE_COEX_MS`, `GP_COEX_SNIFF_WIFI` | prefer BT while connected & active/armed; yield to Wi-Fi (sniff) or balance after 10 s idle | Keeps PS4/PS5 steering low-latency and prioritized over Wi-Fi while in use, then hands airtime back to Wi-Fi once idle and powers BT off after 5 min idle. Pairing and auto-wake bursts balance. |
 | MAVLink profile | `MAV_BT_PROFILE`, `*_BT_US` | wheels and IMU 10 Hz (from 20 and 25 Hz) | Applied while Bluetooth is powered (`openmbot_gamepad_radio_busy()`). Odometry follows encoder pairs. Heartbeat, status and sonar rates stay the same. |
 | Link TCP | - | - | Already `TCP_NODELAY`; each record is assembled and sent with one `send`, so a reply is one segment. |
 
 `native_core.health()` shows the result: `gamepad_report_hz` (same value as `gamepad_rate_hz`),
-`gamepad_sniff` (bool), `gamepad_coex` (`wifi` or `balance`) and `mavlink_rate_profile` (`full` or `bt`).
+`gamepad_sniff` (bool), `gamepad_coex` (`bt`, `wifi` or `balance`) and `mavlink_rate_profile` (`full` or `bt`).
 
 To measure on hardware (each step with the pad connected and idle, then driving, 60 s, `ping -i 0.2`):
 
