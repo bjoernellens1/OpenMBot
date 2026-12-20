@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "edge_logic.h"
+#include "edge_fp32.h"
 
 #define DEG (0.017453292f)
 
@@ -149,6 +150,15 @@ edge_event_t edge_step(edge_t *e, const edge_in_t *in) {
     const bool override = in->now_us < e->override_until_us;
     bool all_floor = in->color_valid;
     bool pre = false;
+    float rels[EDGE_SPOTS] = {1.0f, 1.0f, 1.0f, 1.0f};
+    float min_lv = 127.0f;
+    float max_rel = 0.0f;
+    float min_rel = 1.5f;
+    float max_low_s = 0.0f;
+    float max_dark_m = 0.0f;
+    int n_lost = 0;
+    bool hard_pre = false;
+    bool soft_pre = false;
     for (int i = 0; i < EDGE_SPOTS; ++i) {
         if (!in->color_valid) {
             e->low_s[i] = 0.0f;
@@ -157,15 +167,33 @@ edge_event_t edge_step(edge_t *e, const edge_in_t *in) {
         }
         const float level = (float)(in->color[i] & 0x7F);
         const bool armed = e->base_valid[i] && e->base[i] >= BASE_MIN;
+        const float base_den = armed ? e->base[i] : 70.0f;
+        const float rel = fminf(1.5f, level / base_den);
+        rels[i] = rel;
+        if (level < min_lv) {
+            min_lv = level;
+        }
+        if (rel > max_rel) {
+            max_rel = rel;
+        }
+        if (rel < min_rel) {
+            min_rel = rel;
+        }
         const bool lost = armed && level <= NOSURF_ABS[s] && level <= e->base[i] * NOSURF_REL;
+        const bool hard_void = armed && level <= 2.0f && level <= e->base[i] * NOSURF_REL;
         const bool dark = armed && !lost && s == EDGE_SENS_HIGH && level < e->base[i] * DARK_FRAC;
         if (armed && level < e->base[i] * 0.5f) {
             all_floor = false;
         }
         if (lost) {
+            ++n_lost;
             e->low_s[i] += dt;
             if (e->low_s[i] >= CONFIRM_S[s] && !override) {
-                pre = true;
+                if (hard_void || s != EDGE_SENS_HIGH) {
+                    hard_pre = true;
+                } else {
+                    soft_pre = true;
+                }
             }
         } else {
             e->low_s[i] = 0.0f;
@@ -173,10 +201,16 @@ edge_event_t edge_step(edge_t *e, const edge_in_t *in) {
         if (dark && forward) {
             e->dark_m[i] += v * dt;
             if (e->dark_m[i] >= DARK_CONFIRM_M && !override) {
-                pre = true;
+                soft_pre = true;
             }
         } else if (!dark) {
             e->dark_m[i] = 0.0f;
+        }
+        if (e->low_s[i] > max_low_s) {
+            max_low_s = e->low_s[i];
+        }
+        if (e->dark_m[i] > max_dark_m) {
+            max_dark_m = e->dark_m[i];
         }
         // Baseline of the floor: only from a surface (not from "no surface"), slower when darker.
         if (level > NOSURF_ABS[s] || !e->base_valid[i]) {
@@ -191,6 +225,35 @@ edge_event_t edge_step(edge_t *e, const edge_in_t *in) {
             }
         }
     }
+    // Distilled asymmetric-loss FP32 cliff vs dark-carpet discriminator (416 B .rodata, 0 B static DRAM).
+    const float dev_deg = (in->pose_valid && e->pitch_init) ? ((in->pitch_rad - e->pitch_base) / DEG) : 0.0f;
+    const float rate_dps = (in->pose_valid && e->pitch_init) ? (e->rate_hold / DEG) : 0.0f;
+    const float acc_g = in->accel_valid ? in->accel_g : 1.0f;
+    const float fx[EDGE_FP32_IN] = {
+        rels[0], rels[1], rels[2], rels[3],
+        fminf(1.5f, min_lv / 32.0f),
+        0.25f * (rels[0] + rels[1] + rels[2] + rels[3]),
+        in->color_valid ? fmaxf(0.0f, max_rel - min_rel) : 0.0f,
+        (float)n_lost * 0.25f,
+        fminf(1.5f, max_low_s / 0.08f),
+        fminf(1.5f, max_dark_m / 0.10f),
+        fmaxf(-1.0f, fminf(1.5f, -dev_deg / 10.0f)),
+        fmaxf(-1.0f, fminf(1.5f, -rate_dps / 80.0f)),
+        fmaxf(-0.5f, fminf(1.5f, (1.0f - acc_g) / 0.70f)),
+        fmaxf(-1.0f, fminf(1.0f, v / 0.35f)),
+    };
+    e->fp32_cliff_prob = edge_fp32_cliff_prob(fx);
+    pre = hard_pre;
+#ifdef EDGE_DISABLE_FP32
+    if (soft_pre) {
+        pre = true;
+    }
+#else
+    // On EDGE_SENS_HIGH ambiguous dark/marginal bands (3..5 counts or dark patches), gate with FP32!
+    if (soft_pre && e->fp32_cliff_prob >= 0.55f) {
+        pre = true;
+    }
+#endif
     if (event == EDGE_NONE && pre) {
         event = EDGE_PRE;
     }
