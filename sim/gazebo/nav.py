@@ -43,6 +43,7 @@ BIAS = {"wheel_scale": 1.075, "gyro_bias": 0.008}
 TRIALS = {
     # trial: (scene, options)
     "A-detour": ("detour", {}),
+    "A-detour-fp32": ("detour", {"use_fp32_residual": True}),
     "A-detour-gravity": ("detour", {"gravity": True}),
     # same routes with the NavStack-only LineSlam variant that takes no single-echo forward updates (sweeps only)
     "A-detour-gravity-noforward": ("detour", {"gravity": True, "no_forward": True}),
@@ -205,7 +206,9 @@ def run_trial(trial, outdir, host_timeout_s=420.0, seed=42):
              json.loads(Path(outdir / "world.json").read_text())["boxes"]]
     x0, x1, y0, y1 = SCENES[case][0]
     goals = [Goal(x, y, sweep) for x, y, sweep in SCENES[case][2]]
-    config = StackConfig(bounds=(x0 - 0.3, x1 + 0.3, y0 - 0.3, y1 + 0.3), slam_forward_updates=not opts.get("no_forward", False))
+    config = StackConfig(bounds=(x0 - 0.3, x1 + 0.3, y0 - 0.3, y1 + 0.3),
+                         slam_forward_updates=not opts.get("no_forward", False),
+                         use_fp32_residual=opts.get("use_fp32_residual", False))
     stack = NavStack(goals, config)
     fused = FusedOdometry(opts.get("wheel_scale", 1.0), opts.get("gyro_bias", 0.0), gravity=opts.get("gravity", True))
     rng = np.random.default_rng(seed)
