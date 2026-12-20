@@ -6,6 +6,8 @@ import math
 
 import pytest
 
+pytest.importorskip("mujoco")
+
 from firmware.core.explore_policy_fp32 import default_distilled_explore_policy
 from sim.mujoco.explore_policy_train import CylPost
 from sim.mujoco.procedural_worlds import (
