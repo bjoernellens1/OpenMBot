@@ -477,6 +477,62 @@ class DeviceBackend:
             pass
         return None
 
+    def configure_explore_sensors(self, fast=True):
+        """Enable 25 ms (40 Hz) quad-color edge push & hardware edge guard during autonomous explore."""
+        try:
+            import native_core
+            if hasattr(native_core, "edge_policy"):
+                native_core.edge_policy(True, 1)
+            if hasattr(native_core, "report_mode"):
+                native_core.report_mode("quad_color", 2 if fast else 1, 25 if fast else 100)
+            return True
+        except Exception:
+            return False
+
+    def read_explore_sensors(self):
+        """Read odometry, attitude, sonar, edge latch, virtual bumper & stuck state for SafeActiveExplorer."""
+        out = {
+            "x": 0.0, "y": 0.0, "yaw": 0.0,
+            "pitch_deg": 0.0, "roll_deg": 0.0, "pitch_rate_dps": 0.0,
+            "sonar_m": None, "edge_blocked": False, "stop_reason": 0,
+            "bump_seq": 0, "bump_kind": "", "stuck": False,
+        }
+        try:
+            import native_core
+            odom = getattr(native_core, "odometry", lambda: None)()
+            if isinstance(odom, dict):
+                out["x"] = float(odom.get("x", 0.0))
+                out["y"] = float(odom.get("y", 0.0))
+                out["yaw"] = float(odom.get("yaw", 0.0))
+                out["pitch_deg"] = float(odom.get("pitch", 0.0)) * 57.2957795
+                out["roll_deg"] = float(odom.get("roll", 0.0)) * 57.2957795
+                out["pitch_rate_dps"] = float(odom.get("pitch_rate", 0.0)) * 57.2957795
+            s = getattr(native_core, "sonar", lambda: None)()
+            if s and len(s) >= 4 and s[3] == "fresh" and s[0] is not None:
+                out["sonar_m"] = float(s[0])
+            st = getattr(native_core, "status", lambda: None)()
+            if isinstance(st, dict):
+                out["stop_reason"] = int(st.get("stop_reason", 0) or 0)
+                if out["stop_reason"] == 14:
+                    out["edge_blocked"] = True
+            h = getattr(native_core, "health", lambda: None)()
+            if isinstance(h, dict):
+                mot = h.get("motion")
+                if isinstance(mot, dict):
+                    edge = mot.get("edge")
+                    if isinstance(edge, dict) and edge.get("blocked"):
+                        out["edge_blocked"] = True
+                    st_info = mot.get("stuck")
+                    if isinstance(st_info, dict) and (st_info.get("stuck") or st_info.get("lifted")):
+                        out["stuck"] = True
+            vb = getattr(native_core, "virtual_bumper", lambda: None)()
+            if isinstance(vb, dict):
+                out["bump_seq"] = int(vb.get("events", 0) or 0)
+                out["bump_kind"] = str(vb.get("last_kind", "")).upper()
+        except Exception:
+            pass
+        return out
+
     def read_imu_and_bumper(self):
         out = {"roll_deg": None, "pitch_deg": None, "bump_seq": 0, "bump_kind": "IDLE", "bump_region": "--"}
         try:
@@ -692,6 +748,12 @@ class DeviceMenu:
         self.steer_w = 0.0
         self.steer_dir = 0  # held directional bitmask
 
+        # Live autonomous explore state (SafeActiveExplorer, zero extra _thread stack)
+        self.explorer = None
+        self.explore_stat = None
+        self.explore_v = 0.0
+        self.explore_w = 0.0
+
         # Live view state
         self.view_name = None
         self.view_scroll = 0
@@ -740,8 +802,20 @@ class DeviceMenu:
         self.steer_w = 0.0
         self.steer_dir = 0
 
+    def _stop_explore(self):
+        if self.explorer is not None:
+            self.hw.motion_stop()
+            cfg_fn = getattr(self.hw, "configure_explore_sensors", None)
+            if cfg_fn is not None:
+                cfg_fn(False)
+            self.explorer = None
+            self.explore_stat = None
+            self.explore_v = 0.0
+            self.explore_w = 0.0
+
     def _close_to_status(self):
         self._disarm_steer()
+        self._stop_explore()
         self.screen = "status"
         self.status_page = 0
         self.menu_section = None
@@ -751,6 +825,7 @@ class DeviceMenu:
 
     def _open_menu(self, section=None):
         self._disarm_steer()
+        self._stop_explore()
         self.screen = "menu"
         self.menu_section = section
         self.cursor = 0
@@ -789,6 +864,7 @@ class DeviceMenu:
             mode_tag = {"MANUAL": "MAN", "GAMEPAD": "PAD", "EXPLORE": "EXP", "SAFELOCK": "LCK"}.get(self.op_mode, "MAN")
             return [
                 ("act_steer", "STEER", "drive", "%d%%" % self.speed_cap),
+                ("act_explore", "EXPLORE", "test", "RUN" if self.explorer is not None else "GO"),
                 ("set_op_mode", "OP MODE", "drive", mode_tag),
                 ("set_speed", "SPEED", "drive", "%d%%" % self.speed_cap),
                 ("act_stop_now", "STOP ALL", "alert", "!"),
@@ -881,6 +957,16 @@ class DeviceMenu:
             self.steer_v = 0.0
             self.steer_w = 0.0
             self._sync_panel_gate()
+        elif item_id == "act_explore":
+            if self.op_mode == "SAFELOCK":
+                self.events.push(t_ms, "amber", "SAFE LOCKED", "CHANGE MODE", "alert")
+                return
+            owner = st.get("owner", 0)
+            if owner not in (0, 2) or st.get("pad_armed") or st.get("chassis") == "off":
+                why = "CHASSIS OFF" if st.get("chassis") == "off" else "OTHER OWNER"
+                self.events.push(t_ms, "amber", "CANNOT START", why, "alert")
+                return
+            self._open_confirm("start_explore", "START EXPLORE?", ("AUTO ROOM MAP.", "KEEP CLEAR!"), hold_ms=0)
         elif item_id == "set_op_mode":
             step = lr_delta if lr_delta else 1
             idx = (OP_MODES.index(self.op_mode) + step) % len(OP_MODES)
@@ -1042,6 +1128,39 @@ class DeviceMenu:
             self.events.push(t_ms, "cyan", "STARTING BT", "REBOOTING...", "pad")
             self.hw.system_reset(1)
             self._close_to_status()
+        elif aid == "start_explore":
+            self._start_explore(t_ms)
+
+    def _start_explore(self, t_ms):
+        """Arm safely and launch cooperative MuJoCo-tuned room-first active exploration."""
+        try:
+            import explore as _explore_mod
+        except ImportError:
+            try:
+                from firmware.core import explore as _explore_mod
+            except ImportError:
+                self.events.push(t_ms, "red", "NO EXPLORE", "INSTALL FW", "alert")
+                self._open_menu("drive")
+                return
+        cfg_fn = getattr(self.hw, "configure_explore_sensors", None)
+        if cfg_fn is not None:
+            cfg_fn(True)
+        if not self.hw.motion_arm():
+            if cfg_fn is not None:
+                cfg_fn(False)
+            self.events.push(t_ms, "red", "ARM REFUSED", "CHECK STATE", "alert")
+            self._open_menu("drive")
+            return
+        sens_fn = getattr(self.hw, "read_explore_sensors", None)
+        s0 = sens_fn() if sens_fn is not None else {"x": 0.0, "y": 0.0}
+        self.explorer = _explore_mod.SafeActiveExplorer(origin_xy=(s0.get("x", 0.0), s0.get("y", 0.0)))
+        self.explore_stat = self.explorer.status_dict()
+        self.explore_v = 0.0
+        self.explore_w = 0.0
+        self.op_mode = "EXPLORE"
+        self.screen = "explore"
+        self._sync_panel_gate()
+        self.events.push(t_ms, "green", "EXPLORE ON", "B/MID TO STOP", "test")
 
     def step(self, t_ms, st, buttons=None):
         """Process 8-button input + event watcher at `t_ms`; returns True if UI/motion state changed."""
@@ -1056,8 +1175,9 @@ class DeviceMenu:
         if (held & BTN_HOME) and self._home_press_ms is not None and not self._home_long_fired:
             if t_ms - self._home_press_ms >= _HOME_LONG_MS:
                 self._home_long_fired = True
-                if self.steer_armed or st.get("driving") or st.get("owner", 0) != 0:
+                if self.steer_armed or self.explorer is not None or st.get("driving") or st.get("owner", 0) != 0:
                     self._disarm_steer()
+                    self._stop_explore()
                     self.hw.motion_stop()
                     self.events.push(t_ms, "red", "E-STOP", "HOME HELD", "alert")
                 else:
@@ -1142,7 +1262,62 @@ class DeviceMenu:
                 return True
             return False
 
+        # ---- Screen: EXPLORE LIVE (Autonomous safe room-first exploration + overhang recovery)
+        if self.screen == "explore":
+            # Instant emergency stop on B, MID, or HOME
+            if pressed & (BTN_B | BTN_MID):
+                self._stop_explore()
+                self.events.push(t_ms, "amber", "EXPLORE STOP", "DISARMED", "alert")
+                self._close_to_status()
+                return True
+            owner = st.get("owner", 0)
+            stop_code = st.get("stop", 0)
+            foreign = owner not in (0, 2) or st.get("pad_armed") or st.get("chassis") == "off"
+            hard_fault = stop_code in (3, 4, 8, 9, 11)
+            if self.explorer is None or foreign or hard_fault:
+                self._stop_explore()
+                self.events.push(t_ms, "red", "EXPLORE HALT", "SAFETY STOP", "alert")
+                self._close_to_status()
+                return True
+            sens_fn = getattr(self.hw, "read_explore_sensors", None)
+            s = sens_fn() if sens_fn is not None else {}
+            v, w, estat = self.explorer.step(
+                t_ms / 1000.0,
+                s.get("x", 0.0), s.get("y", 0.0), s.get("yaw", 0.0),
+                sonar_m=s.get("sonar_m"),
+                pitch_deg=s.get("pitch_deg", 0.0),
+                roll_deg=s.get("roll_deg", 0.0),
+                pitch_rate_dps=s.get("pitch_rate_dps", 0.0),
+                edge_blocked=bool(s.get("edge_blocked")),
+                stop_reason=int(s.get("stop_reason", 0)),
+                bump_seq=int(s.get("bump_seq", 0)),
+                bump_kind=s.get("bump_kind", ""),
+                stuck=bool(s.get("stuck")),
+            )
+            self.explore_stat = estat
+            self.explore_v = v
+            self.explore_w = w
+            ph = estat.get("phase", "")
+            if ph == "DONE":
+                self._stop_explore()
+                self.events.push(t_ms, "green", "EXPLORE DONE", "R%d MAPPED" % estat.get("room_id", 1), "ok")
+                self._close_to_status()
+                return True
+            if ph == "FAULT":
+                self._stop_explore()
+                self.events.push(t_ms, "red", "OVERHANG HALT", "CHECK ROBOT", "alert")
+                self._close_to_status()
+                return True
+            self.hw.motion_drive(v, w, _STEER_LEASE_MS)
+            return True
+
         # ---- Screen: STEER LIVE (Dead-man safe joystick control via native_motion authority + 250 ms lease)
+        if self.screen == "explore":
+            es = self.explore_stat or {}
+            r_m = self.hw.read_sonar_m()
+            r_cm = None if r_m is None else int(r_m * 100)
+            return ("explore", es.get("phase"), es.get("room_id"), es.get("free_cells", 0) // 4,
+                    es.get("overhang_events", 0), r_cm, t_key)
         if self.screen == "steer":
             # Immediate STOP & disarm on B
             if pressed & BTN_B:
@@ -1261,6 +1436,12 @@ class DeviceMenu:
             return ("menu", self.menu_section, self.cursor, self.scroll, self.op_mode,
                     self.speed_cap, self.led_bright, bool(st.get("pad_mode")),
                     bool(st.get("pad_connected")), st.get("pair_s"), len(self.events.history), t_key)
+        if self.screen == "explore":
+            es = self.explore_stat or {}
+            r_m = self.hw.read_sonar_m()
+            r_cm = None if r_m is None else int(r_m * 100)
+            return ("explore", es.get("phase"), es.get("room_id"), es.get("free_cells", 0) // 4,
+                    es.get("overhang_events", 0), r_cm, t_key)
         if self.screen == "steer":
             r_m = self.hw.read_sonar_m()
             r_cm = None if r_m is None else int(r_m * 100)
@@ -1344,6 +1525,8 @@ class DeviceMenu:
 
         if self.screen == "menu":
             self._render_menu(canvas, sd, st)
+        elif self.screen == "explore":
+            self._render_explore(canvas, sd, st)
         elif self.screen == "steer":
             self._render_steer(canvas, sd, st)
         elif self.screen == "view":
@@ -1403,6 +1586,35 @@ class DeviceMenu:
             canvas.rect(WIDTH - 3, thumb_y, 2, thumb_h, sd.CORAL)
 
         self._draw_footer(canvas, sd, "A:OK B:BK H:HOME")
+
+    def _render_explore(self, canvas, sd, st):
+        canvas.clear(sd.BLACK)
+        es = self.explore_stat or {}
+        ph = str(es.get("phase", "SWEEP"))
+        rid = int(es.get("room_id", 1))
+        self._draw_header(canvas, sd, "EXPLORE", "test", "R%d" % rid)
+
+        pcol = sd.RED if ph == "RECOVER" else (sd.GOLD if ph == "DOORWAY" else (sd.CYAN if ph == "SWEEP" else sd.GREEN))
+        canvas.rect(4, 22, WIDTH - 8, 15, pcol)
+        fg = sd.BLACK if pcol in (sd.GOLD, sd.AMBER, sd.CYAN) else sd.WHITE
+        canvas.text(ph[:12], (WIDTH - 8 * len(ph[:12])) // 2, 26, 1, fg)
+
+        canvas.text("ROOM : %d (OK %d)" % (rid, int(es.get("rooms_completed", 0))), 4, 42, 1, sd.WHITE)
+        canvas.text("MAP  : %d FREE" % int(es.get("free_cells", 0)), 4, 54, 1, sd.CYAN)
+        haz = int(es.get("overhang_events", 0))
+        canvas.text("EDGES: %d SAFE" % haz, 4, 66, 1, sd.CORAL if haz else sd.GREEN)
+        canvas.text("V:%+4d W:%+4d" % (int(round(self.explore_v * 1000)), int(round(self.explore_w * 57.3))), 4, 78, 1, sd.DIM)
+
+        r_m = self.hw.read_sonar_m()
+        if r_m is None:
+            canvas.text("SNR >3.0m", 4, 94, 1, sd.CYAN)
+            self._draw_bar(canvas, sd, 80, 93, 44, 10, 1.0, sd.CYAN)
+        else:
+            scol = sd.RED if r_m < 0.30 else (sd.AMBER if r_m < 0.70 else sd.GREEN)
+            canvas.text("SNR %3dcm" % int(r_m * 100), 4, 94, 1, scol)
+            self._draw_bar(canvas, sd, 80, 93, 44, 10, min(1.0, r_m / 3.0), scol)
+
+        self._draw_footer(canvas, sd, "B/MID/H: STOP!")
 
     def _render_steer(self, canvas, sd, st):
         canvas.clear(sd.BLACK)
