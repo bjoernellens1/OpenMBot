@@ -1244,7 +1244,7 @@ def _run():
                         leds.show(word)
                         last_led = None
 
-            can_draw = (sample_now or ui_changed or (menu is not None and menu.screen in ("steer", "view"))) and not standby and not panel_asleep
+            can_draw = (sample_now or ui_changed or (menu is not None and menu.screen in ("steer", "explore", "view"))) and not standby and not panel_asleep
             if can_draw:
                 if menu is not None:
                     cur_key = menu.render_key(st, t_rel_ms)

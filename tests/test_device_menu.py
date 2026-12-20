@@ -436,3 +436,78 @@ def test_menu_bluetooth_activate_deactivate_reboot_and_idle_toast():
     assert ("system_reset", 1) in hw_wr.calls
 
 
+def test_explore_menu_flow_confirm_overhang_recovery_and_instant_stop():
+    dm = preview.load_device_menu()
+    sd = preview.load_status_display()
+
+    class ExploreBackend(FakeBackend):
+        def __init__(self):
+            super().__init__()
+            self.explore_fast = False
+            self.sensor_state = {
+                "x": 0.0, "y": 0.0, "yaw": 0.0, "sonar_m": 1.4,
+                "pitch_deg": 0.0, "roll_deg": 0.0, "pitch_rate_dps": 0.0,
+                "edge_blocked": False, "stop_reason": 0,
+                "bump_seq": 0, "bump_kind": "", "stuck": False,
+            }
+
+        def configure_explore_sensors(self, fast=True):
+            self.explore_fast = bool(fast)
+            self.calls.append(("configure_explore_sensors", self.explore_fast))
+            return True
+
+        def read_explore_sensors(self):
+            return dict(self.sensor_state)
+
+    hw = ExploreBackend()
+    menu = dm.DeviceMenu(hw)
+    st = {"owner": 0, "battery": 88}
+
+    # 1. SAFELOCK refuses EXPLORE
+    menu.op_mode = "SAFELOCK"
+    menu._open_menu("drive")
+    _tap(menu, 100, dm.BTN_DOWN, st)  # row 1 = EXPLORE
+    _tap(menu, 150, dm.BTN_A, st)
+    assert menu.screen == "menu" and menu.explorer is None
+    assert menu.events.active_toast(180)[2] == "SAFE LOCKED"
+
+    # 2. Foreign owner (Link TCP owner=3) refuses EXPLORE
+    menu.op_mode = "MANUAL"
+    _tap(menu, 200, dm.BTN_A, {"owner": 3})
+    assert menu.screen == "menu" and menu.explorer is None
+    assert menu.events.active_toast(220)[2] == "CANNOT START"
+
+    # 3. Clean start: DRIVE -> EXPLORE opens 1-tap safety confirm; A confirms & starts live explore
+    _tap(menu, 300, dm.BTN_A, st)
+    assert menu.screen == "confirm" and menu.confirm_id == "start_explore"
+    _tap(menu, 400, dm.BTN_A, st)
+    assert menu.screen == "explore"
+    assert menu.op_mode == "EXPLORE"
+    assert menu.explorer is not None
+    assert ("configure_explore_sensors", True) in hw.calls
+    assert ("motion_arm",) in hw.calls
+
+    # 4. Stepping live explore drives via 250 ms lease & renders retro explore LCD cleanly
+    menu.step(500, st, (0, 0, 0))
+    assert hw.last_drive is not None and hw.last_drive[2] == 250
+    canvas = sd.Canvas()
+    menu.render(canvas, sd, st, 500)
+    assert canvas.dirty_band() is not None
+
+    # 5. Overhang trigger -> explorer enters RECOVER and brakes immediately
+    hw.sensor_state["edge_blocked"] = True
+    hw.sensor_state["pitch_deg"] = -4.2
+    menu.step(550, st, (0, 0, 0))
+    assert menu.explore_stat["phase"] == "RECOVER"
+    assert menu.explore_stat["overhang_events"] == 1
+    assert hw.last_drive[:2] == (0.0, 0.0)
+
+    # 6. Pressing B (or MID) immediately stops motion, restores sensors, and returns to status
+    _tap(menu, 650, dm.BTN_B, st)
+    assert menu.screen == "status"
+    assert menu.explorer is None
+    assert ("motion_stop",) in hw.calls
+    assert ("configure_explore_sensors", False) in hw.calls
+
+
+
