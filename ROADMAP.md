@@ -198,6 +198,16 @@ Adaptive fusion is a core architectural and research target, not an additional a
 
 Use [Core's estimator contract](docs/CORE.md#one-authoritative-multisensor-state-estimate) as the sole detailed design, and the [C5 replay evidence](docs/ODOMETRY-QUALIFICATION.md) as the benchmark baseline. Follow MAVLink 2 migration (#132, #134) and the shared digital twin (#133) using one native state, not new wire formats, renderers or estimators. Keep mode changes and confidence visible; a 6DoF output does not imply observable unconstrained 3D position. Promote the adaptive estimator only after the physical baseline and held-out comparisons; retain the simpler fallback where useful.
 
+## Uncertainty-aware sparse mapping and teleop visualization (follow-up)
+
+Extend the existing sparse-sensing SLAM and 3D teleop mapping work in #134 and the C5 follow-up queue #127, after their relevant slices land; no new milestone, map stack or viewer. Reuse the current sparse occupancy/TSDF blocks, hit evidence, snapshot/diff stream and instanced teleop wall renderer. See the [map visualization contract](docs/ARCHITECTURE.md#uncertainty-aware-map-visualization).
+
+1. **Viewer-first:** represent uncertain occupied hypotheses as tall, coarse, translucent volumes; increasingly well-constrained occupied evidence becomes shorter, narrower/more defined and more opaque/solid. Keep unknown, free, provisional and confirmed distinct. Provide a legend and separate colour modes for uncertainty and accepted independent hit count; retain distance colouring as an option. No artificial Z allocation or firmware compute.
+2. **Evidence-driven visual resolution:** aggregate neighbouring uncertain cells in the existing block projection, split back to native cell resolution where independent viewpoints, pose quality and consistent evidence support detail. Use bounded dirty-block updates and the existing instance pool. Do not invent sub-cell precision or change safety/planner occupancy.
+3. **Optional storage refinement:** only if matched profiling shows benefit, evaluate bounded multiresolution tiles within the existing sparse map (coarse unknown/free and uncertain areas; finer supported boundaries). Preserve uncertainty and conservative occupancy through split/merge, deterministic replay, wire compatibility and map quality; no octree/second map or mandatory embedded port. Reuse the existing mapping quality tests and real/sim recordings.
+
+First acceptance is one live/replay demo in the existing teleop viewer with unchanged localization/occupancy outputs, clear visual semantics and measured incremental bytes, update cost and render frame time. No new sensor, dependency, transport or hardware qualification gate for presentation-only changes.
+
 ## Release gate
 
 - Required Host tests pass; relevant clean-install/demo and affected integration evidence.
@@ -215,7 +225,26 @@ Measure only a demonstrated bottleneck or a requirement: fresh sample age/rate, 
 
 ## Not in this release
 
-Full Blockly/browser IDE, mandatory micro-ROS (optional adapter is MAVLink stage M6), advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+[#145 OpenMBot Studio](https://github.com/bjoernellens1/OpenMBot/issues/145), mandatory micro-ROS (optional adapter is MAVLink stage M6), advanced SLAM, learned policies, MuJoCo digital twin, fleet management, broad accessory support and other robot families. Connected, additional board services and experiments progress after the physical Core milestone unless they remove a current blocker.
+
+### OpenMBot Studio — web programming (planned follow-up)
+
+Deliver a self-contained, original, offline-first web IDE after the relevant physical Core and Connected integration. Extend [ViperIDE](https://github.com/vshymanskyy/ViperIDE) (MIT) with upstream Google Blockly; keep a narrow, upstreamable adaptation in OpenMBot. Reuse its CodeMirror, xterm.js, diagnostics, project/file workflow, mpy-cross-wasm and offline/PWA features. Reuse the web teleop/PWA connection, telemetry, map and model from #134 as they land, plus the same SDK/Core, native authority, LittleFS and simulator. Use one device session; keep optional research visualization intact. No separate IDE repository, renderer, mandatory host installation, cloud compiler or new active release gate.
+
+- **Visual and text:** integrate upstream Blockly as a new mode in ViperIDE (not currently built in); direct independent Python and C/C++ generators, editable text projects, generated previews and explicit conversion to text. Reuse the editor and REPL; no Python-to-C transpiler, reverse conversion requirement, Blockly fork, or GPL IDE code import. Disable unnecessary analytics and cloud services.
+- **Runtime:** retain MicroPython for applications and maintenance/REPL; measure its actual memory and timing overhead and keep native acquisition, estimation and control independent. Use thin bindings to the canonical robot API. Native/Viper optimization and existing ViperIDE mpy-cross-wasm are optional; qualify deployed firmware compatibility.
+- **Native build target:** use [Espressif LLVM/Clang + LLD](https://github.com/espressif/llvm-project) `esp-22.1.4_20260825` as the primary WASM compiler/linker candidate, [Mokxi](https://mokxi.com/docs/compile) and [PCBKit](https://pcbkit.io/blog/esp32-compiler-in-a-browser-tab) as browser-build references, and [Espressif ELF Loader 2.1.0](https://components.espressif.com/components/espressif/elf_loader/versions/2.1.0/readme) as the primary standalone native loader candidate. Prefer redistributable upstream assets or a minimal reproducible recipe, lazy cached compiler and versioned small SDK; no full firmware compilation, remote compiler, bespoke loader or compiler fork. Original LX6 browser compilation has third-party simulation evidence; compatible dynamic modules and executable-memory budget on CyberPi are unverified. Keep native `.mpy` an optional later extension, not a second application backend. Browser connectivity on desktop and mobile must be demonstrated; Wi-Fi first, USB optional.
+- **Program lifecycle:** upload, list, rename, delete, run and stop persistent programs using the existing management path; select and play them locally with CyberPi controls even without the IDE. Reuse the native command authority and qualified stop/expiry, maintenance ownership, LittleFS persistence and existing recovery.
+
+| Order | Useful outcome |
+| --- | --- |
+| S1 | Timebox ViperIDE integration (existing management/session, editor, REPL and file manager); add upstream Blockly → MicroPython; real non-actuating run/stop and physical VM overhead check. |
+| S2 | Persistent programs, CyberPi selector and offline execution; reuse existing board/storage/recovery work. |
+| S3 | Official loader example, then browser Espressif LLVM → loader-compatible native ELF on physical CyberPi; record offline repeat, memory/timing and recovery. No firmware replacement per program. Does not block S1/S2. |
+| S4 | C/C++ editor, direct Blockly C/C++ generation, browser Compile & Run, save native programs, if S3 passes. |
+| S5 | Shared simulation, telemetry and examples; capability-gated localization/mapping/navigation blocks. |
+
+[#145](https://github.com/bjoernellens1/OpenMBot/issues/145) is the single Studio execution backlog (upstream evidence, licensing, feasibility conditions and short acceptance), linked to #61, #126, #132 and #134. The [architecture](docs/ARCHITECTURE.md) retains the native firmware and shared viewer contracts; the initial IDE does not require full mBlock compatibility.
 
 ### Deferred follow-up: sparse-sensing SLAM (noted 2026-12-15)
 

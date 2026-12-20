@@ -98,6 +98,14 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
             ${CMAKE_CURRENT_LIST_DIR}/recording.c)
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_HISTORY=1)
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_HISTORY=1)
+        # Edge / cliff guard (docs/EDGE.md): colour sensor, 6D pose and free fall stop the motion authority.
+        if(NOT "$ENV{OPENMBOT_EDGE}" STREQUAL "0")
+            target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_EDGE=1)
+            list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_EDGE=1)
+            target_sources(usermod_openmbot_core INTERFACE
+                ${CMAKE_CURRENT_LIST_DIR}/edge.c
+                ${CMAKE_CURRENT_LIST_DIR}/edge_logic.c)
+        endif()
     endif()
     # CyberPi I2C bus owner and LED PWM task (docs/LED.md); on by default for hardware.
     if(NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
@@ -120,7 +128,8 @@ if("$ENV{OPENMBOT_MOTION}" STREQUAL "1")
     if(NOT "$ENV{OPENMBOT_ESTIMATION}" STREQUAL "0" AND NOT "$ENV{OPENMBOT_BOARD_IO}" STREQUAL "0")
         target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_IMU=1)
         list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_IMU=1)
-        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/imu.c)
+        target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/drivers/imu.c
+            ${CMAKE_CURRENT_LIST_DIR}/stuck.c ${CMAKE_CURRENT_LIST_DIR}/stuck_logic.c)
     endif()
     # Power manager (docs/POWER.md): 100 ms policy loop applying ACTIVE/IDLE/STANDBY/DEEP.
     # On by default for the hardware profile; OPENMBOT_POWER=0 disables it.

@@ -90,9 +90,11 @@ Hold toolchain, clocks and power state, driver configuration, sensor inputs or r
 
 The current native motion authority checks the command lease, encoder freshness
 and watchdog at a 10 ms period. The acquisition task sends the shield wheel RPM
-setpoints at most every 20 ms, refreshes them after 75 ms and uses the independent
-150 ms shield expiry for bounded motion. The existing path exposes speed and
-stop commands. The shield owns its internal velocity loop. The documented stock
+setpoints at most every 20 ms and refreshes them after 75 ms. Each speed frame
+requests a 150 ms shield duration. Shield-only expiry remains to be measured with
+no subsequent stop frame. The UART owner retries a rejected stop write every
+20 ms or later and gives the pending stop priority over speed frames. The shield
+owns its internal velocity loop. The documented stock
 mBot2 power command does not establish access to the shield's PID gains,
 current feedback or an independent expiry in power mode.
 

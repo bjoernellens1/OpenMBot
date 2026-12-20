@@ -18,8 +18,14 @@
 #include "imu.h"
 #include "turn_logic.h"
 #endif
+#if OPENMBOT_MOTION && OPENMBOT_ESTIMATION && OPENMBOT_IMU
+#include "stuck.h"
+#endif
 #if OPENMBOT_HW
 #include "power_state.h"
+#endif
+#if OPENMBOT_EDGE
+#include "edge.h"
 #endif
 
 #define CONTROL_CORE 0
@@ -267,6 +273,11 @@ bool openmbot_motion_drive(motion_owner_t owner, int32_t linear, int32_t angular
             || lifetime == 0 || lifetime > MAX_LEASE_MS || (linear == 0 && angular == 0)) {
         return false;
     }
+    #if OPENMBOT_EDGE
+    if (!openmbot_edge_filter_drive(&linear, &angular)) {  // forward refused after an edge stop; reverse and turning stay
+        return false;
+    }
+    #endif
 
     #if OPENMBOT_MOTION
     float left_rpm, right_rpm;
@@ -367,6 +378,14 @@ static void control(void *arg) {
         int64_t now = esp_timer_get_time();
         uint32_t elapsed_us = now - last_us;
         last_us = now;
+        #if OPENMBOT_EDGE
+        const bool edge_stop = openmbot_edge_tick(now, c4_output_generation != 0, (int16_t)(c4_output_setpoint & 0xFFFF));
+        #endif
+        #if OPENMBOT_MOTION && OPENMBOT_ESTIMATION && OPENMBOT_IMU
+        const int stuck = openmbot_stuck_reaction(now);  // before the motion lock: it takes its own
+        #else
+        const int stuck = 0;
+        #endif
         portENTER_CRITICAL(&motion_lock);
         ++authority.ticks;
         if (elapsed_us > authority.max_period_us) {
@@ -378,10 +397,18 @@ static void control(void *arg) {
         motion_stop_t reason = MOTION_IDLE;
         if (authority.owner && chassis_off) {
             reason = MOTION_CHASSIS_OFF;  // the motor stage lost power: stop instead of waiting for a stall
+        #if OPENMBOT_EDGE
+        } else if (authority.owner && edge_stop) {
+            reason = MOTION_EDGE;  // a drop ahead, a nose dip or free fall (docs/EDGE.md)
+        #endif
         } else if (authority.owner && now >= authority.deadline_us) {
             reason = MOTION_EXPIRED;
         } else if (c4_output_generation) {
             reason = wheel_stop(wheels, now);
+            if (reason == MOTION_IDLE) {
+                // Wheels turn but the robot does not move (STUCK after the grace period) or hang in the air (LIFTED).
+                reason = stuck == 2 ? MOTION_LIFTED : (stuck == 1 ? MOTION_STUCK : MOTION_IDLE);
+            }
         }
         if (reason != MOTION_IDLE) {
             disarm_locked(reason);

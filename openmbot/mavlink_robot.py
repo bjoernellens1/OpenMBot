@@ -36,7 +36,8 @@ REASONS = ("ok", "unsigned", "bad parameters", "busy (another controller holds m
            "chassis is switched off", "battery critical", "slam not enabled", "unused", "slam map generation mismatch",
            "slam duplicate (already queued or applied)")
 STOP_REASONS = ("idle", "requested", "expired", "encoder stale", "wheel stalled", "session changed", "vm reset",
-                "maintenance", "watchdog", "link lost", "chassis off", "battery critical")
+                "maintenance", "watchdog", "link lost", "chassis off", "battery critical",
+                "stuck", "lifted", "edge")  # 12, 13: stuck/lifted (docs/STUCK.md); 14: edge guard (docs/EDGE.md)
 OWNER_NAMES = {0: "none", 1: "link usb", 2: "python", 3: "link tcp", 4: "gamepad", 5: "mavlink"}
 
 

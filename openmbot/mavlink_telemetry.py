@@ -37,7 +37,7 @@ POST_REASONS = ("none", "absent", "range", "wrong_id", "no_movement", "wrong_dir
 POST_OUTCOMES = ("none", "ok", "warn", "fail")
 POST_TRIGGERS = ("power_on", "install", "boot", "demand")
 STOP_REASONS = ("idle", "requested", "expired", "encoder_stale", "wheel_stalled", "session_changed",
-                "vm_reset", "maintenance", "watchdog_failure", "link_lost", "chassis_off", "battery_critical")
+                "vm_reset", "maintenance", "watchdog_failure", "link_lost", "chassis_off", "battery_critical", "stuck", "lifted")
 _NO_VOLTAGE = 0xFFFF
 
 
@@ -312,7 +312,7 @@ class MavlinkTelemetry:
         now = self._clock() if now is None else now
         tel = {"tilt": None, "imu_yaw": None, "gyro_z": None, "accel_x_g": None, "pose_t_us": None, "stream": None,
                "stream_age_s": self.stream_age(now), "yaw_gyro": None, "pose": None, "pose_source": None,
-               "battery_v": None, "colors": None, "colors_raw": None, "stop_reason": None, "stop_code": None,
+               "battery_v": None, "colors": None, "colors_raw": None, "stop_reason": None, "stuck": None, "stop_code": None,
                "led": None, "eyes": None, "screen_counter": None, "sound": None, "post": None, "power": None,
                "range_m": None, "range_device_ms": None, "mavlink": bool(self._latest)}
         tel["stream"] = self.stream_info(now)
@@ -365,6 +365,7 @@ class MavlinkTelemetry:
                 tel["color_light"] = int(state.quad_light)
                 # The four raw bytes are not mapped to colours yet: shown as grey levels, unverified.
                 tel["colors"] = [(v, v, v) for v in raw]
+            tel["stuck"] = "lifted" if state.flags & 64 else "stuck" if state.flags & 32 else "ok"
             code = state.stop_reason
             tel["stop_code"] = code
             tel["stop_reason"] = STOP_REASONS[code] if code < len(STOP_REASONS) else str(code)

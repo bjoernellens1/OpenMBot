@@ -166,8 +166,15 @@ int main(void) {
     printf("m_same_80ms %d\n", shield_motor_decide(&m, true, 12, 12, false, 205000));
     printf("m_same_after %d\n", shield_motor_decide(&m, true, 12, 12, false, 210000));
     printf("m_stop %d\n", shield_motor_decide(&m, false, 0, 0, true, 220000));
+    shield_motor_stop_sent(&m);
     printf("m_resume %d\n", shield_motor_decide(&m, true, 12, 12, false, 225000));
     printf("m_counts changed %u keepalive %u stops %u\n", m.sent_changed, m.sent_keepalive, m.stops);
+    printf("m_request_lost %d\n", shield_motor_decide(&m, false, 0, 0, false, 226000));
+    printf("m_failed_stop_blocks_speed %d\n", shield_motor_decide(&m, true, 12, 12, false, 240000));
+    printf("m_retry_has_priority %d\n", shield_motor_decide(&m, true, 12, 12, false, 246000));
+    shield_motor_stop_sent(&m);
+    printf("m_resume_after_stop %d\n", shield_motor_decide(&m, true, 12, 12, false, 247000));
+    printf("m_explicit_stop_has_priority %d\n", shield_motor_decide(&m, true, 12, 12, true, 248000));
 
     // Registry.
     drivers_reset();
@@ -308,6 +315,14 @@ def test_shield_motor_sends_on_change_plus_keepalive(lines):
     assert _get(lines, "m_stop") == "m_stop 2"
     assert _get(lines, "m_resume") == "m_resume 1"
     assert _get(lines, "m_counts") == "m_counts changed 3 keepalive 1 stops 1"
+
+
+def test_shield_motor_retries_failed_stop_before_admitting_speed(lines):
+    assert _get(lines, "m_request_lost") == "m_request_lost 2"
+    assert _get(lines, "m_failed_stop_blocks_speed") == "m_failed_stop_blocks_speed 0"
+    assert _get(lines, "m_retry_has_priority") == "m_retry_has_priority 2"
+    assert _get(lines, "m_resume_after_stop") == "m_resume_after_stop 1"
+    assert _get(lines, "m_explicit_stop_has_priority") == "m_explicit_stop_has_priority 2"
 
 
 def test_driver_registry(lines):
