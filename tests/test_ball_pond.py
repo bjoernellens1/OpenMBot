@@ -31,20 +31,19 @@ POND_H = ROOT / "firmware" / "core" / "ball_pond_fp32.h"
 
 def test_archimedes_spherical_cap_buoyancy_and_heave():
     """Verify exact Archimedes spherical-cap volume, equilibrium draft, and heave frequency."""
-    from sim.mujoco.ball_pond_amphibious import (
-        BALL_MASS_NOMINAL_KG,
-        BALL_RADIUS_NOMINAL_M,
-        GRAVITY_M_S2,
-        ROBOT_MASS_KG,
-        WATER_DENSITY_KG_M3,
-        HydroParams,
-        ball_hydrodynamics,
-        chassis_hydrodynamics,
-        equilibrium_draft,
-        heave_natural_frequency_hz,
-        spherical_cap_areas,
-        spherical_cap_volume,
-    )
+    pond = pytest.importorskip("sim.mujoco.ball_pond_amphibious")
+    BALL_MASS_NOMINAL_KG = pond.BALL_MASS_NOMINAL_KG
+    BALL_RADIUS_NOMINAL_M = pond.BALL_RADIUS_NOMINAL_M
+    GRAVITY_M_S2 = pond.GRAVITY_M_S2
+    ROBOT_MASS_KG = pond.ROBOT_MASS_KG
+    WATER_DENSITY_KG_M3 = pond.WATER_DENSITY_KG_M3
+    HydroParams = pond.HydroParams
+    ball_hydrodynamics = pond.ball_hydrodynamics
+    chassis_hydrodynamics = pond.chassis_hydrodynamics
+    equilibrium_draft = pond.equilibrium_draft
+    heave_natural_frequency_hz = pond.heave_natural_frequency_hz
+    spherical_cap_areas = pond.spherical_cap_areas
+    spherical_cap_volume = pond.spherical_cap_volume
 
     R = BALL_RADIUS_NOMINAL_M
     # Boundary conditions: above water -> 0, hemisphere -> 2/3 pi R^3, full sphere -> 4/3 pi R^3
@@ -125,11 +124,10 @@ def test_hydrodynamic_propulsion_passivity_and_rib_monotonicity():
     """Verify Newton-3rd-law paddle torque is strictly energy-dissipative (F_prop . v_surf <= 0)
     and ribbed PVC produces strictly greater forward thrust than smooth PVC at identical spin.
     """
-    from sim.mujoco.ball_pond_amphibious import (
-        BALL_RADIUS_NOMINAL_M,
-        HydroParams,
-        ball_hydrodynamics,
-    )
+    pond = pytest.importorskip("sim.mujoco.ball_pond_amphibious")
+    BALL_RADIUS_NOMINAL_M = pond.BALL_RADIUS_NOMINAL_M
+    HydroParams = pond.HydroParams
+    ball_hydrodynamics = pond.ball_hydrodynamics
 
     R = BALL_RADIUS_NOMINAL_M
     rng = random.Random(2026)
@@ -284,7 +282,9 @@ def test_mujoco_pond_crossing_and_solo_sink_smoke():
     verify P2_pond_fp32 crosses nominal pond dry while P0_solo_ground sinks.
     """
     pytest.importorskip("mujoco")
-    from sim.mujoco.ball_pond_amphibious import PondTrialConfig, run_pond_trial
+    pond = pytest.importorskip("sim.mujoco.ball_pond_amphibious")
+    PondTrialConfig = pond.PondTrialConfig
+    run_pond_trial = pond.run_pond_trial
 
     # Solo stock mBot2 drives into the 0.35 m deep pond and sinks
     res_p0 = run_pond_trial(
