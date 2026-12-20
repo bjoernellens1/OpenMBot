@@ -44,6 +44,9 @@
 #if OPENMBOT_ESTIMATION
 #include "estimation.h"
 #include "imu.h"
+#if OPENMBOT_IMU
+#include "stuck.h"
+#endif
 #endif
 #if OPENMBOT_SLAM
 #include "slam_feed.h"
@@ -56,6 +59,9 @@
 #endif
 #if OPENMBOT_HISTORY
 #include "history.h"
+#endif
+#if OPENMBOT_EDGE
+#include "edge.h"
 #endif
 #if OPENMBOT_HW
 #include "chassis_sense.h"
@@ -260,7 +266,7 @@ static void acquire(void *arg) {
         #if OPENMBOT_MOTION
         {
             // This task owns UART2: motor frames go out between sensor reads.
-            float left_rpm, right_rpm;
+            float left_rpm = 0.0f, right_rpm = 0.0f;
             bool stop;
             int64_t now_us = esp_timer_get_time();
             bool request = openmbot_motion_wheel_request(&left_rpm, &right_rpm, &stop, now_us);
@@ -277,8 +283,13 @@ static void acquire(void *arg) {
                 note_write(DRV_SHIELD_MOTOR, mbuild_write_motor(frame, length), now_us);
             } else if (action == SHIELD_MOTOR_SEND_STOP) {
                 size_t length = mbuild_frame_car_stop(frame);
-                note_write(DRV_SHIELD_MOTOR, mbuild_write_motor(frame, length), now_us);
-                mbuild_write_motor(frame, length);
+                bool first = mbuild_write_motor(frame, length);
+                bool second = mbuild_write_motor(frame, length);
+                bool sent = first || second;
+                note_write(DRV_SHIELD_MOTOR, sent, now_us);
+                if (sent) {
+                    shield_motor_stop_sent(&motor_driver);
+                }
             }
         }
         #endif
@@ -804,6 +815,27 @@ static mp_obj_t core_wom_threshold(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_wom_threshold_obj, 0, 1, core_wom_threshold);
 
+// stuck_policy([grace_ms[, enabled]]) -> (grace_ms, enabled): reaction of the motion authority to a STUCK
+// state (docs/STUCK.md). LIFTED always stops at once while enabled; enabled=False reports only.
+static mp_obj_t core_stuck_policy(size_t n_args, const mp_obj_t *args) {
+    stuck_policy_t p = openmbot_stuck_policy();
+    if (n_args > 0) {
+        mp_int_t grace = mp_obj_get_int(args[0]);
+        if (grace < 200 || grace > 10000) {
+            mp_raise_ValueError(MP_ERROR_TEXT("grace_ms must be 200..10000"));
+        }
+        p.grace_ms = (uint32_t)grace;
+    }
+    if (n_args > 1) {
+        p.enabled = mp_obj_is_true(args[1]);
+    }
+    openmbot_stuck_policy_set(p.grace_ms, p.enabled);
+    p = openmbot_stuck_policy();
+    mp_obj_t items[] = {mp_obj_new_int_from_uint(p.grace_ms), mp_obj_new_bool(p.enabled)};
+    return mp_obj_new_tuple(2, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_stuck_policy_obj, 0, 2, core_stuck_policy);
+
 // Bring-up IMU register probe. imu_hold(True) pauses the IMU task (no interleaved FIFO reads),
 // imu_reg(reg[, n]) reads n registers, imu_reg_write(reg, value) writes one, imu_hold(False)
 // resumes and reconfigures the chip.
@@ -1009,6 +1041,43 @@ static mp_obj_t core_color_sensor(void) {
     return mp_obj_new_tuple(MP_ARRAY_SIZE(fields), fields);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_color_sensor_obj, core_color_sensor);
+
+#if OPENMBOT_EDGE
+// edge_policy([enabled[, sensitivity]]) -> {'enabled', 'sensitivity'}: edge / cliff guard (docs/EDGE.md). Sensitivity
+// 0 low, 1 normal (default), 2 high. Without arguments it only reports.
+static mp_obj_t core_edge_policy(size_t n_args, const mp_obj_t *args) {
+    openmbot_edge_health_t e;
+    openmbot_edge_health(&e);
+    bool enabled = e.enabled;
+    int sensitivity = e.sensitivity;
+    if (n_args >= 1 && args[0] != mp_const_none) {
+        enabled = mp_obj_is_true(args[0]);
+    }
+    if (n_args >= 2 && args[1] != mp_const_none) {
+        sensitivity = mp_obj_get_int(args[1]);
+        if (sensitivity < 0 || sensitivity > 2) {
+            mp_raise_ValueError(MP_ERROR_TEXT("sensitivity 0..2"));
+        }
+    }
+    if (n_args >= 1) {
+        openmbot_edge_set_policy(enabled, (uint8_t)sensitivity);
+    }
+    mp_obj_t dict = mp_obj_new_dict(0);
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_enabled), mp_obj_new_bool(enabled));
+    mp_obj_dict_store(dict, MP_OBJ_NEW_QSTR(MP_QSTR_sensitivity), MP_OBJ_NEW_SMALL_INT(sensitivity));
+    return dict;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_edge_policy_obj, 0, 2, core_edge_policy);
+
+// edge_override([ms]): explicit override of the colour-sensor evidence and the forward block for ms (default
+// 2000, at most 5000; 0 cancels). Nose-dip and free-fall stops stay active.
+static mp_obj_t core_edge_override(size_t n_args, const mp_obj_t *args) {
+    const mp_int_t ms = n_args >= 1 ? mp_obj_get_int(args[0]) : 2000;
+    openmbot_edge_override(ms < 0 ? 0 : (uint32_t)ms);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_edge_override_obj, 0, 1, core_edge_override);
+#endif
 
 // report_mode(name, mode[, period_ms]): name 'ultrasonic' or 'quad_color'; mode 0 = polling only,
 // 1 = module pushes every period_ms (assumed mode byte, see mbuild_frames.h). Re-sent on the next pass.
@@ -1817,6 +1886,20 @@ static mp_obj_t core_health(void) {
     openmbot_fusion_t fusion = openmbot_fusion_read();
     STORE(MP_QSTR_imu_ok, mp_obj_new_bool(imu.ok));
     UINT(MP_QSTR_imu_who_am_i, imu.who_am_i);
+    {
+        // health()['motion']['stuck']: stuck / lifted detector (docs/STUCK.md)
+        const openmbot_stuck_t st = openmbot_stuck_read();
+        const stuck_policy_t policy = openmbot_stuck_policy();
+        mp_obj_t row = mp_obj_new_dict(0);
+        dict_put(row, "stuck", str_obj(stuck_state_name(st.state)));
+        dict_put(row, "evidence", mp_obj_new_int_from_uint(st.evidence));
+        dict_put(row, "conf", mp_obj_new_float(st.conf));
+        dict_put(row, "lift_conf", mp_obj_new_float(st.lift_conf));
+        dict_put(row, "transitions", mp_obj_new_int_from_uint(st.transitions));
+        dict_put(row, "grace_ms", mp_obj_new_int_from_uint(policy.grace_ms));
+        dict_put(row, "reaction", mp_obj_new_bool(policy.enabled));
+        dict_put(dict, "motion", row);
+    }
     #if OPENMBOT_MOTION || OPENMBOT_SIM_MOTION
     {
         uint32_t counts[16];
@@ -1917,6 +2000,34 @@ static mp_obj_t core_health(void) {
         dict_put(audio, "error", mp_obj_new_int(openmbot_audio_last_error()));
         dict_put(audio, "test", mp_obj_new_int(openmbot_audio_test_result()));
         STORE(MP_QSTR_audio, audio);
+    }
+    #endif
+    #if OPENMBOT_EDGE
+    {
+        // health()['motion']['edge']: the edge guard (docs/EDGE.md).
+        openmbot_edge_health_t e;
+        openmbot_edge_health(&e);
+        mp_obj_t edge = mp_obj_new_dict(0);
+        dict_put(edge, "enabled", mp_obj_new_bool(e.enabled));
+        dict_put(edge, "sensitivity", MP_OBJ_NEW_SMALL_INT(e.sensitivity));
+        dict_put(edge, "armed", mp_obj_new_bool(e.armed));
+        dict_put(edge, "blocked", mp_obj_new_bool(e.blocked));
+        dict_put(edge, "color_ok", mp_obj_new_bool(e.color_ok));
+        dict_put(edge, "override", mp_obj_new_bool(e.override_active));
+        dict_put(edge, "pre", mp_obj_new_int_from_uint(e.n_pre));
+        dict_put(edge, "at", mp_obj_new_int_from_uint(e.n_at));
+        dict_put(edge, "fall", mp_obj_new_int_from_uint(e.n_fall));
+        dict_put(edge, "last", MP_OBJ_NEW_SMALL_INT(e.last_event));  // 0 none, 1 pre, 2 at, 3 fall
+        const int64_t age_us = e.last_event_us != 0 ? esp_timer_get_time() - e.last_event_us : -1;
+        dict_put(edge, "last_age_ms", age_us < 0 ? mp_const_none : mp_obj_new_int_from_ll(age_us / 1000));
+        mp_obj_t base[4];
+        for (int i = 0; i < 4; ++i) {
+            base[i] = MP_OBJ_NEW_SMALL_INT(e.base[i]);
+        }
+        dict_put(edge, "baseline", mp_obj_new_tuple(4, base));
+        mp_obj_t motion = mp_obj_new_dict(0);
+        dict_put(motion, "edge", edge);
+        STORE(MP_QSTR_motion, motion);
     }
     #endif
     STORE(MP_QSTR_mem, mem_dict());
@@ -2129,6 +2240,7 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_imu_reg_write), MP_ROM_PTR(&core_imu_reg_write_obj) },
     { MP_ROM_QSTR(MP_QSTR_motion_event), MP_ROM_PTR(&core_motion_event_obj) },
     { MP_ROM_QSTR(MP_QSTR_wom_threshold), MP_ROM_PTR(&core_wom_threshold_obj) },
+    { MP_ROM_QSTR(MP_QSTR_stuck_policy), MP_ROM_PTR(&core_stuck_policy_obj) },
     #endif
     { MP_ROM_QSTR(MP_QSTR_mbuild_probe), MP_ROM_PTR(&core_mbuild_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_mbuild_enumerate), MP_ROM_PTR(&core_mbuild_enumerate_obj) },
@@ -2139,6 +2251,10 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_color_sensor), MP_ROM_PTR(&core_color_sensor_obj) },
     { MP_ROM_QSTR(MP_QSTR_color_light_brightness), MP_ROM_PTR(&core_color_light_brightness_obj) },
     { MP_ROM_QSTR(MP_QSTR_report_mode), MP_ROM_PTR(&core_report_mode_obj) },
+    #if OPENMBOT_EDGE
+    { MP_ROM_QSTR(MP_QSTR_edge_policy), MP_ROM_PTR(&core_edge_policy_obj) },
+    { MP_ROM_QSTR(MP_QSTR_edge_override), MP_ROM_PTR(&core_edge_override_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_drivers), MP_ROM_PTR(&core_drivers_obj) },
     { MP_ROM_QSTR(MP_QSTR_health), MP_ROM_PTR(&core_health_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&core_status_obj) },
