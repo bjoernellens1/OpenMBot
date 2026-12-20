@@ -111,7 +111,8 @@ def project_sonar(range_m, mount, axle_height, z, roll, pitch):
 class SparseMap:
     def __init__(self, resolution_m=0.04, truncation_m=0.08, beam_half_rad=BEAM_HALF_RAD,
                  carve_max_m=MAX_RANGE_M, l_occ=10.0, l_free=0.6, l_noecho=0.1, cap_occ=0.7, range_falloff_m=3.0, tol_m=0.03, tol_rel=0.01, free_k=1.0, sigma_div=4.0, hit_bearing_deg=1.5, occ_decay_per_s=0.0,
-                 free_decay_per_s=0.01, bucket_m=0.02):
+                 free_decay_per_s=0.01, bucket_m=0.02, occ_hit_min_dl=0.06, hit_gap_s=HIT_GAP_S,
+                 sectors_per_turn=None, gentle_damp=False):
         self.res, self.trunc = resolution_m, truncation_m
         self.beam_half, self.carve_max = beam_half_rad, carve_max_m
         self.l_occ, self.l_free, self.l_noecho, self.cap_occ = l_occ, l_free, l_noecho, cap_occ
@@ -120,12 +121,34 @@ class SparseMap:
         self.hit_bearing_rad = math.radians(hit_bearing_deg)
         self.occ_decay, self.free_decay = occ_decay_per_s, free_decay_per_s
         self.bucket_m = bucket_m
+        self.occ_hit_min_dl = occ_hit_min_dl
+        self.hit_gap_s = hit_gap_s
+        self.sectors_per_turn = sectors_per_turn
+        self.gentle_damp = gentle_damp
         self.blocks = {}      # (bx, by) -> [occ, sdf, w, rev, l, hits, last_hit_bearing, last_hit_distance]
         self.rev = 0
         self.epoch = 0
         self.dirty = set()
         self.updates = 0
         self._reset_state()
+
+    @classmethod
+    def tuned(cls, resolution_m=0.04, **overrides):
+        """High-precision, outlier-resistant sonar profile (sharper occupied core, stronger full-cone free carving, 40 ms gate)."""
+        cfg = dict(
+            resolution_m=resolution_m,
+            sigma_div=5.5,
+            l_free=1.05,
+            cap_occ=0.85,
+            range_falloff_m=1.6,
+            hit_bearing_deg=2.0,
+            occ_hit_min_dl=0.12,
+            hit_gap_s=0.04,
+            sectors_per_turn=24,
+            gentle_damp=True,
+        )
+        cfg.update(overrides)
+        return cls(**cfg)
 
     def _reset_state(self):
         self._bucket_pose = None
@@ -170,15 +193,33 @@ class SparseMap:
         return 1.0 / (1.0 + math.exp(-float(block[4][(cy % BLOCK) * BLOCK + (cx % BLOCK)])))
 
     # -- filtered front end ------------------------------------------------------------------------
+    @staticmethod
+    def _sanitize_range(range_m):
+        if range_m is None:
+            return None
+        try:
+            v = float(range_m)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(v) or v < MIN_RANGE_M or v > MAX_RANGE_M + 1.0:
+            return None
+        return v
+
     def add_sample(self, t, sx, sy, yaw, range_m, pivot=None):
-        """Use a median for nearby views and integrate new directions at their own timestamps."""
+        """Use a Hampel/median filter for nearby views and guard turning/gap jumps against isolated spikes."""
+        range_m = self._sanitize_range(range_m)
         sample = (t, sx, sy, yaw, range_m, pivot)
         if self._pending:
-            previous_t, _, _, previous_yaw, _, _ = self._pending[-1]
+            previous_t, _, _, previous_yaw, prev_r, _ = self._pending[-1]
             if t - previous_t > 0.25 or abs(math.remainder(yaw - previous_yaw, math.tau)) > self.beam_half / 2:
                 self._pending.clear()
                 self._pending.append(sample)
-                return self.integrate(sx, sy, yaw, range_m, t=t, pivot=pivot) if range_m is not None else 0
+                # Guard against isolated short crosstalk/ringing spikes (< 0.35 m) bypassing the filter during turns.
+                if range_m is None:
+                    return 0
+                if range_m < 0.35 and (prev_r is None or abs(range_m - prev_r) > 0.60):
+                    return 0
+                return self.integrate(sx, sy, yaw, range_m, t=t, pivot=pivot)
         self._pending.append(sample)
         if len(self._pending) < 3:
             return 0
@@ -195,21 +236,22 @@ class SparseMap:
     def integrate(self, sx, sy, yaw, range_m, t=None, pivot=None):
         """One sonar sample from (sx, sy) heading yaw. range_m None = no echo (light free-space
         carving only, never creates occupied cells). t (s) enables the independent-hit rule and the
-        100 ms rate gate for a stationary robot. pivot (x, y) is the body reference point used to tell
+        rate gate for a stationary robot. pivot (x, y) is the body reference point used to tell
         a new viewpoint from turning on the spot (default: the sensor itself)."""
+        range_m = self._sanitize_range(range_m)
         pose = (sx, sy) if pivot is None else tuple(pivot)
         bp = self._bucket_pose
         # A new heading covers new cells. A new chassis position can also confirm previously seen cells.
         if bp is None or math.hypot(pose[0] - bp[0], pose[1] - bp[1]) > self.bucket_m:
             self._bucket_pose = pose
             self._view_counts.clear()
-        sectors = max(1, round(math.pi / self.beam_half))
+        sectors = self.sectors_per_turn if self.sectors_per_turn is not None else max(1, round(math.pi / self.beam_half))
         sector = round(yaw * sectors / math.tau) % sectors
         n_rep, last_t = self._view_counts.get(sector, (0, -math.inf))
-        if t is not None and t - last_t < HIT_GAP_S:
+        if t is not None and t - last_t < self.hit_gap_s:
             return 0
         self._view_counts[sector] = n_rep + 1, t if t is not None else last_t
-        damp = 1.0 / (n_rep + 1) ** 2
+        damp = (1.0 / (1.0 + 0.5 * n_rep)) if self.gentle_damp else (1.0 / (n_rep + 1) ** 2)
 
         hit = range_m is not None
         res, half, trunc = self.res, self.beam_half, self.trunc
@@ -277,7 +319,7 @@ class SparseMap:
             i = li[sel]
             lg = block[4]
             lg[i] = np.clip(lg[i] + dl[sel], -L_CLAMP, L_CLAMP)
-            occ_here = occ_mask[sel] & (dl[sel] > 0.02)
+            occ_here = occ_mask[sel] & (dl[sel] > self.occ_hit_min_dl)
             if occ_here.any():
                 j = i[occ_here]
                 # Use the chassis pivot. Moving the sensor by pivoting on the spot is not a new viewpoint.

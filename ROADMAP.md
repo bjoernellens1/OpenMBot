@@ -116,6 +116,58 @@ After physical Core works, add explicitly enabled F3/mBlock connection and thin 
 
 Keep one deterministic world model and SDK. Fast simulation for daily tests, QEMU for actual firmware/UART2 and recovery, real hardware for physical behavior and timing. QEMU UART2 works; the ESP Emulator UART2 gap remains. Reuse the current witnesses. Defer advanced 3D, browser MCU emulation and rich accessories until needed. After physical Core, add one optional host-side [digital twin dashboard](docs/ARCHITECTURE.md#digital-twin-live-emulated-simulated-and-replayed) using an existing browser viewer, standard ROS message schemas and one URDF. A small optional no-ROS adapter and the existing ROS driver share data conversion, model and layout; comprehensive Gazebo simulation is a research extension. No custom renderer, duplicate frontend, new active milestone or research dependencies for ordinary users.
 
+### Deferred simulation research — OpenMBot Ball Balance
+
+[Ball Balance feasibility (#151)](https://github.com/bjoernellens1/OpenMBot/issues/151)
+asks whether the stock mBot2 can balance and steer on a freely rolling sphere
+using its two drive wheels, encoders, passive front caster and onboard IMU.
+The sphere is the only added object. Reuse the Gazebo bench, shared geometry,
+[502.123 g mass reconstruction](docs/ROBOT-MODEL.md#stock-mass-and-inertia-estimates),
+motor dynamics and MuJoCo locomotion code from
+[#144](https://github.com/bjoernellens1/OpenMBot/pull/144). This is a
+simulation-only experiment outside the physical Core milestone.
+
+Use the [existing MuJoCo experiments](sim/mujoco/README.md#inflatable-sphere)
+as the baseline. B0–B3 cover free contact and motor pulses, equilibrium,
+sensing and controllability, then classical balance, steering and stopping.
+Keep the 600 mm profile, static launch, moving release and continuous course
+as regression cases. Current contact softness is a proxy for inflation.
+Reuse the stock motor limits, sampled estimator, seeded replay, scoring and
+parallel workers. Keep reverse travel separate from sonar-forward tracking.
+
+**B4 — Robust recovery and steering.** Work in this order under #151.
+
+1. **Ball physics.** Extend the existing load and drop tests with rolling
+   decay, resting orientation and off-centre loading across inflation states.
+   Fit pressure-dependent indentation, rebound and hysteresis to available
+   measurements. Mark unmeasured ranges as hypotheses. Add body-fixed ribs,
+   seams, asphericity and valve imbalance separately. Compare against smooth
+   and symmetric controls. Check timestep sensitivity and energy balance.
+   Use a pressurized shell reference on selected cases only if the fast model
+   misses coupled deformation or changes controller rankings.
+2. **Placement and release.** Let the free ball settle under gravity, lower
+   the robot, then unload the simulated hand. Vary offset, heading, release
+   duration, residual motion and controller delay. Log support work and verify
+   zero assistance after release. Pair motors-off, open-loop replay and
+   feedback from the same state. Score capture, drift and failure direction.
+3. **Domain randomization.** Sample coherent ball instances linking pressure,
+   shape, inertia, compliance and contact losses. Vary floor slope and grip,
+   caster drag, motor asymmetry, latency, IMU drift and encoder errors.
+   Hold out whole ball instances and release and disturbance sequences.
+   Compare on matched seeds and motor limits, including pushes during turns.
+4. **MAP-Elites.** Seed a small archive with existing launch and recovery
+   controllers. Bin by accumulated yaw and wheel reversals. Select within
+   each bin by capture, sustained support, signed progress, heading, speed
+   tracking and quiet stops. Allow transient lean and rocking. Compare with
+   existing search at equal rollout budgets. Report coverage and worst-case
+   failures. Replay finalists with finer steps and varied contact settings.
+
+**B5 — Distill to autonomous original ESP32 execution after repeatable recovery and course results.** Freeze reproducible teachers and per-task tolerances. Compare compact MLP/recurrent students, symbolic regression into bounded feedback laws, and classical or specialist controllers. Retrain sensor-group and joint ablations, shorten observation history and test reduced sampling rates; use only timestamped onboard signals and commands at deployment (no truth pose, contact loads or external computation). Separately simplify training physics while retaining detailed evaluation. Use closed-loop student rollouts and recovery-state data, not imitation error alone.
+
+Target the original CyberPi ESP32 LX6 with fixed-size native C FP32 inference, existing acquisition/estimator and managed motor authority; no mandatory ML runtime, Wi-Fi or additional sensors. Preserve the 50 Hz motor interface and 23% duty cap for matched tests; explore higher internal rates only if measured useful. Provisional policy budgets: p99 inference under 1 ms, under 16 KiB parameter storage, under 8 KiB working RAM, under 5% of one core at 50 Hz. Measure actual board cycles, p99/max latency, stack/heap, flash delta and missed deadlines under representative concurrent services using disarmed replay with chassis power off and motor outputs mocked. Quantize only if profiling warrants it.
+
+Compare teacher/student on matched detailed-physics held-out ball instances, placement, disturbances, tracking and quiet stops. Require recovery success loss at most 5 percentage points, no new critical failure modes or control deadline regressions, and predeclared tracking/drift tolerances; report uncertainty and worst-group outcomes. Reserve untouched final cases. Keep the smallest qualified policy; restore inputs or retain specialists when needed. Autonomous execution is a target, not a physical balance claim. No physical actuation or deployment authorization; any future powered trial requires separate approval and existing safety qualification.
+
 ## OpenMBot Core qualification
 
 [Core architecture](docs/CORE.md) defines the native runtime and detailed data/measurement contracts. Track the physical milestone in #61. Integrate ready work rather than create additional witnesses for its own sake.

@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from sim.gazebo.bench import measure_motion, place, window
-from openmbot.model.mbot2_spec import WHEEL_RADIUS_M, WHEEL_TRACK_M
+from openmbot.model.mbot2_spec import SONAR_TUBE_FRONT_X, WHEEL_RADIUS_M, WHEEL_TRACK_M
 
 
 # Values are body command linear speed in m/s, yaw rate in rad/s, and duration.
@@ -155,7 +155,7 @@ def run_limits(bench, surface, manoeuvre=None):
         results[name] = score_segment(data)
         if name == "wall_approach":
             # Use known world geometry for scoring only, beyond the feedback path.
-            results[name]["wall_clearance_m"] = round(1.50 - 0.1065 - max(p[0] for _, p in data["truth"]), 3)
+            results[name]["wall_clearance_m"] = round(1.50 - SONAR_TUBE_FRONT_X - max(p[0] for _, p in data["truth"]), 3)
         if data.get("controller"):
             results[name]["range_limits"] = sum(row[2].get("range_limited", False) for _, row in data["controller"])
     if surface == "office" and manoeuvre is None and (results["full_throttle"]["peak_abs_chassis_m_s"] < 0.65

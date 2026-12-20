@@ -18,12 +18,22 @@
 #define SLAM_FEED_BRACKET_US 150000        // largest pose gap a sonar sample may be interpolated across
 #define SLAM_FEED_SESSION_GAP_US 2000000   // no pose for this long (or time going backwards): new session, new map generation
 
-typedef enum { SLAM_FREC_SONAR = 0, SLAM_FREC_BEGIN, SLAM_FREC_END, SLAM_FREC_RESET } slam_feed_type_t;
+#ifndef SLAM_IMPACT_ENUM_DEFINED
+#define SLAM_IMPACT_ENUM_DEFINED
+enum {
+    SLAM_IMPACT_NONE = 0,
+    SLAM_IMPACT_INFLATE_ONLY = 1,  // external strike / sustained push: inflate pose covariance + sweep; NEVER add obstacle
+    SLAM_IMPACT_ADD_OBSTACLE = 2   // static obstacle hit: mild covariance inflate + deduplicated tactile obstacle
+};
+#endif
+
+typedef enum { SLAM_FREC_SONAR = 0, SLAM_FREC_BEGIN, SLAM_FREC_END, SLAM_FREC_RESET, SLAM_FREC_IMPACT } slam_feed_type_t;
 typedef struct {
-    uint64_t t_us;                         // device clock of the sonar sample (for SLAM_FREC_SONAR)
-    float x, y, z, q[4], range_m;          // interpolated pose at t_us (w, x, y, z), range (<= 0 / NaN = no echo)
+    uint64_t t_us;                         // device clock of the sonar/impact sample
+    float x, y, z, q[4], range_m;          // SONAR: pose + range_m; IMPACT: contact_xyz_m, q[0..1]=normal_xy, range_m=confidence
     uint16_t gen;                          // map generation (SLAM_FREC_RESET)
     uint8_t type;
+    uint8_t impact_action, bumper_zone, height_band;  // SLAM_FREC_IMPACT payload
 } slam_feed_rec_t;
 
 enum { SLAM_ACT_ENABLE = 1, SLAM_ACT_DISABLE = 2, SLAM_ACT_RESET = 3, SLAM_ACT_SWEEP_BEGIN = 4, SLAM_ACT_SWEEP_END = 5 };
@@ -39,6 +49,8 @@ uint16_t slam_ctl_generation(void);                              // requested ma
 void slam_feed_init(void);                                       // boot only, before any other call; disabled
 void slam_feed_pose(int64_t t_us, float x, float y, float z, const float q[4]);
 void slam_feed_sonar(int64_t t_us, float range_m);
+void slam_feed_impact(int64_t t_us, uint8_t impact_action, uint8_t bumper_zone, uint8_t height_band,
+                      float confidence, const float contact_xyz_m[3], const float normal_xy[2]);
 
 // ---- consumer side (the SLAM worker) ----
 int slam_feed_pop(slam_feed_rec_t *out);                         // 1 = record returned

@@ -26,6 +26,9 @@
 #if OPENMBOT_SLAM
 #include "slam_feed.h"
 #endif
+#if OPENMBOT_IMPACT_H0
+#include "virtual_bumper.h"
+#endif
 
 enum {
     WAIT_MS = 15,  // notification timeout; the old 10 ms poll cadence is only the fallback
@@ -341,6 +344,44 @@ static void attitude_pass(attitude_t *att, openmbot_imu_t *base, const openmbot_
     portENTER_CRITICAL(&lock);  // keep the position block the pair step owns
     memcpy(&published_attitude, &out, offsetof(openmbot_attitude_t, x_m));
     portEXIT_CRITICAL(&lock);
+    #if OPENMBOT_IMPACT_H0
+    {
+        const impact_h0_sample_t vb_sample = {
+            .accel_imu = {in.ax_g * ATT_G_MPS2, in.ay_g * ATT_G_MPS2, in.az_g * ATT_G_MPS2},
+            .gyro = {in.gx_rps, in.gy_rps, in.gz_rps},
+            .up = {
+                att->valid ? att->gx : 0.0f,
+                att->valid ? att->gy : 0.0f,
+                att->valid ? att->gz : 1.0f,
+            },
+            .cmd_v_mps = in.v_valid ? wheel->v_mps : 0.0f,
+            .cmd_w_rads = in.v_valid ? wheel->w_rps : 0.0f,
+            .wheel_v_mps = wheel->v_mps,
+            .wheel_w_rads = wheel->w_rps,
+            .acoustic_bands = {0.0f, 0.0f, 0.0f, 0.0f},
+            .imu_valid = 1u,
+            .encoder_valid = in.v_valid ? 1u : 0u,
+            /* Microphone acoustic stream awaits mid-Jan I2S calibration; kept explicitly masked. */
+            .mic_valid = 0u,
+            .map_valid = 0u,
+        };
+        virtual_bumper_event_t vb_ev;
+        if (openmbot_virtual_bumper_step((uint64_t)imu.sample_us, &vb_sample, &vb_ev)) {
+            #if OPENMBOT_SLAM
+            uint8_t slam_act = (uint8_t)SLAM_IMPACT_NONE;
+            if (vb_ev.slam_action == (uint8_t)IMPACT_SLAM_UPDATE_MAP_AND_UNCERTAINTY) {
+                slam_act = (uint8_t)SLAM_IMPACT_ADD_OBSTACLE;
+            } else if (vb_ev.slam_action == (uint8_t)IMPACT_SLAM_INFLATE_UNCERTAINTY) {
+                slam_act = (uint8_t)SLAM_IMPACT_INFLATE_ONLY;
+            }
+            if (slam_act != (uint8_t)SLAM_IMPACT_NONE) {
+                slam_feed_impact(imu.sample_us, slam_act, vb_ev.bumper_zone, vb_ev.height_band,
+                                 vb_ev.confidence, vb_ev.contact_xyz_m, vb_ev.contact_normal_xy);
+            }
+            #endif
+        }
+    }
+    #endif
 }
 #endif
 

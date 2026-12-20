@@ -176,6 +176,9 @@ class SimBackend:
         return SensorSample(s.left_encoder_rad, s.right_encoder_rad, s.range_m, time.monotonic(),
                             "host_receipt", device_time_us=stamp, range_device_time_us=stamp)
 
+    def reset_sim(self):
+        self.reset()
+
     def reset(self):
         with self._lock:
             self.arena.reset()
@@ -994,6 +997,8 @@ def state_of(teleop):
         "speed": teleop.speed, "turn": teleop.turn, "refusals": teleop.refusals,
         "rearms": getattr(teleop, "rearms", 0),
         "error": teleop.error, "mode": getattr(teleop.robot, "mode", "sim"),
+        "studio_sim": isinstance(teleop.robot, SimBackend),
+        "max_speed": T.MAX_SPEED, "max_turn": T.MAX_TURN,
         "robot_address": getattr(teleop.robot, "robot_address", None),
         "robot_generation": getattr(teleop.robot, "generation", 0),
         "robot_wake": getattr(teleop.robot, "wake_status", lambda: None)(),
@@ -1008,6 +1013,9 @@ def make_handler(teleop, token=None, hub=None, frames=None):
     slam_request = threading.Lock()
     page = (PAGE.replace("MAXS", str(T.MAX_SPEED)).replace("MAXT", str(T.MAX_TURN))
             .replace("WHEELR", str(_CAL.wheel_radius_m)).replace("WHEELT", str(_CAL.wheel_track_m)).encode())
+    viewer = page.replace(b'<script type="module" src="/static/ui.js"></script>', b'').replace(
+        b'</head>', b'<style>body>:not(#scene):not(#hud3d):not(#wm):not(script){display:none!important}'
+        b'#hud3d{top:8px}</style></head>')
     version = assets_version()
     mesh_files = sorted(MESHES.glob("*.glb"))
     mesh_version = hashlib.sha256()
@@ -1069,10 +1077,10 @@ def make_handler(teleop, token=None, hub=None, frames=None):
         def do_GET(self):
             url = urlparse(self.path)
             path = url.path
-            if path == "/":
+            if path in ("/", "/viewer"):
                 if not self._query_auth(url):
                     return self.reply(403, b"forbidden", "text/plain")
-                self.reply(200, page, "text/html; charset=utf-8")
+                self.reply(200, viewer if path == "/viewer" else page, "text/html; charset=utf-8")
             elif path.startswith("/static/"):
                 rel = path[len("/static/"):]
                 cache = "public, max-age=3600" if rel.startswith(("three/", "icons/")) else "no-cache"
@@ -1128,6 +1136,8 @@ def make_handler(teleop, token=None, hub=None, frames=None):
                 candidate = self.headers.get("X-Teleop-Token") or body.get("token")
                 if not self._auth(candidate):
                     return self.reply(403, b"forbidden", "text/plain")
+                if body.get("studio_sim") is True and not isinstance(teleop.robot, SimBackend):
+                    return self.reply(409, b'{"error":"Studio motion requires --sim-only"}', "application/json")
                 client = body.get("client_id")
                 if client is not None and (not isinstance(client, str) or not re.fullmatch(r"[a-f0-9]{32}", client)):
                     return self.reply(400, b"bad client id", "text/plain")
@@ -1449,6 +1459,8 @@ def main(argv=None):
                          "configured via --host or the key file, else sim); switchable in the page")
     ap.add_argument("--fake", "--sim", dest="fake", action="store_true",
                     help="alias for --mode sim (no robot connection needed)")
+    ap.add_argument("--sim-only", action="store_true",
+                    help="isolated simulator; no real backend or address switching (Studio programs)")
     ap.add_argument("--https", action="store_true",
                     help="serve HTTPS with a self-signed certificate (~/.config/openmbot/teleop-tls); "
                          "needed for installing the page as an app and for WebXR on a headset")
@@ -1475,6 +1487,8 @@ def main(argv=None):
             calibration = Calibration(**{"gyro_weight": _CAL.gyro_weight, **fields})
         except (OSError, ValueError, TypeError, AttributeError) as error:
             ap.error(f"Cannot load calibration: {error}")
+    if args.sim_only and (args.host or args.mode == "real" or args.mavlink_mirror):
+        ap.error("--sim-only cannot connect to a real robot")
     host_name = args.host or "10.42.0.230"
     from openmbot.mavlink_mirror import MavlinkMirror
     mirror = MavlinkMirror(args.mavlink_mirror) if args.mavlink_mirror else None
@@ -1491,11 +1505,14 @@ def main(argv=None):
         real.diagnostics = LinkDiagnostics(real, host=address)
         return real
 
-    real = real_factory(host_name)
-    configured = bool(args.host) or os.path.exists(os.path.expanduser(args.key))
-    mode = "sim" if args.fake else (args.mode or ("real" if configured else "sim"))
-    robot = ModeRobot(sim, real, mode, real_factory=real_factory)
-    diagnostics = ModeDiagnostics(robot, SimDiagnostics(sim), real.diagnostics)
+    if args.sim_only:
+        robot, diagnostics, mode = sim, SimDiagnostics(sim), "sim"
+    else:
+        real = real_factory(host_name)
+        configured = bool(args.host) or os.path.exists(os.path.expanduser(args.key))
+        mode = "sim" if args.fake else (args.mode or ("real" if configured else "sim"))
+        robot = ModeRobot(sim, real, mode, real_factory=real_factory)
+        diagnostics = ModeDiagnostics(robot, SimDiagnostics(sim), real.diagnostics)
     host, _, port = args.listen.rpartition(":")
     token = args.token or (None if host in LOOPBACK else new_token())
     context = tls_context() if args.https else None

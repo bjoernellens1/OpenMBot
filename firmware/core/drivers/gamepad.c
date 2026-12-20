@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
@@ -17,14 +18,22 @@
 #include <btstack_run_loop.h>
 #include <esp_coexist.h>
 #include <gap.h>
+#include <bt/uni_bt_service.h>
 #include <bt/uni_bt_setup.h>
 #include <uni.h>
 #include <uni_utils.h>
 
 #include "drivers.h"
+#if OPENMBOT_AUDIO
+#include "audio.h"
+#include "core_state.h"
+#endif
 #include "gamepad.h"
 #include "gamepad_logic.h"
 #include "motion.h"
+#if OPENMBOT_LINK_TCP
+#include "native_ota.h"
+#endif
 
 #define BT_TASK_STACK 8192
 #define BT_TASK_PRIORITY 4
@@ -40,11 +49,16 @@
 #define GAMEPAD_IDLE_OFF_MS 600000  // 10 min with the mode on and no controller connected
 #define NVS_NAMESPACE "openmbot"
 #define NVS_KEY_MODE "gpmode"
+enum { MODE_SAVED_OFF, MODE_SAVED_ON, MODE_SAVED_PAIR_ON_BOOT };
 
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_gamepad_t latest;   // guarded by state_lock
 static int64_t latest_us;           // guarded by state_lock
 static uint32_t drops;              // guarded by state_lock
+#if OPENMBOT_AUDIO
+static uint16_t skill_presses;      // report edges, consumed by the board task under state_lock
+static int64_t cue_us;              // board task update time, guarded by state_lock
+#endif
 static bool started;
 // Bluetooth memory release: with gamepad mode off at boot the controller is never started and its ~60 KB of
 // static DRAM (BTDM data/bss) is returned to the heap (internal RAM audit, docs/MEMORY.md). Gamepad mode set while
@@ -81,7 +95,16 @@ static uint32_t now_ms(void) {
 static void publish_mode(void) {
     portENTER_CRITICAL(&state_lock);
     latest.mode = machine.mode;
+    latest.speed_percent = machine.speed_percent;
+    latest.steering_sticks = machine.steering_sticks;
+    latest.lightbar_rgb = gp_lightbar_rgb(machine.mode);
     latest.connected = machine.mode != GP_DISCONNECTED;
+    #if OPENMBOT_AUDIO
+    if (!latest.connected) {
+        skill_presses = 0;
+        latest.cue = GAMEPAD_CUE_NONE;
+    }
+    #endif
     portEXIT_CRITICAL(&state_lock);
 }
 
@@ -115,11 +138,8 @@ static void update_lightbar(void) {
     if (active == NULL || active->report_parser.set_lightbar_color == NULL) {
         return;
     }
-    if (machine.mode == GP_ARMED) {
-        active->report_parser.set_lightbar_color(active, 0, 255, 0);
-    } else {
-        active->report_parser.set_lightbar_color(active, 255, 120, 0);
-    }
+    uint32_t color = gp_lightbar_rgb(machine.mode);
+    active->report_parser.set_lightbar_color(active, color >> 16, (color >> 8) & 0xff, color & 0xff);
     ds4_set_poll_rate();
 }
 
@@ -163,26 +183,41 @@ static void on_controller_data(uni_hid_device_t *d, uni_controller_t *ctl) {
     const uni_gamepad_t *gp = &ctl->gamepad;
     int64_t now_us = esp_timer_get_time();
     uint32_t t_ms = (uint32_t)(now_us / 1000);
+    #if OPENMBOT_AUDIO
+    const bool first_report = previous_report_us == 0;
+    #endif
     bool gap = previous_report_us != 0 && now_us - previous_report_us > GP_STALE_MS * 1000;
     previous_report_us = now_us;
 
     gp_mode_t before = machine.mode;
     gp_input_t in = {
         .now_ms = t_ms,
-        .ly = gp->axis_y, .rx = gp->axis_rx, .r2 = gp->throttle,
+        .lx = gp->axis_x, .ly = gp->axis_y, .rx = gp->axis_rx, .r2 = gp->throttle,
         .l1 = (gp->buttons & BUTTON_SHOULDER_L) != 0,
         .r1 = (gp->buttons & BUTTON_SHOULDER_R) != 0,
         .circle = (gp->buttons & BUTTON_B) != 0,
         .ps = (gp->misc_buttons & MISC_BUTTON_SYSTEM) != 0,
+        .speed_up = (gp->dpad & DPAD_UP) != 0,
+        .speed_down = (gp->dpad & DPAD_DOWN) != 0,
+        .one_stick = (gp->dpad & DPAD_LEFT) != 0,
+        .two_sticks = (gp->dpad & DPAD_RIGHT) != 0,
     };
     gp_output_t out = gp_step(&machine, &in);
     apply_output(&out);
 
     portENTER_CRITICAL(&state_lock);
     latest.mode = machine.mode;
+    latest.speed_percent = machine.speed_percent;
+    latest.steering_sticks = machine.steering_sticks;
+    latest.lightbar_rgb = gp_lightbar_rgb(machine.mode);
     latest.connected = true;
     latest.dpad = gp->dpad;
     latest.misc = gp->misc_buttons;
+    #if OPENMBOT_AUDIO
+    if (!first_report) {
+        skill_presses |= (gp->buttons & ~latest.buttons) & (BUTTON_A | BUTTON_X | BUTTON_Y);
+    }
+    #endif
     latest.buttons = gp->buttons;
     latest.lx = gp->axis_x;
     latest.ly = gp->axis_y;
@@ -303,13 +338,18 @@ static void set_pairing(void *context) {
     }
 }
 
-static void mode_save(void) {
+static bool save_mode_value(uint8_t value) {
     nvs_handle_t handle;
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
-        nvs_set_u8(handle, NVS_KEY_MODE, mode_on ? 1 : 0);
-        nvs_commit(handle);
-        nvs_close(handle);
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        return false;
     }
+    bool saved = nvs_set_u8(handle, NVS_KEY_MODE, value) == ESP_OK && nvs_commit(handle) == ESP_OK;
+    nvs_close(handle);
+    return saved;
+}
+
+static void mode_save(void) {
+    save_mode_value(mode_on ? MODE_SAVED_ON : MODE_SAVED_OFF);
 }
 
 // Gamepad mode off (BTstack thread): drop any controller, power the HCI off (the ESP VHCI transport
@@ -406,6 +446,8 @@ static void hci_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, ui
 static void platform_init(int argc, const char **argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
+    // The local USB API owns pairing and configuration. Keep the BLE service off.
+    uni_bt_service_set_enabled(false);
 }
 
 static void platform_on_init_complete(void) {
@@ -415,7 +457,9 @@ static void platform_on_init_complete(void) {
     uni_bt_allowlist_get_all(&addresses, &total);
     uni_bt_allowlist_set_enabled(total > 0);
     idle_since_us = esp_timer_get_time();
-    if (mode_on) {
+    if (pair_request) {
+        set_pairing(NULL);
+    } else if (mode_on) {
         apply_radio();
     } else {
         mode_power_off();  // default: Bluetooth off, Wi-Fi gets the whole radio
@@ -533,7 +577,10 @@ void openmbot_gamepad_start(void) {
         nvs_get_u8(handle, NVS_KEY_MODE, &stored);
         nvs_close(handle);
     }
-    mode_on = stored != 0;  // default off
+    mode_on = stored != MODE_SAVED_OFF;
+    // Consume the request before opening discovery. A reboot during pairing must return
+    // to the bonded-controller mode, never reopen pairing without a local request.
+    pair_request = stored == MODE_SAVED_PAIR_ON_BOOT && save_mode_value(MODE_SAVED_ON);
     drivers_set_present(DRV_GAMEPAD, false, 0, 0);
     if (!mode_on) {
         bt_released = esp_bt_controller_mem_release(ESP_BT_MODE_BTDM) == ESP_OK;
@@ -547,10 +594,11 @@ void openmbot_gamepad_start(void) {
 }
 
 // Gamepad mode requested while the Bluetooth memory is released: persist it, the next boot starts the controller.
-static void request_after_reboot(void) {
-    mode_on = true;
-    mode_save();
-    reboot_needed = true;
+static void request_after_reboot(bool pair) {
+    if (save_mode_value(pair ? MODE_SAVED_PAIR_ON_BOOT : MODE_SAVED_ON)) {
+        mode_on = true;
+        reboot_needed = true;
+    }
 }
 
 void openmbot_gamepad_pair(bool on) {
@@ -559,7 +607,7 @@ void openmbot_gamepad_pair(bool on) {
     }
     if (bt_released) {
         if (on) {
-            request_after_reboot();
+            request_after_reboot(true);
         }
         return;
     }
@@ -573,7 +621,7 @@ void openmbot_gamepad_mode_set(bool on) {
     }
     if (bt_released) {
         if (on) {
-            request_after_reboot();
+            request_after_reboot(false);
         }
         return;
     }
@@ -597,12 +645,129 @@ bool openmbot_gamepad_mode_get(void) {
     return mode_on;
 }
 
+#if OPENMBOT_AUDIO
+static void panel_feedback(void) {
+    static bool was_on, was_pairing, was_connected;
+    static uint8_t last_mode, last_speed, last_sticks;
+    const bool is_pairing = openmbot_gamepad_pairing_left_s() > 0;
+    openmbot_gamepad_t pad;
+    const bool connected = openmbot_gamepad_read(&pad);
+    portENTER_CRITICAL(&state_lock);
+    const uint16_t pressed = skill_presses;
+    skill_presses = 0;
+    portEXIT_CRITICAL(&state_lock);
+    if (is_pairing && !was_pairing) {
+        openmbot_audio_cue(520, 1050, 130, 35);
+    } else if (connected != was_connected) {
+        openmbot_audio_cue(connected ? 740 : 520, connected ? 1100 : 310, 100, 35);
+    } else if (!is_pairing && was_pairing) {
+        openmbot_audio_cue(550, 350, 100, 35);
+    } else if (connected && pad.mode != last_mode) {
+        const bool armed = pad.mode == GP_ARMED;
+        openmbot_audio_cue(armed ? 820 : 660, armed ? 1350 : 360, 110, 35);
+    } else if (connected && pad.speed_percent != last_speed) {
+        openmbot_audio_cue(350 + 6 * pad.speed_percent, 0, 65, 35);
+    } else if (connected && pad.steering_sticks != last_sticks) {
+        openmbot_audio_cue(720, 0, 75, 35);
+        if (pad.steering_sticks == GP_TWO_STICKS) {
+            openmbot_audio_cue(1100, 0, 75, 35);
+        }
+    } else if (mode_on != was_on) {
+        openmbot_audio_cue(mode_on ? 500 : 600, mode_on ? 800 : 340, 90, 35);
+    }
+    uint8_t cue = GAMEPAD_CUE_NONE;
+    if (connected && (pressed & BUTTON_X)) {
+        cue = GAMEPAD_CUE_HORN;
+        openmbot_audio_cue(680, 510, 210, 100);  // Square: horn
+    } else if (connected && (pressed & BUTTON_A)) {
+        cue = GAMEPAD_CUE_HELLO;
+        openmbot_audio_cue(600, 1250, 150, 35); // Cross: greeting
+    } else if (connected && (pressed & BUTTON_Y)) {
+        cue = GAMEPAD_CUE_SONAR;
+        core_sample_t sonar;
+        openmbot_core_snapshot(MBUILD_SONAR, 1, &sonar);
+        const int64_t now = esp_timer_get_time();
+        if (sonar.result == MBUILD_SAMPLE && sonar.receipt_us <= now && now - sonar.receipt_us <= 250000
+                && openmbot_core_sample_current(MBUILD_SONAR, &sonar, now)) {
+            const int32_t mm = sonar.wire_value;
+            const int32_t range = mm < 100 ? 100 : (mm > 1000 ? 1000 : mm);
+            openmbot_audio_cue(1300 - range, 0, 125, 35);  // Triangle: nearer objects sound higher
+        } else {
+            openmbot_audio_cue(350, 200, 125, 35);
+        }
+    }
+    if (cue != GAMEPAD_CUE_NONE) {
+        const int64_t now = esp_timer_get_time();
+        portENTER_CRITICAL(&state_lock);
+        if (latest.connected) {
+            latest.cue = cue;
+            cue_us = now;
+        }
+        portEXIT_CRITICAL(&state_lock);
+    }
+    was_on = mode_on;
+    was_pairing = is_pairing;
+    was_connected = connected;
+    last_mode = connected ? pad.mode : GP_DISCONNECTED;
+    last_speed = connected ? pad.speed_percent : 0;
+    last_sticks = connected ? pad.steering_sticks : 0;
+}
+#endif
+
+void openmbot_gamepad_panel(bool valid, uint8_t buttons, uint32_t now_ms) {
+    if (!started) {
+        return;
+    }
+    static gp_panel_t panel;
+    const gp_panel_action_t action = gp_panel_step(&panel, valid, buttons, now_ms);
+    openmbot_motion_status_t motion = openmbot_motion_status();
+    if (action != GP_PANEL_NONE && motion.owner == 0 && !motion.maintenance) {
+        if (action == GP_PANEL_OFF) {
+            openmbot_gamepad_mode_set(false);
+        } else if (bt_released) {
+            #if OPENMBOT_LINK_TCP
+            bool pending;
+            char label[OPENMBOT_OTA_LABEL_MAX + 1];
+            openmbot_ota_state(label, &pending);
+            if (pending) {
+                return;  // do not roll back an unconfirmed update
+            }
+            #endif
+            if (openmbot_motion_try_maintenance()) {
+                request_after_reboot(action == GP_PANEL_PAIR);
+                if (reboot_needed) {
+                    esp_restart();
+                }
+                openmbot_motion_set_maintenance(false);
+            }
+        } else if (action == GP_PANEL_PAIR) {
+            openmbot_gamepad_pair(true);
+        } else if (!mode_on) {
+            openmbot_gamepad_mode_set(true);
+        }
+    }
+    #if OPENMBOT_AUDIO
+    if (!motion.maintenance) {
+        panel_feedback();
+    }
+    #endif
+}
+
 bool openmbot_gamepad_read(openmbot_gamepad_t *out) {
     portENTER_CRITICAL(&state_lock);
     *out = latest;
     int64_t at = latest_us;
+    #if OPENMBOT_AUDIO
+    int64_t cue_at = cue_us;
+    #endif
     portEXIT_CRITICAL(&state_lock);
-    out->age_ms = at ? (uint32_t)((esp_timer_get_time() - at) / 1000) : 0;
+    const int64_t now = esp_timer_get_time();
+    out->age_ms = at ? (uint32_t)((now - at) / 1000) : 0;
+    #if OPENMBOT_AUDIO
+    if (now - cue_at >= 1500000) {
+        out->cue = GAMEPAD_CUE_NONE;
+    }
+    #endif
     return at != 0 && out->connected;
 }
 

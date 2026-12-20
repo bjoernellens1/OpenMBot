@@ -59,6 +59,13 @@ static void apply(const slam_feed_rec_t *r) {
         if (sweep_active) slam_sweep_end();                          // after an automatic end the operator's END only clears the flag
         sweep_active = 0; dirty = 1;
         break;
+    case SLAM_FREC_IMPACT: {
+        const float xyz[3] = {r->x, r->y, r->z};
+        const float nxy[2] = {r->q[0], r->q[1]};
+        slam_add_impact((uint32_t)r->t_us, r->impact_action, r->bumper_zone, r->height_band, r->range_m, xyz, nxy);
+        dirty = 1;
+        break;
+    }
     default:                                                         // SLAM_FREC_RESET: a new map generation
         slam_init();
         gen = r->gen; nprev = 0; cycle++; sweep_active = auto_end = 0; sweep_samples = 0; last_sweeps = 0;

@@ -334,12 +334,103 @@ def test_studio_shell_uses_existing_static_server():
     robot, teleop, worker, server, base = _serve(token="studio-test")
     try:
         with urllib.request.urlopen(base + "/static/studio/index.html?token=studio-test") as response:
-            assert b"OpenMBot Studio" in response.read()
+            html = response.read()
+            assert b"OpenMBot Studio" in html
+            assert b'id="run-blocks"' in html and b'id="run"' in html
+            assert b'id="output" role="log"' in html
         with urllib.request.urlopen(base + "/static/studio/worker.js") as response:
             assert response.headers["Content-Type"].startswith("text/javascript")
         assert teleop_web.MIME[".wasm"] == "application/wasm"
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(base + "/telemetry")
         assert error.value.code == 403
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_studio_sim_motion_requires_isolated_backend():
+    # A mode-switchable server must reject Studio motion even in simulator mode.
+    robot = teleop_web.ModeRobot(teleop_web.SimBackend(), _GoodRobot(), "sim")
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        for path in ("/cmd", "/stop"):
+            request = urllib.request.Request(base + path, b'{"studio_sim":true,"forward":1}')
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request)
+            assert error.value.code == 409
+        assert teleop.analog is None
+        assert not json.loads(urllib.request.urlopen(base + "/state").read())["studio_sim"]
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_studio_isolated_sim_and_read_only_viewer():
+    robot = teleop_web.SimBackend()
+    teleop, worker, server = teleop_web.serve(robot, "127.0.0.1:0", token="studio-test")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(base + "/viewer")
+        assert error.value.code == 403
+        html = urllib.request.urlopen(base + "/viewer?token=studio-test").read()
+        assert b'/static/scene.js' in html and b'/static/ui.js' not in html
+        state = json.loads(urllib.request.urlopen(base + "/state?token=studio-test").read())
+        assert state["studio_sim"] and state["mode"] == "sim"
+        for path, body in (("/mode", {"mode": "real"}), ("/robot/address", {"address": "192.0.2.1"})):
+            body["token"] = "studio-test"
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(urllib.request.Request(base + path, json.dumps(body).encode()))
+            assert error.value.code in (400, 409)
+        assert _post(base, {"studio_sim": True, "token": "studio-test", "forward": .5})["control_active"]
+        state = json.loads(urllib.request.urlopen(urllib.request.Request(
+            base + "/stop", b'{"studio_sim":true,"token":"studio-test"}')).read())
+        assert state["linear"] == 0 and teleop.analog is None
+    finally:
+        teleop_web.shutdown(robot, teleop, worker, server)
+
+
+def test_studio_run_sources_and_visible_console():
+    """Optional browser regression; the normal host CI does not build Studio."""
+    import shutil
+
+    if not (teleop_web.STATIC / "studio/assets/studio.js").is_file():
+        pytest.skip("build Studio first")
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = shutil.which("google-chrome")
+    if chrome is None:
+        pytest.skip("google-chrome is needed for the Studio browser regression")
+    robot, teleop, worker, server, base = _serve(token="studio-test")
+    try:
+        with playwright.sync_playwright() as runtime:
+            browser = runtime.chromium.launch(executable_path=chrome, args=[
+                "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+            ])
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            page.add_init_script("""
+                if (location.pathname.endsWith('/studio/index.html')) {
+                    localStorage.setItem('openmbot-studio-v1', JSON.stringify({
+                        blocks: {blocks: {languageVersion: 0, blocks: [{
+                            type: 'text_print', x: 30, y: 30,
+                            inputs: {TEXT: {block: {type: 'text', fields: {TEXT: '2'}}}}
+                        }]}}, code: 'print("PYTHON_DRAFT")', manual: true
+                    }));
+                }
+            """)
+            page.goto(base + "/static/studio/index.html?token=studio-test")
+            playwright.expect(page.locator("#run-blocks")).to_be_enabled(timeout=10000)
+            output = page.locator("#output")
+            assert output.bounding_box()["y"] + output.bounding_box()["height"] <= 721
+            page.get_by_role("button", name="Collapse Output").click()
+            page.locator("#run-blocks").click()
+            playwright.expect(page.locator("#run-blocks")).to_be_enabled(timeout=15000)
+            assert output.is_visible() and output.inner_text().splitlines()[0] == "2"
+            assert "PYTHON_DRAFT" in page.locator(".cm-content").inner_text()
+            page.locator("#run").click()
+            playwright.expect(page.locator("#run")).to_be_enabled(timeout=15000)
+            assert output.inner_text().splitlines()[0] == "PYTHON_DRAFT"
+            browser.close()
     finally:
         teleop_web.shutdown(robot, teleop, worker, server)

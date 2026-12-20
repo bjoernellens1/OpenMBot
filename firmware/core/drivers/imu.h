@@ -6,12 +6,17 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "imu_rate.h"
 
 // CyberPi onboard IMU (I2C 0x69, MPU-6050-compatible register map) on the board_io bus.
-// The chip does the preprocessing: DLPF, 200 Hz sample-rate divider, +/-500 dps gyro range and
-// an on-chip FIFO of accel+gyro samples that the task drains every 20 ms. If the FIFO does not
-// deliver, configure() retries after a DEVICE_RESET and the task then falls back to direct 0x43 gyro reads at
-// 100 Hz (mode IMU_MODE_DIRECT) while retrying the FIFO in the background (imu_fifo_policy.h).
+// The chip does the preprocessing: DLPF matched to ODR (imu_rate.h), configurable sample-rate
+// divider (200/250/333/500/1000 Hz, default 500 Hz in validated burst mode and auto-capped to
+// 200 Hz in byte-wise mode so the 400 kHz I2C bus never saturates), +/-500 dps gyro range,
+// OPENMBOT_IMU_ACCEL_FS_G accel range (default +/-8 g, verified by read-back in accel_cfg and
+// accel_lsb_per_g), and an on-chip FIFO of accel+gyro samples drained every 8..20 ms. If the
+// FIFO does not deliver, configure() retries after a DEVICE_RESET and the task then falls back
+// to direct 0x43 gyro reads at 100 Hz (mode IMU_MODE_DIRECT) while retrying the FIFO in the
+// background (imu_fifo_policy.h).
 enum { IMU_MODE_NONE = 0, IMU_MODE_FIFO = 1, IMU_MODE_DIRECT = 2 };
 
 typedef struct {
@@ -50,12 +55,21 @@ typedef struct {
     uint16_t fifo_stage_count;  // FIFO_COUNT seen by the last bring-up (diagnostic)
     uint8_t fifo_stage;     // imu_fifo_stage_t of the last bring-up: 0 FIFO active, else where it failed
     uint32_t fifo_overflows, fifo_misaligned, i2c_errors, reinits;
+    uint16_t target_hz;     // requested ODR (200/250/333/500/1000 Hz)
+    uint16_t active_hz;     // burst-capped active ODR applied to SMPLRT_DIV
+    uint8_t dlpf;           // active CONFIG[2:0] DLPF mode (1..3)
+    uint8_t poll_ms;        // active FIFO drain period (ms)
+    uint32_t ring_seq;      // latest high-rate sample ring sequence
 } openmbot_imu_t;
 
 void openmbot_imu_start(void);
 // Bring-up probe: pause the IMU task (true) and access registers; resume with false.
 // Read-mode override (0 auto, 1 byte-wise, 2 burst unvalidated, -1 read only); returns the requested mode.
 int openmbot_imu_read_mode(int mode);
+// Requested target ODR in Hz (200/250/333/500/1000; <=0 reads current request). Takes effect after reconfigure.
+int openmbot_imu_set_rate_hz(int hz);
+// Drain unread high-rate samples oldest-first from the 64-sample ring; returns samples copied (zero allocation).
+size_t openmbot_imu_drain(uint32_t *cursor, openmbot_imu_sample_t *out, size_t max_samples);
 bool openmbot_imu_hold(bool on);
 esp_err_t openmbot_imu_reg_read(uint8_t reg, uint8_t *out, size_t length);
 esp_err_t openmbot_imu_reg_write(uint8_t reg, uint8_t value);

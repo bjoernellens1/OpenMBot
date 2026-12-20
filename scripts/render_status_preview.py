@@ -127,6 +127,84 @@ STATES = {
 }
 
 
+def load_device_menu():
+    spec = importlib.util.spec_from_file_location("device_menu", ROOT / "firmware/core/device_menu.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def render_menu_previews(out_dir, font_source=None, scale=3):
+    """Render PNG previews of the Mistral-inspired retro on-device menus, steer HUD, diagnostics & event toast."""
+    sd = load_status_display(font_source)
+    dm = load_device_menu()
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    class _DemoHw(dm.DeviceBackend):
+        def read_sonar_m(self):
+            return 1.18
+
+        def read_imu_and_bumper(self):
+            return {"roll_deg": 1.4, "pitch_deg": -0.8, "bump_seq": 3, "bump_kind": "STATIC", "bump_region": "FRONT_L"}
+
+        def mem_info_kb(self):
+            return (94, 3840)
+
+        def read_mic_level(self):
+            return 38.5
+
+    st = {"ip": "10.42.0.230", "battery": 84, "enc": "ok", "tcp_open": True, "pad_mode": True, "pad_connected": False}
+    scenes = []
+
+    # 1. Main menu
+    m = dm.DeviceMenu(_DemoHw())
+    m._open_menu(None)
+    scenes.append(("menu_main", m, st, 1000))
+
+    # 2. Live steer HUD (armed, pushing UP + RIGHT)
+    m2 = dm.DeviceMenu(_DemoHw())
+    m2.screen = "steer"
+    m2.steer_armed = True
+    m2.speed_cap = 50
+    m2.steer_dir = dm.BTN_UP | dm.BTN_RIGHT
+    m2.steer_v = 0.11
+    m2.steer_w = -0.90
+    scenes.append(("steer_live", m2, st, 1000))
+
+    # 3. Gamepad menu
+    m3 = dm.DeviceMenu(_DemoHw())
+    m3._open_menu("gamepad")
+    scenes.append(("menu_gamepad", m3, st, 1000))
+
+    # 4. Sonar live test
+    m4 = dm.DeviceMenu(_DemoHw())
+    m4.screen = "view"
+    m4.view_name = "sonar"
+    scenes.append(("view_sonar", m4, st, 1000))
+
+    # 5. Factory confirm (holding A halfway)
+    m5 = dm.DeviceMenu(_DemoHw())
+    m5._open_confirm("factory", "FACTORY CFG", ("RESET PREFS/BT", "KEEPS WIFI/KEY"), hold_ms=1500)
+    m5._confirm_a_start = 250
+    scenes.append(("confirm_factory", m5, st, 1000))
+
+    # 6. Status screen with live virtual-bumper event toast overlay
+    m6 = dm.DeviceMenu(_DemoHw())
+    m6.events.push(900, "coral", "BUMP STATIC", "FRONT_LEFT", "bump")
+    scenes.append(("status_event_toast", m6, st, 1000))
+
+    paths = []
+    for name, menu_obj, state, t_ms in scenes:
+        canvas = sd.Canvas()
+        menu_obj.render(canvas, sd, state, t_ms)
+        path = out_dir / ("%s.png" % name)
+        write_png(path, sd.WIDTH * scale, sd.HEIGHT * scale,
+                  frame_rgb(canvas.buffer, sd.WIDTH, sd.HEIGHT, scale))
+        paths.append(path)
+    return paths
+
+
 def render_all(out_dir, font_source=None, scale=3):
     module = load_status_display(font_source)
     out_dir = Path(out_dir)

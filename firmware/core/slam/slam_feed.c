@@ -234,3 +234,30 @@ void slam_feed_sonar(int64_t t_us, float range_m) {
     }
     pend[n_pend].t = t_us; pend[n_pend].range = range_m; n_pend++;
 }
+
+void slam_feed_impact(int64_t t_us, uint8_t impact_action, uint8_t bumper_zone, uint8_t height_band,
+                      float confidence, const float contact_xyz_m[3], const float normal_xy[2]) {
+    if (!sync_control()) return;
+    if (impact_action != (uint8_t)SLAM_IMPACT_INFLATE_ONLY && impact_action != (uint8_t)SLAM_IMPACT_ADD_OBSTACLE) return;
+    if (!isfinite(confidence) || confidence < 0.0f || confidence > 1.0f) return;
+    float cx = 0.0f, cy = 0.0f, cz = 0.0f, nx = 1.0f, ny = 0.0f;
+    if (contact_xyz_m != NULL) {
+        if (!isfinite(contact_xyz_m[0]) || !isfinite(contact_xyz_m[1]) || !isfinite(contact_xyz_m[2])) return;
+        cx = contact_xyz_m[0]; cy = contact_xyz_m[1]; cz = contact_xyz_m[2];
+    }
+    if (normal_xy != NULL) {
+        if (!isfinite(normal_xy[0]) || !isfinite(normal_xy[1])) return;
+        nx = normal_xy[0]; ny = normal_xy[1];
+    }
+    slam_feed_rec_t r;
+    memset(&r, 0, sizeof r);
+    r.type = (uint8_t)SLAM_FREC_IMPACT;
+    r.t_us = (uint64_t)t_us;
+    r.x = cx; r.y = cy; r.z = cz;
+    r.q[0] = nx; r.q[1] = ny;
+    r.range_m = confidence;
+    r.impact_action = impact_action;
+    r.bumper_zone = bumper_zone;
+    r.height_band = height_band;
+    push(&r, 0);
+}

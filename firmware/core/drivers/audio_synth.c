@@ -160,6 +160,9 @@ void audio_voice_start(audio_voice_t *v, const audio_note_t *note) {
         sustain = 100;
     }
     v->sustain_q15 = (int32_t)(sustain * 32767u / 100u);
+    v->attack_step = attack ? ((32767u << 16) / attack) : 0u;
+    v->decay_step = decay ? (((uint32_t)(32767 - v->sustain_q15) << 16) / decay) : 0u;
+    v->release_step = release ? ((32768u << 16) / release) : 0u;
     uint32_t amp = note->amp > 100 ? 100 : note->amp;
     v->amp_q15 = (int32_t)(amp * 32767u / 100u);
     v->inc = hz_to_inc(note->hz0);
@@ -190,15 +193,16 @@ static inline int32_t envelope(const audio_voice_t *v) {
     uint32_t pos = v->pos;
     int32_t e;
     if (pos < v->attack) {
-        e = (int32_t)((uint64_t)pos * 32767u / v->attack);
+        e = (int32_t)(((uint64_t)pos * v->attack_step) >> 16);
     } else if (pos < v->attack + v->decay) {
-        e = 32767 - (int32_t)((uint64_t)(pos - v->attack) * (uint32_t)(32767 - v->sustain_q15) / v->decay);
+        e = 32767 - (int32_t)(((uint64_t)(pos - v->attack) * v->decay_step) >> 16);
     } else {
         e = v->sustain_q15;
     }
     uint32_t left = v->total - pos;
     if (left < v->release) {
-        e = (int32_t)((int64_t)e * left / v->release);
+        int32_t rel = (int32_t)(((uint64_t)left * v->release_step) >> 16);
+        e = (int32_t)(((int64_t)e * rel) >> 15);
     }
     return e;
 }
@@ -298,11 +302,13 @@ void audio_level_init(audio_level_t *l) {
 
 void audio_level_push(audio_level_t *l, const int16_t *samples, uint32_t n) {
     // One call per 10 ms block (160 frames): fills one slot of the 100 ms window.
+    // 32-bit multiply avoids software 64x64 multiply (__muldi3) on 32-bit Xtensa LX6.
     int32_t sum = 0;
     uint64_t sumsq = 0;
     for (uint32_t i = 0; i < n; ++i) {
-        sum += samples[i];
-        sumsq += (uint64_t)((int64_t)samples[i] * samples[i]);
+        int32_t v = samples[i];
+        sum += v;
+        sumsq += (uint32_t)(v * v);
     }
     l->sum[l->slot] = sum;
     l->sumsq[l->slot] = sumsq;
@@ -344,4 +350,73 @@ uint32_t audio_level_rms(const audio_level_t *l) {
     int64_t mean = sum / (int64_t)count;
     uint64_t dc = (uint64_t)(mean * mean);
     return audio_isqrt64(mean_sq > dc ? mean_sq - dc : 0);
+}
+
+static inline uint32_t iabs32(int32_t v) {
+    return (uint32_t)(v < 0 ? -v : v);
+}
+
+static inline uint16_t sat_u16(uint32_t v) {
+    return (uint16_t)(v > 32767u ? 32767u : v);
+}
+
+void audio_mic_feat_init(audio_mic_feat_state_t *s) {
+    memset(s, 0, sizeof(*s));
+}
+
+void audio_mic_feat_push(audio_mic_feat_state_t *s, const int16_t *samples, uint32_t n, int64_t stamp_us) {
+    if (n == 0u) {
+        return;
+    }
+    int32_t sum = 0;
+    uint64_t sumsq = 0;
+    uint32_t hf_acc = 0;
+    uint32_t b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+    int32_t dc = s->dc;       // Q7 fixed-point DC estimate (zero deadband)
+    int32_t lp1 = s->lp1;     // Q4 fixed-point lowpass (~160 Hz)
+    int32_t lp2 = s->lp2;     // Q2 fixed-point lowpass (~650 Hz)
+    int32_t lp3 = s->lp3;     // Q1 fixed-point lowpass (~1.8 kHz)
+    int32_t prev = s->prev;
+    uint32_t peak = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        int32_t v = samples[i];
+        sum += v;
+        sumsq += (uint32_t)(v * v);
+        // Zero-deadband Q-scaled DC blocker + shift-only 1-pole cascade (zero multiplies/divisions).
+        dc += v - (dc >> 7);
+        int32_t x = v - (dc >> 7);
+        uint32_t ax = iabs32(x);
+        if (ax > peak) {
+            peak = ax;
+        }
+        hf_acc += iabs32(x - prev);
+        prev = x;
+        lp1 += x - (lp1 >> 4);
+        lp2 += x - (lp2 >> 2);
+        lp3 += x - (lp3 >> 1);
+        int32_t y1 = lp1 >> 4;
+        int32_t y2 = lp2 >> 2;
+        int32_t y3 = lp3 >> 1;
+        b0 += iabs32(y1);
+        b1 += iabs32(y2 - y1);
+        b2 += iabs32(y3 - y2);
+        b3 += iabs32(x - y3);
+    }
+    s->dc = dc;
+    s->lp1 = lp1;
+    s->lp2 = lp2;
+    s->lp3 = lp3;
+    s->prev = prev;
+    uint64_t mean_sq = sumsq / n;
+    int64_t mean = sum / (int64_t)n;
+    uint64_t dc_sq = (uint64_t)(mean * mean);
+    s->latest.rms = sat_u16(audio_isqrt64(mean_sq > dc_sq ? mean_sq - dc_sq : 0));
+    s->latest.peak = sat_u16(peak);
+    s->latest.hf = sat_u16(hf_acc / n);
+    s->latest.band[0] = sat_u16(b0 / n);
+    s->latest.band[1] = sat_u16(b1 / n);
+    s->latest.band[2] = sat_u16(b2 / n);
+    s->latest.band[3] = sat_u16(b3 / n);
+    ++s->latest.seq;
+    s->latest.stamp_us = stamp_us;
 }

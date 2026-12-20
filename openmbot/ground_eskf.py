@@ -36,6 +36,7 @@ openmbot module imports this file; there is no production wiring here.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 import math
 
@@ -255,6 +256,9 @@ class GroundESKF:
         self.last_gravity_gated = None
         self._gravity_elapsed = 0.0
         self._gravity_nis_scale = 1.0
+        self._impact_wheel_suppress_remaining_s = 0.0
+        self._impact_wheel_suppress_total_s = 0.0
+        self._impact_wheel_floor = 1.0
 
     # -- state helpers ---------------------------------------------------
     def _symmetrize(self):
@@ -315,6 +319,15 @@ class GroundESKF:
                     dt, wheel_ds / dt, forward_accel, rate[2], self.wheel_tuning
                 )
         self.wheel_confidence = longitudinal_confidence * self._yaw_confidence
+        if self._impact_wheel_suppress_remaining_s > 0.0:
+            total_s = max(self._impact_wheel_suppress_total_s, 1e-9)
+            frac_rem = min(1.0, self._impact_wheel_suppress_remaining_s / total_s)
+            impact_scale = 1.0 - frac_rem * (1.0 - self._impact_wheel_floor)
+            self.wheel_confidence *= impact_scale
+            self._impact_wheel_suppress_remaining_s = max(0.0, self._impact_wheel_suppress_remaining_s - dt)
+            if self._impact_wheel_suppress_remaining_s <= 0.0:
+                self._impact_wheel_suppress_total_s = 0.0
+                self._impact_wheel_floor = 1.0
         self._gravity_elapsed = min(0.1, self._gravity_elapsed + dt)
         ds = self.wheel_confidence * wheel_ds + self._yaw_confidence * inertial_ds
         rotation = rot_from_q(self.q) if ds != 0.0 else None
@@ -499,6 +512,99 @@ class GroundESKF:
         z = np.asarray(p_meas, float)
         return self._joseph(z - self.p, H, np.asarray(cov, float))
 
+    def observe_impact_event(
+        self,
+        event,
+        *,
+        min_confidence=0.60,
+        max_pos_std_m=0.12,
+        max_yaw_std_rad=0.22,
+        wheel_suppress_s=0.25,
+    ):
+        """Apply a bounded, fail-closed ESKF response to a 6D impact event.
+
+        Accepts either an explicit impact-event dict/dataclass (``detected``,
+        ``slam_action`` in ``{"add_obstacle_evidence", "inflate_pose_uncertainty", "ignore"}``,
+        ``confidence``, ``linear_impulse_ns``, ``angular_impulse_nms``,
+        ``contact_xyz_body_m``, optional ``event_time_s``) or a direct prediction
+        from :mod:`openmbot.impact_estimators` / :mod:`openmbot.impact_h0_variants` /
+        :mod:`openmbot.impact_6d` (``is_contact``, ``slam_action`` in
+        ``{"update_static_map_and_uncertainty", "inflate_pose_uncertainty_only", "none"}``,
+        ``hypothesis_probabilities``, ``impulse_6d``, ``contact_point_m``).
+
+        Never mutates ``p``, ``q``, ``P``, or ``wheel_confidence`` when an event
+        is ignored, below ``min_confidence``, or malformed / non-finite.
+        """
+        min_confidence = float(min_confidence)
+        max_pos_std_m = float(max_pos_std_m)
+        max_yaw_std_rad = float(max_yaw_std_rad)
+        wheel_suppress_s = float(wheel_suppress_s)
+        if (
+            not math.isfinite(min_confidence) or not (0.0 <= min_confidence <= 1.0)
+            or not math.isfinite(max_pos_std_m) or max_pos_std_m < 0.0
+            or not math.isfinite(max_yaw_std_rad) or max_yaw_std_rad < 0.0
+            or not math.isfinite(wheel_suppress_s) or wheel_suppress_s < 0.0
+        ):
+            raise ValueError("impact observation tuning parameters must be finite and non-negative")
+
+        parsed, reason = _parse_impact_event(event, min_confidence=min_confidence)
+        if parsed is None:
+            return {"applied": False, "action": "ignore", "reason": reason}
+
+        action = parsed["action"]
+        conf = parsed["confidence"]
+        j_norm = parsed["linear_impulse_norm"]
+        l_norm = parsed["angular_impulse_norm"]
+
+        # Smooth, bounded impulse-magnitude scaling in [0.25, 1.0]
+        lin_scale = 0.25 + 0.75 * min(1.0, j_norm / 0.25)
+        ang_scale = 0.25 + 0.75 * min(1.0, (l_norm / 0.02) + 0.5 * (j_norm / 0.25))
+
+        if action == "add_obstacle_evidence":
+            # Self-induced static collision: modest bounded process-noise kick + transient wheel suppression
+            pos_std = min(max_pos_std_m, 0.25 * max_pos_std_m * conf * lin_scale)
+            yaw_std = min(max_yaw_std_rad, 0.25 * max_yaw_std_rad * conf * ang_scale)
+            target_wheel_floor = max(0.0, 1.0 - 0.85 * conf)
+        else:
+            # External strike / sustained external push: stronger planar + yaw covariance inflation
+            pos_std = min(max_pos_std_m, max_pos_std_m * conf * lin_scale)
+            yaw_std = min(max_yaw_std_rad, max_yaw_std_rad * conf * ang_scale)
+            target_wheel_floor = max(0.0, 1.0 - 1.0 * conf)
+
+        pos_var = min(max_pos_std_m ** 2, pos_std ** 2)
+        yaw_var = min(max_yaw_std_rad ** 2, yaw_std ** 2)
+
+        # Diagonal PSD injection strictly preserves symmetry and positive definiteness.
+        self.P[0, 0] += pos_var
+        self.P[1, 1] += pos_var
+        self.P[5, 5] += yaw_var
+        self._symmetrize()
+
+        self.wheel_confidence = min(self.wheel_confidence, target_wheel_floor)
+        if wheel_suppress_s > 0.0:
+            if self._impact_wheel_suppress_remaining_s <= 0.0:
+                self._impact_wheel_floor = target_wheel_floor
+                self._impact_wheel_suppress_total_s = wheel_suppress_s
+                self._impact_wheel_suppress_remaining_s = wheel_suppress_s
+            else:
+                self._impact_wheel_floor = min(self._impact_wheel_floor, target_wheel_floor)
+                self._impact_wheel_suppress_remaining_s = max(
+                    self._impact_wheel_suppress_remaining_s, wheel_suppress_s
+                )
+                self._impact_wheel_suppress_total_s = max(
+                    self._impact_wheel_suppress_total_s, self._impact_wheel_suppress_remaining_s
+                )
+
+        return {
+            "applied": True,
+            "action": action,
+            "confidence": conf,
+            "pos_var_added": float(pos_var),
+            "yaw_var_added": float(yaw_var),
+            "wheel_confidence": float(self.wheel_confidence),
+            "wheel_suppress_s": wheel_suppress_s,
+        }
+
     # -- rest detection helper ---------------------------------------------
     def note_motion(self, gyro, wheel_rate):
         """Record |gyro| and |wheel rate| samples; True when all recent samples
@@ -518,3 +624,147 @@ def _tangent_basis(unit_v):
     u1 /= np.linalg.norm(u1)
     u2 = np.cross(unit_v, u1)
     return u1, u2 / np.linalg.norm(u2)
+
+
+_MISSING = object()
+_IMPACT_ACTION_ALIASES = {
+    "add_obstacle_evidence": "add_obstacle_evidence",
+    "update_static_map_and_uncertainty": "add_obstacle_evidence",
+    "inflate_pose_uncertainty": "inflate_pose_uncertainty",
+    "inflate_pose_uncertainty_only": "inflate_pose_uncertainty",
+    "ignore": "ignore",
+    "none": "ignore",
+}
+
+
+def _event_field(event, key):
+    if isinstance(event, Mapping):
+        return event.get(key, _MISSING)
+    return getattr(event, key, _MISSING)
+
+
+def _finite_norm(val):
+    """Return L2 norm of a scalar or 1D sequence, or None if invalid/non-finite."""
+    try:
+        arr = np.asarray(val, dtype=float)
+    except (TypeError, ValueError):
+        return None
+    if arr.size == 0 or not bool(np.all(np.isfinite(arr))):
+        return None
+    return float(np.linalg.norm(arr))
+
+
+def _parse_impact_event(event, *, min_confidence):
+    """Normalize and validate an impact event dict/dataclass; fail closed on any issue."""
+    if event is None:
+        return None, "missing_event"
+
+    detected = _event_field(event, "detected")
+    if detected is _MISSING:
+        detected = _event_field(event, "is_contact")
+    if detected is _MISSING or not bool(detected):
+        return None, "not_detected"
+
+    raw_action = _event_field(event, "slam_action")
+    if raw_action is _MISSING or raw_action is None:
+        return None, "ignore_action"
+    if not isinstance(raw_action, str):
+        return None, "invalid_action"
+    action = _IMPACT_ACTION_ALIASES.get(raw_action)
+    if action is None:
+        return None, "unknown_action"
+    if action == "ignore":
+        return None, "ignore_action"
+
+    raw_conf = _event_field(event, "confidence")
+    if raw_conf is _MISSING:
+        hyp_probs = _event_field(event, "hypothesis_probabilities")
+        top_hyp = _event_field(event, "top_hypothesis")
+        if isinstance(hyp_probs, Mapping):
+            if action == "add_obstacle_evidence" and "stationary_obstacle" in hyp_probs:
+                raw_conf = hyp_probs["stationary_obstacle"]
+            elif action == "inflate_pose_uncertainty" and (
+                "moving_external_object" in hyp_probs or "sustained_external_push" in hyp_probs
+            ):
+                p_mov = hyp_probs.get("moving_external_object", 0.0)
+                p_sus = hyp_probs.get("sustained_external_push", 0.0)
+                try:
+                    raw_conf = float(p_mov) + float(p_sus)
+                except (TypeError, ValueError):
+                    return None, "invalid_confidence"
+            elif top_hyp is not _MISSING and top_hyp in hyp_probs:
+                raw_conf = hyp_probs[top_hyp]
+        if raw_conf is _MISSING:
+            raw_conf = _event_field(event, "contact_probability")
+    if raw_conf is _MISSING or raw_conf is None:
+        return None, "missing_confidence"
+    try:
+        conf = float(raw_conf)
+    except (TypeError, ValueError):
+        return None, "invalid_confidence"
+    if not math.isfinite(conf) or conf < 0.0 or conf > 1.0 + 1e-6:
+        return None, "non_finite_confidence"
+    conf = min(1.0, conf)
+    if conf < min_confidence:
+        return None, "low_confidence"
+
+    lin_raw = _event_field(event, "linear_impulse_ns")
+    ang_raw = _event_field(event, "angular_impulse_nms")
+    imp6 = _event_field(event, "impulse_6d")
+    if lin_raw is _MISSING and imp6 is not _MISSING and imp6 is not None:
+        try:
+            imp6_arr = np.asarray(imp6, dtype=float)
+            if imp6_arr.ndim != 1 or imp6_arr.size < 6 or not bool(np.all(np.isfinite(imp6_arr))):
+                return None, "non_finite_impulse"
+            lin_raw = imp6_arr[:3]
+            if ang_raw is _MISSING:
+                ang_raw = imp6_arr[3:6]
+        except (TypeError, ValueError):
+            return None, "invalid_impulse"
+
+    if lin_raw is _MISSING or lin_raw is None:
+        j_norm = 0.0
+    else:
+        j_norm = _finite_norm(lin_raw)
+        if j_norm is None:
+            return None, "non_finite_impulse"
+
+    if ang_raw is _MISSING or ang_raw is None:
+        l_norm = 0.0
+    else:
+        l_norm = _finite_norm(ang_raw)
+        if l_norm is None:
+            return None, "non_finite_impulse"
+
+    pt_raw = _event_field(event, "contact_xyz_body_m")
+    if pt_raw is _MISSING:
+        pt_raw = _event_field(event, "contact_point_m")
+    if pt_raw is _MISSING:
+        pt_raw = _event_field(event, "contact_point_map_m")
+    if pt_raw is not _MISSING and pt_raw is not None:
+        try:
+            pt_arr = np.asarray(pt_raw, dtype=float)
+        except (TypeError, ValueError):
+            return None, "invalid_contact_point"
+        if pt_arr.ndim != 1 or pt_arr.size < 2 or not bool(np.all(np.isfinite(pt_arr))):
+            return None, "non_finite_contact_point"
+
+    t_raw = _event_field(event, "event_time_s")
+    if t_raw is _MISSING:
+        t_raw = _event_field(event, "detection_time_s")
+    if t_raw is _MISSING:
+        t_raw = _event_field(event, "onset_s")
+    if t_raw is not _MISSING and t_raw is not None:
+        try:
+            t_val = float(t_raw)
+        except (TypeError, ValueError):
+            return None, "invalid_event_time"
+        if not math.isfinite(t_val):
+            return None, "non_finite_event_time"
+
+    return {
+        "action": action,
+        "confidence": conf,
+        "linear_impulse_norm": j_norm,
+        "angular_impulse_norm": l_norm,
+    }, None

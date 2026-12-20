@@ -145,6 +145,8 @@ void mbuild_power_raw(mbuild_power_raw_t *out) {
 static mbuild_stream_t rx_stream;  // every received byte goes through this one parser
 static bool engine_ready;
 static mbuild_bus_t bus_published;
+static int64_t bus_published_us;
+#define BUS_PUBLISH_INTERVAL_US 100000  // 10 Hz bus snapshot: avoids per-poll spinlock copy on CPU0
 
 // Light-sleep safety: the automatic light sleep stops the APB clock, which breaks UART2
 // (mBuild bus at 921600) mid-transfer and loses bytes that arrive while the chip sleeps.
@@ -177,6 +179,7 @@ static void pm_update(void) {
 // Forget in-flight requests and partial frames (after a bring-up path flushed the ring).
 static void engine_resync(void) {
     memset(&rx_stream, 0, sizeof(rx_stream));
+    bus_published_us = 0;
     if (engine_ready) {
         mbuild_engine_reset(&engine, esp_timer_get_time());
     }
@@ -282,7 +285,12 @@ static void pump(int64_t wait_ticks, mbuild_completion_t *out, size_t capacity, 
     }
 }
 
-static void publish_bus(void) {
+static void publish_bus(int64_t now_us) {
+    if (bus_published_us != 0 && now_us - bus_published_us < BUS_PUBLISH_INTERVAL_US) {
+        return;
+    }
+    bus_published_us = now_us;
+    mbuild_engine_roll_rates(&engine, now_us);
     mbuild_bus_t bus = {.tx_bps = engine.tx_bps, .rx_bps = engine.rx_bps, .outstanding = engine.outstanding,
         .tx_bytes = engine.tx_bytes, .rx_bytes = engine.rx_bytes, .malformed = rx_stream.bad};
     for (unsigned i = 0; i < MBUILD_SENSOR_COUNT; ++i) {
@@ -291,7 +299,6 @@ static void publish_bus(void) {
         bus.max_latency_us[i] = engine.slot[i].max_latency_us;
         bus.sent[i] = engine.slot[i].sent;
     }
-    mbuild_engine_roll_rates(&engine, esp_timer_get_time());
     for (unsigned wheel = 0; wheel < 2; ++wheel) {
         const mbuild_slot_t *slot = &engine.slot[MBUILD_LEFT_ENCODER + wheel];
         bus.enc_rate_mhz[wheel] = slot->rate_mhz;
@@ -383,9 +390,10 @@ size_t mbuild_poll(int64_t now_us, unsigned extra_outstanding, int wait_ticks,
     }
     if (sent == 0 && count == 0 && wait_ticks > 0) {
         pump(wait_ticks, out, capacity, &count);
+        now_us = esp_timer_get_time();
     }
     pm_update();  // hold while requests are outstanding; release once none are left
-    publish_bus();
+    publish_bus(now_us);
     return count;
 }
 

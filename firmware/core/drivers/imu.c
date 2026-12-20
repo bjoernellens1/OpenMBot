@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 // CyberPi onboard IMU driver (docs/MAVLINK.md, firmware/core/README.md). Device 0x69 on the
 // board_io I2C bus, MPU-6050-compatible register map, WHO_AM_I reads 0x2e on this unit.
-// Preprocessing runs on the chip: DLPF ~42 Hz, 200 Hz sample rate, +/-500 dps, accel+gyro FIFO.
+// Preprocessing runs on the chip: DLPF ~42 Hz, 200 Hz sample rate, +/-500 dps gyro,
+// OPENMBOT_IMU_ACCEL_FS_G accel range (default +/-8 g, verified by read-back), accel+gyro FIFO.
 // The tick path (imu_task poll) allocates nothing, never prints and only takes the spinlock
 // to copy/publish a struct.
 
@@ -22,6 +23,7 @@
 #include "imu_clock.h"
 #include "imu_fifo_policy.h"
 #include "imu_gyro_check.h"
+#include "imu_range.h"
 #include "imu_wom.h"
 #include "../stamp.h"
 #if OPENMBOT_MAVLINK
@@ -46,13 +48,13 @@
 #define REG_FIFO_RW 0x74
 #define REG_WHO_AM_I 0x75
 
-#define SMPLRT_DIV_200HZ 4       // 1 kHz gyro rate with DLPF on / (1 + 4)
+#define SMPLRT_DIV_200HZ 4       // 1 kHz gyro rate with DLPF on / (1 + 4) (used for safe boot/bring-up)
 #define DLPF_42HZ 3              // CONFIG[2:0] = 3: gyro 42 Hz, accel 44 Hz
 #define GYRO_FS_500DPS 0x08
 #define NOMINAL_RATE_HZ 200.0f
 #define DIRECT_RATE_HZ 100.0f
 #define FIFO_SAMPLE_BYTES 14     // accel xyz, temp, gyro xyz (this MPU-6886/6887-family chip always packs temp; measured: 12-byte packets misaligned)
-#define FIFO_BURST_SAMPLES 8
+#define FIFO_BURST_SAMPLES 16
 #define FIFO_MAX_BURSTS 4
 #define FIFO_OVERFLOW_BYTES 1008 // 1024-byte FIFO: reset before the chip overwrites mid-sample
 #define POLL_MS 20
@@ -71,6 +73,12 @@ static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
 static StaticTask_t task;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static openmbot_imu_t published;
+static imu_sample_ring_t sample_ring;
+static openmbot_imu_sample_t ring_batch[FIFO_BURST_SAMPLES * FIFO_MAX_BURSTS];
+static volatile uint16_t target_hz_req = OPENMBOT_IMU_ODR_HZ;
+static uint16_t active_hz = 200;
+static uint8_t active_dlpf = DLPF_42HZ;
+static uint8_t active_poll_ms = POLL_MS;
 // Wake-on-motion threshold request (mg); the task applies it, so API callers never touch the bus.
 static volatile uint16_t wom_mg_req = IMU_WOM_DEFAULT_MG;
 static volatile bool wom_dirty;
@@ -255,6 +263,9 @@ static esp_err_t read_fifo(uint8_t *raw, size_t samples) {
                 burst_packets = imu_fifo_burst_in_use(burst_packets, true);  // bursts misbehave in use: byte-wise from now on, drop this batch
                 burst_chk.reason = IMU_BURST_NOT_CONTINUOUS;
                 ++guard_trips;
+                if (active_hz > 200u) {
+                    reconfig_req = true;  // drop back to safe 200 Hz ODR when falling back to byte-wise I2C
+                }
                 return ESP_ERR_INVALID_RESPONSE;
             }
         }
@@ -351,6 +362,7 @@ static esp_err_t bring_up(bool reset) {
     if ((error = write_reg(REG_SMPLRT_DIV, SMPLRT_DIV_200HZ)) != ESP_OK
         || (error = write_reg(REG_CONFIG, DLPF_42HZ)) != ESP_OK
         || (error = write_reg(REG_GYRO_CONFIG, GYRO_FS_500DPS)) != ESP_OK
+        || (error = write_reg(REG_ACCEL_CONFIG, imu_accel_fs_to_reg(OPENMBOT_IMU_ACCEL_FS_G))) != ESP_OK
         || (error = write_reg(REG_FIFO_EN, 0x00)) != ESP_OK) {
         return error;
     }
@@ -360,8 +372,8 @@ static esp_err_t bring_up(bool reset) {
         return error;
     }
     gyro_lsb = 131.0f / (float)(1 << ((gyro_cfg >> 3) & 3));
-    accel_lsb = 16384.0f / (float)(1 << ((accel_cfg >> 3) & 3));
-    // Register-block bursts against byte-wise reads of the same block (accel is noisy: tolerance).
+    accel_lsb = imu_accel_reg_to_lsb(accel_cfg);
+    // Register-block bursts against byte-wise reads of the same block (accel is noisy: ~37 mg tolerance).
     uint8_t burst[6], bytes[6];
     if ((error = read_raw(REG_ACCEL_XOUT, burst, 6)) != ESP_OK) {
         return error;
@@ -371,10 +383,11 @@ static esp_err_t bring_up(bool reset) {
             return error;
         }
     }
+    const int tol = imu_accel_regs_match_tol_counts(accel_lsb);
     bool regs_match = true;
     for (int i = 0; i < 3; ++i) {
         int diff = be16(burst + 2 * i) - be16(bytes + 2 * i);
-        if (diff > 600 || diff < -600) {
+        if (diff > tol || diff < -tol) {
             regs_match = false;
         }
     }
@@ -409,6 +422,22 @@ static esp_err_t configure(void) {
     }
     last_fifo_attempt_us = esp_timer_get_time();
     validate_burst();
+    active_hz = 200u;
+    active_dlpf = DLPF_42HZ;
+    active_poll_ms = POLL_MS;
+    if (mode == IMU_MODE_FIFO) {
+        // Apply burst-aware ODR + matched low-delay DLPF once burst validation succeeded.
+        const uint16_t next_hz = imu_rate_effective_hz(target_hz_req, burst_packets);
+        const uint8_t next_dlpf = imu_rate_to_dlpf(next_hz);
+        if (next_hz != 200u) {
+            if (write_reg(REG_SMPLRT_DIV, imu_rate_to_smplrt_div(next_hz)) == ESP_OK
+                && write_reg(REG_CONFIG, next_dlpf) == ESP_OK) {
+                active_hz = next_hz;
+                active_dlpf = next_dlpf;
+            }
+        }
+        active_poll_ms = (uint8_t)imu_rate_poll_ms(active_hz, burst_packets);
+    }
     wom_on = wom_apply(wom_mg_req) == ESP_OK;
     wom_dirty = false;
     uint8_t stale;
@@ -451,7 +480,9 @@ static void imu_task(void *arg) {
     int64_t retry_not_before_us = 0;
     openmbot_imu_t state = {0};
     imu_clock_t clock;
-    imu_clock_init(&clock, 1000000000 / 200);
+    imu_clock_init(&clock, imu_rate_to_period_ns(200u));
+    imu_sample_ring_init(&sample_ring);
+    int64_t last_wom_poll_us = 0;
     for (;;) {
         // Wait for the board_io bus, then bring the chip up; retry every 2 s.
         void *bus = NULL;
@@ -496,14 +527,18 @@ static void imu_task(void *arg) {
         state.accel_cfg = accel_cfg;
         state.gyro_lsb_per_dps = gyro_lsb;
         state.accel_lsb_per_g = accel_lsb;
-        state.rate_hz = mode == IMU_MODE_FIFO ? NOMINAL_RATE_HZ : DIRECT_RATE_HZ;
+        state.target_hz = target_hz_req;
+        state.active_hz = active_hz;
+        state.dlpf = active_dlpf;
+        state.poll_ms = active_poll_ms;
+        state.rate_hz = mode == IMU_MODE_FIFO ? imu_rate_nominal_hz(active_hz) : DIRECT_RATE_HZ;
         state.fifo_stage = (uint8_t)fifo_stage;
         state.fifo_stage_count = fifo_stage_count;
         state.fifo_attempts = fifo_attempts;
         state.fifo_retries = fifo_retries;
         window_start = esp_timer_get_time();
         window_count = state.count;
-        imu_clock_gap(&clock);
+        imu_clock_init(&clock, imu_rate_to_period_ns(active_hz));
         errors_in_row = 0;
         TickType_t release = xTaskGetTickCount();
         while (errors_in_row < MAX_ERRORS) {
@@ -538,10 +573,11 @@ static void imu_task(void *arg) {
                     }
                 } else if (!low_power_req && low_power) {
                     low_power = false;
-                    if (configure() != ESP_OK) {  // leaving low power restores the full 200 Hz FIFO
+                    if (configure() != ESP_OK) {  // leaving low power restores the active-rate FIFO
                         ++state.i2c_errors;
                         break;  // reconfigure from the outer loop
                     }
+                    imu_clock_init(&clock, imu_rate_to_period_ns(active_hz));
                 }
             }
             const int64_t retry_now_us = esp_timer_get_time();
@@ -564,7 +600,7 @@ static void imu_task(void *arg) {
                 }
             }
             const TickType_t period = pdMS_TO_TICKS(low_power ? LOW_POWER_POLL_MS
-                : (mode == IMU_MODE_FIFO ? POLL_MS : DIRECT_POLL_MS));
+                : (mode == IMU_MODE_FIFO ? (uint32_t)active_poll_ms : DIRECT_POLL_MS));
             if (!xTaskDelayUntil(&release, period)) {
                 release = xTaskGetTickCount();
             }
@@ -572,6 +608,8 @@ static void imu_task(void *arg) {
             esp_pm_lock_acquire(pm_lock);
 #endif
             batch_t batch = {0};
+            size_t ring_n = 0;
+            const int64_t dlpf_delay = mode == IMU_MODE_FIFO ? (int64_t)imu_dlpf_delay_us[active_dlpf] : 0;
             bool failed = false;
             if (mode == IMU_MODE_FIFO) {
                 for (int burst = 0; burst < FIFO_MAX_BURSTS && !failed; ++burst) {
@@ -615,6 +653,12 @@ static void imu_task(void *arg) {
                         sample_t s;
                         decode(raw + i * FIFO_SAMPLE_BYTES, accel_first, &s);
                         add(&batch, &s);
+                        if (ring_n < FIFO_BURST_SAMPLES * FIFO_MAX_BURSTS) {
+                            const int64_t s_us = imu_clock_sample_ns(&clock, (uint32_t)(samples - 1u - i)) / 1000 - dlpf_delay;
+                            ring_batch[ring_n++] = (openmbot_imu_sample_t){
+                                s_us, s.a[0], s.a[1], s.a[2], s.g[0], s.g[1], s.g[2],
+                            };
+                        }
                     }
                     if (count % FIFO_SAMPLE_BYTES != 0) {  // slipped by a byte: drop and realign
                         ++state.fifo_misaligned;
@@ -640,24 +684,31 @@ static void imu_task(void *arg) {
                         s.g[i] = be16(raw + 8 + 2 * i);
                     }
                     add(&batch, &s);
+                    ring_batch[ring_n++] = (openmbot_imu_sample_t){
+                        batch.newest_ns / 1000, s.a[0], s.a[1], s.a[2], s.g[0], s.g[1], s.g[2],
+                    };
                 }
             }
-            // WOM: one single-byte INT_STATUS read per cycle. Reading it clears the WOM bits whether
-            // the INT pin is latched or pulsed, so no INT_PIN_CFG change is needed.
+            // WOM: single-byte INT_STATUS read throttled to 20 Hz in active mode (4x faster than
+            // the 200 ms WOM debounce) to avoid redundant I2C traffic at 500..1000 Hz FIFO drain.
             if (!failed && wom_on) {
-                uint8_t status;
-                if (read_raw(IMU_WOM_INT_STATUS, &status, 1) == ESP_OK) {
-                    const uint8_t axes = imu_wom_axes(status);
-                    const int64_t event_us = esp_timer_get_time();
-                    if (axes != 0 && imu_wom_accept(event_us, state.wom_last_us)) {
-                        ++state.wom_count;
-                        state.wom_last_us = event_us;
-                        state.wom_axes = axes;
+                const int64_t wom_now_us = esp_timer_get_time();
+                if (low_power || wom_dirty || wom_now_us - last_wom_poll_us >= IMU_WOM_POLL_US) {
+                    last_wom_poll_us = wom_now_us;
+                    uint8_t status;
+                    if (read_raw(IMU_WOM_INT_STATUS, &status, 1) == ESP_OK) {
+                        const uint8_t axes = imu_wom_axes(status);
+                        const int64_t event_us = esp_timer_get_time();
+                        if (axes != 0 && imu_wom_accept(event_us, state.wom_last_us)) {
+                            ++state.wom_count;
+                            state.wom_last_us = event_us;
+                            state.wom_axes = axes;
+                        }
                     }
-                }
-                if (wom_dirty) {
-                    wom_dirty = false;
-                    wom_apply(wom_mg_req);
+                    if (wom_dirty) {
+                        wom_dirty = false;
+                        wom_apply(wom_mg_req);
+                    }
                 }
             }
 #ifdef CONFIG_PM_ENABLE
@@ -704,23 +755,28 @@ static void imu_task(void *arg) {
                 state.ax = batch.last.a[0]; state.ay = batch.last.a[1]; state.az = batch.last.a[2];
                 state.gx = batch.last.g[0]; state.gy = batch.last.g[1]; state.gz = batch.last.g[2];
                 state.last_us = now;
-                state.sample_us = batch.newest_ns / 1000 - (mode == IMU_MODE_FIFO ? imu_dlpf_delay_us[DLPF_42HZ] : 0);
+                state.sample_us = batch.newest_ns / 1000 - dlpf_delay;
                 state.period_ns = mode == IMU_MODE_FIFO ? clock.period_ns : 10000000;
                 state.clock_clamps = clock.clamp_hi + clock.clamp_lo;
                 state.stamp_jitter_us = (uint32_t)(clock.jitter_ns / 1000);
             }
             if (now - window_start >= 1000000) {
                 const float measured = (float)(state.count - window_count) * 1e6f / (float)(now - window_start);
-                const float nominal = mode == IMU_MODE_FIFO ? NOMINAL_RATE_HZ : DIRECT_RATE_HZ;
+                const float nominal = mode == IMU_MODE_FIFO ? imu_rate_nominal_hz(active_hz) : DIRECT_RATE_HZ;
                 state.rate_hz = measured;
-                // The fusion integrates with this rate; keep it sane (FIFO should deliver ~200 Hz).
+                // The fusion integrates with this rate; keep it sane around the active nominal ODR.
                 if (measured < 0.5f * nominal || measured > 1.5f * nominal) {
                     state.rate_hz = nominal;
                 }
                 window_count = state.count;
                 window_start = now;
             }
+            state.target_hz = target_hz_req;
+            state.active_hz = active_hz;
+            state.dlpf = active_dlpf;
+            state.poll_ms = active_poll_ms;
             portENTER_CRITICAL(&lock);
+            state.ring_seq = imu_sample_ring_push_batch(&sample_ring, ring_batch, ring_n);
             published = state;
             portEXIT_CRITICAL(&lock);
         }
@@ -743,6 +799,24 @@ int openmbot_imu_read_mode(int mode) {
         reconfig_req = true;
     }
     return read_mode_req;
+}
+
+int openmbot_imu_set_rate_hz(int hz) {
+    if (hz > 0) {
+        const uint16_t snapped = imu_rate_snap_hz(hz);
+        if (snapped != target_hz_req) {
+            target_hz_req = snapped;
+            reconfig_req = true;
+        }
+    }
+    return (int)target_hz_req;
+}
+
+size_t openmbot_imu_drain(uint32_t *cursor, openmbot_imu_sample_t *out, size_t max_samples) {
+    portENTER_CRITICAL(&lock);
+    const size_t n = imu_sample_ring_drain(&sample_ring, cursor, out, max_samples);
+    portEXIT_CRITICAL(&lock);
+    return n;
 }
 
 bool openmbot_imu_hold(bool on) {
@@ -809,7 +883,8 @@ bool openmbot_imu_low_power_active(void) {
 }
 
 void openmbot_imu_start(void) {
-    xTaskCreateStaticPinnedToCore(imu_task, "core_imu", sizeof(stack), NULL, 3, stack, &task, 1);
+    // Priority 4 on CPU1 (matches board_io, above audio/MicroPython, off CPU0 motion/acquire).
+    xTaskCreateStaticPinnedToCore(imu_task, "core_imu", sizeof(stack), NULL, 4, stack, &task, 1);
 }
 
 openmbot_imu_t openmbot_imu_read(void) {

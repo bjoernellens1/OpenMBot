@@ -1,0 +1,747 @@
+{
+  "schema_version": "openmbot.m4_freeze.ball_b0_b3_multiseed_summary.v1",
+  "pinned_code_commit": "426ca5695021ba9ed996286f43edc22f9a20238e",
+  "esp32_lx6_measured": false,
+  "physical_validation_status": "deferred_until_mid_january_hardware_available",
+  "scientific_conclusion": "Multi-seed evaluation overturned an earlier single-seed B2 spike: compact 11-D B0 (IMU + quantized encoders + previous command) consistently outperformed B1 (+raw acoustic), B2 (+H0 inferred contact), and even non-deployable privileged B3 across both 5-seed (2.0 s) and converged 3-seed 12-gen (1.4 s) sweeps. Retain compact B0 temporal/linear/symbolic policies for #151 ball balancing and keep #127 6D impact sensing independently qualified.",
+  "five_seed_2s_sweep": {
+    "seeds": [
+      151,
+      2026,
+      303,
+      404,
+      505
+    ],
+    "config": {
+      "seeds": [
+        151,
+        2026,
+        303,
+        404,
+        505
+      ],
+      "generations": 5,
+      "batch_size": 6,
+      "train_scenarios": 3,
+      "held_out_scenarios": 4,
+      "duration_s": 2.0,
+      "dt_s": 0.001,
+      "eval_dt_s": 0.001,
+      "release_scale": 0.4,
+      "hidden_dim": 8,
+      "mutation_sigma": 0.06,
+      "duty_cap": 0.23,
+      "modes": [
+        "B0",
+        "B1",
+        "B2",
+        "B3"
+      ]
+    },
+    "non_leakage_contract": {
+      "deployable_modes": [
+        "B0",
+        "B1",
+        "B2"
+      ],
+      "privileged_upper_bound_modes": [
+        "B3"
+      ],
+      "rule": "Modes B0, B1, and B2 strictly read only onboard IMU, quantized wheel encoders, previous commands, and MeasurementConditionedSensorModel / H0 outputs \u2014 never data.contact, mj_contactForce, or mode_qpos. Mode B3 is explicitly tagged privileged_upper_bound_only=True, deployable_on_robot=False."
+    },
+    "summary_table": [
+      {
+        "mode": "B0",
+        "label": "imu_encoders_only",
+        "obs_dim": 11,
+        "num_seeds": 5,
+        "mean_hold_s": {
+          "mean": 1.2416,
+          "std": 0.0685,
+          "min": 1.149,
+          "max": 1.3447
+        },
+        "min_hold_s": {
+          "mean": 0.8994,
+          "std": 0.1457,
+          "min": 0.707,
+          "max": 1.147
+        },
+        "capture_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_abs_roll_deg": {
+          "mean": 159.4944,
+          "std": 13.6908,
+          "min": 145.3453,
+          "max": 179.952
+        },
+        "ball_displacement_m": {
+          "mean": 0.1645,
+          "std": 0.0404,
+          "min": 0.115,
+          "max": 0.2263
+        },
+        "delta_vs_b0": {
+          "mean_hold_s": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "min_hold_s": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "capture_rate": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "max_abs_roll_deg": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "ball_displacement_m": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "param_bytes": 0,
+          "working_ram_bytes_est": 0
+        },
+        "param_bytes": 544,
+        "policy_param_bytes": 544,
+        "estimator_param_bytes": 0,
+        "working_ram_bytes_est": 108,
+        "eval_budget_candidates_per_seed": 33,
+        "privileged_upper_bound_only": false,
+        "deployable_on_robot": true,
+        "zero_assistance_verified": true,
+        "duty_cap_verified": true,
+        "max_abs_duty_applied": 0.23,
+        "esp32_lx6_measured": false
+      },
+      {
+        "mode": "B1",
+        "label": "plus_raw_acoustic",
+        "obs_dim": 17,
+        "num_seeds": 5,
+        "mean_hold_s": {
+          "mean": 1.1509,
+          "std": 0.1913,
+          "min": 0.9765,
+          "max": 1.5238
+        },
+        "min_hold_s": {
+          "mean": 0.9298,
+          "std": 0.1795,
+          "min": 0.771,
+          "max": 1.273
+        },
+        "capture_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_abs_roll_deg": {
+          "mean": 171.4818,
+          "std": 16.5607,
+          "min": 138.3621,
+          "max": 179.9179
+        },
+        "ball_displacement_m": {
+          "mean": 0.1659,
+          "std": 0.0368,
+          "min": 0.1219,
+          "max": 0.2321
+        },
+        "delta_vs_b0": {
+          "mean_hold_s": {
+            "mean": -0.0906,
+            "std": 0.2299,
+            "min": -0.3682,
+            "max": 0.3213
+          },
+          "min_hold_s": {
+            "mean": 0.0304,
+            "std": 0.3039,
+            "min": -0.376,
+            "max": 0.566
+          },
+          "capture_rate": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "max_abs_roll_deg": {
+            "mean": 11.9874,
+            "std": 15.053,
+            "min": -6.9832,
+            "max": 33.0344
+          },
+          "ball_displacement_m": {
+            "mean": 0.0014,
+            "std": 0.0644,
+            "min": -0.1044,
+            "max": 0.0722
+          },
+          "param_bytes": 240,
+          "working_ram_bytes_est": 664
+        },
+        "param_bytes": 784,
+        "policy_param_bytes": 784,
+        "estimator_param_bytes": 0,
+        "working_ram_bytes_est": 772,
+        "eval_budget_candidates_per_seed": 33,
+        "privileged_upper_bound_only": false,
+        "deployable_on_robot": true,
+        "zero_assistance_verified": true,
+        "duty_cap_verified": true,
+        "max_abs_duty_applied": 0.23,
+        "esp32_lx6_measured": false
+      },
+      {
+        "mode": "B2",
+        "label": "plus_h0_inferred_contact",
+        "obs_dim": 17,
+        "num_seeds": 5,
+        "mean_hold_s": {
+          "mean": 1.2058,
+          "std": 0.1073,
+          "min": 1.0248,
+          "max": 1.3508
+        },
+        "min_hold_s": {
+          "mean": 0.8778,
+          "std": 0.1262,
+          "min": 0.67,
+          "max": 1.063
+        },
+        "capture_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_abs_roll_deg": {
+          "mean": 166.2392,
+          "std": 16.9571,
+          "min": 140.5639,
+          "max": 179.8215
+        },
+        "ball_displacement_m": {
+          "mean": 0.1549,
+          "std": 0.0332,
+          "min": 0.1248,
+          "max": 0.2157
+        },
+        "delta_vs_b0": {
+          "mean_hold_s": {
+            "mean": -0.0358,
+            "std": 0.1288,
+            "min": -0.1777,
+            "max": 0.2018
+          },
+          "min_hold_s": {
+            "mean": -0.0216,
+            "std": 0.122,
+            "min": -0.242,
+            "max": 0.115
+          },
+          "capture_rate": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "max_abs_roll_deg": {
+            "mean": 6.7448,
+            "std": 25.0606,
+            "min": -28.7478,
+            "max": 34.4762
+          },
+          "ball_displacement_m": {
+            "mean": -0.0096,
+            "std": 0.0522,
+            "min": -0.1015,
+            "max": 0.0495
+          },
+          "param_bytes": 708,
+          "working_ram_bytes_est": 920
+        },
+        "param_bytes": 1252,
+        "policy_param_bytes": 784,
+        "estimator_param_bytes": 468,
+        "working_ram_bytes_est": 1028,
+        "eval_budget_candidates_per_seed": 33,
+        "privileged_upper_bound_only": false,
+        "deployable_on_robot": true,
+        "zero_assistance_verified": true,
+        "duty_cap_verified": true,
+        "max_abs_duty_applied": 0.23,
+        "esp32_lx6_measured": false
+      },
+      {
+        "mode": "B3",
+        "label": "privileged_contact_gt_upper_bound",
+        "obs_dim": 17,
+        "num_seeds": 5,
+        "mean_hold_s": {
+          "mean": 1.1263,
+          "std": 0.075,
+          "min": 1.0495,
+          "max": 1.2625
+        },
+        "min_hold_s": {
+          "mean": 0.8348,
+          "std": 0.0901,
+          "min": 0.674,
+          "max": 0.94
+        },
+        "capture_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_abs_roll_deg": {
+          "mean": 174.6087,
+          "std": 10.3145,
+          "min": 153.98,
+          "max": 179.8301
+        },
+        "ball_displacement_m": {
+          "mean": 0.1466,
+          "std": 0.0355,
+          "min": 0.1092,
+          "max": 0.2023
+        },
+        "delta_vs_b0": {
+          "mean_hold_s": {
+            "mean": -0.1153,
+            "std": 0.0663,
+            "min": -0.2402,
+            "max": -0.0572
+          },
+          "min_hold_s": {
+            "mean": -0.0646,
+            "std": 0.0761,
+            "min": -0.207,
+            "max": 0.019
+          },
+          "capture_rate": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "max_abs_roll_deg": {
+            "mean": 15.1143,
+            "std": 12.1872,
+            "min": -0.1817,
+            "max": 32.9674
+          },
+          "ball_displacement_m": {
+            "mean": -0.0179,
+            "std": 0.0478,
+            "min": -0.0964,
+            "max": 0.0429
+          },
+          "param_bytes": 240,
+          "working_ram_bytes_est": 24
+        },
+        "param_bytes": 784,
+        "policy_param_bytes": 784,
+        "estimator_param_bytes": 0,
+        "working_ram_bytes_est": 132,
+        "eval_budget_candidates_per_seed": 33,
+        "privileged_upper_bound_only": true,
+        "deployable_on_robot": false,
+        "zero_assistance_verified": true,
+        "duty_cap_verified": true,
+        "max_abs_duty_applied": 0.23,
+        "esp32_lx6_measured": false
+      }
+    ]
+  },
+  "three_seed_12gen_converged_1p4s_sweep": {
+    "seeds": [
+      151,
+      2026,
+      303
+    ],
+    "config": {
+      "seeds": [
+        151,
+        2026,
+        303
+      ],
+      "generations": 12,
+      "batch_size": 10,
+      "train_scenarios": 3,
+      "held_out_scenarios": 4,
+      "duration_s": 1.4,
+      "dt_s": 0.001,
+      "eval_dt_s": 0.001,
+      "release_scale": 0.4,
+      "hidden_dim": 8,
+      "mutation_sigma": 0.06,
+      "duty_cap": 0.23,
+      "modes": [
+        "B0",
+        "B1",
+        "B2",
+        "B3"
+      ]
+    },
+    "non_leakage_contract": {
+      "deployable_modes": [
+        "B0",
+        "B1",
+        "B2"
+      ],
+      "privileged_upper_bound_modes": [
+        "B3"
+      ],
+      "rule": "Modes B0, B1, and B2 strictly read only onboard IMU, quantized wheel encoders, previous commands, and MeasurementConditionedSensorModel / H0 outputs \u2014 never data.contact, mj_contactForce, or mode_qpos. Mode B3 is explicitly tagged privileged_upper_bound_only=True, deployable_on_robot=False."
+    },
+    "summary_table": [
+      {
+        "mode": "B0",
+        "label": "imu_encoders_only",
+        "obs_dim": 11,
+        "num_seeds": 3,
+        "mean_hold_s": {
+          "mean": 1.3167,
+          "std": 0.0485,
+          "min": 1.2485,
+          "max": 1.357
+        },
+        "min_hold_s": {
+          "mean": 1.1433,
+          "std": 0.0868,
+          "min": 1.024,
+          "max": 1.228
+        },
+        "capture_rate": {
+          "mean": 0.5833,
+          "std": 0.2357,
+          "min": 0.25,
+          "max": 0.75
+        },
+        "max_abs_roll_deg": {
+          "mean": 26.4492,
+          "std": 19.7206,
+          "min": 9.5928,
+          "max": 54.1192
+        },
+        "ball_displacement_m": {
+          "mean": 0.059,
+          "std": 0.0072,
+          "min": 0.0492,
+          "max": 0.0664
+        },
+        "delta_vs_b0": {
+          "mean_hold_s": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "min_hold_s": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "capture_rate": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "max_abs_roll_deg": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "ball_displacement_m": {
+            "mean": 0.0,
+            "std": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "param_bytes": 0,
+          "working_ram_bytes_est": 0
+        },
+        "param_bytes": 544,
+        "policy_param_bytes": 544,
+        "estimator_param_bytes": 0,
+        "working_ram_bytes_est": 108,
+        "eval_budget_candidates_per_seed": 123,
+        "privileged_upper_bound_only": false,
+        "deployable_on_robot": true,
+        "zero_assistance_verified": true,
+        "duty_cap_verified": true,
+        "max_abs_duty_applied": 0.23,
+        "esp32_lx6_measured": false
+      },
+      {
+        "mode": "B1",
+        "label": "plus_raw_acoustic",
+        "obs_dim": 17,
+        "num_seeds": 3,
+        "mean_hold_s": {
+          "mean": 1.2303,
+          "std": 0.0517,
+          "min": 1.177,
+          "max": 1.3003
+        },
+        "min_hold_s": {
+          "mean": 0.994,
+          "std": 0.1018,
+          "min": 0.887,
+          "max": 1.131
+        },
+        "capture_rate": {
+          "mean": 0.4167,
+          "std": 0.1179,
+          "min": 0.25,
+          "max": 0.5
+        },
+        "max_abs_roll_deg": {
+          "mean": 54.762,
+          "std": 27.3265,
+          "min": 19.1596,
+          "max": 85.5808
+        },
+        "ball_displacement_m": {
+          "mean": 0.0654,
+          "std": 0.0068,
+          "min": 0.0572,
+          "max": 0.0739
+        },
+        "delta_vs_b0": {
+          "mean_hold_s": {
+            "mean": -0.0864,
+            "std": 0.0663,
+            "min": -0.18,
+            "max": -0.035
+          },
+          "min_hold_s": {
+            "mean": -0.1493,
+            "std": 0.089,
+            "min": -0.264,
+            "max": -0.047
+          },
+          "capture_rate": {
+            "mean": -0.1667,
+            "std": 0.3118,
+            "min": -0.5,
+            "max": 0.25
+          },
+          "max_abs_roll_deg": {
+            "mean": 28.3128,
+            "std": 33.7204,
+            "min": 3.5241,
+            "max": 75.988
+          },
+          "ball_displacement_m": {
+            "mean": 0.0063,
+            "std": 0.0082,
+            "min": -0.0043,
+            "max": 0.0158
+          },
+          "param_bytes": 240,
+          "working_ram_bytes_est": 664
+        },
+        "param_bytes": 784,
+        "policy_param_bytes": 784,
+        "estimator_param_bytes": 0,
+        "working_ram_bytes_est": 772,
+        "eval_budget_candidates_per_seed": 123,
+        "privileged_upper_bound_only": false,
+        "deployable_on_robot": true,
+        "zero_assistance_verified": true,
+        "duty_cap_verified": true,
+        "max_abs_duty_applied": 0.23,
+        "esp32_lx6_measured": false
+      },
+      {
+        "mode": "B2",
+        "label": "plus_h0_inferred_contact",
+        "obs_dim": 17,
+        "num_seeds": 3,
+        "mean_hold_s": {
+          "mean": 1.1828,
+          "std": 0.0249,
+          "min": 1.1487,
+          "max": 1.2073
+        },
+        "min_hold_s": {
+          "mean": 0.9783,
+          "std": 0.0176,
+          "min": 0.96,
+          "max": 1.002
+        },
+        "capture_rate": {
+          "mean": 0.3333,
+          "std": 0.1179,
+          "min": 0.25,
+          "max": 0.5
+        },
+        "max_abs_roll_deg": {
+          "mean": 57.7572,
+          "std": 12.7245,
+          "min": 39.8585,
+          "max": 68.3179
+        },
+        "ball_displacement_m": {
+          "mean": 0.0648,
+          "std": 0.0165,
+          "min": 0.0464,
+          "max": 0.0865
+        },
+        "delta_vs_b0": {
+          "mean_hold_s": {
+            "mean": -0.1339,
+            "std": 0.0694,
+            "min": -0.2083,
+            "max": -0.0412
+          },
+          "min_hold_s": {
+            "mean": -0.165,
+            "std": 0.0889,
+            "min": -0.268,
+            "max": -0.051
+          },
+          "capture_rate": {
+            "mean": -0.25,
+            "std": 0.3536,
+            "min": -0.5,
+            "max": 0.25
+          },
+          "max_abs_roll_deg": {
+            "mean": 31.308,
+            "std": 32.4432,
+            "min": -14.2607,
+            "max": 58.7251
+          },
+          "ball_displacement_m": {
+            "mean": 0.0057,
+            "std": 0.0151,
+            "min": -0.0151,
+            "max": 0.0201
+          },
+          "param_bytes": 708,
+          "working_ram_bytes_est": 920
+        },
+        "param_bytes": 1252,
+        "policy_param_bytes": 784,
+        "estimator_param_bytes": 468,
+        "working_ram_bytes_est": 1028,
+        "eval_budget_candidates_per_seed": 123,
+        "privileged_upper_bound_only": false,
+        "deployable_on_robot": true,
+        "zero_assistance_verified": true,
+        "duty_cap_verified": true,
+        "max_abs_duty_applied": 0.23,
+        "esp32_lx6_measured": false
+      },
+      {
+        "mode": "B3",
+        "label": "privileged_contact_gt_upper_bound",
+        "obs_dim": 17,
+        "num_seeds": 3,
+        "mean_hold_s": {
+          "mean": 1.2089,
+          "std": 0.101,
+          "min": 1.0705,
+          "max": 1.3088
+        },
+        "min_hold_s": {
+          "mean": 1.0537,
+          "std": 0.0798,
+          "min": 0.95,
+          "max": 1.144
+        },
+        "capture_rate": {
+          "mean": 0.25,
+          "std": 0.2041,
+          "min": 0.0,
+          "max": 0.5
+        },
+        "max_abs_roll_deg": {
+          "mean": 36.6898,
+          "std": 9.669,
+          "min": 29.803,
+          "max": 50.3637
+        },
+        "ball_displacement_m": {
+          "mean": 0.0699,
+          "std": 0.0058,
+          "min": 0.0657,
+          "max": 0.0781
+        },
+        "delta_vs_b0": {
+          "mean_hold_s": {
+            "mean": -0.1078,
+            "std": 0.1365,
+            "min": -0.274,
+            "max": 0.0603
+          },
+          "min_hold_s": {
+            "mean": -0.0897,
+            "std": 0.1107,
+            "min": -0.228,
+            "max": 0.043
+          },
+          "capture_rate": {
+            "mean": -0.3333,
+            "std": 0.4249,
+            "min": -0.75,
+            "max": 0.25
+          },
+          "max_abs_roll_deg": {
+            "mean": 10.2407,
+            "std": 25.1344,
+            "min": -24.3162,
+            "max": 34.7282
+          },
+          "ball_displacement_m": {
+            "mean": 0.0109,
+            "std": 0.0049,
+            "min": 0.0045,
+            "max": 0.0165
+          },
+          "param_bytes": 240,
+          "working_ram_bytes_est": 24
+        },
+        "param_bytes": 784,
+        "policy_param_bytes": 784,
+        "estimator_param_bytes": 0,
+        "working_ram_bytes_est": 132,
+        "eval_budget_candidates_per_seed": 123,
+        "privileged_upper_bound_only": true,
+        "deployable_on_robot": false,
+        "zero_assistance_verified": true,
+        "duty_cap_verified": true,
+        "max_abs_duty_applied": 0.23,
+        "esp32_lx6_measured": false
+      }
+    ]
+  }
+}

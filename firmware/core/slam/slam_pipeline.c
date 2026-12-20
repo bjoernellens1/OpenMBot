@@ -1,6 +1,7 @@
 // C port of openmbot/slam_lines.py LineSlam (sweep assembly, extract_walls, data association, duplicate merge, sweep scheduler).
 // float32, static memory, math.h + string.h only, no recursion; every loop is bounded by a compile-time maximum.
 #include "slam.h"
+#include "mbot2_sonar_geometry.h"
 #include <math.h>
 #include <string.h>
 #include "slam_attr.h"
@@ -13,8 +14,12 @@
 #define D2R(a) ((a) * 0.017453292519943295f)
 #define HALF D2R(15.0f)
 #define SPARSE_SWEEP_STEP D2R(3.5f)
-#define SENSOR_FORWARD_M 0.1065f
-#define SENSOR_HEIGHT_M 0.0605f
+#ifndef SLAM_SONAR_FORWARD_M
+#define SLAM_SONAR_FORWARD_M MBOT2_SONAR_FORWARD_M
+#endif
+#ifndef SLAM_SONAR_HEIGHT_M
+#define SLAM_SONAR_HEIGHT_M MBOT2_SONAR_HEIGHT_M
+#endif
 #define MAX_STARTS 72
 #define MAX_CAND 72
 #define MAX_WALLS 16
@@ -24,10 +29,14 @@
 #define NBITS ((SLAM_MAX_SAMPLES + 31) / 32)
 
 enum { PH_IDLE, PH_ASM, PH_STARTS, PH_FIT, PH_SELECT, PH_FRAME, PH_HEAD, PH_INTEG, PH_MERGE };
-enum { REC_SONAR, REC_BEGIN, REC_END };
+enum { REC_SONAR, REC_BEGIN, REC_END, REC_IMPACT };
 enum { R_SKIP, R_REJECT, R_NEW, R_FULL, R_OK, R_REVISIT };
 
-typedef struct { uint32_t t_us; float x, y, z, q[4], range; uint8_t type, jolt; } rec_t;
+typedef struct {
+    uint32_t t_us;
+    float x, y, z, q[4], range;
+    uint8_t type, jolt, impact_action, bumper_zone, height_band;
+} rec_t;
 typedef struct { float a0, d0, tol; } start_t;                           // tol 0 = none
 typedef struct { float al, d, va, vd; int n; uint32_t bits[NBITS]; } cand_t;
 typedef struct { float al, d, va, vd, t0, t1; int n; uint8_t edge; } wall_t;
@@ -64,6 +73,15 @@ static SLAM_BSS struct {
     int hd_n, hd_cur, ord[MAX_CAND];
     float hd_med, hd_ry[MAX_WALLS];
     int hd_idx[MAX_WALLS];
+    // virtual bumper 6D impact tactile map & jolt gate (all in SLAM_BSS / PSRAM)
+    slam_tactile_obs_t tactile[SLAM_MAX_TACTILE];
+    int ntactile;
+    uint32_t imp_static, imp_ext, imp_ign, last_impact_us, jolt_until_us;
+    int has_last_impact, jolt_active;
+    // causal 3-echo Hampel forward spike buffer (avoids isolated multipath spikes without dropping step transitions)
+    float fwd_hist[2];
+    uint32_t fwd_hist_us[2];
+    int fwd_hist_n;
     slam_stats_t st;
 } G;
 
@@ -163,6 +181,43 @@ static void push_marker(int type) {
 void slam_sweep_begin(void) { push_marker(REC_BEGIN); }
 void slam_sweep_end(void) { push_marker(REC_END); }
 
+void slam_add_impact(uint32_t t_us, uint8_t action, uint8_t bumper_zone, uint8_t height_band,
+                     float confidence, const float contact_xyz_m[3], const float normal_xy[2]) {
+    rec_t r;
+    memset(&r, 0, sizeof r);
+    r.type = (uint8_t)REC_IMPACT;
+    r.t_us = t_us;
+    r.impact_action = action;
+    r.bumper_zone = bumper_zone;
+    r.height_band = height_band;
+    r.range = confidence;
+    if (contact_xyz_m != NULL) {
+        r.x = contact_xyz_m[0]; r.y = contact_xyz_m[1]; r.z = contact_xyz_m[2];
+    }
+    if (normal_xy != NULL) {
+        r.q[0] = normal_xy[0]; r.q[1] = normal_xy[1];
+    } else {
+        r.q[0] = 1.0f; r.q[1] = 0.0f;
+    }
+    SLAM_LOCK();
+    push(&r);
+    SLAM_UNLOCK();
+}
+
+int slam_get_tactile_obstacles(slam_tactile_obs_t *out, int max) {
+    int n = G.ntactile;
+    if (out == NULL || max <= 0) return n;
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) out[i] = G.tactile[i];
+    return n;
+}
+
+void slam_impact_counts(uint32_t *static_obs, uint32_t *external_inflates, uint32_t *ignored) {
+    if (static_obs != NULL) *static_obs = G.imp_static;
+    if (external_inflates != NULL) *external_inflates = G.imp_ext;
+    if (ignored != NULL) *ignored = G.imp_ign;
+}
+
 // -- accessors ------------------------------------------------------------------------------------------------------------------
 void slam_get_pose(float *x, float *y, float *yaw) { *x = G.x[0]; *y = G.x[1]; *yaw = G.x[2]; }
 
@@ -233,9 +288,11 @@ static float mahal(const int *idx, int k, int m, const float *H, const float *y,
                 for (int e = 0; e < k; e++) v += H[a * k + c] * G.P[idx[c] * S + idx[e]] * H[b * k + e];
             Sm[a * m + b] = v;
         }
-    if (m == 1) return y[0] * y[0] / Sm[0];
+    if (m == 1) return (!isfinite(Sm[0]) || Sm[0] <= 1e-12f) ? 1e9f : (y[0] * y[0] / Sm[0]);
     float det = Sm[0] * Sm[3] - Sm[1] * Sm[2];
-    return (y[0] * (Sm[3] * y[0] - Sm[1] * y[1]) + y[1] * (-Sm[2] * y[0] + Sm[0] * y[1])) / det;
+    if (!isfinite(det) || fabsf(det) <= 1e-12f) return 1e9f;
+    float res = (y[0] * (Sm[3] * y[0] - Sm[1] * y[1]) + y[1] * (-Sm[2] * y[0] + Sm[0] * y[1])) / det;
+    return isfinite(res) ? res : 1e9f;
 }
 
 static float upd(const int *idx, int k, int m, const float *H, const float *y, const float *R, float gate) {
@@ -269,7 +326,7 @@ static void forward(float r) {
     int k0 = kof(th / HP);
     if (fabsf(wrapf(th - (float)k0 * HP)) > D2R(9.0f) || r < 0.1f) return;
     float a = (float)k0 * HP, ca = cosf(a), sa = sinf(a);
-    float sx = G.x[0] + SENSOR_FORWARD_M * cosf(th), sy = G.x[1] + SENSOR_FORWARD_M * sinf(th), tau = -sa * sx + ca * sy;
+    float sx = G.x[0] + SLAM_SONAR_FORWARD_M * cosf(th), sy = G.x[1] + SLAM_SONAR_FORWARD_M * sinf(th), tau = -sa * sx + ca * sy;
     int bi = -1, si = -1;
     float by = 0.0f, sy2 = 0.0f;
     ATTR_CNT(C_FWD_SCAN, 1); ATTR_CNT(C_FWD_TEST, G.n);
@@ -280,7 +337,7 @@ static void forward(float r) {
     }
     if (bi < 0 || (si >= 0 && fabsf(sy2) < 0.15f)) return;
     int idx[4] = {0, 1, 2, POSE + bi};
-    float H[4] = {-ca, -sa, SENSOR_FORWARD_M * sinf(th - a), 1.0f}, sg = sigma_range(r), R = sg * sg;
+    float H[4] = {-ca, -sa, SLAM_SONAR_FORWARD_M * sinf(th - a), 1.0f}, sg = sigma_range(r), R = sg * sg;
     if (upd(idx, 4, 1, H, &by, &R, 9.0f) >= 0.0f) { ATTR_CNT(C_FWD_UPD, 1); G.st.fwd_updates++; G.last_path[bi] = G.path; }
 }
 
@@ -323,11 +380,15 @@ static void consume_sonar(const rec_t *r) {
         }
         G.previous_sweep_yaw = yaw;
     }
-    if (!(r->range > 0.0f) || isinf(r->range)) return;
+    if (!isfinite(r->range) || r->range < 0.03f || r->range > 4.0f) return;
+    if (G.jolt_active) {
+        if ((uint32_t)(G.jolt_until_us - r->t_us) < 0x80000000u) { G.st.gated++; return; }
+        G.jolt_active = 0;
+    }
     if (r->jolt) { G.st.gated++; return; }
     if (!G.z0_set) { G.z0 = r->z; G.z0_set = 1; }
     float low = pitch - D2R(0.5f);
-    if (low < 0.0f && r->range * sinf(-low) >= SENSOR_HEIGHT_M - 0.01f) { G.st.floor_rejects++; return; }
+    if (low < 0.0f && r->range * sinf(-low) >= SLAM_SONAR_HEIGHT_M - 0.01f) { G.st.floor_rejects++; return; }
     if (fabsf(roll) > D2R(3.0f) || fabsf(pitch) > D2R(3.0f) || fabsf(r->z - G.z0) > 0.05f) { G.st.gated++; return; }
     float cp = cosf(pitch);
     if (G.sweeping) {
@@ -337,10 +398,124 @@ static void consume_sonar(const rec_t *r) {
         sw_t[i] = (float)(uint32_t)(r->t_us - G.sw_t0) * 1e-6f; sw_ox[i] = G.ox; sw_oy[i] = G.oy; sw_yaw[i] = G.yaw_rel - G.sw_yaw0;
         sw_r[i] = r->range * cp; sw_cp[i] = cp;
     } else if (G.n) {
-        ATTR_IN(A_FORWARD);
-        forward(r->range * cp);
-        ATTR_OUT();
+        float rc = r->range * cp;
+        /* Causal 3-point Hampel spike gate on forward echoes:
+         * drops an isolated single-sample spike (>25 cm / 20%) whose two neighbors agree,
+         * while letting clean doorway/corner step transitions pass untouched. */
+        int spike = 0;
+        if (G.fwd_hist_n >= 2
+            && (uint32_t)(r->t_us - G.fwd_hist_us[1]) <= 250000u
+            && (uint32_t)(G.fwd_hist_us[1] - G.fwd_hist_us[0]) <= 250000u) {
+            float r0 = G.fwd_hist[0], r1 = G.fwd_hist[1];
+            float tol0 = maxf(0.25f, 0.20f * r1);
+            /* If current echo jumps wildly away from two mutually-consistent prior echoes, gate it. */
+            if (fabsf(r1 - r0) <= maxf(0.15f, 0.12f * r0) && fabsf(rc - r1) > tol0) {
+                spike = 1;
+            }
+        }
+        if (G.fwd_hist_n == 0) {
+            G.fwd_hist[0] = rc; G.fwd_hist_us[0] = r->t_us; G.fwd_hist_n = 1;
+        } else {
+            G.fwd_hist[0] = (G.fwd_hist_n == 1) ? G.fwd_hist[0] : G.fwd_hist[1];
+            G.fwd_hist_us[0] = (G.fwd_hist_n == 1) ? G.fwd_hist_us[0] : G.fwd_hist_us[1];
+            G.fwd_hist[1] = rc; G.fwd_hist_us[1] = r->t_us; G.fwd_hist_n = 2;
+        }
+        if (!spike) {
+            ATTR_IN(A_FORWARD);
+            forward(rc);
+            ATTR_OUT();
+        } else {
+            G.st.gated++;
+        }
     }
+}
+
+static void consume_impact(const rec_t *r) {
+    /* Fail-closed validation on confidence, action, and finite geometry. */
+    if (!isfinite(r->range) || r->range < 0.50f || r->range > 1.0f
+        || !isfinite(r->x) || !isfinite(r->y) || !isfinite(r->z)
+        || !isfinite(r->q[0]) || !isfinite(r->q[1])
+        || (r->impact_action != (uint8_t)SLAM_IMPACT_INFLATE_ONLY
+            && r->impact_action != (uint8_t)SLAM_IMPACT_ADD_OBSTACLE)) {
+        G.imp_ign++;
+        return;
+    }
+    /* 350 ms refractory guard prevents duplicate processing of one physical collision. */
+    if (G.has_last_impact && (uint32_t)(r->t_us - G.last_impact_us) < 350000u) {
+        G.imp_ign++;
+        return;
+    }
+    G.last_impact_us = r->t_us;
+    G.has_last_impact = 1;
+    G.jolt_until_us = r->t_us + 300000u;
+    G.jolt_active = 1;
+
+    const float max_pos_var = 0.16f * 0.16f;
+    const float max_yaw_var = 0.35f * 0.35f;
+
+    if (r->impact_action == (uint8_t)SLAM_IMPACT_INFLATE_ONLY) {
+        /* External strike / sustained push: inflate pose covariance + request sweep; NEVER stamp a wall. */
+        G.P[0] = minf(G.P[0] + 0.07f * 0.07f, max_pos_var);
+        G.P[S + 1] = minf(G.P[S + 1] + 0.07f * 0.07f, max_pos_var);
+        G.P[2 * S + 2] = minf(G.P[2 * S + 2] + 0.14f * 0.14f, max_yaw_var);
+        if (!G.sweeping && !G.begin_pending) G.req = 1;
+        G.imp_ext++;
+        return;
+    }
+
+    /* Static obstacle hit: mild covariance inflation + world-frame deduplicated tactile obstacle. */
+    G.P[0] = minf(G.P[0] + 0.035f * 0.035f, max_pos_var);
+    G.P[S + 1] = minf(G.P[S + 1] + 0.035f * 0.035f, max_pos_var);
+    G.P[2 * S + 2] = minf(G.P[2 * S + 2] + 0.06f * 0.06f, max_yaw_var);
+
+    float cos_y = cosf(G.x[2]), sin_y = sinf(G.x[2]);
+    float wx = G.x[0] + cos_y * r->x - sin_y * r->y;
+    float wy = G.x[1] + sin_y * r->x + cos_y * r->y;
+    float wnx = cos_y * r->q[0] - sin_y * r->q[1];
+    float wny = sin_y * r->q[0] + cos_y * r->q[1];
+    float nrm = hypotf(wnx, wny);
+    if (nrm > 1e-6f) { wnx /= nrm; wny /= nrm; } else { wnx = cos_y; wny = sin_y; }
+
+    int merge_idx = -1;
+    float best_d = 0.15f;
+    for (int i = 0; i < G.ntactile; i++) {
+        float d = hypotf(G.tactile[i].x - wx, G.tactile[i].y - wy);
+        if (d < best_d) { best_d = d; merge_idx = i; }
+    }
+    if (merge_idx >= 0) {
+        slam_tactile_obs_t *o = &G.tactile[merge_idx];
+        float w_old = (float)o->hits;
+        float w_new = w_old + 1.0f;
+        o->x = (o->x * w_old + wx) / w_new;
+        o->y = (o->y * w_old + wy) / w_new;
+        float mx = o->nx * w_old + wnx;
+        float my = o->ny * w_old + wny;
+        float mn = hypotf(mx, my);
+        if (mn > 1e-6f) { o->nx = mx / mn; o->ny = my / mn; }
+        if (r->range > o->confidence) o->confidence = r->range;
+        if (o->hits < 65535u) o->hits++;
+        o->last_t_us = r->t_us;
+        o->bumper_zone = r->bumper_zone;
+        o->height_band = r->height_band;
+    } else {
+        int slot;
+        if (G.ntactile < SLAM_MAX_TACTILE) {
+            slot = G.ntactile++;
+        } else {
+            slot = 0;
+            uint32_t oldest_age = 0u;
+            for (int i = 0; i < SLAM_MAX_TACTILE; i++) {
+                uint32_t age = (uint32_t)(r->t_us - G.tactile[i].last_t_us);
+                if (age >= oldest_age) { oldest_age = age; slot = i; }
+            }
+        }
+        G.tactile[slot] = (slam_tactile_obs_t){
+            .x = wx, .y = wy, .nx = wnx, .ny = wny,
+            .confidence = r->range, .last_t_us = r->t_us,
+            .hits = 1u, .bumper_zone = r->bumper_zone, .height_band = r->height_band,
+        };
+    }
+    G.imp_static++;
 }
 
 // -- extraction helpers --------------------------------------------------------------------------------------------------------
@@ -718,12 +893,28 @@ static void ph_asm(void) {
     ATTR_CNT(C_ASM_PTS, end - G.cur);
     for (int i = G.cur; i < end; i++) {
         float psi = (sw_yaw[i] - yaw1) + bias * (t1 - sw_t[i]), dx = sw_ox[i] - G.ox, dy = sw_oy[i] - G.oy;
-        float px = ((dx * c1 + dy * s1) * sc) + SENSOR_FORWARD_M * sw_cp[i] * cosf(psi);
-        float py = ((-dx * s1 + dy * c1) * sc) + SENSOR_FORWARD_M * sw_cp[i] * sinf(psi);
+        float px = ((dx * c1 + dy * s1) * sc) + SLAM_SONAR_FORWARD_M * sw_cp[i] * cosf(psi);
+        float py = ((-dx * s1 + dy * c1) * sc) + SLAM_SONAR_FORWARD_M * sw_cp[i] * sinf(psi);
         sw_t[i] = psi; sw_ox[i] = px; sw_oy[i] = py;
     }
     G.cur = end;
     if (end < n) return;
+    /* 3-point Hampel spike-only filter on sweep ranges (mirrors openmbot/slam_lines.py):
+     * leaves clean plateaus and 1/cos shoulders untouched while healing isolated multipath spikes. */
+    if (n >= 3) {
+        for (int i = 0; i < n; i++) tmpf[i] = sw_r[i];
+        for (int i = 1; i < n - 1; i++) {
+            if (fabsf(wrapf(sw_t[i] - sw_t[i - 1])) > D2R(10.0f)
+                || fabsf(wrapf(sw_t[i + 1] - sw_t[i])) > D2R(10.0f)) {
+                continue;
+            }
+            float a = tmpf[i - 1], b = tmpf[i], c = tmpf[i + 1];
+            float med = (a <= b) ? ((b <= c) ? b : ((a <= c) ? c : a))
+                                 : ((a <= c) ? a : ((b <= c) ? c : b));
+            float h_tol = maxf(0.10f, 0.08f * med);
+            if (fabsf(b - med) > h_tol) sw_r[i] = med;
+        }
+    }
     G.nst = G.ncand = G.nwall = 0; G.cur = 0;
     G.ph = PH_STARTS;
 }
@@ -753,6 +944,8 @@ static int idle_step(void) {
             ATTR_IN(A_CONSUME);
             consume_sonar(&r);
             ATTR_OUT();
+        } else if (r.type == REC_IMPACT) {
+            consume_impact(&r);
         } else if (r.type == REC_BEGIN) {
             SLAM_LOCK(); G.begin_pending--; SLAM_UNLOCK();
             G.sweeping = 1; G.nsw = 0; G.sweep_step = 0.0f; G.previous_sweep_yaw = G.yaw;

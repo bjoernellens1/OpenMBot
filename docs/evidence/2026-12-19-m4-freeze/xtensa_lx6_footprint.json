@@ -1,0 +1,598 @@
+{
+  "dry_run": false,
+  "xtensa_lx6_static_elf_measured": true,
+  "esp32_lx6_runtime_cycles_measured": false,
+  "esp32_lx6_status": "pending_disarmed_board_replay_chassis_off_mocked_motors",
+  "all_budgets_passed": true,
+  "runtime": "podman",
+  "image": "docker.io/espressif/idf:v5.5.6",
+  "compiler_version": "xtensa-esp-elf-gcc (crosstool-NG esp-14.2.0_20260121) 14.2.0",
+  "cflags_common": [
+    "-mlongcalls",
+    "-mfix-esp32-psram-cache-issue",
+    "-std=c99",
+    "-Wall",
+    "-Wextra",
+    "-Werror"
+  ],
+  "opt_levels": [
+    "-Os",
+    "-O2"
+  ],
+  "results": {
+    "-Os": {
+      "impact_h0_fp32": {
+        "source": "firmware/core/impact_h0_fp32.c",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-Os",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/openmbot/firmware/core/impact_h0_fp32.c",
+          "-o",
+          "/work/impact_h0_fp32_Os.o"
+        ],
+        "elf": {
+          "text_bytes": 18450,
+          "text_kib": 18.018,
+          "literal_bytes": 1388,
+          "literal_kib": 1.355,
+          "code_bytes": 19838,
+          "code_kib": 19.373,
+          "rodata_bytes": 3996,
+          "rodata_kib": 3.902,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 23834,
+          "flash_kib": 23.275,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 1388,
+            ".rodata": 3996,
+            ".text": 18450,
+            ".xt.lit": 8,
+            ".xt.prop": 5832,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 23834,
+            "data": 0,
+            "bss": 0,
+            "dec": 23834,
+            "hex": "5d1a",
+            "filename": "/work/impact_h0_fp32_Os.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": 16384,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true,
+            "rodata_within_budget": true
+          }
+        }
+      },
+      "ball_policy_fp32": {
+        "source": "firmware/core/ball_policy_fp32.c",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-Os",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/openmbot/firmware/core/ball_policy_fp32.c",
+          "-o",
+          "/work/ball_policy_fp32_Os.o"
+        ],
+        "elf": {
+          "text_bytes": 1209,
+          "text_kib": 1.181,
+          "literal_bytes": 72,
+          "literal_kib": 0.07,
+          "code_bytes": 1281,
+          "code_kib": 1.251,
+          "rodata_bytes": 0,
+          "rodata_kib": 0.0,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 1281,
+          "flash_kib": 1.251,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 72,
+            ".text": 1209,
+            ".xt.lit": 8,
+            ".xt.prop": 624,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 1281,
+            "data": 0,
+            "bss": 0,
+            "dec": 1281,
+            "hex": "501",
+            "filename": "/work/ball_policy_fp32_Os.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": 16384,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true,
+            "rodata_within_budget": true
+          }
+        }
+      },
+      "imu_range_stub": {
+        "source": "firmware/core/drivers/imu_range.h (compile-check stub)",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-Os",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/work/imu_range_stub.c",
+          "-o",
+          "/work/imu_range_stub_Os.o"
+        ],
+        "elf": {
+          "text_bytes": 150,
+          "text_kib": 0.146,
+          "literal_bytes": 16,
+          "literal_kib": 0.016,
+          "code_bytes": 166,
+          "code_kib": 0.162,
+          "rodata_bytes": 15,
+          "rodata_kib": 0.015,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 181,
+          "flash_kib": 0.177,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 16,
+            ".rodata": 15,
+            ".text": 150,
+            ".xt.lit": 8,
+            ".xt.prop": 96,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 181,
+            "data": 0,
+            "bss": 0,
+            "dec": 181,
+            "hex": "b5",
+            "filename": "/work/imu_range_stub_Os.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": null,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true
+          }
+        }
+      },
+      "virtual_bumper_stub": {
+        "source": "firmware/core/virtual_bumper_logic.h + impact_h0_weights_default.h (compile-check stub)",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-Os",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/work/virtual_bumper_stub.c",
+          "-o",
+          "/work/virtual_bumper_stub_Os.o"
+        ],
+        "elf": {
+          "text_bytes": 759,
+          "text_kib": 0.741,
+          "literal_bytes": 44,
+          "literal_kib": 0.043,
+          "code_bytes": 803,
+          "code_kib": 0.784,
+          "rodata_bytes": 1824,
+          "rodata_kib": 1.781,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 2627,
+          "flash_kib": 2.565,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 44,
+            ".rodata": 1824,
+            ".text": 759,
+            ".xt.lit": 8,
+            ".xt.prop": 408,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 2627,
+            "data": 0,
+            "bss": 0,
+            "dec": 2627,
+            "hex": "a43",
+            "filename": "/work/virtual_bumper_stub_Os.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": 16384,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true,
+            "rodata_within_budget": true
+          }
+        }
+      }
+    },
+    "-O2": {
+      "impact_h0_fp32": {
+        "source": "firmware/core/impact_h0_fp32.c",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-O2",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/openmbot/firmware/core/impact_h0_fp32.c",
+          "-o",
+          "/work/impact_h0_fp32_O2.o"
+        ],
+        "elf": {
+          "text_bytes": 23530,
+          "text_kib": 22.979,
+          "literal_bytes": 1780,
+          "literal_kib": 1.738,
+          "code_bytes": 25310,
+          "code_kib": 24.717,
+          "rodata_bytes": 3996,
+          "rodata_kib": 3.902,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 29306,
+          "flash_kib": 28.619,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 1780,
+            ".rodata": 3996,
+            ".text": 23530,
+            ".xt.lit": 8,
+            ".xt.prop": 7080,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 29306,
+            "data": 0,
+            "bss": 0,
+            "dec": 29306,
+            "hex": "727a",
+            "filename": "/work/impact_h0_fp32_O2.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": 16384,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true,
+            "rodata_within_budget": true
+          }
+        }
+      },
+      "ball_policy_fp32": {
+        "source": "firmware/core/ball_policy_fp32.c",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-O2",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/openmbot/firmware/core/ball_policy_fp32.c",
+          "-o",
+          "/work/ball_policy_fp32_O2.o"
+        ],
+        "elf": {
+          "text_bytes": 1449,
+          "text_kib": 1.415,
+          "literal_bytes": 84,
+          "literal_kib": 0.082,
+          "code_bytes": 1533,
+          "code_kib": 1.497,
+          "rodata_bytes": 0,
+          "rodata_kib": 0.0,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 1533,
+          "flash_kib": 1.497,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 84,
+            ".text": 1449,
+            ".xt.lit": 8,
+            ".xt.prop": 804,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 1533,
+            "data": 0,
+            "bss": 0,
+            "dec": 1533,
+            "hex": "5fd",
+            "filename": "/work/ball_policy_fp32_O2.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": 16384,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true,
+            "rodata_within_budget": true
+          }
+        }
+      },
+      "imu_range_stub": {
+        "source": "firmware/core/drivers/imu_range.h (compile-check stub)",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-O2",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/work/imu_range_stub.c",
+          "-o",
+          "/work/imu_range_stub_O2.o"
+        ],
+        "elf": {
+          "text_bytes": 198,
+          "text_kib": 0.193,
+          "literal_bytes": 28,
+          "literal_kib": 0.027,
+          "code_bytes": 226,
+          "code_kib": 0.221,
+          "rodata_bytes": 15,
+          "rodata_kib": 0.015,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 241,
+          "flash_kib": 0.235,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 28,
+            ".rodata": 15,
+            ".text": 198,
+            ".xt.lit": 8,
+            ".xt.prop": 180,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 241,
+            "data": 0,
+            "bss": 0,
+            "dec": 241,
+            "hex": "f1",
+            "filename": "/work/imu_range_stub_O2.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": null,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true
+          }
+        }
+      },
+      "virtual_bumper_stub": {
+        "source": "firmware/core/virtual_bumper_logic.h + impact_h0_weights_default.h (compile-check stub)",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-O2",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/work/virtual_bumper_stub.c",
+          "-o",
+          "/work/virtual_bumper_stub_O2.o"
+        ],
+        "elf": {
+          "text_bytes": 723,
+          "text_kib": 0.706,
+          "literal_bytes": 108,
+          "literal_kib": 0.105,
+          "code_bytes": 831,
+          "code_kib": 0.812,
+          "rodata_bytes": 1824,
+          "rodata_kib": 1.781,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 2655,
+          "flash_kib": 2.593,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 108,
+            ".rodata": 1824,
+            ".text": 723,
+            ".xt.lit": 8,
+            ".xt.prop": 420,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 2655,
+            "data": 0,
+            "bss": 0,
+            "dec": 2655,
+            "hex": "a5f",
+            "filename": "/work/virtual_bumper_stub_O2.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": 16384,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true,
+            "rodata_within_budget": true
+          }
+        }
+      }
+    }
+  },
+  "host_struct_footprints": {
+    "available": true,
+    "compiler": "/usr/sbin/cc",
+    "impact_h0_fp32": {
+      "learned_param_bytes": 472,
+      "cad_surface_table_bytes": 3388,
+      "rigid_body_const_bytes": 136,
+      "streaming_buffer_bytes": 2880,
+      "working_scratch_bytes": 2952,
+      "total_const_rodata_bytes": 3996,
+      "total_const_rodata_kib": 3.902,
+      "total_state_ram_bytes": 5832,
+      "total_state_ram_kib": 5.695,
+      "rodata_within_budget": true,
+      "state_ram_within_budget": true
+    },
+    "impact_h04_fp32": {
+      "learned_param_bytes": 1812,
+      "cad_surface_table_bytes": 3388,
+      "rigid_body_const_bytes": 136,
+      "streaming_buffer_bytes": 2880,
+      "working_scratch_bytes": 2952,
+      "total_const_rodata_bytes": 5336,
+      "total_const_rodata_kib": 5.211,
+      "total_state_ram_bytes": 5832,
+      "total_state_ram_kib": 5.695,
+      "rodata_within_budget": true,
+      "state_ram_within_budget": true
+    },
+    "virtual_bumper_logic": {
+      "state_struct_bytes": 7200,
+      "state_struct_kib": 7.031,
+      "event_struct_bytes": 72,
+      "event_ring_slots": 8,
+      "esp32_allocation": "psram_single_boot_calloc_zero_internal_dram_arrays"
+    },
+    "ball_policy_fp32": {
+      "working_ram_bytes": 1004,
+      "working_ram_kib": 0.98,
+      "canonical_b5_h5_hid24_phase1": {
+        "input_dim": 58,
+        "param_bytes": 5864,
+        "param_kib": 5.727,
+        "within_budget": true
+      },
+      "max_b5_h10_hid24_phase1": {
+        "input_dim": 113,
+        "param_bytes": 11144,
+        "param_kib": 10.883,
+        "within_budget": true
+      },
+      "working_ram_within_budget": true
+    }
+  }
+}

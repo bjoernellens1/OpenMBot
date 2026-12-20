@@ -10,10 +10,13 @@ import socket
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from openmbot.model import mbot2_spec
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -90,10 +93,12 @@ def test_xacro_expansion_is_plain_urdf():
     assert isinstance(text, str) and text
     assert "left_wheel_joint" in text and "right_wheel_joint" in text
     assert "${" not in text and "<xacro" not in text
-    # Properties and arithmetic were expanded into numbers.
-    assert "0.0319" in text
-    assert 'type="continuous"' in text
-    assert "-0.0239" in text  # caster radius - wheel_radius for the caster joint
+    root = ET.fromstring(text)
+    for name in ("base_link", "caster_link"):
+        frame = mbot2_spec.FRAME[name]
+        joint = root.find(f"joint[@name='{frame.joint_name}']")
+        assert tuple(map(float, joint.find("origin").get("xyz").split())) == pytest.approx(frame.xyz)
+    assert root.find("joint[@name='left_wheel_joint']").get("type") == "continuous"
 
 
 def test_expand_xacro_unknown_macro_raises():

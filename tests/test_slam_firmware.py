@@ -543,8 +543,8 @@ def test_estimator_tick_slam_hooks_call_only_the_wait_free_feed():
     text = _strip_comments((CORE / "estimation.c").read_text())
     blocks = re.findall(r"#if OPENMBOT_SLAM\n(.*?)#endif", text, re.S)
     assert len(blocks) >= 4
-    allowed = {"slam_ctl_enabled", "openmbot_core_snapshot", "openmbot_core_sample_current", "slam_feed_sonar", "slam_feed_pose", "cosf", "sinf",
-               "slam_sonar_tick", "if", "for"}
+    allowed = {"slam_ctl_enabled", "openmbot_core_snapshot", "openmbot_core_sample_current", "slam_feed_sonar", "slam_feed_pose", "slam_feed_impact",
+               "cosf", "sinf", "slam_sonar_tick", "if", "for"}
     for block in blocks:
         assert not FORBIDDEN.search(block), block
         for callee in re.findall(r"\b([A-Za-z_]\w*)\s*\(", block):
