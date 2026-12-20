@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "py/obj.h"
+#include "audio_synth.h"
 
 // Streaming producer (authenticated speech stream, audio_stream.c): s16le PCM at 16 kHz mono.
 // Returns the number of bytes accepted (whole samples); never blocks.
@@ -37,6 +38,10 @@ void openmbot_audio_cue(uint16_t from_hz, uint16_t to_hz, uint16_t ms, uint8_t a
 void openmbot_audio_power(bool speaker, bool blocked);  // speaker = true: I2S TX, false: the microphone
 void openmbot_audio_release(void);
 void openmbot_audio_hw_state(bool *tx, bool *rx, bool *tx_blocked, bool *rx_blocked);
+// Low-latency 10 ms streaming microphone features (spinlock snapshot; returns false if mic inactive).
+bool openmbot_audio_mic_features(audio_mic_features_t *out);
+// Extend microphone I2S RX keepalive (ms, capped at AUDIO_IDLE_US) from native tasks without Python wakeups.
+bool openmbot_audio_mic_keepalive(uint32_t hold_ms);
 
 // native_core entries (registered in native_core.c).
 extern const mp_obj_fun_builtin_var_t openmbot_audio_pins_obj;
@@ -47,5 +52,6 @@ extern const mp_obj_fun_builtin_var_t openmbot_audio_volume_obj;
 extern const mp_obj_fun_builtin_fixed_t openmbot_audio_status_obj;
 extern const mp_obj_fun_builtin_var_t openmbot_audio_probe_tone_obj;
 extern const mp_obj_fun_builtin_fixed_t openmbot_mic_level_obj;
+extern const mp_obj_fun_builtin_fixed_t openmbot_mic_features_obj;
 extern const mp_obj_fun_builtin_var_t openmbot_mic_read_obj;
 extern const mp_obj_fun_builtin_var_t openmbot_mic_probe_obj;
