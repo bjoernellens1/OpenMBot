@@ -12,6 +12,7 @@ import math
 NBV_IN = 10
 SWEEP_IN = 6
 LOCAL_IN = 12
+ESCAPE_IN = 10
 
 
 def _tanh(x):
@@ -212,6 +213,69 @@ class ExplorePolicyFP32:
         if "params" in d and d["params"]:
             pol.set_flat_params(d["params"])
         return pol
+
+
+class EscapePolicyFP32:
+    """Compact FP32 closed-loop escape policy for PHASE_AVOID (strictly inside v_cautious & overhang shield)."""
+
+    def __init__(self, n_hid=0, params=None, name="escape_custom"):
+        self.name = str(name)
+        self.net = TinyMLPFP32(ESCAPE_IN, n_hid, 2, params)
+
+    def param_count(self):
+        return self.net.param_count()
+
+    def memory_bytes(self):
+        return self.param_count() * 4
+
+    def get_params(self):
+        return self.net.get_params()
+
+    def set_params(self, p):
+        self.net.set_params(p)
+
+    def compute_cmd(self, feats, v_rev_max=0.14, v_fwd_max=0.075, w_max=1.35):
+        """Return bounded (v_mps, w_rps) with v in [-v_rev_max, +v_fwd_max] and w in [-w_max, +w_max]."""
+        out = self.net.forward(feats)
+        u_v = _tanh(out[0])
+        v = (v_fwd_max * u_v) if u_v >= 0.0 else (v_rev_max * u_v)
+        w = w_max * _tanh(out[1])
+        return v, w
+
+    def to_dict(self):
+        return {
+            "name": self.name,
+            "n_hid": self.net.n_hid,
+            "params": [round(float(v), 6) for v in self.get_params()],
+            "param_count": self.param_count(),
+            "fp32_bytes": self.memory_bytes(),
+        }
+
+    @classmethod
+    def from_dict(cls, d):
+        return cls(n_hid=d.get("n_hid", 0), params=d.get("params"), name=d.get("name", "loaded"))
+
+
+def default_distilled_escape_policy():
+    """Return MuJoCo-distilled closed-loop trap escape policy: S1_tiny_6h (80 FP32 params = 320 bytes).
+
+    Validated across 20 train + 15 disjoint unseen tight traps + 5 dt=0.001 s traps (docs/ESCAPE-POLICY.md):
+      - Held-out escape rate: 80.0% (12/15) vs fixed PHASE_AVOID 0.0% (0/15), 0 falls on cliff-adjacent traps.
+      - dt=0.001 s check: 80.0% vs 0.0%, mean escape time 3.64 s, 0 falls.
+    """
+    params = [
+        -0.228214, -0.539813, -0.019865, 0.352012, -0.391945, -0.347040, -0.788167, -0.770942,
+        0.272972, 0.329429, -0.729117, 0.356808, 0.173042, -0.867464, 0.181975, 0.418526,
+        0.723451, -0.722882, 0.181840, 0.592476, 0.232426, -0.416607, -0.646912, 0.159756,
+        -0.578315, -0.651895, -0.942804, 1.145100, -0.052865, 0.392787, -0.340770, 0.576672,
+        -0.870716, -0.883421, 0.443261, 0.400949, 0.713993, 0.483410, -0.096781, -0.439470,
+        1.094496, -0.565923, -0.362964, 1.086801, 0.540006, -0.168505, -1.055521, -0.159766,
+        0.112023, -0.535659, 0.203825, -0.552041, 0.144725, -0.198041, -0.422278, -0.315569,
+        -0.473147, -0.611381, -0.156534, 0.166331, -0.310398, 0.203551, -0.480616, 0.204460,
+        0.365755, -0.022331, 1.011083, -0.918637, 0.754168, -0.763979, 1.528304, 0.952831,
+        -0.102593, -0.248204, -0.344643, 0.409872, 0.834661, -0.192103, -0.524929, -0.085677,
+    ]
+    return EscapePolicyFP32(n_hid=6, params=params, name="S1_escape_tiny_6h")
 
 
 def default_distilled_explore_policy():
