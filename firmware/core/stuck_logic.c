@@ -3,6 +3,7 @@
 // loop runs over a fixed ring or three axes.
 
 #include "stuck_logic.h"
+#include "stuck_fp32.h"
 
 #include <math.h>
 #include <string.h>
@@ -360,6 +361,43 @@ stuck_state_t stuck_step(stuck_t *s, const stuck_in_t *in) {
     if (!spinning) {
         conf = 0.0f;
     }
+
+    // Distilled compact FP32 temporal classifier (stuck_fp32.h, 1192 B .rodata, 0 B static DRAM).
+    const float yaw_mis = in->gyro_ok
+        ? fminf(1.0f, fabsf(s->w_s - s->g_s) / fmaxf(0.35f, fabsf(s->w_s)))
+        : 0.0f;
+    const float fx[STUCK_FP32_IN] = {
+        fminf(1.0f, fabsf(s->v_s) / 0.35f),
+        fminf(1.0f, fabsf(s->w_s) / 2.0f),
+        fminf(1.0f, fabsf(s->g_s) / 2.0f),
+        yaw_mis,
+        fminf(1.0f, s->spin_s / 1.5f),
+        fminf(1.0f, s->straight_s / 1.5f),
+        fminf(1.0f, s->vib_g / 0.04f),
+        ref_valid ? fminf(1.5f, s->vib_g / fmaxf(0.008f, s->ref_g)) : 0.5f,
+        fminf(1.0f, fabsf(s->mag_g - 1.0f) / 0.45f),
+        fminf(1.0f, tilt / 0.65f),
+        s->lin_conf,
+        s->sonar_conf,
+        s->rot_conf,
+        veto ? 1.0f : 0.0f,
+        fminf(1.0f, s->fall_hold_s / 0.5f),
+        fminf(1.0f, s->impact_hold_s / 1.5f),
+    };
+    stuck_fp32_eval(fx, s->fp32_probs);
+    s->slip_prob = (spinning && !veto) ? fminf(1.0f, s->fp32_probs[1] + s->fp32_probs[2]) : 0.0f;
+#ifndef STUCK_DISABLE_FP32
+    if (spinning && !veto && s->spin_s >= 0.20f) {
+        const float fp_stuck = s->fp32_probs[2];
+        const float fp_slip = s->fp32_probs[1];
+        // Calibrated FP32 probability assists stuck/slip confidence (hard veto & spinning gate intact).
+        if (fp_stuck >= 0.60f) {
+            conf = fmaxf(conf, fp_stuck);
+        } else if (fp_stuck + fp_slip >= 0.52f) {
+            conf = fmaxf(conf, 0.50f * (fp_stuck + fp_slip));
+        }
+    }
+#endif
     s->conf = conf;
 
     // Lifted channels.
@@ -380,6 +418,12 @@ stuck_state_t stuck_step(stuck_t *s, const stuck_in_t *in) {
         lift = fmaxf(lift, 0.9f);
         ev |= STUCK_EV_FALL;
     }
+#ifndef STUCK_DISABLE_FP32
+    if (spinning && !veto && s->impact_hold_s <= 0.0f && s->fp32_probs[3] >= 0.72f
+            && (s->quiet_on || (level && tilt > 0.28f) || s->fall_hold_s > 0.0f)) {
+        lift = fmaxf(lift, 0.85f * s->fp32_probs[3]);
+    }
+#endif
     s->lift_conf = lift;
     s->evidence = ev;
     s->lift_on_s = lift >= C_ON ? s->lift_on_s + dt : fmaxf(0.0f, s->lift_on_s - 2.0f * dt);
