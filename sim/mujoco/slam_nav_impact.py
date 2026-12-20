@@ -53,7 +53,7 @@ from openmbot.model import mbot2_spec as spec
 from openmbot.nav.control import ControlLimits, WaypointController, clamp, wrap
 from openmbot.nav.grid import InflatedGrid
 from openmbot.nav.planner import path_blocked, plan
-from openmbot.probabilistic_map import EvidentialSonarMap, ForwardModelEMMap
+from openmbot.probabilistic_map import EvidentialSonarMap, ForwardModelEMMap, extract_clear_path_view
 from openmbot.slam import GridSlam, Noise, SweepPlanner
 from openmbot.sparse_map import BEAM_HALF_RAD, MAX_RANGE_M, SparseMap
 from sim.mujoco.impact_scaling_benchmark import generate_continuous_contact_dataset
@@ -130,8 +130,10 @@ class SlamNavTuningConfig:
     normal_guided_escape: bool = False
     prob_weighted_stamping: bool = False
     look_where_you_bumped: bool = False
-    # Probabilistic sonar mapper backend: "sparse_default" | "sparse_tuned" | "evidential_ds" | "forward_em"
+    # Probabilistic sonar mapper backend: "sparse_default" | "sparse_tuned" | "evidential_ds" | "forward_em" | "forward_em_v1"
     mapper_mode: str = "sparse_default"
+    # Steer escape turns toward the farthest verified clear-path corridor from PolarClearPathView
+    clear_path_escape: bool = False
     # GridSlam particle count
     particles: int = 40
 
@@ -943,7 +945,9 @@ def run_slam_nav_episode(
     if config.mapper_mode == "evidential_ds":
         smap = EvidentialSonarMap(grid_bounds, res=0.04)
     elif config.mapper_mode == "forward_em":
-        smap = ForwardModelEMMap(grid_bounds, res=0.04)
+        smap = ForwardModelEMMap(grid_bounds, res=0.04, near_far_stratified=True)
+    elif config.mapper_mode == "forward_em_v1":
+        smap = ForwardModelEMMap(grid_bounds, res=0.04, near_far_stratified=False)
     elif config.mapper_mode == "sparse_tuned" and hasattr(SparseMap, "tuned"):
         smap = SparseMap.tuned(resolution_m=0.04)
     else:
@@ -1031,9 +1035,20 @@ def run_slam_nav_episode(
             grid._inflate()
         elif isinstance(smap, ForwardModelEMMap):
             smap.solve_em(n_iters=4)
-            grid.core = smap.occupied_mask()
-            grid.extra = tactile_mask.copy() if tactile_mask.any() else np.zeros_like(grid.extra)
-            grid._inflate()
+            if smap.near_far_stratified:
+                # Range-stratified navigation inflation: near/mid obstacles (<= 1.80 m) get full
+                # robot-radius inflation; wide-arc far detections (> 1.80 m) stay in the map for
+                # clear-path horizon & soft avoidance without prematurely sealing distant doorways.
+                layers = smap.range_stratified_masks()
+                grid.core = layers["near_objects"] | layers["mid_objects"]
+                grid.extra = tactile_mask.copy() if tactile_mask.any() else np.zeros_like(grid.extra)
+                grid._inflate()
+                if layers["far_objects"].any():
+                    grid.near = grid.near | (layers["far_objects"] & ~grid.inflated)
+            else:
+                grid.core = smap.occupied_mask()
+                grid.extra = tactile_mask.copy() if tactile_mask.any() else np.zeros_like(grid.extra)
+                grid._inflate()
         else:
             grid.update_from_map(smap)
             if tactile_mask.any():
@@ -1434,14 +1449,29 @@ def run_slam_nav_episode(
                     escape_end_t = t_cur + 1.30
                     cmd_v, cmd_w = 0.0, 0.0
                 else:
-                    # Pick escape turn direction AFTER backing clear so A* sees the open corridor!
-                    if config.normal_guided_escape:
+                    # Pick escape turn direction AFTER backing clear so A* / PolarClearPathView sees the open corridor!
+                    if config.clear_path_escape or config.normal_guided_escape:
                         _refresh_nav_grid()
                         goal_now = goals[min(goal_idx, len(goals) - 1)]
-                        post_path = plan(grid, (est_x, est_y), goal_now, soft_cost=2.5, goal_tolerance_m=0.20)
-                        if post_path is not None and len(post_path) >= 2:
-                            tgt_i = min(4, len(post_path) - 1)
-                            des_yaw = math.atan2(post_path[tgt_i][1] - est_y, post_path[tgt_i][0] - est_x)
+                        des_yaw: float | None = None
+                        if config.clear_path_escape:
+                            cp_view = extract_clear_path_view(
+                                smap,
+                                (est_x, est_y, est_yaw),
+                                bounds=grid_bounds,
+                                res=0.04,
+                                robot_radius_m=0.145,
+                                n_bins=36,
+                                goal_xy=goal_now,
+                            )
+                            if cp_view.max_verified_clear_m >= 0.45:
+                                des_yaw = cp_view.best_clear_heading_rad
+                        if des_yaw is None and config.normal_guided_escape:
+                            post_path = plan(grid, (est_x, est_y), goal_now, soft_cost=2.5, goal_tolerance_m=0.20)
+                            if post_path is not None and len(post_path) >= 2:
+                                tgt_i = min(4, len(post_path) - 1)
+                                des_yaw = math.atan2(post_path[tgt_i][1] - est_y, post_path[tgt_i][0] - est_x)
+                        if des_yaw is not None:
                             dyaw = wrap(des_yaw - est_yaw)
                             escape_turn_dir = 1.0 if dyaw >= 0.0 else -1.0
                             turn_dur = clamp(abs(dyaw) / max(config.escape_turn_rps, 0.5), 0.45, 0.90)
