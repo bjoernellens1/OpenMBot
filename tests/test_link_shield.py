@@ -10,8 +10,8 @@ from openmbot.sim import Robot
 from openmbot.virtual_mbuild import Mbot2Peer
 
 
-_FIXTURE = Path(__file__).parent / "fixtures" / "mbuild-battery-level.json"
-_BATTERY = bytes.fromhex("f00167077968f7")
+_FIXTURE = Path(__file__).parent / "fixtures" / "mbuild-battery-voltage.json"
+_BATTERY = bytes.fromhex("f00167077160f7")
 _ENCODERS = (bytes.fromhex("f00167071a010af7"), bytes.fromhex("f00167071a020bf7"))
 _RANGE = bytes.fromhex("f001630f0174f7")
 
@@ -62,11 +62,11 @@ class LinkShieldTests(unittest.TestCase):
     def test_battery_ignores_stale_data_bad_frames_and_other_addresses(self):
         captured = json.loads(_FIXTURE.read_text())
         reply = bytes.fromhex(captured["reply_hex"])
-        unrelated = frame(b"\x02\x67\x07\x79\x55")
+        unrelated = frame(b"\x02\x67\x07\x71\x01\x13\x1d\x04\x04")
         # Add 128 to one payload byte, which does not affect a seven-bit checksum.
         bad_data = reply[:5] + bytes((reply[5] | 0x80,)) + reply[6:]
         bad_sum = reply[:-2] + bytes((reply[-2] ^ 1, 0xF7))
-        self.uart.pending.extend(frame(b"\x01\x67\x07\x79\x49"))
+        self.uart.pending.extend(frame(b"\x01\x67\x07\x71\x17\x32\x3b\x03\x04"))
         self.uart.reply = lambda _: b"noise" + bad_data + bad_sum + unrelated + reply
         ticks, percentage = self.shield["read_battery"]()
         self.assertGreater(ticks, 0)
@@ -97,11 +97,15 @@ class LinkShieldTests(unittest.TestCase):
                 payload = bytes((bits >> shift) & 0x7F for shift in range(0, 32, 7))
                 self.uart.reply = lambda _: frame(_RANGE[1:5] + payload)
                 self.assertIsNone(self.shield["read_range"]()[1])
-        self.uart.reply = lambda _: frame(_BATTERY[1:5] + b"\x65")
-        self.assertIsNone(self.shield["read_battery"]()[1])
+        for value in (float("nan"), 1.0, 9.0):
+            with self.subTest(battery=value):
+                bits, = struct.unpack("<I", struct.pack("<f", value))
+                payload = bytes((bits >> shift) & 0x7F for shift in range(0, 32, 7))
+                self.uart.reply = lambda _: frame(_BATTERY[1:5] + payload)
+                self.assertIsNone(self.shield["read_battery"]()[1])
 
     def test_truncated_reply_and_continuously_busy_bus_are_bounded(self):
-        self.uart.reply = lambda _: frame(_BATTERY[1:5] + b"\x30")[:-1]
+        self.uart.reply = lambda _: frame(_BATTERY[1:5] + b"\x01\x13\x1d\x04\x04")[:-1]
         self.assertEqual(self.shield["read_battery"](), (80, None))
         self.uart.persistent_input = True
         self.assertIsNone(self.shield["read_battery"]()[1])

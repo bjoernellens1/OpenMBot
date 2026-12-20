@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenMBot Studio</title>
+<style>
+:root{color-scheme:dark;--bg-color-edit:#172127;font:15px system-ui;color:#e3e9ee;background:#10181d}*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden}header,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 12px;border-bottom:1px solid #33434c}
+header strong{font-size:18px;color:#95d8cb}a{color:#95d8cb}button{background:#263a42;color:inherit;border:1px solid #56717a;border-radius:5px;padding:6px 10px;cursor:pointer}button:disabled{opacity:.5}
+#run,#run-blocks{background:#285e53}#status{margin-left:auto;color:#a8b8bf}small{color:#a8b8bf}
+#studio-layout{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+#workspace{display:flex;flex:3 1 0;min-height:0;min-width:0;overflow:hidden}
+.pane{display:flex;flex:1 1 0;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:#10181d}
+.pane-heading{display:flex;align-items:center;gap:8px;min-height:34px;padding:4px 8px;border-bottom:1px solid #33434c;flex-shrink:0}
+.pane-heading h2{font-size:13px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toggle{margin-left:auto;padding:2px 6px;min-width:26px}
+.pane-body{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+#blocks,#editor{flex:1;min-height:0;min-width:0;position:relative}#editor .cm-editor{height:100%}
+#viewer{width:100%;height:100%;flex:1;min-height:0;border:0;background:#172127}
+#console{flex:1 1 0}
+#output{flex:1;min-height:0;white-space:pre-wrap;overflow:auto;background:#172127;padding:10px;margin:0;font:13px/1.5 monospace}
+#source,#run-status{color:#95d8cb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+details{flex-shrink:0;padding:4px 8px;border-top:1px solid #33434c;font-size:12px}#preview{max-height:100px;overflow:auto;white-space:pre-wrap;margin:4px 0}
+.splitter{flex:0 0 8px;background:#1a2930;touch-action:none;cursor:col-resize;position:relative}
+.splitter::after{content:"";position:absolute;inset:calc(50% - 14px) 2px;background:#56717a;border-radius:3px}
+.splitter:hover,.splitter:focus-visible{background:#40645f;outline:1px solid #95d8cb;z-index:1}
+#console-split{cursor:row-resize}#console-split::after{inset:2px calc(50% - 14px)}
+.pane.collapsed{flex:0 0 34px!important}.pane.collapsed .pane-body,.pane.collapsed #source{display:none}
+#workspace>.pane.collapsed .pane-heading{flex-direction:column;align-items:center;height:100%;padding:5px 2px}
+#workspace>.pane.collapsed h2{writing-mode:vertical-rl;overflow:visible}
+#workspace>.pane.collapsed .toggle{margin:0}
+[hidden]{display:none!important}
+@media(max-width:800px){header small{display:none}#workspace{flex-direction:column;overflow:auto}
+#workspace>.pane:not(.collapsed){min-height:145px}#workspace>.splitter{cursor:row-resize}
+#workspace>.splitter::after{inset:2px calc(50% - 14px)}
+#workspace>.pane.collapsed .pane-heading{flex-direction:row;height:34px;width:100%;padding:4px 8px}
+#workspace>.pane.collapsed h2{writing-mode:horizontal-tb}#workspace>.pane.collapsed .toggle{margin-left:auto}}
+</style></head>
+<body><header><a id="drive" href="/">← Drive</a><strong>OpenMBot Studio</strong><small>Simulator-only programs · no physical robot motion</small><span id="status">Connecting telemetry…</span></header>
+<nav aria-label="Program controls"><button id="run-blocks" disabled>Run Blocks</button><button id="run" disabled>Run Python</button><button id="stop" disabled>Stop</button><button id="generate" disabled>Use blocks as Python</button><button id="download" disabled>Download .py</button><small id="range">Range: —</small></nav>
+<main id="studio-layout">
+<div id="workspace">
+<section class="pane" id="blocks-pane" aria-labelledby="blocks-title"><div class="pane-heading"><h2 id="blocks-title">Blocks</h2><button class="toggle" type="button" aria-expanded="true" aria-controls="blocks-body" aria-label="Collapse Blocks">−</button></div><div class="pane-body" id="blocks-body"><div id="blocks"></div></div></section>
+<div class="splitter" tabindex="0" role="separator" aria-label="Resize blocks panel"></div>
+<section class="pane" id="python-pane" aria-labelledby="python-title"><div class="pane-heading"><h2 id="python-title">Python</h2><small id="source"></small><button class="toggle" type="button" aria-expanded="true" aria-controls="python-body" aria-label="Collapse Python">−</button></div><div class="pane-body" id="python-body"><div id="editor"></div><details><summary>Generated block code</summary><pre id="preview"></pre></details></div></section>
+<div class="splitter" tabindex="0" role="separator" aria-label="Resize Python panel"></div>
+<section class="pane" id="sim-pane" aria-labelledby="sim-title"><div class="pane-heading"><h2 id="sim-title">Simulator</h2><button class="toggle" type="button" aria-expanded="true" aria-controls="sim-body" aria-label="Collapse Simulator">−</button></div><div class="pane-body" id="sim-body"><iframe id="viewer" title="Read-only OpenMBot 3D viewer"></iframe></div></section>
+</div>
+<div class="splitter" id="console-split" tabindex="0" role="separator" aria-label="Resize output console" aria-orientation="horizontal"></div>
+<section class="pane" id="console" aria-labelledby="console-title"><div class="pane-heading"><h2 id="console-title">Output</h2><small id="run-status" role="status"></small><button class="toggle" type="button" aria-controls="output" aria-expanded="true" aria-label="Collapse Output">−</button></div><pre class="pane-body" id="output" role="log">Loading Studio… If this persists, build Studio with npm ci &amp;&amp; npm run build in scripts/studio.</pre></section>
+</main>
+<script type="module" src="./assets/studio.js"></script></body></html>

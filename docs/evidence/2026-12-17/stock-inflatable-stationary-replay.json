@@ -1,0 +1,289 @@
+{
+  "nominal": {
+    "mujoco": "3.14.0",
+    "ball": {
+      "diameter_mm": 450,
+      "mass_kg": 1.05,
+      "inertia_factor": 0.6666666666666666,
+      "tire_friction": 0.7,
+      "caster_friction": 0.4,
+      "ground_friction": 0.7,
+      "contact_time_s": 0.072,
+      "contact_damping_ratio": 0.38
+    },
+    "controller": "complementary_imu_encoder",
+    "duration_s": 60.0,
+    "start_tilt_deg": [
+      0.0,
+      0.0
+    ],
+    "accelerometer_bias_mps2": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "push_force_xy_n": [
+      0.0,
+      0.0
+    ],
+    "push_torque_xy_nm": [
+      0.0,
+      0.0
+    ],
+    "push_start_s": 1.6,
+    "push_duration_s": 0.1,
+    "hold_s": 60.0,
+    "reason": "window_complete",
+    "max_drift_m": 0.0016821980749761893,
+    "peak_tilt_departure_deg": 0.29362934343510955,
+    "peak_abs_heading_deg": 0.9146121000645985,
+    "terminal_quiet_s": 59.999999999950866,
+    "max_applied_duty": 0.14960355647524587
+  },
+  "zero_duty": {
+    "mujoco": "3.14.0",
+    "ball": {
+      "diameter_mm": 450,
+      "mass_kg": 1.05,
+      "inertia_factor": 0.6666666666666666,
+      "tire_friction": 0.7,
+      "caster_friction": 0.4,
+      "ground_friction": 0.7,
+      "contact_time_s": 0.072,
+      "contact_damping_ratio": 0.38
+    },
+    "controller": "off",
+    "duration_s": 3.0,
+    "start_tilt_deg": [
+      0.0,
+      0.0
+    ],
+    "accelerometer_bias_mps2": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "push_force_xy_n": [
+      0.0,
+      0.0
+    ],
+    "push_torque_xy_nm": [
+      0.0,
+      0.0
+    ],
+    "push_start_s": 1.6,
+    "push_duration_s": 0.1,
+    "hold_s": 1.9020000000000001,
+    "reason": "driven_tire_liftoff",
+    "max_drift_m": 0.03446796574963598,
+    "peak_tilt_departure_deg": 27.7462937855748,
+    "peak_abs_heading_deg": 0.0343291571639405,
+    "terminal_quiet_s": 0.0,
+    "max_applied_duty": 0.0
+  },
+  "forward_push": {
+    "mujoco": "3.14.0",
+    "ball": {
+      "diameter_mm": 450,
+      "mass_kg": 1.05,
+      "inertia_factor": 0.6666666666666666,
+      "tire_friction": 0.7,
+      "caster_friction": 0.4,
+      "ground_friction": 0.7,
+      "contact_time_s": 0.072,
+      "contact_damping_ratio": 0.38
+    },
+    "controller": "complementary_imu_encoder",
+    "duration_s": 20.0,
+    "start_tilt_deg": [
+      0.01,
+      -0.02
+    ],
+    "accelerometer_bias_mps2": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "push_force_xy_n": [
+      0.19,
+      0.0
+    ],
+    "push_torque_xy_nm": [
+      0.0,
+      0.013
+    ],
+    "push_start_s": 1.6,
+    "push_duration_s": 0.1,
+    "hold_s": 20.0,
+    "reason": "window_complete",
+    "max_drift_m": 0.005469249088996395,
+    "peak_tilt_departure_deg": 0.3838442099428184,
+    "peak_abs_heading_deg": 1.7594462977269931,
+    "terminal_quiet_s": 18.203999999999265,
+    "max_applied_duty": 0.18187806819487434
+  },
+  "backward_push": {
+    "mujoco": "3.14.0",
+    "ball": {
+      "diameter_mm": 450,
+      "mass_kg": 1.05,
+      "inertia_factor": 0.6666666666666666,
+      "tire_friction": 0.7,
+      "caster_friction": 0.4,
+      "ground_friction": 0.7,
+      "contact_time_s": 0.072,
+      "contact_damping_ratio": 0.38
+    },
+    "controller": "complementary_imu_encoder",
+    "duration_s": 20.0,
+    "start_tilt_deg": [
+      0.01,
+      -0.02
+    ],
+    "accelerometer_bias_mps2": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "push_force_xy_n": [
+      -0.19,
+      0.0
+    ],
+    "push_torque_xy_nm": [
+      0.0,
+      -0.013
+    ],
+    "push_start_s": 1.6,
+    "push_duration_s": 0.1,
+    "hold_s": 20.0,
+    "reason": "window_complete",
+    "max_drift_m": 0.0041568392258156265,
+    "peak_tilt_departure_deg": 0.4402554777518737,
+    "peak_abs_heading_deg": 2.02668761283747,
+    "terminal_quiet_s": 18.212999999999276,
+    "max_applied_duty": 0.18659290547166368
+  },
+  "left_push": {
+    "mujoco": "3.14.0",
+    "ball": {
+      "diameter_mm": 450,
+      "mass_kg": 1.05,
+      "inertia_factor": 0.6666666666666666,
+      "tire_friction": 0.7,
+      "caster_friction": 0.4,
+      "ground_friction": 0.7,
+      "contact_time_s": 0.072,
+      "contact_damping_ratio": 0.38
+    },
+    "controller": "complementary_imu_encoder",
+    "duration_s": 20.0,
+    "start_tilt_deg": [
+      0.01,
+      -0.02
+    ],
+    "accelerometer_bias_mps2": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "push_force_xy_n": [
+      0.0,
+      -0.19
+    ],
+    "push_torque_xy_nm": [
+      -0.013,
+      0.0
+    ],
+    "push_start_s": 1.6,
+    "push_duration_s": 0.1,
+    "hold_s": 20.0,
+    "reason": "window_complete",
+    "max_drift_m": 0.3175294875382984,
+    "peak_tilt_departure_deg": 0.7966875409164444,
+    "peak_abs_heading_deg": 38.03874387039827,
+    "terminal_quiet_s": 0.0,
+    "max_applied_duty": 0.23
+  },
+  "right_push": {
+    "mujoco": "3.14.0",
+    "ball": {
+      "diameter_mm": 450,
+      "mass_kg": 1.05,
+      "inertia_factor": 0.6666666666666666,
+      "tire_friction": 0.7,
+      "caster_friction": 0.4,
+      "ground_friction": 0.7,
+      "contact_time_s": 0.072,
+      "contact_damping_ratio": 0.38
+    },
+    "controller": "complementary_imu_encoder",
+    "duration_s": 20.0,
+    "start_tilt_deg": [
+      0.01,
+      -0.02
+    ],
+    "accelerometer_bias_mps2": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "push_force_xy_n": [
+      0.0,
+      0.19
+    ],
+    "push_torque_xy_nm": [
+      0.013,
+      0.0
+    ],
+    "push_start_s": 1.6,
+    "push_duration_s": 0.1,
+    "hold_s": 20.0,
+    "reason": "window_complete",
+    "max_drift_m": 0.3173493388971512,
+    "peak_tilt_departure_deg": 0.49475383707971426,
+    "peak_abs_heading_deg": 36.80593119108839,
+    "terminal_quiet_s": 0.0,
+    "max_applied_duty": 0.23
+  },
+  "accelerometer_bias": {
+    "mujoco": "3.14.0",
+    "ball": {
+      "diameter_mm": 450,
+      "mass_kg": 1.05,
+      "inertia_factor": 0.6666666666666666,
+      "tire_friction": 0.7,
+      "caster_friction": 0.4,
+      "ground_friction": 0.7,
+      "contact_time_s": 0.072,
+      "contact_damping_ratio": 0.38
+    },
+    "controller": "complementary_imu_encoder",
+    "duration_s": 20.0,
+    "start_tilt_deg": [
+      0.01,
+      -0.02
+    ],
+    "accelerometer_bias_mps2": [
+      0.005,
+      -0.004,
+      0.0
+    ],
+    "push_force_xy_n": [
+      0.0,
+      0.0
+    ],
+    "push_torque_xy_nm": [
+      0.0,
+      0.0
+    ],
+    "push_start_s": 1.6,
+    "push_duration_s": 0.1,
+    "hold_s": 20.0,
+    "reason": "window_complete",
+    "max_drift_m": 0.3852067199669854,
+    "peak_tilt_departure_deg": 0.7874592343872107,
+    "peak_abs_heading_deg": 42.73735779118465,
+    "terminal_quiet_s": 0.0,
+    "max_applied_duty": 0.23
+  }
+}

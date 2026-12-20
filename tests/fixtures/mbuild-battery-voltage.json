@@ -1,0 +1,12 @@
+{
+  "request_hex": "f00167077160f7",
+  "reply_hex": "f00167077101131d040419f7",
+  "expected": {
+    "block": 1,
+    "device_type": 26375,
+    "command": 113,
+    "battery_volts": 4.227722644805908,
+    "battery_millivolts": 4228,
+    "battery_percent": 100
+  }
+}

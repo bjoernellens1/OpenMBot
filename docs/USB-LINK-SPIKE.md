@@ -18,7 +18,7 @@ Each frame is a zero delimiter, a COBS block, and another zero delimiter. The de
 | `HELLO` | 1 | Empty, using an all-zero session | Three MicroPython version bytes. When present, a fourth byte advertises battery support in bit 0, encoder support in bit 1 and range support in bit 2. |
 | `PING` | 2 | Up to 32 bytes | Same bytes |
 | `STATUS` | 3 | Empty | 32-bit MicroPython ticks in milliseconds and 32-bit free MicroPython GC heap in bytes, both little-endian |
-| `MAINTENANCE` | 4 | Empty | Empty, followed by the friendly REPL |
+| `MAINTENANCE` | 4 | Empty | Empty, followed by the friendly REPL; the 1-byte payload `00` means not ready (the VM is still starting, nothing changed): retry |
 | `READ_STATE` | 5 | Empty | 32-bit little-endian receipt ticks, validity byte, battery percent byte. Available when `HELLO` advertises battery support. |
 | `READ_STATE` | 5 | One byte, `0x02` | 32-bit receipt ticks, a validity byte and two signed 32-bit encoder positions in degrees, all little-endian. Available when `HELLO` advertises encoder support. |
 | `READ_STATE` | 5 | One byte, `0x04` | 32-bit receipt ticks, a validity byte and a 16-bit range in millimetres, all little-endian. Available when `HELLO` advertises range support. |
@@ -27,7 +27,7 @@ Each frame is a zero delimiter, a COBS block, and another zero delimiter. The de
 
 The token correlates requests and CRC-32 detects accidental wire corruption. Neither authenticates callers. Use this prototype only on an explicitly enabled local console. The standalone script owns binary stdin and stdout until it returns to maintenance, where it restores Ctrl-C handling. On initial boot it emits four empty delimiters after disabling Ctrl-C capture. A fresh-boot test waits for this signal before sending binary input. On a reconnect to a running application, use a fresh `HELLO`. [MicroPython keyboard interrupt control](https://docs.micropython.org/en/v1.28.0/library/micropython.html#micropython.kbd_intr) · [MicroPython CRC-32](https://docs.micropython.org/en/v1.28.0/library/binascii.html#binascii.crc32)
 
-For battery reads, validity 1 means a matching mBuild response with a percentage from 0 to 100. Validity 0 carries a zero placeholder and the probe reports `null`. That keeps an unavailable sample distinct from a measured 0%. Receipt ticks use the firmware clock. The mBuild reply carries neither a sensor timestamp nor a request sequence.
+For battery reads, validity 1 means a matching mBuild voltage response (command 0x71). The shield reports volts and the firmware derives the percentage byte linearly from 3.3 V (0%) to 4.2 V (100%), clamped to 0 to 100. The percentage byte keeps the Link wire format unchanged. Validity 0 carries a zero placeholder and the probe reports `null`. That keeps an unavailable sample distinct from a measured 0%. Receipt ticks use the firmware clock. The mBuild reply carries neither a sensor timestamp nor a request sequence.
 
 For encoder reads, validity bits 0 and 1 mark the left and right positions. An invalid position carries a zero placeholder. The host converts valid signed angles to radians and reports `null` for invalid positions. The firmware records receipt time after both sequential reads. The fixture's directions follow its simulated wheels. Physical mBuild direction and scaling still need bench verification.
 

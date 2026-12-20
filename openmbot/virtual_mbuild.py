@@ -9,7 +9,7 @@ from .sim import Robot
 _START = 0xF0
 _END = 0xF7
 _SHIELD_ADDRESS = b"\x01\x67\x07"
-_BATTERY_LEVEL = 0x79
+_BATTERY_VOLTAGE = 0x71
 _ENCODER_POSITION = 0x1A
 _SONAR_DISTANCE = b"\x01\x63\x0f\x01"
 _MAX_REQUEST_BODY = 6  # Address, command, optional port and checksum.
@@ -60,8 +60,11 @@ class StarterShield:
         if header[:3] != _SHIELD_ADDRESS:
             return b""
         command = header[-1]
-        if command == _BATTERY_LEVEL and not arguments:
-            return header + bytes((self._battery_percent,))
+        if command == _BATTERY_VOLTAGE and not arguments:
+            # Linear model of the cell: 3.3 V = 0%, 4.2 V = 100%, sent as a binary32.
+            volts = (3300 + 9 * self._battery_percent) / 1000
+            bits = int.from_bytes(struct.pack("<f", volts), "little")
+            return header + _pack_7bit_u32(bits)
         if command == _ENCODER_POSITION and arguments in (b"\x01", b"\x02"):
             index = arguments[0] - 1
             state = self._robot.read()

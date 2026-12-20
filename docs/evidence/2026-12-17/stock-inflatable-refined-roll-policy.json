@@ -1,0 +1,26 @@
+{
+  "base_calibration": "stock-inflatable-refined-stationary-policy.json",
+  "capture": {
+    "turn_duty": 0.23,
+    "turn_limit_s": 0.6313986901624357,
+    "turn_exit_roll_deg": 0.49504542152569253,
+    "turn_common_mix": 0.0,
+    "velocity_filter_s": 0.494195748939724,
+    "yaw_rate_gain": 1.0438777333455798,
+    "pitch_gain": 1.0310011417942555,
+    "pitch_rate_gain": 1.0438997968624608,
+    "yaw_gain": 0.77,
+    "position_gain": 1.0205,
+    "velocity_gain": 1.0333
+  },
+  "training": {
+    "seed": 576362,
+    "selected_generation": 0,
+    "devices": [
+      "rocm:0"
+    ],
+    "writes": 340,
+    "duty_cap": 0.23,
+    "method": "Batched MJX search for a turning pulse and balance handoff"
+  }
+}

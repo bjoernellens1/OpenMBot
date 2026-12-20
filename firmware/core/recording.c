@@ -10,6 +10,8 @@
 #include "py/runtime.h"
 
 #include "core_state.h"
+#include "debug_gates.h"
+#include "history.h"
 #include "native_link.h"
 
 enum {
@@ -17,7 +19,7 @@ enum {
     FAULTS = 32,
     PAGE = 8,
     PERIOD_US = 20000,
-    STACK_BYTES = 2304,
+    STACK_BYTES = 4096,
     REC_GAP = 1 << 4,
     REC_LINK_DROP = 1 << 5,
 };
@@ -38,9 +40,12 @@ _Static_assert(MBUILD_SENSOR_COUNT == 4 && sizeof(record_t) == 64, "recording fo
 
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static StaticTask_t task;
-static StackType_t stack[STACK_BYTES / sizeof(StackType_t)];
+// The stack lives in PSRAM (internal-RAM audit, docs/MEMORY.md): this task only copies snapshots into the PSRAM
+// ring, calls no flash, NVS or OTA code and owns no DMA buffer, so it may run while the cache is busy.
+// Needs CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM (boards/sdkconfig.openmbot-connected).
+static StackType_t *stack;
 static record_t *records;
-static record_t faults[FAULTS];
+static record_t *faults;  // the FAULTS records behind the ring, same PSRAM allocation
 static uint64_t written;
 static uint64_t missed;
 static uint64_t faults_written;
@@ -52,6 +57,11 @@ static void record_task(void *arg) {
     unsigned stale_before = 0;
     openmbot_link_health_t link_before = {0};
     for (;;) {
+        if (!debug_gate_open(DEBUG_GATE_RECORDER)) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            due = esp_timer_get_time();
+            continue;
+        }
         int64_t now = esp_timer_get_time();
         if (now < due) {
             vTaskDelay(pdMS_TO_TICKS((due - now) / 1000) + 1);
@@ -103,6 +113,7 @@ static void record_task(void *arg) {
             faults[faults_written++ % FAULTS] = record;
         }
         portEXIT_CRITICAL(&lock);
+        openmbot_history_tick(record.slot, due - PERIOD_US, samples);
         #if OPENMBOT_SIM_RECORDING_TEST_DELAY
         // Keep the delayed sample inside the window of the wrap witness.
         if (written == 1200) {
@@ -113,7 +124,7 @@ static void record_task(void *arg) {
 }
 
 void openmbot_recording_start(void) {
-    size_t bytes = RECORDS * sizeof(record_t);
+    size_t bytes = (RECORDS + FAULTS) * sizeof(record_t);
     #if OPENMBOT_SIM_RECORDING_ALLOC_FAIL
     bytes = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) + 1;
     #endif
@@ -121,8 +132,14 @@ void openmbot_recording_start(void) {
     if (records == NULL) {
         return;
     }
-    if (xTaskCreateStaticPinnedToCore(record_task, "core_record", sizeof(stack), NULL,
-            2, stack, &task, 0) == NULL) {
+    faults = records + RECORDS;
+    openmbot_history_start();
+    stack = heap_caps_malloc(STACK_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (stack == NULL) {
+        stack = heap_caps_malloc(STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    if (stack == NULL || xTaskCreateStaticPinnedToCore(record_task, "core_record", STACK_BYTES / sizeof(StackType_t),
+            NULL, 2, stack, &task, 0) == NULL) {
         heap_caps_free(records);
         records = NULL;
         return;

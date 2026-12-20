@@ -173,6 +173,38 @@ The stock F3 session owns one serial port and sends one request at a time. A cal
 
 The Core candidate starts an ESP-IDF acquisition task on CPU 0 and reserves UART2 before starting MicroPython on CPU 1. The task publishes timestamped battery, encoder and sonar samples with independent validity and sequence. The MicroPython bindings and the lower-priority native Link task consume cached state without waiting on the bus. Link owns UART0 until a maintenance request transfers it to the upstream REPL. A hard reset starts a fresh Link session. The v0.1 firmware supplies the on-demand conformance reference. [Core build and acquisition witness](../firmware/core/README.md)
 
+## Adaptive ground-constrained 3D estimation
+
+This is the next estimator design under C5. The canonical pose is timestamped position `(x, y, z)` and a unit quaternion, with uncertainty, frame conventions and tracking quality. MAVLink `ODOMETRY`, ROS 2 odometry and TF, and the dashboard consume the same estimate. Raw IMU stays available for replay and diagnostics. A 6DoF representation can express pickup and inversion even when the robot has no reliable hand-carried translation.
+
+```mermaid
+flowchart TD
+  IMU[IMU and encoders] --> Geom[Motion and gravity observations]
+  Sonar[Ultrasonic sonar] --> Assoc[Echo validation and map association]
+  Assoc --> Geom
+  RGB[Ground colour sensor] --> Context[Surface and motion context]
+  Mic[Microphone and vibration] --> Context
+  Geom --> Health[Sensor reliability and innovation monitoring]
+  Context --> Health
+  Geom --> ESKF[Ground-constrained 3D ESKF]
+  Health --> ESKF
+  ESKF --> Output[Timestamped pose, uncertainty and tracking quality]
+```
+
+The proposed native ESKF maintains `(p, q, b_g)` and a nine-dimensional error state for position, rotation and gyro bias. A dense FP32 covariance uses 324 bytes before scratch space. On trusted ground contact, each wheel increment advances position along the quaternion's forward direction. Gyro propagation and gravity correction share one orientation and bias state. On slip or pickup, reduce or suspend wheel updates and let position uncertainty grow. During handling, the attitude stays live and any short IMU lift preview remains separate from the canonical position. Map-relative sonar or an independently referenced external pose can correct accumulated drift in observable directions.
+
+| Input | Role in the first prototype |
+| --- | --- |
+| 6-axis IMU | Propagate orientation and estimate gyro bias. Gate gravity correction during acceleration and vibration. |
+| Wheel encoders | Measure travel and turning when there is traction. Compare their motion with gyro and IMU evidence before trusting them. |
+| Ultrasonic sonar | Associate range with qualifying mapped geometry. Gate inconsistent echoes and account for beam, tilt and incidence. |
+| Quad ground colour | Look for marked surfaces and transitions. Use categorical readings as context and verify raw reflectance access before treating it as contact evidence. |
+| Microphone | Test whether motor-band energy, rolling noise and impacts predict slip or floor changes. Control for motor speed, ambient noise and onboard audio. |
+
+Check timestamps, validity and sensor consistency before updating. Use normalized innovations to detect outliers and bounded changes to measurement covariance `R` and process covariance `Q` when evidence persists. If two observations share sensor noise, model that correlation or choose one update. Unmapped sonar echoes, RGB classes and acoustic features can inform reliability without supplying a pose measurement. Keep fault handling and adaptive weights visible alongside the pose.
+
+Compare the existing quaternion Mahony and wheel baseline, VQF with the same wheel model, and the ESKF against the same timestamped motion-capture recordings. Use separate tuning and evaluation runs for ramps, floor materials, wheel slip, pickups and sensor gaps. Compare fixed and adaptive covariance first, then test the incremental value of microphone and RGB context. Proposed targets are up to 200 Hz IMU processing, below 5% of one ESP32 core and 16 KB for the static estimator, and below 10% of one core for the full analytical fusion pipeline. Measure those budgets and pose latency on the CyberPi before promoting a backend. Optional camera, ToF, LiDAR and learned weighting can use the same interface as follow-up experiments.
+
 ## Dedicated boot and recovery
 
 ```mermaid

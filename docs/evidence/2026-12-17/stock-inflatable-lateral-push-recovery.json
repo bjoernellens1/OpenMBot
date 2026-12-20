@@ -1,0 +1,589 @@
+{
+  "scope": "Native MuJoCo only. The hollow-sphere inertia and compliant contact approximate an inflatable seating ball. Pressure, shell shape changes, and physical recovery were not measured.",
+  "mujoco": "3.14.0",
+  "ball": {
+    "diameter_mm": 600,
+    "mass_kg": 1.45,
+    "inertia_factor": 0.6666666666666666,
+    "tire_friction": 0.7,
+    "caster_friction": 0.4,
+    "ground_friction": 0.7,
+    "contact_time_s": 0.072,
+    "contact_damping_ratio": 0.38,
+    "tire_segments": 384
+  },
+  "contact_sweep": {
+    "drop_height_m": 0.05,
+    "loaded_window_s": 0.7,
+    "course_physics_step_s": 0.0005,
+    "settings": {
+      "firmer": {
+        "contact_time_s": 0.054,
+        "contact_damping_ratio": 0.4,
+        "drop_and_load": [
+          {
+            "first_rebound_height_m": 0.002869939618421913,
+            "loaded_floor_contact_compression_m": 0.0004928206277673985,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false,
+            "physics_step_s": 0.001
+          },
+          {
+            "first_rebound_height_m": 0.0029165863989034646,
+            "loaded_floor_contact_compression_m": 0.0004928202470407261,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false,
+            "physics_step_s": 0.0005
+          }
+        ],
+        "course": {
+          "left": {
+            "reason": "window_complete",
+            "hold_s": 156.278,
+            "signed_forward_m": 1.1607212170511259,
+            "target_heading_deg": 90.0,
+            "heading_deg": 90.08125921065148,
+            "measured_median_speeds_mps": [
+              0.01157866729433365,
+              0.009066718899367212
+            ],
+            "stop_drift_m": 0.004629469050880039,
+            "terminal_quiet_s": 29.97400000001365
+          },
+          "right": {
+            "reason": "window_complete",
+            "hold_s": 156.278,
+            "signed_forward_m": 1.1614069106301779,
+            "target_heading_deg": -90.0,
+            "heading_deg": -89.29434510347768,
+            "measured_median_speeds_mps": [
+              0.011459780251368037,
+              0.00911383777496647
+            ],
+            "stop_drift_m": 0.005214045252860569,
+            "terminal_quiet_s": 29.887000000013543
+          }
+        }
+      },
+      "nominal": {
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "drop_and_load": [
+          {
+            "first_rebound_height_m": 0.0033473797766862545,
+            "loaded_floor_contact_compression_m": 0.0006398093006038108,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false,
+            "physics_step_s": 0.001
+          },
+          {
+            "first_rebound_height_m": 0.003399137802899521,
+            "loaded_floor_contact_compression_m": 0.0006398046776158739,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false,
+            "physics_step_s": 0.0005
+          }
+        ],
+        "course": {
+          "left": {
+            "reason": "window_complete",
+            "hold_s": 156.278,
+            "signed_forward_m": 1.1731624002051015,
+            "target_heading_deg": 90.0,
+            "heading_deg": 90.57991704698381,
+            "measured_median_speeds_mps": [
+              0.011671476713267423,
+              0.009157385173116674
+            ],
+            "stop_drift_m": 0.0019536164950389717,
+            "terminal_quiet_s": 29.90000000001356
+          },
+          "right": {
+            "reason": "window_complete",
+            "hold_s": 156.278,
+            "signed_forward_m": 1.1733259905279563,
+            "target_heading_deg": -90.0,
+            "heading_deg": -89.67864797929812,
+            "measured_median_speeds_mps": [
+              0.011560408069463202,
+              0.009189865353571408
+            ],
+            "stop_drift_m": 0.0025738892148972395,
+            "terminal_quiet_s": 29.888000000013545
+          }
+        }
+      },
+      "softer": {
+        "contact_time_s": 0.09,
+        "contact_damping_ratio": 0.36,
+        "drop_and_load": [
+          {
+            "first_rebound_height_m": 0.0039277048301242234,
+            "loaded_floor_contact_compression_m": 0.0007727294959018471,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false,
+            "physics_step_s": 0.001
+          },
+          {
+            "first_rebound_height_m": 0.003940839064012547,
+            "loaded_floor_contact_compression_m": 0.0007726873539904977,
+            "loaded_two_tyre_support_s": 0.7000000000000001,
+            "loaded_chassis_contact": false,
+            "physics_step_s": 0.0005
+          }
+        ],
+        "course": {
+          "left": {
+            "reason": "window_complete",
+            "hold_s": 156.278,
+            "signed_forward_m": 1.2077021351382595,
+            "target_heading_deg": 90.0,
+            "heading_deg": 89.75231923593839,
+            "measured_median_speeds_mps": [
+              0.011842432758944175,
+              0.009332591525761907
+            ],
+            "stop_drift_m": 0.009449301728375397,
+            "terminal_quiet_s": 29.947000000013617
+          },
+          "right": {
+            "reason": "window_complete",
+            "hold_s": 156.278,
+            "signed_forward_m": 1.2093665483540321,
+            "target_heading_deg": -90.0,
+            "heading_deg": -90.04514197937641,
+            "measured_median_speeds_mps": [
+              0.01176045990928991,
+              0.009362203332508104
+            ],
+            "stop_drift_m": 0.010644823192413399,
+            "terminal_quiet_s": 29.913000000013575
+          }
+        }
+      }
+    }
+  },
+  "lateral_push_holdout": {
+    "seed": 576434,
+    "disturbance": "One sine-squared horizontal force pulse at the center of the freely rolling sphere. Each controller starts with the same pose, actuator state, ball and IMU bias.",
+    "pass_criteria": "Keep both driven tyres supported without chassis contact for 32 s, stay within 0.1 m of the starting ball position and finish with at least 2 s of steady balance.",
+    "steady_criteria": "Center speed below 0.01 m/s, heading within 5 degrees of the initial target, tilt within 0.6 degrees of the balance reference and body yaw rate below 4 degrees per second.",
+    "baseline": {
+      "trials": 16,
+      "supported": 4,
+      "settled": 0,
+      "passed": 0
+    },
+    "recovery": {
+      "trials": 16,
+      "supported": 15,
+      "settled": 15,
+      "passed": 14
+    },
+    "paired_cases": [
+      {
+        "case": 0,
+        "force_xy": [
+          -0.001925070391144147,
+          1.3985085411517795
+        ],
+        "duration": 32.0,
+        "push_at": 6.511695144403793,
+        "push_duration": 0.14382032879371742,
+        "dt": 0.001,
+        "ball_properties": {"mass_kg": 1.4618208963201926, "contact_time_s": 0.07056424020610712, "contact_damping_ratio": 0.3934585833811958, "tire_friction": 0.7380611966127184, "ground_friction": 0.6669491773123299},
+        "accel_bias": [
+          -0.0015661575723773546,
+          -0.0001363883590984208,
+          0.00035178409651538244
+        ],
+        "baseline": {"hold_s": 8.433, "reason": "driven_tire_liftoff", "max_drift_m": 0.12879802, "terminal_quiet_s": 0.0, "final_heading_deg": -24.10843344, "peak_tilt_departure_deg": 38.1908742, "peak_abs_heading_deg": 107.94615099, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.06252377, "terminal_quiet_s": 13.885, "final_heading_deg": -0.08590438, "peak_tilt_departure_deg": 1.38420884, "peak_abs_heading_deg": 74.96680888, "max_applied_duty": 0.23, "recovery_start_s": 6.84, "stop_handoff_s": 7.72}
+      },
+      {
+        "case": 1,
+        "force_xy": [
+          0.10730142253428343,
+          -1.1187725489989526
+        ],
+        "duration": 32.0,
+        "push_at": 5.425777174840672,
+        "push_duration": 0.15949110962011703,
+        "dt": 0.0005,
+        "ball_properties": {"mass_kg": 1.4434443194378501, "contact_time_s": 0.07475686964253478, "contact_damping_ratio": 0.37125911152851254, "tire_friction": 0.7234942880643328, "ground_friction": 0.6818412825914474},
+        "accel_bias": [
+          0.0012393293240386795,
+          -0.0005853396032208991,
+          0.0006472256290934782
+        ],
+        "baseline": {"hold_s": 7.231, "reason": "driven_tire_liftoff", "max_drift_m": 0.11602255, "terminal_quiet_s": 0.0, "final_heading_deg": 50.77150781, "peak_tilt_departure_deg": 33.00977132, "peak_abs_heading_deg": 108.60940653, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.07179078, "terminal_quiet_s": 13.665, "final_heading_deg": -0.22933819, "peak_tilt_departure_deg": 1.57248104, "peak_abs_heading_deg": 72.13104462, "max_applied_duty": 0.23, "recovery_start_s": 5.72, "stop_handoff_s": 6.66}
+      },
+      {
+        "case": 2,
+        "force_xy": [
+          -0.2364973707534402,
+          1.4044516634265063
+        ],
+        "duration": 32.0,
+        "push_at": 5.988572705961705,
+        "push_duration": 0.15013517379321353,
+        "dt": 0.00025,
+        "ball_properties": {"mass_kg": 1.4579929711304767, "contact_time_s": 0.0745932712384143, "contact_damping_ratio": 0.36618516129529205, "tire_friction": 0.6686957158632788, "ground_friction": 0.7101630386688074},
+        "accel_bias": [
+          0.0013123095898508689,
+          0.00011422068821679795,
+          0.0011911982601740486
+        ],
+        "baseline": {"hold_s": 8.204, "reason": "driven_tire_liftoff", "max_drift_m": 0.18906363, "terminal_quiet_s": 0.0, "final_heading_deg": 40.48209547, "peak_tilt_departure_deg": 50.45854332, "peak_abs_heading_deg": 85.7743469, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.10142082, "terminal_quiet_s": 2.679, "final_heading_deg": -0.55047565, "peak_tilt_departure_deg": 1.70364693, "peak_abs_heading_deg": 78.65742186, "max_applied_duty": 0.23, "recovery_start_s": 6.3, "stop_handoff_s": 7.28}
+      },
+      {
+        "case": 3,
+        "force_xy": [
+          0.06152197661296358,
+          -1.3001617786584851
+        ],
+        "duration": 32.0,
+        "push_at": 5.392259509558976,
+        "push_duration": 0.14264366966095882,
+        "dt": 0.001,
+        "ball_properties": {"mass_kg": 1.4316028205247548, "contact_time_s": 0.0707550290382153, "contact_damping_ratio": 0.39738894102476274, "tire_friction": 0.7254943202430977, "ground_friction": 0.6609275009595118},
+        "accel_bias": [
+          -0.0014819075553146955,
+          -0.00041260745499906853,
+          -0.0009205276433558655
+        ],
+        "baseline": {"hold_s": 6.719, "reason": "driven_tire_liftoff", "max_drift_m": 0.04478818, "terminal_quiet_s": 0.0, "final_heading_deg": 108.09981818, "peak_tilt_departure_deg": 17.40530127, "peak_abs_heading_deg": 116.34269597, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.06297652, "terminal_quiet_s": 11.803, "final_heading_deg": 0.02721542, "peak_tilt_departure_deg": 1.65675676, "peak_abs_heading_deg": 73.63554947, "max_applied_duty": 0.23, "recovery_start_s": 5.68, "stop_handoff_s": 6.6}
+      },
+      {
+        "case": 4,
+        "force_xy": [
+          -0.0020800948721394438,
+          0.8695527892654794
+        ],
+        "duration": 32.0,
+        "push_at": 3.830078137086648,
+        "push_duration": 0.13000120551562055,
+        "dt": 0.0005,
+        "ball_properties": {"mass_kg": 1.4360779126557779, "contact_time_s": 0.07304380069782863, "contact_damping_ratio": 0.39774400212565714, "tire_friction": 0.6908590149526442, "ground_friction": 0.7355231515067184},
+        "accel_bias": [
+          0.00034389705390944604,
+          -0.0008341661361584928,
+          -0.0015522481774908445
+        ],
+        "baseline": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.01550777, "terminal_quiet_s": 0.253, "final_heading_deg": -1.52739655, "peak_tilt_departure_deg": 1.38296677, "peak_abs_heading_deg": 45.8549529, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.0398778, "terminal_quiet_s": 7.472, "final_heading_deg": 0.28150912, "peak_tilt_departure_deg": 0.84724887, "peak_abs_heading_deg": 47.06108098, "max_applied_duty": 0.23, "recovery_start_s": 4.08, "stop_handoff_s": 4.7}
+      },
+      {
+        "case": 5,
+        "force_xy": [
+          0.006305759108692761,
+          -0.9540072501404783
+        ],
+        "duration": 32.0,
+        "push_at": 6.266482208165163,
+        "push_duration": 0.1325050694191207,
+        "dt": 0.00025,
+        "ball_properties": {"mass_kg": 1.4227940375120056, "contact_time_s": 0.07150832423189067, "contact_damping_ratio": 0.37763140635784914, "tire_friction": 0.734671335922733, "ground_friction": 0.7045053203507822},
+        "accel_bias": [
+          -0.0003234450799345797,
+          0.0004907880606900153,
+          -0.0008059172054452916
+        ],
+        "baseline": {"hold_s": 9.865, "reason": "driven_tire_liftoff", "max_drift_m": 0.26551522, "terminal_quiet_s": 0.0, "final_heading_deg": -66.84503785, "peak_tilt_departure_deg": 47.06273223, "peak_abs_heading_deg": 66.84503785, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.03337413, "terminal_quiet_s": 16.58, "final_heading_deg": -0.27292835, "peak_tilt_departure_deg": 1.00672506, "peak_abs_heading_deg": 48.21728159, "max_applied_duty": 0.23, "recovery_start_s": 6.52, "stop_handoff_s": 7.14}
+      },
+      {
+        "case": 6,
+        "force_xy": [
+          0.06109440778356201,
+          1.0116895318189612
+        ],
+        "duration": 32.0,
+        "push_at": 4.857833290547594,
+        "push_duration": 0.1568155595000124,
+        "dt": 0.001,
+        "ball_properties": {"mass_kg": 1.4578428409831874, "contact_time_s": 0.0690209323365621, "contact_damping_ratio": 0.3993878697564698, "tire_friction": 0.7058748349351798, "ground_friction": 0.6675961426569846},
+        "accel_bias": [
+          -0.0004984958854655753,
+          0.0007311586102631321,
+          -0.0015606694259809577
+        ],
+        "baseline": {"hold_s": 7.813, "reason": "driven_tire_liftoff", "max_drift_m": 0.23684061, "terminal_quiet_s": 0.0, "final_heading_deg": -22.25435828, "peak_tilt_departure_deg": 54.87268336, "peak_abs_heading_deg": 71.00612491, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.045693, "terminal_quiet_s": 6.743, "final_heading_deg": 0.44559751, "peak_tilt_departure_deg": 1.28831935, "peak_abs_heading_deg": 62.59152851, "max_applied_duty": 0.23, "recovery_start_s": 5.14, "stop_handoff_s": 6.04}
+      },
+      {
+        "case": 7,
+        "force_xy": [
+          0.15087431129983075,
+          -1.260434227693234
+        ],
+        "duration": 32.0,
+        "push_at": 5.851584410577734,
+        "push_duration": 0.14214996221822976,
+        "dt": 0.0005,
+        "ball_properties": {"mass_kg": 1.455205143787723, "contact_time_s": 0.07541972559549855, "contact_damping_ratio": 0.37799308980254903, "tire_friction": 0.6889331355921368, "ground_friction": 0.6955667615749378},
+        "accel_bias": [
+          0.0008092063366396725,
+          -0.0004951577881334862,
+          0.0015797973828609192
+        ],
+        "baseline": {"hold_s": 7.17, "reason": "driven_tire_liftoff", "max_drift_m": 0.04288378, "terminal_quiet_s": 0.0, "final_heading_deg": 98.79880379, "peak_tilt_departure_deg": 15.16023438, "peak_abs_heading_deg": 110.52410558, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.06265411, "terminal_quiet_s": 13.494, "final_heading_deg": -0.06568151, "peak_tilt_departure_deg": 1.47388218, "peak_abs_heading_deg": 68.74085622, "max_applied_duty": 0.23, "recovery_start_s": 6.16, "stop_handoff_s": 7.04}
+      },
+      {
+        "case": 8,
+        "force_xy": [
+          0.12468122214869583,
+          1.1203120673622855
+        ],
+        "duration": 32.0,
+        "push_at": 5.543787528840022,
+        "push_duration": 0.15582923905007492,
+        "dt": 0.00025,
+        "ball_properties": {"mass_kg": 1.4652413871202243, "contact_time_s": 0.07201926868778054, "contact_damping_ratio": 0.3915582129333037, "tire_friction": 0.6881292696630115, "ground_friction": 0.7009319350187766},
+        "accel_bias": [
+          -0.0004467035192901544,
+          0.0010342681634123146,
+          -0.0003433568766655333
+        ],
+        "baseline": {"hold_s": 7.878, "reason": "driven_tire_liftoff", "max_drift_m": 0.1918921, "terminal_quiet_s": 0.0, "final_heading_deg": 60.52704393, "peak_tilt_departure_deg": 47.03921895, "peak_abs_heading_deg": 82.55248467, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.05049763, "terminal_quiet_s": 6.005, "final_heading_deg": 0.18583976, "peak_tilt_departure_deg": 1.38895199, "peak_abs_heading_deg": 64.11875091, "max_applied_duty": 0.23, "recovery_start_s": 5.82, "stop_handoff_s": 6.66}
+      },
+      {
+        "case": 9,
+        "force_xy": [
+          -0.14663464305160792,
+          -1.141124139147857
+        ],
+        "duration": 32.0,
+        "push_at": 4.646817334908718,
+        "push_duration": 0.15793060406562331,
+        "dt": 0.001,
+        "ball_properties": {"mass_kg": 1.4640197531648227, "contact_time_s": 0.0732369088093319, "contact_damping_ratio": 0.3790922100731261, "tire_friction": 0.6782400631860905, "ground_friction": 0.6756740724502819},
+        "accel_bias": [
+          0.00011939606979567935,
+          -0.0012000240409111495,
+          -0.00017384848142995134
+        ],
+        "baseline": {"hold_s": 6.811, "reason": "driven_tire_liftoff", "max_drift_m": 0.1715828, "terminal_quiet_s": 0.0, "final_heading_deg": -28.05733266, "peak_tilt_departure_deg": 54.25328357, "peak_abs_heading_deg": 83.70283915, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.05777826, "terminal_quiet_s": 15.327, "final_heading_deg": 0.07480613, "peak_tilt_departure_deg": 1.37121096, "peak_abs_heading_deg": 61.15174033, "max_applied_duty": 0.23, "recovery_start_s": 4.94, "stop_handoff_s": 5.84}
+      },
+      {
+        "case": 10,
+        "force_xy": [
+          0.03431000196609268,
+          1.3073368688993705
+        ],
+        "duration": 32.0,
+        "push_at": 4.348167253853645,
+        "push_duration": 0.14762513544843964,
+        "dt": 0.0005,
+        "ball_properties": {"mass_kg": 1.4164747228890222, "contact_time_s": 0.07278068539420643, "contact_damping_ratio": 0.3687335667143408, "tire_friction": 0.6746055737289727, "ground_friction": 0.730348586515957},
+        "accel_bias": [
+          -0.0015871298070811051,
+          -0.00019434077892415487,
+          -0.0016119386510595104
+        ],
+        "baseline": {"hold_s": 6.242, "reason": "driven_tire_liftoff", "max_drift_m": 0.13130635, "terminal_quiet_s": 0.0, "final_heading_deg": -33.57533309, "peak_tilt_departure_deg": 38.05404041, "peak_abs_heading_deg": 108.45801229, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.06841457, "terminal_quiet_s": 5.789, "final_heading_deg": 0.0318303, "peak_tilt_departure_deg": 1.46154102, "peak_abs_heading_deg": 77.72929805, "max_applied_duty": 0.23, "recovery_start_s": 4.66, "stop_handoff_s": 5.52}
+      },
+      {
+        "case": 11,
+        "force_xy": [
+          0.16865141264079916,
+          -0.985271157200188
+        ],
+        "duration": 32.0,
+        "push_at": 3.454495729630323,
+        "push_duration": 0.15073043414411208,
+        "dt": 0.00025,
+        "ball_properties": {"mass_kg": 1.4252350141595969, "contact_time_s": 0.06820279395922717, "contact_damping_ratio": 0.39543059744646364, "tire_friction": 0.6944907265402342, "ground_friction": 0.7260900086026131},
+        "accel_bias": [
+          0.0011566297408194476,
+          0.0004236418123200634,
+          0.0005250925791915368
+        ],
+        "baseline": {"hold_s": 5.551, "reason": "driven_tire_liftoff", "max_drift_m": 0.16785205, "terminal_quiet_s": 0.0, "final_heading_deg": 20.95886756, "peak_tilt_departure_deg": 50.58182434, "peak_abs_heading_deg": 89.56058381, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.05628471, "terminal_quiet_s": 20.861, "final_heading_deg": -0.58852393, "peak_tilt_departure_deg": 1.29448421, "peak_abs_heading_deg": 63.2993898, "max_applied_duty": 0.23, "recovery_start_s": 3.74, "stop_handoff_s": 4.62}
+      },
+      {
+        "case": 12,
+        "force_xy": [
+          -0.09056192453995124,
+          0.9271127097914542
+        ],
+        "duration": 32.0,
+        "push_at": 5.0831476815131555,
+        "push_duration": 0.13899979961774803,
+        "dt": 0.001,
+        "ball_properties": {"mass_kg": 1.4663027250602865, "contact_time_s": 0.0753168921691428, "contact_damping_ratio": 0.3697642810220801, "tire_friction": 0.7270027043261982, "ground_friction": 0.7325389201401434},
+        "accel_bias": [
+          0.00018369743325766328,
+          -0.00031103242237200254,
+          -0.0009266964209555431
+        ],
+        "baseline": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.01738019, "terminal_quiet_s": 0.021, "final_heading_deg": -0.18768263, "peak_tilt_departure_deg": 1.52416922, "peak_abs_heading_deg": 50.22929785, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.03607401, "terminal_quiet_s": 14.708, "final_heading_deg": 0.41733244, "peak_tilt_departure_deg": 0.87569806, "peak_abs_heading_deg": 49.81393185, "max_applied_duty": 0.23, "recovery_start_s": 5.34, "stop_handoff_s": 5.94}
+      },
+      {
+        "case": 13,
+        "force_xy": [
+          -0.09754407778988859,
+          -0.9135957218509935
+        ],
+        "duration": 32.0,
+        "push_at": 5.006983632477226,
+        "push_duration": 0.14993674505814295,
+        "dt": 0.0005,
+        "ball_properties": {"mass_kg": 1.4789323388397997, "contact_time_s": 0.07400114859298176, "contact_damping_ratio": 0.3995486213715002, "tire_friction": 0.6601475121173028, "ground_friction": 0.6875218934911659},
+        "accel_bias": [
+          0.0010892987944583475,
+          -0.0014208215308015842,
+          0.00027333718831760783
+        ],
+        "baseline": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.10225227, "terminal_quiet_s": 0.418, "final_heading_deg": -2.36925942, "peak_tilt_departure_deg": 2.30587518, "peak_abs_heading_deg": 55.88531599, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.0430122, "terminal_quiet_s": 12.067, "final_heading_deg": -0.69247025, "peak_tilt_departure_deg": 1.03689087, "peak_abs_heading_deg": 48.76182696, "max_applied_duty": 0.23, "recovery_start_s": 5.28, "stop_handoff_s": 5.9}
+      },
+      {
+        "case": 14,
+        "force_xy": [
+          -0.034103527526543505,
+          1.077573151299773
+        ],
+        "duration": 32.0,
+        "push_at": 6.118222844397675,
+        "push_duration": 0.14301633052019436,
+        "dt": 0.00025,
+        "ball_properties": {"mass_kg": 1.4728412339493657, "contact_time_s": 0.06866390548097538, "contact_damping_ratio": 0.3781185249681633, "tire_friction": 0.69786395478599, "ground_friction": 0.7214638429497514},
+        "accel_bias": [
+          -0.0002645533437893679,
+          3.8483009377293176e-05,
+          -0.001416216989315138
+        ],
+        "baseline": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.10796731, "terminal_quiet_s": 0.025, "final_heading_deg": 0.07666562, "peak_tilt_departure_deg": 2.40819247, "peak_abs_heading_deg": 64.04555576, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 32.0, "reason": "window_complete", "max_drift_m": 0.039882, "terminal_quiet_s": 13.225, "final_heading_deg": -0.35813805, "peak_tilt_departure_deg": 1.05788268, "peak_abs_heading_deg": 54.61618086, "max_applied_duty": 0.23, "recovery_start_s": 6.4, "stop_handoff_s": 7.02}
+      },
+      {
+        "case": 15,
+        "force_xy": [
+          0.14361096924568736,
+          -1.300593230644815
+        ],
+        "duration": 32.0,
+        "push_at": 4.923570084833694,
+        "push_duration": 0.15130377948905274,
+        "dt": 0.001,
+        "ball_properties": {"mass_kg": 1.4113017769626377, "contact_time_s": 0.0728484816098664, "contact_damping_ratio": 0.39317559813228636, "tire_friction": 0.7221347999922437, "ground_friction": 0.6707451289697474},
+        "accel_bias": [
+          0.00016555365878466628,
+          0.0009751090341606071,
+          -0.0007298058224679068
+        ],
+        "baseline": {"hold_s": 6.32, "reason": "driven_tire_liftoff", "max_drift_m": 0.05520704, "terminal_quiet_s": 0.0, "final_heading_deg": 136.52374606, "peak_tilt_departure_deg": 24.71664337, "peak_abs_heading_deg": 136.52374606, "max_applied_duty": 0.23},
+        "recovery": {"hold_s": 9.703, "reason": "driven_tire_liftoff", "max_drift_m": 0.26100592, "terminal_quiet_s": 0.0, "final_heading_deg": -89.55395851, "peak_tilt_departure_deg": 45.12591421, "peak_abs_heading_deg": 90.93089141, "max_applied_duty": 0.23, "recovery_start_s": 5.24, "stop_handoff_s": 6.18}
+      }
+    ],
+    "model_base_commit": "45f35426799caacb0136c7f34e046a165b66a146"
+  },
+  "demo": {
+    "baseline": {
+      "mujoco": "3.14.0",
+      "ball": {
+        "diameter_mm": 600,
+        "mass_kg": 1.45,
+        "inertia_factor": 0.6666666666666666,
+        "tire_friction": 0.7,
+        "caster_friction": 0.4,
+        "ground_friction": 0.7,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384
+      },
+      "physics_step_s": 0.0005,
+      "controller": "learned_roll_recovery",
+      "duration_s": 32.0,
+      "start_tilt_deg": [
+        0.0,
+        0.0
+      ],
+      "initial_inward_roll_rate_deg_s": 0.0,
+      "initial_yaw_rate_deg_s": 0.0,
+      "accelerometer_bias_mps2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "push_force_xy_n": [
+        0.0,
+        1.2
+      ],
+      "push_torque_xy_nm": [
+        0.0,
+        0.0
+      ],
+      "push_target": "sphere",
+      "push_start_s": 2.8,
+      "push_duration_s": 0.15,
+      "hold_s": 5.065,
+      "reason": "driven_tire_liftoff",
+      "max_drift_m": 0.1860316259480028,
+      "peak_tilt_departure_deg": 49.310168372322934,
+      "peak_abs_heading_deg": 84.70483462647178,
+      "final_heading_deg": 50.623360544724086,
+      "terminal_quiet_s": 0.0,
+      "max_applied_duty": 0.23
+    },
+    "recovery": {
+      "mujoco": "3.14.0",
+      "ball": {
+        "diameter_mm": 600,
+        "mass_kg": 1.45,
+        "inertia_factor": 0.6666666666666666,
+        "tire_friction": 0.7,
+        "caster_friction": 0.4,
+        "ground_friction": 0.7,
+        "contact_time_s": 0.072,
+        "contact_damping_ratio": 0.38,
+        "tire_segments": 384
+      },
+      "physics_step_s": 0.0005,
+      "controller": "lateral_push_recovery",
+      "duration_s": 32.0,
+      "start_tilt_deg": [
+        0.0,
+        0.0
+      ],
+      "initial_inward_roll_rate_deg_s": 0.0,
+      "initial_yaw_rate_deg_s": 0.0,
+      "accelerometer_bias_mps2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "push_force_xy_n": [
+        0.0,
+        1.2
+      ],
+      "push_torque_xy_nm": [
+        0.0,
+        0.0
+      ],
+      "push_target": "sphere",
+      "push_start_s": 2.8,
+      "push_duration_s": 0.15,
+      "hold_s": 32.0,
+      "reason": "window_complete",
+      "max_drift_m": 0.06102541303651141,
+      "peak_tilt_departure_deg": 1.3642745073480445,
+      "peak_abs_heading_deg": 64.8058260260576,
+      "final_heading_deg": 0.162237975871492,
+      "terminal_quiet_s": 17.75899999999872,
+      "max_applied_duty": 0.23,
+      "recovery_start_s": 3.1,
+      "stop_handoff_s": 3.98
+    }
+  }
+}

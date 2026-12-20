@@ -1,0 +1,187 @@
+{
+  "configById": {
+    "3D!over": {
+      "cameraState": {
+        "perspective": true,
+        "near": 0.01,
+        "far": 5000,
+        "fovy": 40,
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0.01
+        ],
+        "distance": 0.42,
+        "phi": 66,
+        "thetaOffset": -145
+      },
+      "followMode": "follow-pose",
+      "followTf": "base_link",
+      "scene": {
+        "backgroundColor": "#070b10",
+        "enableStats": false,
+        "labelScaleFactor": 0.6,
+        "transforms": {
+          "showLabel": false,
+          "axisScale": 0.1,
+          "editable": false
+        },
+        "meshUpAxis": "y_up",
+        "ignoreColladaUpAxis": false
+      },
+      "transforms": {
+        "frame:left_wheel": {
+          "visible": false
+        },
+        "frame:right_wheel": {
+          "visible": false
+        },
+        "frame:caster_link": {
+          "visible": false
+        },
+        "frame:imu_link": {
+          "visible": false
+        },
+        "frame:sonar_link": {
+          "visible": false
+        },
+        "frame:base_link": {
+          "visible": false
+        },
+        "frame:base_footprint": {
+          "visible": false
+        },
+        "frame:odom": {
+          "visible": false
+        }
+      },
+      "topics": {
+        "/robot_model": {
+          "visible": true
+        },
+        "/path": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 0.007,
+          "gradient": [
+            "#00d5f0ff",
+            "#00d5f0ff"
+          ]
+        },
+        "/scene": {
+          "visible": true
+        },
+        "/odom": {
+          "visible": false
+        }
+      },
+      "layers": {
+        "grid": {
+          "layerId": "foxglove.Grid",
+          "visible": true,
+          "frameId": "odom",
+          "size": 6,
+          "divisions": 60,
+          "color": "#16283a",
+          "lineWidth": 1,
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "order": 1
+        }
+      },
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26
+      },
+      "foxglovePanelTitle": "Robot",
+      "lichtblickPanelTitle": "Robot"
+    },
+    "Gauge!speed": {
+      "foxglovePanelTitle": "Speed m/s",
+      "lichtblickPanelTitle": "Speed m/s",
+      "path": "/speed.linear_mps",
+      "minValue": -0.3,
+      "maxValue": 0.3,
+      "colorMap": "turbo",
+      "colorMode": "gradient",
+      "gradient": [
+        "#1e90ff",
+        "#00e5ff"
+      ],
+      "reverse": false
+    },
+    "Gauge!range": {
+      "foxglovePanelTitle": "Sonar m",
+      "lichtblickPanelTitle": "Sonar m",
+      "path": "/range.range_m",
+      "minValue": 0,
+      "maxValue": 3,
+      "colorMap": "red-yellow-green",
+      "colorMode": "colormap",
+      "gradient": [
+        "#1e90ff",
+        "#00e5ff"
+      ],
+      "reverse": false
+    },
+    "Gauge!battery": {
+      "foxglovePanelTitle": "Battery %",
+      "lichtblickPanelTitle": "Battery %",
+      "path": "/diagnostics.battery_percent",
+      "minValue": 0,
+      "maxValue": 100,
+      "colorMap": "red-yellow-green",
+      "colorMode": "colormap",
+      "gradient": [
+        "#1e90ff",
+        "#00e5ff"
+      ],
+      "reverse": false
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "column",
+    "first": "3D!over",
+    "second": {
+      "direction": "row",
+      "first": "Gauge!speed",
+      "second": {
+        "direction": "row",
+        "first": "Gauge!range",
+        "second": "Gauge!battery",
+        "splitPercentage": 50
+      },
+      "splitPercentage": 34
+    },
+    "splitPercentage": 74
+  }
+}

@@ -1,0 +1,903 @@
+{
+  "schema_version": "sim_to_real_audit.v1",
+  "actor": {
+    "actor_type": "ElasticBouncePolicy",
+    "param_count": 32,
+    "duty_cap": 0.23,
+    "provenance": {
+      "teacher_kind": "validated_map_elites_finalist",
+      "origin": "gen10_cand5",
+      "cell": [
+        5,
+        1
+      ],
+      "train_fitness": 1.1500432584199491,
+      "held_out_fine_dt_s": 0.0005,
+      "held_out_mean_hold_s": 1.3125,
+      "held_out_min_hold_s": 1.232,
+      "held_out_capture_rate": 0.0,
+      "source_report": "docs/evidence/2026-12-19-m4-freeze/ball_map_elites.json",
+      "selection_thresholds": {
+        "min_held_out_hold_s": 0.0,
+        "min_held_out_min_hold_s": 0.0,
+        "min_held_out_capture_rate": 0.0,
+        "max_fine_dt_s": 0.0005
+      },
+      "candidates_considered": 3,
+      "candidates_qualified": 3
+    }
+  },
+  "evaluation_config": {
+    "seed": 151,
+    "split_instances": "held_out_instances",
+    "split_releases": "held_out_releases",
+    "scenario_count": 4,
+    "duration_s": 1.5,
+    "release_scale": 0.4,
+    "fast_mode": false,
+    "flex_subdivisions": 1
+  },
+  "flex_calibration": {
+    "flex_config": {
+      "radius_m": 0.3,
+      "mass_kg": 1.45,
+      "subdivisions": 1,
+      "young_pa": 18000000.0,
+      "poisson": 0.42,
+      "thickness_m": 0.0025,
+      "shell_damping": 0.08,
+      "vertex_viscous_damping": 0.35,
+      "pressure_gauge_pa": 3200.0,
+      "gamma_polytropic": 1.22,
+      "p_atm_pa": 101325.0,
+      "vertex_radius_m": 0.004,
+      "dt": 0.0005,
+      "include_robot": false
+    },
+    "calibrated_k1_n_m": 1131.4590293821066,
+    "calibrated_k3_n_m3": 0.0,
+    "k1_ratio_vs_nominal": 0.9051672235056852,
+    "flex_metrics": {
+      "low_load": {
+        "load_n": 2.9554961445408385,
+        "unloaded_height_m": 0.6009171675313084,
+        "loaded_height_m": 0.5998306567022818,
+        "top_indentation_m": 0.0026416852723936124,
+        "effective_stiffness_n_m": 1118.7919224998686,
+        "equatorial_bulge_m": 0.00012368167916776418,
+        "pressure_rise_pa": -35.175644183764234
+      },
+      "high_load": {
+        "load_n": 6.89615767059529,
+        "unloaded_height_m": 0.6009171675313084,
+        "loaded_height_m": 0.5983174011845673,
+        "top_indentation_m": 0.006544634977201702,
+        "effective_stiffness_n_m": 1053.711581259783,
+        "equatorial_bulge_m": 0.0001922400744072128,
+        "pressure_rise_pa": -30.254587222923874
+      },
+      "unilateral_coupling": {
+        "left_drop_m": 0.003570003555198986,
+        "right_drop_m": 0.00022341483227320916,
+        "cross_coupling_ratio": 0.06258112318903739
+      }
+    }
+  },
+  "baseline_nominal_held_out": {
+    "name": "tier_elastic",
+    "category": "physics_tier",
+    "physics_tier": "elastic",
+    "physical_parameter": "coupled_elastic_nominal",
+    "bench_measurement": "P0 Exp 1-7: full passive elastic ball characterization",
+    "provenance_status": "assumed",
+    "dt_s": 0.001,
+    "duration_s": 1.5,
+    "scenario_count": 4,
+    "mean_hold_s": 1.376,
+    "min_hold_s": 1.264,
+    "capture_rate": 0.25,
+    "mean_drift_m": 0.09652939053706902,
+    "mean_az_rms_mps2": 1.1206108622472384,
+    "mean_hand_work_j": -0.003545419660544541,
+    "zero_assistance_verified": true,
+    "scenario_holds_s": [
+      1.417,
+      1.264,
+      1.5,
+      1.323
+    ],
+    "scenario_captured": [
+      false,
+      false,
+      true,
+      false
+    ],
+    "failure_reasons": [
+      "driven_tire_liftoff",
+      "driven_tire_liftoff",
+      "window_complete",
+      "driven_tire_liftoff"
+    ]
+  },
+  "cross_physics_matrix": {
+    "rigid": {
+      "name": "tier_rigid",
+      "category": "physics_tier",
+      "physics_tier": "rigid",
+      "physical_parameter": "deformable_contact_modeling",
+      "bench_measurement": "P0 Exp 2-3: static loaded sag & vertical ringdown (rigid vs deformable baseline)",
+      "provenance_status": "simulation_model_tier",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.0035,
+      "min_hold_s": 0.869,
+      "capture_rate": 0.0,
+      "mean_drift_m": 0.10403868572397598,
+      "mean_az_rms_mps2": 2.864987409606827,
+      "mean_hand_work_j": -0.005743574633034842,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        0.9590000000000001,
+        0.869,
+        1.191,
+        0.995
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        false,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "driven_tire_liftoff"
+      ]
+    },
+    "compliant": {
+      "name": "tier_compliant",
+      "category": "physics_tier",
+      "physics_tier": "compliant",
+      "physical_parameter": "membrane_mode_coupling",
+      "bench_measurement": "P0 Exp 4-5: unilateral wheel & caster depress coupling (contact proxy vs 5-mode)",
+      "provenance_status": "simulation_model_tier",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.3515,
+      "min_hold_s": 1.2590000000000001,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.10048083024487937,
+      "mean_az_rms_mps2": 1.5714978122557333,
+      "mean_hand_work_j": -0.0034781595718073443,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.3760000000000001,
+        1.2590000000000001,
+        1.5,
+        1.2710000000000001
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    "elastic": {
+      "name": "tier_elastic",
+      "category": "physics_tier",
+      "physics_tier": "elastic",
+      "physical_parameter": "coupled_elastic_nominal",
+      "bench_measurement": "P0 Exp 1-7: full passive elastic ball characterization",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.376,
+      "min_hold_s": 1.264,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09652939053706902,
+      "mean_az_rms_mps2": 1.1206108622472384,
+      "mean_hand_work_j": -0.003545419660544541,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.417,
+        1.264,
+        1.5,
+        1.323
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    "flex_calibrated": {
+      "name": "tier_flex_calibrated",
+      "category": "physics_tier",
+      "physics_tier": "flex_calibrated",
+      "physical_parameter": "pressurized_shell_calibration",
+      "bench_measurement": "P0 Exp 2-5: validate Flex pressurized shell indentation & cross-coupling",
+      "provenance_status": "fitted",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.37275,
+      "min_hold_s": 1.262,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09767255426441429,
+      "mean_az_rms_mps2": 1.265703892254626,
+      "mean_hand_work_j": -0.0031938737407273413,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.429,
+        1.262,
+        1.5,
+        1.3
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    }
+  },
+  "stress_results": [
+    {
+      "name": "inflation_soft",
+      "category": "inflation",
+      "physics_tier": "elastic",
+      "physical_parameter": "ball_inflation_stiffness",
+      "bench_measurement": "P0 Exp 2-3: static loaded diameter drop & vertical ringdown at soft/nominal/firm",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.38,
+      "min_hold_s": 1.2590000000000001,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09579702678520201,
+      "mean_az_rms_mps2": 1.2065099530366379,
+      "mean_hand_work_j": -0.001749274979853784,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.424,
+        1.2590000000000001,
+        1.5,
+        1.337
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "inflation_firm",
+      "category": "inflation",
+      "physics_tier": "elastic",
+      "physical_parameter": "ball_inflation_stiffness",
+      "bench_measurement": "P0 Exp 2-3: static loaded diameter drop & vertical ringdown at soft/nominal/firm",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.3642500000000002,
+      "min_hold_s": 1.232,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09943668084142698,
+      "mean_az_rms_mps2": 1.3629832132919275,
+      "mean_hand_work_j": -0.004167471526075156,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.405,
+        1.232,
+        1.5,
+        1.32
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "damping_low_0.5x",
+      "category": "damping",
+      "physics_tier": "elastic",
+      "physical_parameter": "ball_viscoelastic_damping",
+      "bench_measurement": "P0 Exp 3 & 6: vertical ringdown log-decrement & unloaded rolling decay",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.3562500000000002,
+      "min_hold_s": 1.204,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09142346891337802,
+      "mean_az_rms_mps2": 1.3335772138218842,
+      "mean_hand_work_j": -0.007385620122978579,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.427,
+        1.204,
+        1.5,
+        1.294
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "damping_high_1.8x",
+      "category": "damping",
+      "physics_tier": "elastic",
+      "physical_parameter": "ball_viscoelastic_damping",
+      "bench_measurement": "P0 Exp 3 & 6: vertical ringdown log-decrement & unloaded rolling decay",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.3827500000000001,
+      "min_hold_s": 1.299,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09826885505074814,
+      "mean_az_rms_mps2": 1.091618639988621,
+      "mean_hand_work_j": -0.002458617909395322,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.431,
+        1.301,
+        1.5,
+        1.299
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "timestep_fine_0.5ms",
+      "category": "timestep",
+      "physics_tier": "elastic",
+      "physical_parameter": "solver_timestep_convergence",
+      "bench_measurement": "Numerical verification only (dt=1.0 ms vs dt=0.5 ms contact convergence)",
+      "provenance_status": "simulation_numerical",
+      "dt_s": 0.0005,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.37525,
+      "min_hold_s": 1.258,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.0961450308420317,
+      "mean_az_rms_mps2": 1.2544001533270763,
+      "mean_hand_work_j": -0.003521232786742682,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.429,
+        1.258,
+        1.5,
+        1.314
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "imu_noise_2.5x_bias_drift",
+      "category": "sensor",
+      "physics_tier": "elastic",
+      "physical_parameter": "imu_bias_noise_drift",
+      "bench_measurement": "Passive rest & ball-mounted IMU gravity-axis alignment + drift capture",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.3795,
+      "min_hold_s": 1.266,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09641585639412034,
+      "mean_az_rms_mps2": 1.2138596472553673,
+      "mean_hand_work_j": -0.003545419660544541,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.431,
+        1.266,
+        1.5,
+        1.321
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "encoder_quant_3deg",
+      "category": "sensor",
+      "physics_tier": "elastic",
+      "physical_parameter": "encoder_quantization_backlash",
+      "bench_measurement": "Passive hand-rolled wheel encoder deadband & gearbox backlash check",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.3780000000000001,
+      "min_hold_s": 1.2650000000000001,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09637418287871512,
+      "mean_az_rms_mps2": 1.364095172202227,
+      "mean_hand_work_j": -0.003545419660544541,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.433,
+        1.2650000000000001,
+        1.5,
+        1.314
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "control_delay_plus_40ms",
+      "category": "actuator",
+      "physics_tier": "elastic",
+      "physical_parameter": "control_loop_latency",
+      "bench_measurement": "Disarmed ESP32 LX6 acquisition-to-command latency & raised-wheel step lag",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.404,
+      "min_hold_s": 1.292,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.0941407547023872,
+      "mean_az_rms_mps2": 0.9932885729338329,
+      "mean_hand_work_j": -0.003545419660544541,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.474,
+        1.292,
+        1.5,
+        1.35
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "motor_gain_asymmetry_15pct",
+      "category": "actuator",
+      "physics_tier": "elastic",
+      "physical_parameter": "loaded_motor_asymmetry",
+      "bench_measurement": "Passive mechanical drag check + H2 supervised loaded L/R motor symmetry check",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.3969999999999998,
+      "min_hold_s": 1.2670000000000001,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.09204824706544924,
+      "mean_az_rms_mps2": 1.1289378828921557,
+      "mean_hand_work_j": -0.003545419660544541,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.458,
+        1.2670000000000001,
+        1.5,
+        1.363
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    },
+    {
+      "name": "rib_anisotropy_2x",
+      "category": "surface",
+      "physics_tier": "elastic",
+      "physical_parameter": "rib_geometry_friction_anisotropy",
+      "bench_measurement": "P0 Exp 1 & 6: caliper rib height/count + aligned vs cross-rib rolling/friction check",
+      "provenance_status": "assumed",
+      "dt_s": 0.001,
+      "duration_s": 1.5,
+      "scenario_count": 4,
+      "mean_hold_s": 1.0725,
+      "min_hold_s": 0.066,
+      "capture_rate": 0.25,
+      "mean_drift_m": 0.11906208743020341,
+      "mean_az_rms_mps2": 0.9446050285992997,
+      "mean_hand_work_j": -0.0036705074080010816,
+      "zero_assistance_verified": true,
+      "scenario_holds_s": [
+        1.46,
+        1.264,
+        1.5,
+        0.066
+      ],
+      "scenario_captured": [
+        false,
+        false,
+        true,
+        false
+      ],
+      "failure_reasons": [
+        "driven_tire_liftoff",
+        "driven_tire_liftoff",
+        "window_complete",
+        "driven_tire_liftoff"
+      ]
+    }
+  ],
+  "sensitivity_ranking": [
+    {
+      "physical_parameter": "rib_geometry_friction_anisotropy",
+      "worst_stress_group": "rib_anisotropy_2x",
+      "category": "surface",
+      "provenance_status": "assumed",
+      "max_sensitivity_score": 0.42023352713178286,
+      "max_hold_drop_s": 0.3034999999999999,
+      "max_relative_hold_drop": 0.2205668604651162,
+      "max_capture_drop_pp": 0.0,
+      "worst_group_mean_hold_s": 1.0725,
+      "worst_group_min_hold_s": 0.066,
+      "recommended_bench_measurement": "P0 Exp 1 & 6: caliper rib height/count + aligned vs cross-rib rolling/friction check",
+      "rank": 1
+    },
+    {
+      "physical_parameter": "ball_viscoelastic_damping",
+      "worst_stress_group": "damping_low_0.5x",
+      "category": "damping",
+      "provenance_status": "assumed",
+      "max_sensitivity_score": 0.024353197674418403,
+      "max_hold_drop_s": 0.019749999999999712,
+      "max_relative_hold_drop": 0.014353197674418396,
+      "max_capture_drop_pp": 0.0,
+      "worst_group_mean_hold_s": 1.3562500000000002,
+      "worst_group_min_hold_s": 1.204,
+      "recommended_bench_measurement": "P0 Exp 3 & 6: vertical ringdown log-decrement & unloaded rolling decay",
+      "rank": 2
+    },
+    {
+      "physical_parameter": "ball_inflation_stiffness",
+      "worst_stress_group": "inflation_firm",
+      "category": "inflation",
+      "provenance_status": "assumed",
+      "max_sensitivity_score": 0.013872577519379637,
+      "max_hold_drop_s": 0.011749999999999705,
+      "max_relative_hold_drop": 0.008539244186046298,
+      "max_capture_drop_pp": 0.0,
+      "worst_group_mean_hold_s": 1.3642500000000002,
+      "worst_group_min_hold_s": 1.232,
+      "recommended_bench_measurement": "P0 Exp 2-3: static loaded diameter drop & vertical ringdown at soft/nominal/firm",
+      "rank": 3
+    },
+    {
+      "physical_parameter": "solver_timestep_convergence",
+      "worst_stress_group": "timestep_fine_0.5ms",
+      "category": "timestep",
+      "provenance_status": "simulation_numerical",
+      "max_sensitivity_score": 0.001545058139534744,
+      "max_hold_drop_s": 0.0007499999999998064,
+      "max_relative_hold_drop": 0.0005450581395347431,
+      "max_capture_drop_pp": 0.0,
+      "worst_group_mean_hold_s": 1.37525,
+      "worst_group_min_hold_s": 1.258,
+      "recommended_bench_measurement": "Numerical verification only (dt=1.0 ms vs dt=0.5 ms contact convergence)",
+      "rank": 4
+    },
+    {
+      "physical_parameter": "encoder_quantization_backlash",
+      "worst_stress_group": "encoder_quant_3deg",
+      "category": "sensor",
+      "provenance_status": "assumed",
+      "max_sensitivity_score": 0.0,
+      "max_hold_drop_s": -0.002000000000000224,
+      "max_relative_hold_drop": -0.001453488372093186,
+      "max_capture_drop_pp": 0.0,
+      "worst_group_mean_hold_s": 1.3780000000000001,
+      "worst_group_min_hold_s": 1.2650000000000001,
+      "recommended_bench_measurement": "Passive hand-rolled wheel encoder deadband & gearbox backlash check",
+      "rank": 5
+    },
+    {
+      "physical_parameter": "imu_bias_noise_drift",
+      "worst_stress_group": "imu_noise_2.5x_bias_drift",
+      "category": "sensor",
+      "provenance_status": "assumed",
+      "max_sensitivity_score": 0.0,
+      "max_hold_drop_s": -0.0035000000000000586,
+      "max_relative_hold_drop": -0.0025436046511628334,
+      "max_capture_drop_pp": 0.0,
+      "worst_group_mean_hold_s": 1.3795,
+      "worst_group_min_hold_s": 1.266,
+      "recommended_bench_measurement": "Passive rest & ball-mounted IMU gravity-axis alignment + drift capture",
+      "rank": 6
+    },
+    {
+      "physical_parameter": "loaded_motor_asymmetry",
+      "worst_stress_group": "motor_gain_asymmetry_15pct",
+      "category": "actuator",
+      "provenance_status": "assumed",
+      "max_sensitivity_score": 0.0,
+      "max_hold_drop_s": -0.020999999999999908,
+      "max_relative_hold_drop": -0.015261627906976678,
+      "max_capture_drop_pp": 0.0,
+      "worst_group_mean_hold_s": 1.3969999999999998,
+      "worst_group_min_hold_s": 1.2670000000000001,
+      "recommended_bench_measurement": "Passive mechanical drag check + H2 supervised loaded L/R motor symmetry check",
+      "rank": 7
+    },
+    {
+      "physical_parameter": "control_loop_latency",
+      "worst_stress_group": "control_delay_plus_40ms",
+      "category": "actuator",
+      "provenance_status": "assumed",
+      "max_sensitivity_score": 0.0,
+      "max_hold_drop_s": -0.028000000000000025,
+      "max_relative_hold_drop": -0.020348837209302344,
+      "max_capture_drop_pp": 0.0,
+      "worst_group_mean_hold_s": 1.404,
+      "worst_group_min_hold_s": 1.292,
+      "recommended_bench_measurement": "Disarmed ESP32 LX6 acquisition-to-command latency & raised-wheel step lag",
+      "rank": 8
+    }
+  ],
+  "sim_to_real_readiness": {
+    "physical_validation_status": "deferred_until_mid_january_hardware_available",
+    "esp32_lx6_status": "pending_disarmed_board_replay_chassis_off_mocked_motors",
+    "simulation_only": true,
+    "physical_actuation_authorized": false,
+    "zero_assistance_verified_all": true,
+    "timestep_convergence": {
+      "coarse_dt_s": 0.001,
+      "fine_dt_s": 0.0005,
+      "coarse_mean_hold_s": 1.376,
+      "fine_mean_hold_s": 1.37525,
+      "abs_hold_diff_s": 0.0007499999999998064,
+      "rel_hold_diff": 0.0005450581395347431,
+      "converged_within_15pct": true
+    },
+    "cross_physics_generalization": {
+      "tiers_evaluated": [
+        "rigid",
+        "compliant",
+        "elastic",
+        "flex_calibrated"
+      ],
+      "mean_hold_across_tiers_s": 1.2759375,
+      "min_hold_across_tiers_s": 1.0035,
+      "hold_spread_s": 0.37249999999999983,
+      "min_capture_rate_across_tiers": 0.0,
+      "worst_tier": "rigid"
+    },
+    "worst_group": {
+      "overall_name": "tier_rigid",
+      "overall_mean_hold_s": 1.0035,
+      "overall_min_hold_s": 0.869,
+      "overall_capture_rate": 0.0,
+      "worst_stress_name": "rib_anisotropy_2x",
+      "worst_stress_mean_hold_s": 1.0725,
+      "worst_stress_capture_rate": 0.25,
+      "worst_tier_name": "rigid",
+      "worst_tier_mean_hold_s": 1.0035
+    },
+    "priority_mid_january_bench_order": [
+      {
+        "priority": 1,
+        "physical_parameter": "rib_geometry_friction_anisotropy",
+        "max_sensitivity_score": 0.42023352713178286,
+        "worst_stress_group": "rib_anisotropy_2x",
+        "recommended_bench_measurement": "P0 Exp 1 & 6: caliper rib height/count + aligned vs cross-rib rolling/friction check"
+      },
+      {
+        "priority": 2,
+        "physical_parameter": "ball_viscoelastic_damping",
+        "max_sensitivity_score": 0.024353197674418403,
+        "worst_stress_group": "damping_low_0.5x",
+        "recommended_bench_measurement": "P0 Exp 3 & 6: vertical ringdown log-decrement & unloaded rolling decay"
+      },
+      {
+        "priority": 3,
+        "physical_parameter": "ball_inflation_stiffness",
+        "max_sensitivity_score": 0.013872577519379637,
+        "worst_stress_group": "inflation_firm",
+        "recommended_bench_measurement": "P0 Exp 2-3: static loaded diameter drop & vertical ringdown at soft/nominal/firm"
+      },
+      {
+        "priority": 4,
+        "physical_parameter": "encoder_quantization_backlash",
+        "max_sensitivity_score": 0.0,
+        "worst_stress_group": "encoder_quant_3deg",
+        "recommended_bench_measurement": "Passive hand-rolled wheel encoder deadband & gearbox backlash check"
+      },
+      {
+        "priority": 5,
+        "physical_parameter": "imu_bias_noise_drift",
+        "max_sensitivity_score": 0.0,
+        "worst_stress_group": "imu_noise_2.5x_bias_drift",
+        "recommended_bench_measurement": "Passive rest & ball-mounted IMU gravity-axis alignment + drift capture"
+      },
+      {
+        "priority": 6,
+        "physical_parameter": "loaded_motor_asymmetry",
+        "max_sensitivity_score": 0.0,
+        "worst_stress_group": "motor_gain_asymmetry_15pct",
+        "recommended_bench_measurement": "Passive mechanical drag check + H2 supervised loaded L/R motor symmetry check"
+      },
+      {
+        "priority": 7,
+        "physical_parameter": "control_loop_latency",
+        "max_sensitivity_score": 0.0,
+        "worst_stress_group": "control_delay_plus_40ms",
+        "recommended_bench_measurement": "Disarmed ESP32 LX6 acquisition-to-command latency & raised-wheel step lag"
+      }
+    ],
+    "mid_january_readiness": [
+      {
+        "id": 1,
+        "item": "Physics & contact qualification (5-mode elastic, Flex shell, energy passivity, timestep convergence)",
+        "stream": "#151",
+        "status": "implemented_in_code"
+      },
+      {
+        "id": 2,
+        "item": "Zero-assistance virtual-hand release & paired motors-off / open-loop controls",
+        "stream": "#151",
+        "status": "implemented_in_code"
+      },
+      {
+        "id": 3,
+        "item": "Coherent domain randomization with disjoint held_out_instances and held_out_releases",
+        "stream": "#151",
+        "status": "implemented_in_code"
+      },
+      {
+        "id": 4,
+        "item": "MAP-Elites 4-family strategy discovery & fine-step held-out finalist validation",
+        "stream": "#151",
+        "status": "implemented_in_code"
+      },
+      {
+        "id": 5,
+        "item": "MAP-Elites -> B5 closed-loop native C99 FP32 distillation & acceptance gates (PR #199)",
+        "stream": "#151",
+        "status": "implemented_and_merged"
+      },
+      {
+        "id": 6,
+        "item": "Cross-physics generalization & sim-to-real sensitivity audit harness",
+        "stream": "#151",
+        "status": "implemented_in_code"
+      },
+      {
+        "id": 7,
+        "item": "Impact-aware balancing features using ONLY estimated stock-sensor signals",
+        "stream": "#151/#127",
+        "status": "partial_pending_m3_ablations"
+      },
+      {
+        "id": 8,
+        "item": "Measurement-conditioned 6D impact simulation, procedural playground & estimator ablations",
+        "stream": "#127",
+        "status": "in_progress_parallel_stream"
+      },
+      {
+        "id": 9,
+        "item": "Milestone 4 experiment freeze pack (finalist policies, C99 headers, impact estimators, audit JSONs)",
+        "stream": "#151/#127",
+        "status": "pending_m4_freeze"
+      },
+      {
+        "id": 10,
+        "item": "Passive bench calibration & synchronized recording workflow ready (ball_sysid, PHYSICAL.md, replay_impacts)",
+        "stream": "#151/#127",
+        "status": "implemented_in_code_pending_bench_capture"
+      },
+      {
+        "id": 11,
+        "item": "Physical metrology, sim-to-real prediction errors & disarmed ESP32 LX6 board profiling",
+        "stream": "#151/#127",
+        "status": "deferred_until_mid_january_hardware_available"
+      }
+    ]
+  }
+}

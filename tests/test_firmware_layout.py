@@ -19,10 +19,11 @@ class FirmwareLayoutTest(unittest.TestCase):
         self.assertFalse((CORE / "mbuild.c").exists())
         self.assertTrue((CORE / "drivers" / "mbuild.h").is_file())
 
-    def test_wifi_patch_is_opt_in(self):
+    def test_wifi_patch_keeps_usb_only_fallback(self):
         text = (CORE / "micropython-v1.29.0-wifi-link.patch").read_text()
         self.assertIn('if("$ENV{OPENMBOT_CONNECTED}" STREQUAL "1")', text)
-        self.assertNotIn("OPENMBOT_USB_ONLY", text)
+        self.assertIn('if("$ENV{OPENMBOT_USB_ONLY}" STREQUAL "1")', text)
+        self.assertIn("OPENMBOT_USB_ONLY conflicts with", text)
 
 
 if __name__ == "__main__":

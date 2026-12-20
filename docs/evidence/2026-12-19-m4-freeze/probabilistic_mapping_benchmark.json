@@ -1,0 +1,263 @@
+{
+  "schema_version": "openmbot.probabilistic_mapping.full_benchmark.v1",
+  "simulation_only": true,
+  "physical_actuation_authorized": false,
+  "offline_multi_room_outlier_benchmark": {
+    "schema_version": "openmbot.probabilistic_mapping.benchmark.v1",
+    "simulation_only": true,
+    "resolution_m": 0.04,
+    "outlier_rates": [
+      0.0,
+      0.08,
+      0.15
+    ],
+    "results_by_outlier_rate": {
+      "0pct": {
+        "M0_sparse_default": {
+          "mean_precision": 0.8008,
+          "mean_recall": 0.3732,
+          "mean_f1": 0.4957,
+          "total_fp_cells": 33,
+          "total_tp_cells": 117,
+          "mean_med_err_cm": 2.67,
+          "mean_p90_err_cm": 8.47,
+          "mean_runtime_ms": 37.25
+        },
+        "M1_sparse_tuned": {
+          "mean_precision": 0.8622,
+          "mean_recall": 0.293,
+          "mean_f1": 0.4294,
+          "total_fp_cells": 16,
+          "total_tp_cells": 83,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 7.67,
+          "mean_runtime_ms": 36.68
+        },
+        "M2_evidential_ds": {
+          "mean_precision": 0.933,
+          "mean_recall": 0.5232,
+          "mean_f1": 0.6599,
+          "total_fp_cells": 10,
+          "total_tp_cells": 131,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 6.33,
+          "mean_runtime_ms": 34.04
+        },
+        "M3_forward_em": {
+          "mean_precision": 0.9625,
+          "mean_recall": 0.9598,
+          "mean_f1": 0.9608,
+          "total_fp_cells": 14,
+          "total_tp_cells": 353,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 6.0,
+          "mean_runtime_ms": 28.64
+        },
+        "M4_multimodal_fusion": {
+          "mean_precision": 0.9666,
+          "mean_recall": 0.9542,
+          "mean_f1": 0.9602,
+          "total_fp_cells": 13,
+          "total_tp_cells": 380,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 3.63,
+          "mean_runtime_ms": 53.0
+        }
+      },
+      "8pct": {
+        "M0_sparse_default": {
+          "mean_precision": 0.8157,
+          "mean_recall": 0.3836,
+          "mean_f1": 0.5117,
+          "total_fp_cells": 32,
+          "total_tp_cells": 125,
+          "mean_med_err_cm": 2.67,
+          "mean_p90_err_cm": 8.33,
+          "mean_runtime_ms": 38.46
+        },
+        "M1_sparse_tuned": {
+          "mean_precision": 0.8735,
+          "mean_recall": 0.2662,
+          "mean_f1": 0.4021,
+          "total_fp_cells": 14,
+          "total_tp_cells": 80,
+          "mean_med_err_cm": 1.33,
+          "mean_p90_err_cm": 7.47,
+          "mean_runtime_ms": 37.36
+        },
+        "M2_evidential_ds": {
+          "mean_precision": 0.9357,
+          "mean_recall": 0.5357,
+          "mean_f1": 0.6598,
+          "total_fp_cells": 10,
+          "total_tp_cells": 126,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 5.33,
+          "mean_runtime_ms": 33.82
+        },
+        "M3_forward_em": {
+          "mean_precision": 0.9574,
+          "mean_recall": 0.968,
+          "mean_f1": 0.9625,
+          "total_fp_cells": 16,
+          "total_tp_cells": 359,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 6.0,
+          "mean_runtime_ms": 28.75
+        },
+        "M4_multimodal_fusion": {
+          "mean_precision": 0.96,
+          "mean_recall": 0.968,
+          "mean_f1": 0.9639,
+          "total_fp_cells": 15,
+          "total_tp_cells": 364,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 5.59,
+          "mean_runtime_ms": 51.7
+        }
+      },
+      "15pct": {
+        "M0_sparse_default": {
+          "mean_precision": 0.7943,
+          "mean_recall": 0.3747,
+          "mean_f1": 0.4921,
+          "total_fp_cells": 35,
+          "total_tp_cells": 110,
+          "mean_med_err_cm": 2.67,
+          "mean_p90_err_cm": 8.7,
+          "mean_runtime_ms": 41.25
+        },
+        "M1_sparse_tuned": {
+          "mean_precision": 0.8743,
+          "mean_recall": 0.2666,
+          "mean_f1": 0.3937,
+          "total_fp_cells": 14,
+          "total_tp_cells": 77,
+          "mean_med_err_cm": 1.67,
+          "mean_p90_err_cm": 6.5,
+          "mean_runtime_ms": 39.55
+        },
+        "M2_evidential_ds": {
+          "mean_precision": 0.9524,
+          "mean_recall": 0.4751,
+          "mean_f1": 0.6172,
+          "total_fp_cells": 7,
+          "total_tp_cells": 108,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 5.33,
+          "mean_runtime_ms": 33.51
+        },
+        "M3_forward_em": {
+          "mean_precision": 0.9522,
+          "mean_recall": 0.932,
+          "mean_f1": 0.9416,
+          "total_fp_cells": 17,
+          "total_tp_cells": 336,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 5.6,
+          "mean_runtime_ms": 27.93
+        },
+        "M4_multimodal_fusion": {
+          "mean_precision": 0.9519,
+          "mean_recall": 0.9267,
+          "mean_f1": 0.9386,
+          "total_fp_cells": 17,
+          "total_tp_cells": 332,
+          "mean_med_err_cm": 2.0,
+          "mean_p90_err_cm": 5.87,
+          "mean_runtime_ms": 46.86
+        }
+      }
+    }
+  },
+  "closed_loop_mujoco_hard_mazes": {
+    "hard_procedural_train_12": {
+      "M0_sparse_default": {
+        "n_scenarios": 12,
+        "goal_completion_rate": 0.5833,
+        "mean_true_goal_dist_m": 0.3808,
+        "mean_time_to_goal_s": 19.866,
+        "mean_slam_xy_rmse_cm": 20.479,
+        "mean_slam_yaw_rmse_deg": 6.283,
+        "mean_eskf_xy_rmse_cm": 21.942,
+        "total_tactile_tp_obstacles": 19,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 39,
+        "total_relocalization_sweeps": 2,
+        "composite_score": -135.268
+      },
+      "M2_evidential_ds": {
+        "n_scenarios": 12,
+        "goal_completion_rate": 0.4167,
+        "mean_true_goal_dist_m": 0.5843,
+        "mean_time_to_goal_s": 16.316,
+        "mean_slam_xy_rmse_cm": 19.427,
+        "mean_slam_yaw_rmse_deg": 5.765,
+        "mean_eskf_xy_rmse_cm": 21.438,
+        "total_tactile_tp_obstacles": 13,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 70,
+        "total_relocalization_sweeps": 5,
+        "composite_score": -297.116
+      },
+      "M3_forward_em": {
+        "n_scenarios": 12,
+        "goal_completion_rate": 0.6667,
+        "mean_true_goal_dist_m": 0.298,
+        "mean_time_to_goal_s": 20.926,
+        "mean_slam_xy_rmse_cm": 23.169,
+        "mean_slam_yaw_rmse_deg": 6.461,
+        "mean_eskf_xy_rmse_cm": 24.036,
+        "total_tactile_tp_obstacles": 16,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 34,
+        "total_relocalization_sweeps": 3,
+        "composite_score": -104.829
+      }
+    },
+    "hard_procedural_held_out_12": {
+      "M0_sparse_default": {
+        "n_scenarios": 12,
+        "goal_completion_rate": 0.4167,
+        "mean_true_goal_dist_m": 0.4335,
+        "mean_time_to_goal_s": 21.752,
+        "mean_slam_xy_rmse_cm": 17.644,
+        "mean_slam_yaw_rmse_deg": 6.326,
+        "mean_eskf_xy_rmse_cm": 18.432,
+        "total_tactile_tp_obstacles": 17,
+        "total_phantom_obstacles": 1,
+        "total_repeat_static_hits": 89,
+        "total_relocalization_sweeps": 7,
+        "composite_score": -393.394
+      },
+      "M2_evidential_ds": {
+        "n_scenarios": 12,
+        "goal_completion_rate": 0.25,
+        "mean_true_goal_dist_m": 0.6628,
+        "mean_time_to_goal_s": 19.84,
+        "mean_slam_xy_rmse_cm": 17.764,
+        "mean_slam_yaw_rmse_deg": 7.114,
+        "mean_eskf_xy_rmse_cm": 18.037,
+        "total_tactile_tp_obstacles": 12,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 73,
+        "total_relocalization_sweeps": 5,
+        "composite_score": -328.506
+      },
+      "M3_forward_em": {
+        "n_scenarios": 12,
+        "goal_completion_rate": 0.5833,
+        "mean_true_goal_dist_m": 0.3086,
+        "mean_time_to_goal_s": 22.489,
+        "mean_slam_xy_rmse_cm": 18.829,
+        "mean_slam_yaw_rmse_deg": 6.547,
+        "mean_eskf_xy_rmse_cm": 20.629,
+        "total_tactile_tp_obstacles": 18,
+        "total_phantom_obstacles": 0,
+        "total_repeat_static_hits": 57,
+        "total_relocalization_sweeps": 6,
+        "composite_score": -211.856
+      }
+    }
+  }
+}
