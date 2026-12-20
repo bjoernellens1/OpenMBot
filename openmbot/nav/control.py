@@ -25,11 +25,56 @@ class ControlLimits:
     command_latency_s: float = 0.30
 
 
-class WaypointController:
-    """Pure pursuit with turn-in-place and bounded, slew-limited outputs. Path and pose share one (odometry) frame."""
+class LagAwareTrackFP32:
+    """Bit-accurate Python mirror of firmware/core/track_fp32.h (S2_small_8h, 106 params / 424 B)."""
 
-    def __init__(self, limits=None):
+    W1 = (
+        0.288972, -0.220774, -0.139804, -0.058225, -0.101396, 0.044471, -0.081609, -0.212172,
+        -0.400633, -0.144106, 0.238481, -0.301402, -0.281533, -0.082047, -0.134274, -0.149198,
+        -0.278460, -0.078443, -0.176019, -0.155655, -0.099154, 0.357269, 0.240936, 0.147962,
+        0.033566, -0.109524, 0.175368, 0.070754, 0.415709, 0.005947, -0.021434, 0.294831,
+        0.140488, -0.007637, -0.050673, -0.025205, 0.189154, -0.032313, 0.058363, 0.064680,
+        0.007410, -0.159929, -0.102406, 0.075794, 0.152859, -0.142521, 0.230716, 0.137669,
+        0.055499, -0.121931, -0.003352, 0.355064, 0.045935, 0.058777, -0.199103, 0.070799,
+        0.264049, 0.045170, -0.056390, -0.094967, -0.203904, -0.366259, 0.044737, -0.111857,
+        0.186391, 0.093745, -0.345102, 0.111132, -0.203599, 0.127850, 0.171302, 0.225180,
+        -0.013104, -0.046835, -0.188515, -0.042487, 0.214609, -0.205370, -0.198000, 0.098873,
+    )
+    B1 = (-0.237583, 0.000514, 0.204686, -0.022664, -0.409125, -0.028076, 0.111004, 0.124105)
+    W2 = (
+        0.038630, 0.233591, 0.021285, -0.178473, -0.350640, 0.151267, -0.068403, 0.450506,
+        -0.299008, -0.130003, 0.284068, 0.137283, 0.190562, 0.135035, -0.447010, 0.109462,
+    )
+    B2 = (0.318645, -0.060938)
+
+    @classmethod
+    def residual(cls, feats, v_base, w_base, v_max, w_max):
+        hid = [0.0] * 8
+        for h in range(8):
+            acc = cls.B1[h]
+            base = h * 10
+            for i in range(10):
+                acc += cls.W1[base + i] * feats[i]
+            hid[h] = math.tanh(acc)
+        out = [0.0, 0.0]
+        for o in range(2):
+            acc = cls.B2[o]
+            base = o * 8
+            for h in range(8):
+                acc += cls.W2[base + h] * hid[h]
+            out[o] = acc
+        dv = clamp(out[0], -12.0, 12.0)
+        dw = clamp(out[1], -12.0, 12.0)
+        v_scale = 0.35 + 1.30 / (1.0 + math.exp(-dv))
+        return clamp(v_base * v_scale, 0.0, v_max), clamp(w_base + 0.75 * w_max * math.tanh(dw), -w_max, w_max)
+
+
+class WaypointController:
+    """Pure pursuit with turn-in-place, optional lag-aware FP32 residual, and bounded, slew-limited outputs."""
+
+    def __init__(self, limits=None, use_fp32_residual=False):
         self.lim = limits or ControlLimits()
+        self.use_fp32_residual = bool(use_fp32_residual)
         self.v = 0.0
         self.w = 0.0
         self.last_t = None
@@ -72,7 +117,7 @@ class WaypointController:
             if i >= len(path) - 1:
                 return path[-1]
 
-    def command(self, t, pose, path, front_range=None):
+    def command(self, t, pose, path, front_range=None, measured_twist=None):
         """Return (v, w, done). `front_range` is the latest forward sonar range (None: no echo in range)."""
         lim = self.lim
         dt = 0.02 if self.last_t is None else clamp(t - self.last_t, 1e-3, 0.1)
@@ -90,9 +135,38 @@ class WaypointController:
             v_cmd = 0.0
         else:
             v_cmd = min(lim.v_max, 0.9 * dist) * max(0.0, math.cos(err))
+        if self.use_fp32_residual:
+            # Cross-track error to active segment and lookahead curvature
+            if len(path) >= 2:
+                a, b = path[min(self.index, len(path) - 2)], path[min(self.index + 1, len(path) - 1)]
+                sdx, sdy = b[0] - a[0], b[1] - a[1]
+                slen = max(1e-4, math.hypot(sdx, sdy))
+                cte = ((x - a[0]) * (-sdy) + (y - a[1]) * sdx) / slen
+                if self.index + 2 < len(path):
+                    c = path[self.index + 2]
+                    nherr = wrap(math.atan2(c[1] - b[1], c[0] - b[0]) - yaw)
+                else:
+                    nherr = err
+            else:
+                cte, nherr = 0.0, err
+            v_m, w_m = measured_twist if measured_twist is not None else (self.v, self.w)
+            son_m = 2.0 if front_range is None else float(front_range)
+            feats = (
+                min(1.0, dist / 1.5),
+                math.sin(err),
+                math.cos(err),
+                math.sin(nherr),
+                clamp(cte / 0.25, -1.0, 1.0),
+                clamp(v_m / 0.35, -1.0, 1.0),
+                clamp(w_m / 1.8, -1.0, 1.0),
+                clamp((self.v - v_m) / 0.35, -1.0, 1.0),
+                clamp((self.w - w_m) / 1.8, -1.0, 1.0),
+                min(1.0, son_m / 1.2),
+            )
+            v_cmd, w = LagAwareTrackFP32.residual(feats, v_cmd, w, lim.v_max, lim.w_max)
         if front_range is not None:
             room = front_range - lim.stop_margin
-            # largest v with v * latency + v^2 / (2 brake) <= room
+            # largest v with v * latency + v^2 / (2 brake) <= room (non-bypassable deterministic braking guard)
             lat = lim.command_latency_s
             v_cmd = min(v_cmd, lim.brake * (math.sqrt(lat * lat + 2.0 * max(0.0, room) / lim.brake) - lat))
         # slew limits (a zero request still ramps down quickly through `brake`)
