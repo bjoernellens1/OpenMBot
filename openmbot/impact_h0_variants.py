@@ -1034,6 +1034,8 @@ def _extract_sustained_and_temporal_context(
     cmd_span = (t >= onset_s - 0.08) & (t <= onset_s + sust_window_ms * 1e-3)
     cmd_step_v = float(np_.max(cv[cmd_span]) - np_.min(cv[cmd_span])) if np_.any(cmd_span) else 0.0
     cmd_step_w = float(np_.max(cw[cmd_span]) - np_.min(cw[cmd_span])) if np_.any(cmd_span) else 0.0
+    cmd_v_post = float(np_.mean(cv[imp_mask | post_mask])) if np_.any(imp_mask | post_mask) else cmd_v_pre
+    cmd_v_delta = float(cmd_v_post - cmd_v_pre)
 
     if has_enc:
         quiet_cmd = (abs(cmd_v_pre) < 0.08) and (abs(cmd_w_pre) < 0.25) and (cmd_step_v < 0.10) and (cmd_step_w < 0.35)
@@ -1115,6 +1117,14 @@ def _extract_sustained_and_temporal_context(
         float(rel["encoder"]) - 0.5,
     ], dtype=np_.float32)
 
+    # Pre-impact tilt check (flat floor vs steep ramp) for non-holonomic passivity guard
+    if up is not None:
+        up_arr = np_.asarray(up, dtype=np_.float64)
+        up_pre = np_.mean(up_arr[pre_mask], axis=0) if up_arr.ndim == 2 else up_arr
+        flat_ground = bool(math.hypot(float(up_pre[0]), float(up_pre[1])) < 0.20)
+    else:
+        flat_ground = True
+
     return {
         "sust_features": sust_features,
         "sust_impulse_6d": imp_sust["impulse_6d"].astype(np_.float64),
@@ -1125,6 +1135,11 @@ def _extract_sustained_and_temporal_context(
         "is_floor_bump": is_floor_bump,
         "uncommanded_ind": uncommanded_ind,
         "has_encoder": bool(has_enc),
+        "v_pre": float(v_pre),
+        "w_pre": float(w_pre),
+        "cmd_step_v": float(cmd_step_v),
+        "cmd_v_delta": float(cmd_v_delta),
+        "flat_ground": flat_ground,
         "temporal_summary": temporal_summary,
     }
 
@@ -1523,6 +1538,44 @@ class H0DualBranchEstimator(H0CalibratedEstimator):
             p_hyp_adj = p_hyp_adj / max(float(np_.sum(p_hyp_adj)), 1e-12)
 
         top_hyp = HYPOTHESES[int(np_.argmax(p_hyp_adj))]
+
+        # Commanded-braking / acceleration residual guard (mirrors firmware/core/impact_h0_fp32.c):
+        # An abrupt commanded velocity change (|cmd_step_v| >= 0.15 m/s) produces a small
+        # longitudinal torque-tracking residual aligned with cmd_v_delta; if ||J|| is well
+        # below the commanded momentum step (0.70 * m * cmd_step_v) with negligible lateral
+        # impulse, reject as internal motor transient instead of stamping a phantom wall.
+        if is_contact and bool(ctx.get("has_encoder", False)):
+            j_chk = np_.asarray(ctx["sust_impulse_6d"][:3] if use_sust_branch else bundle["impulse_6d"][:3], dtype=np_.float64)
+            j_chk_mag = float(np_.linalg.norm(j_chk))
+            c_step_v = float(ctx.get("cmd_step_v", 0.0))
+            c_dv = float(ctx.get("cmd_v_delta", 0.0))
+            if (
+                c_step_v >= 0.15
+                and (c_dv * float(j_chk[0]) > 0.0)
+                and j_chk_mag < 0.70 * float(self.body.mass_kg) * c_step_v
+                and abs(float(j_chk[1])) < 0.04
+            ):
+                is_contact = False
+                top_hyp = "internal_disturbance"
+
+        # Non-holonomic Newtonian passivity guard on flat ground:
+        # A stationary obstacle cannot inject net linear kinetic energy via a
+        # lateral shove exceeding rotational-swing + friction bounds, nor push the
+        # chassis faster along its own travel direction.
+        if is_contact and top_hyp == "stationary_obstacle" and bool(ctx.get("has_encoder", False)) and bool(ctx.get("flat_ground", True)):
+            j_chk = np_.asarray(ctx["sust_impulse_6d"][:3] if use_sust_branch else bundle["impulse_6d"][:3], dtype=np_.float64)
+            v_pre_c = float(ctx.get("v_pre", 0.0))
+            w_pre_c = float(ctx.get("w_pre", 0.0))
+            dke_lin = float(j_chk[0] * v_pre_c + 0.5 * float(np_.dot(j_chk, j_chk)) / max(float(self.body.mass_kg), 1e-6))
+            jy_passive_cap = 0.12 * abs(w_pre_c) + 0.65 * abs(float(j_chk[0])) + 0.045
+            lat_viol = (abs(float(j_chk[1])) > jy_passive_cap) and (dke_lin > 0.012)
+            along_viol = (
+                ((v_pre_c >= 0.06 and float(j_chk[0]) > 0.065) or (v_pre_c <= -0.06 and float(j_chk[0]) < -0.065))
+                and (dke_lin > 0.012)
+            )
+            if lat_viol or along_viol:
+                top_hyp = "sustained_external_push" if (use_sust_branch or float(ctx.get("pulse_ms", 0.0)) >= 35.0) else "moving_external_object"
+
         origin, slam_act = _hypothesis_to_origin_and_slam(top_hyp, is_contact)
 
         sf = ctx["sust_surface_features"] if use_sust_branch else bundle["surface_features"]

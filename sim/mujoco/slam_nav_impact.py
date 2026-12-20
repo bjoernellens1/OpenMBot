@@ -158,11 +158,12 @@ def tuned_h7_config(*, particles: int = 40) -> SlamNavTuningConfig:
         refractory_s=0.35,
         sweep_sigma_m=0.055,
         sweep_sigma_yaw_deg=4.5,
-        tactile_mark_radius_m=0.16,
-        escape_backoff_s=0.75,
-        escape_turn_s=0.85,
+        tactile_mark_radius_m=0.14,
+        escape_backoff_s=0.70,
+        escape_turn_s=0.80,
         escape_backoff_mps=-0.16,
         escape_turn_rps=1.05,
+        normal_guided_escape=False,
         particles=particles,
     )
 
@@ -331,6 +332,188 @@ def default_held_out_scenarios() -> tuple[NavArenaScenario, ...]:
             seed=206,
         ),
     )
+
+
+def generate_procedural_hard_scenarios(
+    seeds: Sequence[int],
+    *,
+    split: str = "held_out",
+    dt: float = 0.002,
+) -> tuple[NavArenaScenario, ...]:
+    """Generate seeded, randomized hard MuJoCo mazes and combined-stress arenas.
+
+    Each seed produces 4 distinct hard randomized scenarios with guaranteed >= 0.55 m
+    corridor clearance for the 0.17 m stock mBot2 chassis, randomized wall/curb geometry,
+    odometry scale error, gyro bias, and external disturbances:
+      1. ``procedural_maze_blind_shortcut``: 2-baffle S/Z maze with sonar-visible tall
+         walls plus randomized sonar-invisible low curbs blocking shortcut gaps.
+      2. ``procedural_maze_under_attack``: Randomized maze + blind-spot low curb AND
+         an unexpected moving strike or heavy sustained push + acoustic & braking
+         distractors in the same episode (ultimate zero-phantom stress test).
+      3. ``procedural_dead_end_trap``: Randomized U-shaped blind-spot low-curb alcove
+         (front + side cheek + rear low curb) plus exterior pillars.
+      4. ``procedural_slalom_gauntlet``: Multi-waypoint randomized slalom combining
+         staggered tall pillars, staggered low curbs, and braking/acoustic distractors.
+    """
+    out: list[NavArenaScenario] = []
+    for base_seed in seeds:
+        rng = np.random.default_rng(int(base_seed) * 1009 + 17)
+
+        def _rand_odom() -> tuple[float, float]:
+            w_err = float(rng.uniform(0.965, 1.045))
+            g_bias = float(rng.uniform(-0.010, 0.010))
+            return round(w_err, 4), round(g_bias, 5)
+
+        # 1. Randomized 2-baffle S/Z maze with sonar-invisible low-curb shortcut blockers
+        flip1 = 1.0 if float(rng.random()) < 0.5 else -1.0
+        b1_x = round(float(rng.uniform(0.58, 0.76)), 3)
+        b2_x = round(float(rng.uniform(1.36, 1.56)), 3)
+        curb_h1 = round(float(rng.uniform(0.029, 0.034)), 3)
+        curb_h2 = round(float(rng.uniform(0.029, 0.034)), 3)
+        start_y1 = round(float(rng.uniform(-0.12, 0.12)), 3)
+        start_yaw1 = round(float(rng.uniform(-0.22, 0.22)), 3)
+        goal_y1 = round(float(flip1 * rng.uniform(0.45, 0.68)), 3)
+        w1, g1 = _rand_odom()
+        # Tall baffle 1 blocks one half (leaving >= 0.72 m passage on -flip1 side);
+        # low blind-spot curb blocks the direct straight-ahead edge near y=0;
+        # tall baffle 2 blocks the opposite side forcing an S-turn around both baffles.
+        maze_pillars_1 = (
+            (b1_x, round(flip1 * 0.44, 3), 0.04, 0.46, 0.18),
+            (b2_x, round(-flip1 * 0.40, 3), 0.04, 0.50, 0.18),
+        )
+        maze_curbs_1 = (
+            (round(b1_x - 0.14, 3), round(-flip1 * 0.08, 3), 0.035, 0.24, curb_h1),
+            (round(b2_x - 0.12, 3), round(flip1 * 0.12, 3), 0.035, 0.20, curb_h2),
+        )
+        out.append(
+            NavArenaScenario(
+                name=f"{split}_maze_blind_s{base_seed}",
+                split=split,
+                scenario_kind="procedural_maze_blind_shortcut",
+                room_bounds=(-0.55, 2.35, -1.15, 1.15),
+                start_xyyaw=(0.0, start_y1, start_yaw1),
+                goals=(
+                    (round(0.5 * (b1_x + b2_x), 3), round(-flip1 * 0.56, 3)),
+                    (round(b2_x + 0.48, 3), goal_y1),
+                ),
+                low_curbs=maze_curbs_1,
+                pillars=maze_pillars_1,
+                wheel_scale_err=w1,
+                gyro_bias_rps=g1,
+                duration_s=38.0,
+                dt=dt,
+                seed=int(base_seed) * 10 + 1,
+            )
+        )
+
+        # 2. Randomized Maze Under Attack: baffle + blind-spot low curb + external strike OR sustained push + distractors
+        flip2 = 1.0 if float(rng.random()) < 0.5 else -1.0
+        is_sust_push = bool(int(base_seed) % 2 == 0)
+        b_x = round(float(rng.uniform(0.95, 1.15)), 3)
+        curb_x = round(float(rng.uniform(0.70, 0.84)), 3)
+        curb_y = round(float(flip2 * rng.uniform(0.02, 0.14)), 3)
+        strike_t = round(float(rng.uniform(1.85, 2.55)), 2)
+        strike_side = 1.0 if float(rng.random()) < 0.5 else -1.0
+        strike_speed = round(float(rng.uniform(1.10, 1.28) if is_sust_push else rng.uniform(1.70, 2.05)), 2)
+        strike_mass = round(float(rng.uniform(0.58, 0.72) if is_sust_push else rng.uniform(0.28, 0.38)), 2)
+        w2, g2 = _rand_odom()
+        out.append(
+            NavArenaScenario(
+                name=f"{split}_maze_attack_s{base_seed}",
+                split=split,
+                scenario_kind="procedural_maze_under_attack",
+                room_bounds=(-0.55, 2.25, -1.15, 1.15),
+                start_xyyaw=(0.0, 0.0, round(float(rng.uniform(-0.15, 0.15)), 3)),
+                goals=((round(b_x + 0.62, 3), round(-flip2 * rng.uniform(0.35, 0.55), 3)),),
+                low_curbs=((curb_x, curb_y, 0.035, 0.25, round(float(rng.uniform(0.029, 0.034)), 3)),),
+                pillars=((b_x, round(flip2 * 0.48, 3), 0.04, 0.44, 0.18),),
+                external_strike=(strike_t, strike_side, strike_speed, strike_mass),
+                acoustic_distractor_times_s=(round(strike_t + 2.4, 2), round(strike_t + 5.1, 2)),
+                forced_brake_time_s=round(strike_t + 3.6, 2),
+                wheel_scale_err=w2,
+                gyro_bias_rps=g2,
+                duration_s=30.0,
+                dt=dt,
+                seed=int(base_seed) * 10 + 2,
+            )
+        )
+
+        # 3. Randomized Blind-Spot Dead-End U-Trap (front curb + side cheek + rear curb + tall exterior pillar)
+        flip3 = 1.0 if float(rng.random()) < 0.5 else -1.0
+        front_x = round(float(rng.uniform(0.46, 0.58)), 3)
+        rear_x = round(float(rng.uniform(-0.26, -0.20)), 3)
+        cheek_y = round(float(flip3 * rng.uniform(0.28, 0.34)), 3)
+        curb_h3 = round(float(rng.uniform(0.029, 0.033)), 3)
+        w3, g3 = _rand_odom()
+        out.append(
+            NavArenaScenario(
+                name=f"{split}_dead_end_trap_s{base_seed}",
+                split=split,
+                scenario_kind="procedural_dead_end_trap",
+                room_bounds=(-0.75, 2.05, -1.15, 1.15),
+                start_xyyaw=(0.0, 0.0, round(float(rng.uniform(-0.15, 0.15)), 3)),
+                goals=((round(float(rng.uniform(1.18, 1.38)), 3), round(-flip3 * rng.uniform(0.35, 0.52), 3)),),
+                low_curbs=(
+                    (front_x, 0.0, 0.035, 0.30, curb_h3),
+                    (round(0.5 * (front_x + 0.14), 3), cheek_y, 0.22, 0.035, curb_h3),
+                    (rear_x, 0.0, 0.035, 0.28, curb_h3),
+                ),
+                pillars=((round(front_x + 0.36, 3), round(flip3 * 0.55, 3), 0.05, 0.05, 0.18),),
+                wheel_scale_err=w3,
+                gyro_bias_rps=g3,
+                duration_s=24.0,
+                dt=dt,
+                seed=int(base_seed) * 10 + 3,
+            )
+        )
+
+        # 4. Randomized Slalom Gauntlet (multi-waypoint staggered pillars + staggered blind curbs + brake/audio distractor)
+        flip4 = 1.0 if float(rng.random()) < 0.5 else -1.0
+        p1_x = round(float(rng.uniform(0.58, 0.72)), 3)
+        p2_x = round(float(rng.uniform(1.22, 1.38)), 3)
+        c1_x = round(float(rng.uniform(0.42, 0.54)), 3)
+        c2_x = round(float(rng.uniform(0.95, 1.12)), 3)
+        w4, g4 = _rand_odom()
+        out.append(
+            NavArenaScenario(
+                name=f"{split}_slalom_gauntlet_s{base_seed}",
+                split=split,
+                scenario_kind="procedural_slalom_gauntlet",
+                room_bounds=(-0.55, 2.30, -1.15, 1.15),
+                start_xyyaw=(0.0, round(-flip4 * 0.32, 3), 0.0),
+                goals=(
+                    (round(0.5 * (p1_x + p2_x), 3), round(flip4 * 0.36, 3)),
+                    (round(p2_x + 0.52, 3), round(-flip4 * 0.26, 3)),
+                ),
+                low_curbs=(
+                    (c1_x, round(-flip4 * 0.22, 3), 0.035, 0.18, round(float(rng.uniform(0.029, 0.034)), 3)),
+                    (c2_x, round(flip4 * 0.14, 3), 0.035, 0.18, round(float(rng.uniform(0.029, 0.034)), 3)),
+                ),
+                pillars=(
+                    (p1_x, round(flip4 * 0.10, 3), 0.055, 0.055, 0.18),
+                    (p2_x, round(-flip4 * 0.18, 3), 0.055, 0.055, 0.18),
+                ),
+                acoustic_distractor_times_s=(2.1, 6.4),
+                forced_brake_time_s=3.4,
+                wheel_scale_err=w4,
+                gyro_bias_rps=g4,
+                duration_s=30.0,
+                dt=dt,
+                seed=int(base_seed) * 10 + 4,
+            )
+        )
+
+    return tuple(out)
+
+
+def default_hard_train_scenarios(*, dt: float = 0.002) -> tuple[NavArenaScenario, ...]:
+    """12 seeded randomized hard mazes & stress arenas for training/tuning (seeds 301..303)."""
+    return generate_procedural_hard_scenarios((301, 302, 303), split="hard_train", dt=dt)
+
+
+def default_hard_held_out_scenarios(*, dt: float = 0.002) -> tuple[NavArenaScenario, ...]:
+    """12 disjoint unseen randomized hard mazes & stress arenas for held-out evaluation (seeds 401..403)."""
+    return generate_procedural_hard_scenarios((401, 402, 403), split="hard_held_out", dt=dt)
 
 
 # ------------------------------------------------------------------ MuJoCo Arena Builder & Sensors
@@ -814,6 +997,9 @@ def run_slam_nav_episode(
     stall = 0.145
 
     # Ground-truth evaluation accumulators
+    strike_retracted = False
+    stall_accum_s = 0.0
+    last_reloc_sweep_t = -1e9
     slam_xy_errs: list[float] = []
     slam_yaw_errs: list[float] = []
     eskf_xy_errs: list[float] = []
@@ -874,6 +1060,17 @@ def run_slam_nav_episode(
             data.qvel[ext_dof + 3:ext_dof + 6] = 0.0
             mujoco.mj_forward(model, data)
             strike_launched = True
+        elif (
+            scenario.external_strike is not None
+            and strike_launched
+            and not strike_retracted
+            and t_cur >= scenario.external_strike[0] + 0.55
+        ):
+            # Retract transient external striker out of arena so it doesn't sit parked as an unmodeled wall
+            data.qpos[ext_qpos:ext_qpos + 3] = np.array([10.0, 10.0, 0.06], dtype=np.float64)
+            data.qvel[ext_dof:ext_dof + 6] = 0.0
+            mujoco.mj_forward(model, data)
+            strike_retracted = True
 
         # Wheel torque tracking for current (cmd_v, cmd_w)
         wl = float(data.qvel[l_dof])
@@ -1099,9 +1296,12 @@ def run_slam_nav_episode(
                         else:
                             _stamp_tactile_obstacle(wx, wy, config.tactile_mark_radius_m)
                         tactile_obstacles_written += 1
-                        # Ground-truth audit: was this a true static obstacle or a phantom wall?
-                        if _point_near_any_box(wx, wy, all_true_static, tol_m=0.25) or _point_near_room_wall(
-                            wx, wy, scenario.room_bounds, tol_m=0.22
+                        # Strict ground-truth audit: must be near true static geometry AND have had
+                        # an actual physical static collision within 0.40 s (prevents hiding phantoms near maze walls)
+                        had_recent_static = (t_cur - last_static_hit_t) <= 0.40
+                        if had_recent_static and (
+                            _point_near_any_box(wx, wy, all_true_static, tol_m=0.25)
+                            or _point_near_room_wall(wx, wy, scenario.room_bounds, tol_m=0.22)
                         ):
                             tactile_true_positive_obstacles += 1
                         else:
@@ -1110,17 +1310,26 @@ def run_slam_nav_episode(
                         c_body = event.get("contact_point_m") or (0.08, 0.0, 0.04)
                         cx_b, cy_b = float(c_body[0]), float(c_body[1])
                         bearing = math.atan2(cy_b, cx_b)
+                        was_backing = (escape_phase == "backoff" and escape_linear_mps < 0.0)
 
                         if config.normal_guided_escape:
-                            # 360-deg normal-guided escape: rear hit pulls forward; side graze peels smoothly away
-                            if cx_b < -0.02:
-                                escape_linear_mps = abs(config.escape_backoff_mps)  # pull forward away from rear obstacle
+                            # 360-deg normal-guided escape: rear hit or hit while backing up pulls forward;
+                            # side/front hits back away and steer toward the freer A* / open-corridor side.
+                            if cx_b < -0.02 or was_backing:
+                                escape_linear_mps = abs(config.escape_backoff_mps)
                                 escape_turn_dir = -1.0 if cy_b >= 0.0 else 1.0
                             else:
                                 escape_linear_mps = config.escape_backoff_mps
-                                # Choose freer side if head-on (|cy_b| < 0.02), else peel away from contact side
-                                if abs(cy_b) < 0.025:
-                                    ex_p, ey_p, eyaw_p = slam.pose()
+                                ex_p, ey_p, eyaw_p = slam.pose()
+                                goal_now = goals[min(goal_idx, len(goals) - 1)]
+                                trial_path = plan(grid, (ex_p, ey_p), goal_now, soft_cost=2.5, goal_tolerance_m=0.20)
+                                if trial_path is not None and len(trial_path) >= 2:
+                                    # Steer toward the newly planned open corridor heading
+                                    tgt_idx = min(3, len(trial_path) - 1)
+                                    des_yaw = math.atan2(trial_path[tgt_idx][1] - ey_p, trial_path[tgt_idx][0] - ex_p)
+                                    dyaw = wrap(des_yaw - eyaw_p)
+                                    escape_turn_dir = 1.0 if dyaw >= 0.0 else -1.0
+                                elif abs(cy_b) < 0.025:
                                     lx = ex_p + 0.30 * math.cos(eyaw_p + 1.0)
                                     ly = ey_p + 0.30 * math.sin(eyaw_p + 1.0)
                                     rx = ex_p + 0.30 * math.cos(eyaw_p - 1.0)
@@ -1146,11 +1355,20 @@ def run_slam_nav_episode(
                         path = None
                         controller.reset()
                 elif slam_res.get("applied") and slam_res.get("action") == "inflate_pose_uncertainty":
-                    # External strike / push: NEVER stamp an obstacle; trigger relocalization sweep if spread grew
+                    # External strike / push: NEVER stamp an obstacle; re-anchor SLAM pose via
+                    # a bounded 270-deg relocalization sweep (with 4 s cooldown so sweeps never loop).
                     sp_pos, sp_yaw = slam.spread()
-                    if sweep_planner.update(slam.pose(), sp_pos, sp_yaw) and nav_state == "navigate":
+                    want_sweep = (
+                        (t_cur - last_reloc_sweep_t) >= 8.0
+                        and relocalization_sweeps < 2
+                        and (sweep_planner.update(slam.pose(), sp_pos, sp_yaw) or (sp_pos >= config.sweep_sigma_m))
+                    )
+                    if want_sweep and nav_state == "navigate":
                         nav_state = "reloc_sweep"
-                        sweep_steps_left = int(round((2.0 * math.pi / sweep_turn_rate) / dt_ctrl))
+                        reloc_rate = 1.15
+                        sweep_steps_left = int(round((1.5 * math.pi / reloc_rate) / dt_ctrl))
+                        sweep_turn_rate = reloc_rate
+                        last_reloc_sweep_t = t_cur
                         slam.begin_sweep()
                         relocalization_sweeps += 1
                         path = None
@@ -1196,8 +1414,23 @@ def run_slam_nav_episode(
                     escape_end_t = t_cur + 1.30
                     cmd_v, cmd_w = 0.0, 0.0
                 else:
+                    # Pick escape turn direction AFTER backing clear so A* sees the open corridor!
+                    if config.normal_guided_escape:
+                        _refresh_nav_grid()
+                        goal_now = goals[min(goal_idx, len(goals) - 1)]
+                        post_path = plan(grid, (est_x, est_y), goal_now, soft_cost=2.5, goal_tolerance_m=0.20)
+                        if post_path is not None and len(post_path) >= 2:
+                            tgt_i = min(4, len(post_path) - 1)
+                            des_yaw = math.atan2(post_path[tgt_i][1] - est_y, post_path[tgt_i][0] - est_x)
+                            dyaw = wrap(des_yaw - est_yaw)
+                            escape_turn_dir = 1.0 if dyaw >= 0.0 else -1.0
+                            turn_dur = clamp(abs(dyaw) / max(config.escape_turn_rps, 0.5), 0.45, 0.90)
+                        else:
+                            turn_dur = config.escape_turn_s
+                    else:
+                        turn_dur = config.escape_turn_s
                     escape_phase = "turn"
-                    escape_end_t = t_cur + config.escape_turn_s
+                    escape_end_t = t_cur + turn_dur
                     cmd_v, cmd_w = 0.0, escape_turn_dir * config.escape_turn_rps
             elif escape_phase == "look_bump":
                 # Rotate forward ±15° sonar cone toward estimated contact bearing to classify tall vs low hazard
@@ -1265,6 +1498,27 @@ def run_slam_nav_episode(
                         last_plan_t = t_cur
 
                     v_c, w_c, reached = controller.command(t_cur, pose_now, path, front_range=latest_sonar)
+                    # Stock-encoder stall recovery for tight maze corners (zero GT):
+                    # If commanded forward/turn produces near-zero wheel motion for 1.1 s, stamp ahead & back out.
+                    if config.mode != "baseline_no_impact" and (abs(v_c) > 0.10 or abs(w_c) > 0.65):
+                        if abs(wheel_v_meas) < 0.025 and abs(wheel_w_meas) < 0.15:
+                            stall_accum_s += dt_ctrl
+                        else:
+                            stall_accum_s = 0.0
+                    else:
+                        stall_accum_s = 0.0
+                    if stall_accum_s >= 1.00 and escape_phase is None:
+                        stall_accum_s = 0.0
+                        # Low-speed wheel stall recovery: back off & turn cleanly without unverified map writes
+                        # (only H0.4 add_obstacle_evidence stamps map obstacles -> guarantees 0 phantom walls).
+                        escape_linear_mps = config.escape_backoff_mps
+                        escape_turn_dir = 1.0 if (int(t_cur * 10) % 2 == 0) else -1.0
+                        escape_phase = "backoff"
+                        escape_end_t = t_cur + config.escape_backoff_s
+                        path = None
+                        controller.reset()
+                        cmd_v, cmd_w = escape_linear_mps, 0.0
+                        continue
                     if reached:
                         if goal_idx + 1 < len(goals):
                             goal_idx += 1
