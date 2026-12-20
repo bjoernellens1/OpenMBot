@@ -52,6 +52,23 @@ void board_io_leds_enable(bool on);
 bool board_io_leds_enabled(void);
 // Last value written to the 0x58 P1 output register (D/C bit4, RESET bit5, backlight bit7).
 uint8_t board_io_lcd_state(void);
+// CyberPi physical 8-button bitmask (AW9523B at 0x58, active low).
+#define BOARD_BTN_LEFT   (1u << 0)  // 0x58 P0_0: joystick left
+#define BOARD_BTN_UP     (1u << 1)  // 0x58 P0_1: joystick up
+#define BOARD_BTN_RIGHT  (1u << 2)  // 0x58 P0_2: joystick right
+#define BOARD_BTN_MID    (1u << 3)  // 0x58 P0_3: joystick center press
+#define BOARD_BTN_DOWN   (1u << 4)  // 0x58 P0_4: joystick down
+#define BOARD_BTN_B      (1u << 5)  // 0x58 P0_5: button B
+#define BOARD_BTN_A      (1u << 6)  // 0x58 P0_6: button A
+#define BOARD_BTN_HOME   (1u << 7)  // 0x58 P1_0: side home / menu button
+
 // Power-switch search only: drive the unused expander pin 0x5B P1_7 low (0) / high (1), or return it to a high-impedance
 // input (-1). No other expander pin can be reached through this call.
 bool board_io_pin_probe(int level);
+// Read debounced 8-button state and atomically consume sticky pressed/released edge bitmasks.
+// Returns false before board_io is ready.
+bool board_io_buttons_poll(uint8_t *held, uint8_t *pressed, uint8_t *released);
+// While the on-device LCD menu is open, suppress raw A/B gamepad panel shortcuts so menu
+// navigation never toggles Bluetooth accidentally. Restores immediately on close.
+void board_io_set_panel_ui_active(bool active);
+bool board_io_panel_ui_active(void);

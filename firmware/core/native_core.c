@@ -711,6 +711,31 @@ static mp_obj_t core_expander_inputs(void) {
     return mp_obj_new_tuple(4, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(core_expander_inputs_obj, core_expander_inputs);
+
+// buttons() -> (held, pressed_edges, released_edges) 8-bit BOARD_BTN_* masks, or None before ready.
+// Zero-allocation spinlock read (< 5 us): never blocks on I2C.
+static mp_obj_t core_buttons(void) {
+    uint8_t held = 0, pressed = 0, released = 0;
+    if (!board_io_buttons_poll(&held, &pressed, &released)) {
+        return mp_const_none;
+    }
+    mp_obj_t items[3] = {
+        MP_OBJ_NEW_SMALL_INT(held),
+        MP_OBJ_NEW_SMALL_INT(pressed),
+        MP_OBJ_NEW_SMALL_INT(released),
+    };
+    return mp_obj_new_tuple(3, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(core_buttons_obj, core_buttons);
+
+// panel_menu_active(on=None) -> bool: suppresses raw A/B gamepad shortcuts while the LCD menu owns A/B.
+static mp_obj_t core_panel_menu_active(size_t n_args, const mp_obj_t *args) {
+    if (n_args == 1 && args[0] != mp_const_none) {
+        board_io_set_panel_ui_active(mp_obj_is_true(args[0]));
+    }
+    return mp_obj_new_bool(board_io_panel_ui_active());
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(core_panel_menu_active_obj, 0, 1, core_panel_menu_active);
 #endif
 
 #if OPENMBOT_IMU
@@ -2043,6 +2068,8 @@ static const mp_rom_map_elem_t core_globals[] = {
     { MP_ROM_QSTR(MP_QSTR_leds_brightness), MP_ROM_PTR(&core_leds_brightness_obj) },
     { MP_ROM_QSTR(MP_QSTR_lcd_pins), MP_ROM_PTR(&core_lcd_pins_obj) },
     { MP_ROM_QSTR(MP_QSTR_expander_inputs), MP_ROM_PTR(&core_expander_inputs_obj) },
+    { MP_ROM_QSTR(MP_QSTR_buttons), MP_ROM_PTR(&core_buttons_obj) },
+    { MP_ROM_QSTR(MP_QSTR_panel_menu_active), MP_ROM_PTR(&core_panel_menu_active_obj) },
     #endif
     #if OPENMBOT_GAMEPAD
     { MP_ROM_QSTR(MP_QSTR_gamepad), MP_ROM_PTR(&core_gamepad_obj) },

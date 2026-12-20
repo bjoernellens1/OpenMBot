@@ -49,26 +49,22 @@
 #define LCD_MASK ((1 << 4) | (1 << 5) | (1 << 7))
 #define AMP_MASK (1 << 3)      // 0x58 P1_3: speaker amplifier enable, active high (board pin fact)
 #define LED_MODE_MASK 0x7FFFu  // channels 0..14 go to LED mode; channel 15 stays in GPIO mode
-// 0x58 LED channels exclude the LCD and amplifier GPIO outputs on port 1.
+// 0x58 LED channels exclude the LCD, speaker amp, and CyberPi 8-button GPIO pins:
+// P0_0..P0_6 = joystick (L/U/R/MID/D) + B + A; P1_0 = Home/Menu (all active low).
 #define RAIL_GPIO_MASK (LCD_MASK | AMP_MASK)
-#if OPENMBOT_GAMEPAD
-// Makeblock's CyberPi pin map: 0x58 P0_6 is A and P0_5 is B (active low).
+#define RAIL_P0_BUTTONS 0x7Fu      // P0_0..P0_6: LEFT, UP, RIGHT, MID, DOWN, B, A
+#define RAIL_P1_BUTTON_HOME 0x01u  // P1_0: HOME / MENU
 #define RAIL_BUTTON_A (1u << 6)
 #define RAIL_BUTTON_B (1u << 5)
-#define RAIL_BUTTONS (RAIL_BUTTON_A | RAIL_BUTTON_B)
-#define BUTTON_POLL_MS 50
+#define BUTTON_POLL_MS 40          // 25 Hz on CPU1: <=40 ms button latency, <120 us I2C per poll
 #define BOARD_WAIT_MS BUTTON_POLL_MS
-#else
-#define RAIL_BUTTONS 0u
-#define BOARD_WAIT_MS 500
-#endif
-#define RAIL_MASK (0xFFFFu & ~((RAIL_GPIO_MASK << 8) | RAIL_BUTTONS))
+#define RAIL_MASK (0xFFFFu & ~(((RAIL_GPIO_MASK | RAIL_P1_BUTTON_HOME) << 8) | RAIL_P0_BUTTONS))
 
 // (R, G, B) sink channels of LED1..LED5 (matches status_display._DIE); channel n = P0_n, n<8, else P1_(n-8).
 static const uint8_t die[BOARD_IO_LEDS][3] = {
     {8, 9, 10}, {11, 0, 1}, {2, 3, 4}, {5, 6, 7}, {12, 13, 14},  // camera-verified; channel 15 unused
 };
-static const uint8_t rail_dim[] = {0x20, 0x21, 0x22, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2E};
+static const uint8_t rail_dim[] = {0x21, 0x22, 0x2B, 0x2E};
 
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t dev_rail, dev_sink;
@@ -105,6 +101,11 @@ static volatile bool probe_ok;
 static volatile int8_t probe_level;  // 0 / 1 drive 0x5B P1_7, -1 back to an input
 static volatile bool leds_on = true;  // peripheral power API: false keeps the bar dark
 static volatile uint8_t lcd_applied;  // task-owned shadow of 0x58 P1 output
+// Debounced 8-button state + sticky edges protected by pending_lock (zero-wait read from Python).
+static uint8_t btn_held;
+static uint8_t btn_pressed_edges;
+static uint8_t btn_released_edges;
+static volatile bool panel_ui_active;
 static bool owner_app;
 static uint8_t brightness = 100;
 static uint8_t last_rgb[BOARD_IO_LEDS * 3];
@@ -204,12 +205,13 @@ static esp_err_t configure_regs(bool use_preset, uint8_t preset) {
         || (error = rmw(dev_rail, 0x13, rail >> 8, false)) != ESP_OK) {
         return error;
     }
-#if OPENMBOT_GAMEPAD
-    if ((error = rmw(dev_rail, 0x04, RAIL_BUTTONS, true)) != ESP_OK
-        || (error = rmw(dev_rail, 0x12, RAIL_BUTTONS, true)) != ESP_OK) {
+    // Configure CyberPi 8 buttons as GPIO inputs (0x58 P0_0..P0_6 and P1_0, active low).
+    if ((error = rmw(dev_rail, 0x04, RAIL_P0_BUTTONS, true)) != ESP_OK
+        || (error = rmw(dev_rail, 0x12, RAIL_P0_BUTTONS, true)) != ESP_OK
+        || (error = rmw(dev_rail, 0x05, RAIL_P1_BUTTON_HOME, true)) != ESP_OK
+        || (error = rmw(dev_rail, 0x13, RAIL_P1_BUTTON_HOME, true)) != ESP_OK) {
         return error;
     }
-#endif
     for (size_t i = 0; i < sizeof(rail_dim); ++i) {
         if ((error = write_reg(dev_rail, rail_dim[i], 0xFF)) != ESP_OK) {
             return error;
@@ -250,9 +252,10 @@ static void dim_task(void *arg) {
     }
     uint32_t window_writes = 0;
     int64_t window_start = esp_timer_get_time();
-    #if OPENMBOT_GAMEPAD
     int64_t next_buttons_us = window_start;
-    #endif
+    uint8_t prev_raw_btn = 0;
+    uint8_t debounced_btn = 0;
+    bool btn_primed = false;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BOARD_WAIT_MS));
         bool adopt;
@@ -372,22 +375,55 @@ static void dim_task(void *arg) {
             xSemaphoreGive(inputs_done);
         }
         int64_t now = esp_timer_get_time();
-        #if OPENMBOT_GAMEPAD
         if (now >= next_buttons_us) {
             next_buttons_us = now + BUTTON_POLL_MS * 1000;
-            uint8_t input = UINT8_MAX;
+            uint8_t p0 = UINT8_MAX, p1 = UINT8_MAX;
             #ifdef CONFIG_PM_ENABLE
             esp_pm_lock_acquire(pm_lock);
             #endif
-            bool valid = read_reg(dev_rail, 0x00, &input) == ESP_OK;
+            bool valid = read_reg(dev_rail, 0x00, &p0) == ESP_OK
+                && read_reg(dev_rail, 0x01, &p1) == ESP_OK;
             #ifdef CONFIG_PM_ENABLE
             esp_pm_lock_release(pm_lock);
             #endif
-            uint8_t buttons = ((input & RAIL_BUTTON_A) ? 0 : GP_PANEL_A)
-                | ((input & RAIL_BUTTON_B) ? 0 : GP_PANEL_B);
-            openmbot_gamepad_panel(valid, buttons, (uint32_t)(now / 1000));
+            if (valid) {
+                // Active-low inputs mapped 1:1 to BOARD_BTN_* bitmask.
+                uint8_t raw = (uint8_t)((~p0) & RAIL_P0_BUTTONS);
+                if (!(p1 & RAIL_P1_BUTTON_HOME)) {
+                    raw |= BOARD_BTN_HOME;
+                }
+                if (!btn_primed) {
+                    prev_raw_btn = raw;
+                    debounced_btn = raw;
+                    btn_primed = true;
+                    portENTER_CRITICAL(&pending_lock);
+                    btn_held = raw;
+                    portEXIT_CRITICAL(&pending_lock);
+                } else {
+                    // Per-bit 2-sample debounce so simultaneous stick + button presses never block each other.
+                    uint8_t stable = (uint8_t)(~(raw ^ prev_raw_btn));
+                    uint8_t next = (uint8_t)((debounced_btn & ~stable) | (raw & stable));
+                    prev_raw_btn = raw;
+                    if (next != debounced_btn) {
+                        uint8_t changed = (uint8_t)(next ^ debounced_btn);
+                        uint8_t pressed = (uint8_t)(changed & next);
+                        uint8_t released = (uint8_t)(changed & debounced_btn);
+                        debounced_btn = next;
+                        portENTER_CRITICAL(&pending_lock);
+                        btn_held = debounced_btn;
+                        btn_pressed_edges |= pressed;
+                        btn_released_edges |= released;
+                        portEXIT_CRITICAL(&pending_lock);
+                    }
+                }
+            }
+            #if OPENMBOT_GAMEPAD
+            // Preserve native A/B gamepad shortcuts while menu is closed; pause while on-device UI owns A/B.
+            uint8_t gp_buttons = ((p0 & RAIL_BUTTON_A) ? 0 : GP_PANEL_A)
+                | ((p0 & RAIL_BUTTON_B) ? 0 : GP_PANEL_B);
+            openmbot_gamepad_panel(valid && !panel_ui_active, gp_buttons, (uint32_t)(now / 1000));
+            #endif
         }
-        #endif
         if (now - window_start >= STATS_WINDOW_US) {
             stat_frame_hz = (uint32_t)((uint64_t)(stat_dim_writes - window_writes) * 1000000u
                 / (uint64_t)(now - window_start));
@@ -631,4 +667,35 @@ bool board_io_pin_probe(int level) {
     bool ok = xSemaphoreTake(probe_done, pdMS_TO_TICKS(200)) == pdTRUE && probe_ok;
     xSemaphoreGive(api_lock);
     return ok;
+}
+
+bool board_io_buttons_poll(uint8_t *held, uint8_t *pressed, uint8_t *released) {
+    if (!is_ready) {
+        return false;
+    }
+    portENTER_CRITICAL(&pending_lock);
+    uint8_t h = btn_held;
+    uint8_t p = btn_pressed_edges;
+    uint8_t r = btn_released_edges;
+    btn_pressed_edges = 0;
+    btn_released_edges = 0;
+    portEXIT_CRITICAL(&pending_lock);
+    if (held) {
+        *held = h;
+    }
+    if (pressed) {
+        *pressed = p;
+    }
+    if (released) {
+        *released = r;
+    }
+    return true;
+}
+
+void board_io_set_panel_ui_active(bool active) {
+    panel_ui_active = active;
+}
+
+bool board_io_panel_ui_active(void) {
+    return panel_ui_active;
 }
