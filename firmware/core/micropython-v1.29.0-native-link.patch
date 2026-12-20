@@ -1,0 +1,161 @@
+diff --git a/ports/esp32/machine_uart.c b/ports/esp32/machine_uart.c
+index d172e71..66cfb67 100644
+--- a/ports/esp32/machine_uart.c
++++ b/ports/esp32/machine_uart.c
+@@ -481,6 +481,11 @@ static mp_obj_t mp_machine_uart_make_new(const mp_obj_type_t *type, size_t n_arg
+     if (uart_num < 0 || uart_num >= UART_NUM_MAX) {
+         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("UART(%d) does not exist"), uart_num);
+     }
++    #if defined(OPENMBOT_NATIVE_LINK)
++    if (uart_num == MICROPY_HW_UART_REPL) {
++        mp_raise_ValueError(MP_ERROR_TEXT("UART0 is owned by Link or REPL"));
++    }
++    #endif
+     #if defined(OPENMBOT_CORE_UART2)
+     if (uart_num == UART_NUM_2) {
+         mp_raise_ValueError(MP_ERROR_TEXT("UART2 is owned by OpenMBot Core"));
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+index 697f4ef..feabdd4 100644
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -59,6 +59,9 @@
+ #include "mbedtls/platform_time.h"
+
+ #include "uart.h"
++#if defined(OPENMBOT_NATIVE_LINK)
++#include "native_link.h"
++#endif
+ #include "usb.h"
+ #include "usb_serial_jtag.h"
+ #include "modesp32.h"
+@@ -117,6 +120,10 @@ void mp_task(void *pvParameter) {
+     #endif
+     #if MICROPY_HW_ENABLE_UART_REPL
+     uart_stdout_init();
++    #if defined(OPENMBOT_NATIVE_LINK)
++    esp_log_level_set("*", ESP_LOG_NONE);
++    openmbot_link_start();
++    #endif
+     #endif
+     machine_init();
+
+@@ -143,6 +150,11 @@ soft_reset:
+     mp_init();
+     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR__slash_lib));
+     readline_init0();
++    #if defined(OPENMBOT_NATIVE_LINK)
++    gc_info_t heap;
++    gc_info_fast(&heap);
++    openmbot_link_set_gc_free(heap.free);
++    #endif
+
+     // initialise peripherals
+     machine_pins_init();
+@@ -150,6 +162,10 @@ soft_reset:
+     machine_i2s_init0();
+     #endif
+
++    #if defined(OPENMBOT_NATIVE_LINK)
++    openmbot_link_repl_ready = true;  // MAINTENANCE may hand UART0 to the REPL from here (Ctrl-C breaks main.py)
++    #endif
++
+     // run boot-up scripts
+     pyexec_frozen_module("_boot.py", false);
+     int ret = pyexec_file_if_exists("boot.py");
+@@ -168,6 +184,17 @@ soft_reset:
+         }
+     }
+
++    #if defined(OPENMBOT_NATIVE_LINK)
++    gc_info_fast(&heap);
++    openmbot_link_set_gc_free(heap.free);
++    // Release the GIL while idle so Python threads (status display) keep running.
++    MP_THREAD_GIL_EXIT();
++    while (!openmbot_link_maintenance) {
++        vTaskDelay(pdMS_TO_TICKS(20));
++    }
++    MP_THREAD_GIL_ENTER();
++    #endif
++
+     for (;;) {
+         if (pyexec_mode_kind == PYEXEC_MODE_RAW_REPL) {
+             vprintf_like_t vprintf_log = esp_log_set_vprintf(vprintf_null);
+diff --git a/ports/esp32/mphalport.c b/ports/esp32/mphalport.c
+index c6b8808..d61d3c6 100644
+--- a/ports/esp32/mphalport.c
++++ b/ports/esp32/mphalport.c
+@@ -47,6 +47,9 @@
+ #include "usb.h"
+ #include "usb_serial_jtag.h"
+ #include "uart.h"
++#if defined(OPENMBOT_NATIVE_LINK)
++#include "native_link.h"
++#endif
+
+ #if MICROPY_PY_STRING_TX_GIL_THRESHOLD < 0
+ #error "MICROPY_PY_STRING_TX_GIL_THRESHOLD must be positive"
+@@ -168,7 +171,15 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, size_t len) {
+     did_write = true;
+     #endif
+     #if MICROPY_HW_ENABLE_UART_REPL
+-    uart_stdout_tx_strn(str, len);
++    #if defined(OPENMBOT_NATIVE_LINK)
++    if (openmbot_link_maintenance)
++    #endif
++    {
++        #if defined(OPENMBOT_NATIVE_LINK)
++        openmbot_link_note_tx(len);  // REPL output renews the maintenance inactivity timeout
++        #endif
++        uart_stdout_tx_strn(str, len);
++    }
+     did_write = true;
+     #endif
+     if (release_gil) {
+diff --git a/ports/esp32/uart.c b/ports/esp32/uart.c
+index 6e00fa3..35fde7b 100644
+--- a/ports/esp32/uart.c
++++ b/ports/esp32/uart.c
+@@ -30,6 +30,9 @@
+ #include "py/runtime.h"
+ #include "py/mphal.h"
+ #include "uart.h"
++#if defined(OPENMBOT_NATIVE_LINK)
++#include "native_link.h"
++#endif
+
+ #if MICROPY_HW_ENABLE_UART_REPL
+
+@@ -99,6 +102,18 @@ int uart_stdout_tx_strn(const char *str, size_t len) {
+     return len;
+ }
+
++#if defined(OPENMBOT_NATIVE_LINK)
++bool openmbot_link_uart_write(const uint8_t *bytes, size_t length) {
++    uart_hal_context_t repl_hal = REPL_HAL_DEFN();
++    if (uart_ll_get_txfifo_len(repl_hal.dev) < length) {
++        return false;
++    }
++    uint32_t written;
++    uart_hal_write_txfifo(&repl_hal, bytes, length, &written);
++    return written == length;
++}
++#endif
++
+ // all code executed in ISR must be in IRAM, and any const data must be in DRAM
+ static void IRAM_ATTR uart_irq_handler(void *arg) {
+     uint8_t rbuf[SOC_UART_FIFO_LEN];
+@@ -111,6 +126,14 @@ static void IRAM_ATTR uart_irq_handler(void *arg) {
+
+     uart_hal_read_rxfifo(&repl_hal, rbuf, &len);
+
++    #if defined(OPENMBOT_NATIVE_LINK)
++    openmbot_link_note_rx(len);
++    if (!openmbot_link_maintenance) {
++        openmbot_link_receive_isr(rbuf, len);
++        return;
++    }
++    #endif
++
+     for (int i = 0; i < len; i++) {
+         if (rbuf[i] == mp_interrupt_char) {
+             mp_sched_keyboard_interrupt();

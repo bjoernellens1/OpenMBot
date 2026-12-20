@@ -1,0 +1,1916 @@
+{
+  "schema_version": "openmbot.virtual_bumper.maze_zero_phantom.v1",
+  "simulation_only": true,
+  "physical_actuation_authorized": false,
+  "esp32_lx6_measured": false,
+  "tuned_config": {
+    "name": "tuned_h7",
+    "mode": "h7_impact",
+    "estimator_variant": "H0.4",
+    "trigger_accel_mps2": 9.5,
+    "trigger_sustained_mps2": 5.5,
+    "trigger_cooldown_s": 0.65,
+    "post_trigger_wait_s": 0.045,
+    "min_confidence": 0.5,
+    "eskf_max_pos_std_m": 0.12,
+    "eskf_max_yaw_std_rad": 0.22,
+    "wheel_suppress_s": 0.3,
+    "occ_log_odds": 1.0,
+    "pos_inflate_m": 0.07,
+    "yaw_inflate_rad": 0.14,
+    "refractory_s": 0.35,
+    "sweep_sigma_m": 0.055,
+    "sweep_sigma_yaw_deg": 4.5,
+    "tactile_mark_radius_m": 0.14,
+    "escape_backoff_s": 0.7,
+    "escape_turn_s": 0.8,
+    "escape_backoff_mps": -0.16,
+    "escape_turn_rps": 1.05,
+    "normal_guided_escape": false,
+    "prob_weighted_stamping": false,
+    "look_where_you_bumped": false,
+    "particles": 40
+  },
+  "suites": {
+    "canonical_train_6": {
+      "baseline_no_impact": {
+        "summary": {
+          "n_scenarios": 6,
+          "goal_completion_rate": 0.5,
+          "mean_true_goal_dist_m": 0.4611,
+          "mean_time_to_goal_s": 7.607,
+          "mean_slam_xy_rmse_cm": 20.946,
+          "mean_slam_yaw_rmse_deg": 2.16,
+          "mean_eskf_xy_rmse_cm": 21.082,
+          "total_tactile_tp_obstacles": 0,
+          "total_phantom_obstacles": 0,
+          "total_repeat_static_hits": 130,
+          "total_relocalization_sweeps": 0,
+          "composite_score": -577.029
+        },
+        "episodes": [
+          {
+            "scenario": "train_low_curb_center",
+            "scenario_kind": "low_curb_blind_spot",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.7981,
+            "slam_xy_rmse_cm": 31.573,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 47,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_side_pillar_slalom",
+            "scenario_kind": "side_pillar_slalom",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.7406,
+            "slam_xy_rmse_cm": 17.681,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 34,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_external_strike_open",
+            "scenario_kind": "external_strike_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1199,
+            "slam_xy_rmse_cm": 21.511,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_hard_brake_distractor",
+            "scenario_kind": "hard_brake_distractor",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0937,
+            "slam_xy_rmse_cm": 17.094,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_rear_bump_alcove",
+            "scenario_kind": "rear_bump_reversing",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.8641,
+            "slam_xy_rmse_cm": 12.486,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 49,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_sustained_push_transit",
+            "scenario_kind": "sustained_push_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.15,
+            "slam_xy_rmse_cm": 25.333,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "naive_bump_always_wall": {
+        "summary": {
+          "n_scenarios": 6,
+          "goal_completion_rate": 0.8333,
+          "mean_true_goal_dist_m": 0.1533,
+          "mean_time_to_goal_s": 11.64,
+          "mean_slam_xy_rmse_cm": 13.416,
+          "mean_slam_yaw_rmse_deg": 3.228,
+          "mean_eskf_xy_rmse_cm": 13.945,
+          "total_tactile_tp_obstacles": 5,
+          "total_phantom_obstacles": 2,
+          "total_repeat_static_hits": 2,
+          "total_relocalization_sweeps": 0,
+          "composite_score": 31.738
+        },
+        "episodes": [
+          {
+            "scenario": "train_low_curb_center",
+            "scenario_kind": "low_curb_blind_spot",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2648,
+            "slam_xy_rmse_cm": 10.824,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_side_pillar_slalom",
+            "scenario_kind": "side_pillar_slalom",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.173,
+            "slam_xy_rmse_cm": 12.637,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_external_strike_open",
+            "scenario_kind": "external_strike_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1645,
+            "slam_xy_rmse_cm": 17.479,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_hard_brake_distractor",
+            "scenario_kind": "hard_brake_distractor",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0937,
+            "slam_xy_rmse_cm": 17.094,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_rear_bump_alcove",
+            "scenario_kind": "rear_bump_reversing",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1294,
+            "slam_xy_rmse_cm": 6.671,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_sustained_push_transit",
+            "scenario_kind": "sustained_push_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0947,
+            "slam_xy_rmse_cm": 15.789,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "default_h7": {
+        "summary": {
+          "n_scenarios": 6,
+          "goal_completion_rate": 0.8333,
+          "mean_true_goal_dist_m": 0.1484,
+          "mean_time_to_goal_s": 10.86,
+          "mean_slam_xy_rmse_cm": 12.786,
+          "mean_slam_yaw_rmse_deg": 3.39,
+          "mean_eskf_xy_rmse_cm": 12.864,
+          "total_tactile_tp_obstacles": 5,
+          "total_phantom_obstacles": 2,
+          "total_repeat_static_hits": 10,
+          "total_relocalization_sweeps": 0,
+          "composite_score": -3.389
+        },
+        "episodes": [
+          {
+            "scenario": "train_low_curb_center",
+            "scenario_kind": "low_curb_blind_spot",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2528,
+            "slam_xy_rmse_cm": 12.23,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_side_pillar_slalom",
+            "scenario_kind": "side_pillar_slalom",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2049,
+            "slam_xy_rmse_cm": 12.778,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_external_strike_open",
+            "scenario_kind": "external_strike_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.107,
+            "slam_xy_rmse_cm": 15.469,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_hard_brake_distractor",
+            "scenario_kind": "hard_brake_distractor",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0937,
+            "slam_xy_rmse_cm": 17.094,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_rear_bump_alcove",
+            "scenario_kind": "rear_bump_reversing",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1945,
+            "slam_xy_rmse_cm": 6.524,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 9,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_sustained_push_transit",
+            "scenario_kind": "sustained_push_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0374,
+            "slam_xy_rmse_cm": 12.618,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "tuned_h7": {
+        "summary": {
+          "n_scenarios": 6,
+          "goal_completion_rate": 1.0,
+          "mean_true_goal_dist_m": 0.1549,
+          "mean_time_to_goal_s": 11.297,
+          "mean_slam_xy_rmse_cm": 16.189,
+          "mean_slam_yaw_rmse_deg": 3.181,
+          "mean_eskf_xy_rmse_cm": 16.47,
+          "total_tactile_tp_obstacles": 5,
+          "total_phantom_obstacles": 0,
+          "total_repeat_static_hits": 2,
+          "total_relocalization_sweeps": 0,
+          "composite_score": 81.039
+        },
+        "episodes": [
+          {
+            "scenario": "train_low_curb_center",
+            "scenario_kind": "low_curb_blind_spot",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2045,
+            "slam_xy_rmse_cm": 10.15,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_side_pillar_slalom",
+            "scenario_kind": "side_pillar_slalom",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2208,
+            "slam_xy_rmse_cm": 12.474,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_external_strike_open",
+            "scenario_kind": "external_strike_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1184,
+            "slam_xy_rmse_cm": 21.739,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_hard_brake_distractor",
+            "scenario_kind": "hard_brake_distractor",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0937,
+            "slam_xy_rmse_cm": 17.094,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_rear_bump_alcove",
+            "scenario_kind": "rear_bump_reversing",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1454,
+            "slam_xy_rmse_cm": 10.622,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "train_sustained_push_transit",
+            "scenario_kind": "sustained_push_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1465,
+            "slam_xy_rmse_cm": 25.056,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      }
+    },
+    "canonical_held_out_6": {
+      "baseline_no_impact": {
+        "summary": {
+          "n_scenarios": 6,
+          "goal_completion_rate": 0.6667,
+          "mean_true_goal_dist_m": 0.3704,
+          "mean_time_to_goal_s": 7.925,
+          "mean_slam_xy_rmse_cm": 20.565,
+          "mean_slam_yaw_rmse_deg": 3.942,
+          "mean_eskf_xy_rmse_cm": 20.298,
+          "total_tactile_tp_obstacles": 0,
+          "total_phantom_obstacles": 0,
+          "total_repeat_static_hits": 93,
+          "total_relocalization_sweeps": 0,
+          "composite_score": -390.855
+        },
+        "episodes": [
+          {
+            "scenario": "heldout_low_curb_offset",
+            "scenario_kind": "low_curb_blind_spot",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.7945,
+            "slam_xy_rmse_cm": 33.635,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 46,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_side_pillar_mirror",
+            "scenario_kind": "side_pillar_slalom",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.064,
+            "slam_xy_rmse_cm": 16.186,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_external_strike_right",
+            "scenario_kind": "external_strike_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2311,
+            "slam_xy_rmse_cm": 29.881,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_hard_brake_distractor",
+            "scenario_kind": "hard_brake_distractor",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1024,
+            "slam_xy_rmse_cm": 13.291,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_rear_bump_alcove",
+            "scenario_kind": "rear_bump_reversing",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.8722,
+            "slam_xy_rmse_cm": 5.715,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 47,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_sustained_push_right",
+            "scenario_kind": "sustained_push_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1582,
+            "slam_xy_rmse_cm": 24.683,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "naive_bump_always_wall": {
+        "summary": {
+          "n_scenarios": 6,
+          "goal_completion_rate": 1.0,
+          "mean_true_goal_dist_m": 0.1214,
+          "mean_time_to_goal_s": 11.248,
+          "mean_slam_xy_rmse_cm": 13.288,
+          "mean_slam_yaw_rmse_deg": 3.721,
+          "mean_eskf_xy_rmse_cm": 13.46,
+          "total_tactile_tp_obstacles": 5,
+          "total_phantom_obstacles": 3,
+          "total_repeat_static_hits": 3,
+          "total_relocalization_sweeps": 0,
+          "composite_score": 27.003
+        },
+        "episodes": [
+          {
+            "scenario": "heldout_low_curb_offset",
+            "scenario_kind": "low_curb_blind_spot",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2167,
+            "slam_xy_rmse_cm": 10.519,
+            "tactile_true_positive_obstacles": 3,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_side_pillar_mirror",
+            "scenario_kind": "side_pillar_slalom",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.064,
+            "slam_xy_rmse_cm": 16.186,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_external_strike_right",
+            "scenario_kind": "external_strike_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0676,
+            "slam_xy_rmse_cm": 15.083,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_hard_brake_distractor",
+            "scenario_kind": "hard_brake_distractor",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1459,
+            "slam_xy_rmse_cm": 11.19,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_rear_bump_alcove",
+            "scenario_kind": "rear_bump_reversing",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1157,
+            "slam_xy_rmse_cm": 12.042,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_sustained_push_right",
+            "scenario_kind": "sustained_push_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1185,
+            "slam_xy_rmse_cm": 14.708,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "default_h7": {
+        "summary": {
+          "n_scenarios": 6,
+          "goal_completion_rate": 1.0,
+          "mean_true_goal_dist_m": 0.1231,
+          "mean_time_to_goal_s": 11.423,
+          "mean_slam_xy_rmse_cm": 14.841,
+          "mean_slam_yaw_rmse_deg": 3.716,
+          "mean_eskf_xy_rmse_cm": 14.722,
+          "total_tactile_tp_obstacles": 4,
+          "total_phantom_obstacles": 2,
+          "total_repeat_static_hits": 2,
+          "total_relocalization_sweeps": 0,
+          "composite_score": 47.581
+        },
+        "episodes": [
+          {
+            "scenario": "heldout_low_curb_offset",
+            "scenario_kind": "low_curb_blind_spot",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0377,
+            "slam_xy_rmse_cm": 9.956,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_side_pillar_mirror",
+            "scenario_kind": "side_pillar_slalom",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.064,
+            "slam_xy_rmse_cm": 16.186,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_external_strike_right",
+            "scenario_kind": "external_strike_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2324,
+            "slam_xy_rmse_cm": 18.845,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_hard_brake_distractor",
+            "scenario_kind": "hard_brake_distractor",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1387,
+            "slam_xy_rmse_cm": 18.921,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_rear_bump_alcove",
+            "scenario_kind": "rear_bump_reversing",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1732,
+            "slam_xy_rmse_cm": 12.47,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_sustained_push_right",
+            "scenario_kind": "sustained_push_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0928,
+            "slam_xy_rmse_cm": 12.668,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "tuned_h7": {
+        "summary": {
+          "n_scenarios": 6,
+          "goal_completion_rate": 1.0,
+          "mean_true_goal_dist_m": 0.1217,
+          "mean_time_to_goal_s": 11.49,
+          "mean_slam_xy_rmse_cm": 16.426,
+          "mean_slam_yaw_rmse_deg": 3.088,
+          "mean_eskf_xy_rmse_cm": 16.682,
+          "total_tactile_tp_obstacles": 4,
+          "total_phantom_obstacles": 0,
+          "total_repeat_static_hits": 7,
+          "total_relocalization_sweeps": 1,
+          "composite_score": 62.449
+        },
+        "episodes": [
+          {
+            "scenario": "heldout_low_curb_offset",
+            "scenario_kind": "low_curb_blind_spot",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0757,
+            "slam_xy_rmse_cm": 10.867,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_side_pillar_mirror",
+            "scenario_kind": "side_pillar_slalom",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.064,
+            "slam_xy_rmse_cm": 16.186,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_external_strike_right",
+            "scenario_kind": "external_strike_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0744,
+            "slam_xy_rmse_cm": 13.79,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 1
+          },
+          {
+            "scenario": "heldout_hard_brake_distractor",
+            "scenario_kind": "hard_brake_distractor",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1234,
+            "slam_xy_rmse_cm": 17.482,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_rear_bump_alcove",
+            "scenario_kind": "rear_bump_reversing",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1971,
+            "slam_xy_rmse_cm": 12.328,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 6,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "heldout_sustained_push_right",
+            "scenario_kind": "sustained_push_transit",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1956,
+            "slam_xy_rmse_cm": 27.901,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      }
+    },
+    "hard_procedural_train_12": {
+      "baseline_no_impact": {
+        "summary": {
+          "n_scenarios": 12,
+          "goal_completion_rate": 0.0,
+          "mean_true_goal_dist_m": 1.1506,
+          "mean_time_to_goal_s": null,
+          "mean_slam_xy_rmse_cm": 16.446,
+          "mean_slam_yaw_rmse_deg": 7.072,
+          "mean_eskf_xy_rmse_cm": 16.287,
+          "total_tactile_tp_obstacles": 0,
+          "total_phantom_obstacles": 0,
+          "total_repeat_static_hits": 902,
+          "total_relocalization_sweeps": 0,
+          "composite_score": -4121.481
+        },
+        "episodes": [
+          {
+            "scenario": "hard_train_maze_blind_s301",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.7132,
+            "slam_xy_rmse_cm": 11.816,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 108,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s301",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.1295,
+            "slam_xy_rmse_cm": 11.511,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 83,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s301",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.8319,
+            "slam_xy_rmse_cm": 7.171,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 65,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s301",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.3572,
+            "slam_xy_rmse_cm": 23.191,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 42,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_blind_s302",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.8214,
+            "slam_xy_rmse_cm": 12.885,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 109,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s302",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.412,
+            "slam_xy_rmse_cm": 45.024,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 8,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s302",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.9329,
+            "slam_xy_rmse_cm": 22.481,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 69,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s302",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.4001,
+            "slam_xy_rmse_cm": 15.823,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 72,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_blind_s303",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.6735,
+            "slam_xy_rmse_cm": 12.697,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 108,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s303",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.1701,
+            "slam_xy_rmse_cm": 12.727,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 85,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s303",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.8516,
+            "slam_xy_rmse_cm": 4.343,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 66,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s303",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.5137,
+            "slam_xy_rmse_cm": 17.683,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 87,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "naive_bump_always_wall": {
+        "summary": {
+          "n_scenarios": 12,
+          "goal_completion_rate": 0.5,
+          "mean_true_goal_dist_m": 0.3884,
+          "mean_time_to_goal_s": 22.017,
+          "mean_slam_xy_rmse_cm": 18.569,
+          "mean_slam_yaw_rmse_deg": 5.991,
+          "mean_eskf_xy_rmse_cm": 19.471,
+          "total_tactile_tp_obstacles": 20,
+          "total_phantom_obstacles": 6,
+          "total_repeat_static_hits": 11,
+          "total_relocalization_sweeps": 0,
+          "composite_score": -129.474
+        },
+        "episodes": [
+          {
+            "scenario": "hard_train_maze_blind_s301",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.0375,
+            "slam_xy_rmse_cm": 8.667,
+            "tactile_true_positive_obstacles": 3,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s301",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2721,
+            "slam_xy_rmse_cm": 25.552,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 2,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s301",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1344,
+            "slam_xy_rmse_cm": 10.338,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s301",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1099,
+            "slam_xy_rmse_cm": 17.035,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_blind_s302",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2341,
+            "slam_xy_rmse_cm": 21.134,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s302",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.4115,
+            "slam_xy_rmse_cm": 34.374,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 2,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s302",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0539,
+            "slam_xy_rmse_cm": 12.493,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s302",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1361,
+            "slam_xy_rmse_cm": 21.659,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_blind_s303",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.334,
+            "slam_xy_rmse_cm": 10.846,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s303",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.3021,
+            "slam_xy_rmse_cm": 21.095,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s303",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2279,
+            "slam_xy_rmse_cm": 12.525,
+            "tactile_true_positive_obstacles": 3,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s303",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.4073,
+            "slam_xy_rmse_cm": 27.112,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "default_h7": {
+        "summary": {
+          "n_scenarios": 12,
+          "goal_completion_rate": 0.75,
+          "mean_true_goal_dist_m": 0.5029,
+          "mean_time_to_goal_s": 19.311,
+          "mean_slam_xy_rmse_cm": 20.325,
+          "mean_slam_yaw_rmse_deg": 5.915,
+          "mean_eskf_xy_rmse_cm": 20.905,
+          "total_tactile_tp_obstacles": 18,
+          "total_phantom_obstacles": 4,
+          "total_repeat_static_hits": 9,
+          "total_relocalization_sweeps": 1,
+          "composite_score": -62.563
+        },
+        "episodes": [
+          {
+            "scenario": "hard_train_maze_blind_s301",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 2.1583,
+            "slam_xy_rmse_cm": 10.922,
+            "tactile_true_positive_obstacles": 3,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s301",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2106,
+            "slam_xy_rmse_cm": 29.975,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s301",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1035,
+            "slam_xy_rmse_cm": 15.024,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s301",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2243,
+            "slam_xy_rmse_cm": 22.165,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_blind_s302",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0865,
+            "slam_xy_rmse_cm": 23.186,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s302",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.4712,
+            "slam_xy_rmse_cm": 38.146,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 2,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s302",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0264,
+            "slam_xy_rmse_cm": 11.762,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s302",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1265,
+            "slam_xy_rmse_cm": 21.306,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_blind_s303",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2134,
+            "slam_xy_rmse_cm": 20.379,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s303",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 2.0286,
+            "slam_xy_rmse_cm": 15.942,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 1
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s303",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1458,
+            "slam_xy_rmse_cm": 12.219,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s303",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2399,
+            "slam_xy_rmse_cm": 22.879,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "tuned_h7": {
+        "summary": {
+          "n_scenarios": 12,
+          "goal_completion_rate": 0.5833,
+          "mean_true_goal_dist_m": 0.3808,
+          "mean_time_to_goal_s": 19.866,
+          "mean_slam_xy_rmse_cm": 20.479,
+          "mean_slam_yaw_rmse_deg": 6.283,
+          "mean_eskf_xy_rmse_cm": 21.942,
+          "total_tactile_tp_obstacles": 19,
+          "total_phantom_obstacles": 0,
+          "total_repeat_static_hits": 39,
+          "total_relocalization_sweeps": 2,
+          "composite_score": -135.268
+        },
+        "episodes": [
+          {
+            "scenario": "hard_train_maze_blind_s301",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.0978,
+            "slam_xy_rmse_cm": 18.665,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s301",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2102,
+            "slam_xy_rmse_cm": 28.852,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s301",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.115,
+            "slam_xy_rmse_cm": 16.83,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s301",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2064,
+            "slam_xy_rmse_cm": 13.999,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_blind_s302",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.0255,
+            "slam_xy_rmse_cm": 21.975,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 4,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s302",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2946,
+            "slam_xy_rmse_cm": 35.01,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 10,
+            "relocalization_sweeps": 1
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s302",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0615,
+            "slam_xy_rmse_cm": 12.645,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s302",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.127,
+            "slam_xy_rmse_cm": 21.132,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_blind_s303",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1533,
+            "slam_xy_rmse_cm": 16.558,
+            "tactile_true_positive_obstacles": 3,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_maze_attack_s303",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2179,
+            "slam_xy_rmse_cm": 28.5,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_train_dead_end_trap_s303",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.6838,
+            "slam_xy_rmse_cm": 5.948,
+            "tactile_true_positive_obstacles": 3,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 18,
+            "relocalization_sweeps": 1
+          },
+          {
+            "scenario": "hard_train_slalom_gauntlet_s303",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.3765,
+            "slam_xy_rmse_cm": 25.632,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          }
+        ]
+      }
+    },
+    "hard_procedural_held_out_12": {
+      "baseline_no_impact": {
+        "summary": {
+          "n_scenarios": 12,
+          "goal_completion_rate": 0.0833,
+          "mean_true_goal_dist_m": 1.0919,
+          "mean_time_to_goal_s": 30.32,
+          "mean_slam_xy_rmse_cm": 15.435,
+          "mean_slam_yaw_rmse_deg": 7.698,
+          "mean_eskf_xy_rmse_cm": 16.154,
+          "total_tactile_tp_obstacles": 0,
+          "total_phantom_obstacles": 0,
+          "total_repeat_static_hits": 844,
+          "total_relocalization_sweeps": 0,
+          "composite_score": -3849.099
+        },
+        "episodes": [
+          {
+            "scenario": "hard_held_out_maze_blind_s401",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.7003,
+            "slam_xy_rmse_cm": 8.061,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 106,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s401",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.103,
+            "slam_xy_rmse_cm": 16.633,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 70,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s401",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.8878,
+            "slam_xy_rmse_cm": 9.091,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 69,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s401",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.4658,
+            "slam_xy_rmse_cm": 4.093,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 82,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_blind_s402",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.802,
+            "slam_xy_rmse_cm": 8.46,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 109,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s402",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.3237,
+            "slam_xy_rmse_cm": 39.478,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s402",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.0503,
+            "slam_xy_rmse_cm": 28.817,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 69,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s402",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.2142,
+            "slam_xy_rmse_cm": 18.407,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 63,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_blind_s403",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1792,
+            "slam_xy_rmse_cm": 20.679,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 43,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s403",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.0733,
+            "slam_xy_rmse_cm": 13.555,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 81,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s403",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.8891,
+            "slam_xy_rmse_cm": 8.884,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 69,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s403",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.414,
+            "slam_xy_rmse_cm": 9.06,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 83,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "naive_bump_always_wall": {
+        "summary": {
+          "n_scenarios": 12,
+          "goal_completion_rate": 0.4167,
+          "mean_true_goal_dist_m": 0.336,
+          "mean_time_to_goal_s": 19.756,
+          "mean_slam_xy_rmse_cm": 20.933,
+          "mean_slam_yaw_rmse_deg": 6.542,
+          "mean_eskf_xy_rmse_cm": 21.019,
+          "total_tactile_tp_obstacles": 16,
+          "total_phantom_obstacles": 5,
+          "total_repeat_static_hits": 7,
+          "total_relocalization_sweeps": 0,
+          "composite_score": -103.002
+        },
+        "episodes": [
+          {
+            "scenario": "hard_held_out_maze_blind_s401",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.1683,
+            "slam_xy_rmse_cm": 17.238,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s401",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.4172,
+            "slam_xy_rmse_cm": 27.144,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s401",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2202,
+            "slam_xy_rmse_cm": 14.822,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s401",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.355,
+            "slam_xy_rmse_cm": 25.706,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_blind_s402",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.3061,
+            "slam_xy_rmse_cm": 24.847,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s402",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.3152,
+            "slam_xy_rmse_cm": 20.521,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s402",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.0886,
+            "slam_xy_rmse_cm": 12.342,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s402",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2393,
+            "slam_xy_rmse_cm": 25.21,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_blind_s403",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1313,
+            "slam_xy_rmse_cm": 21.373,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s403",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.3384,
+            "slam_xy_rmse_cm": 28.433,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 2,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s403",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2057,
+            "slam_xy_rmse_cm": 10.51,
+            "tactile_true_positive_obstacles": 3,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 2,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s403",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2465,
+            "slam_xy_rmse_cm": 23.054,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "default_h7": {
+        "summary": {
+          "n_scenarios": 12,
+          "goal_completion_rate": 0.25,
+          "mean_true_goal_dist_m": 0.4799,
+          "mean_time_to_goal_s": 18.74,
+          "mean_slam_xy_rmse_cm": 20.457,
+          "mean_slam_yaw_rmse_deg": 5.792,
+          "mean_eskf_xy_rmse_cm": 21.231,
+          "total_tactile_tp_obstacles": 13,
+          "total_phantom_obstacles": 3,
+          "total_repeat_static_hits": 105,
+          "total_relocalization_sweeps": 6,
+          "composite_score": -522.87
+        },
+        "episodes": [
+          {
+            "scenario": "hard_held_out_maze_blind_s401",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.973,
+            "slam_xy_rmse_cm": 10.415,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 7,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s401",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.4146,
+            "slam_xy_rmse_cm": 25.418,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s401",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2252,
+            "slam_xy_rmse_cm": 13.942,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s401",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.3688,
+            "slam_xy_rmse_cm": 21.414,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_blind_s402",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.9135,
+            "slam_xy_rmse_cm": 12.551,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 12,
+            "relocalization_sweeps": 2
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s402",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.199,
+            "slam_xy_rmse_cm": 34.409,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s402",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.9762,
+            "slam_xy_rmse_cm": 11.474,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 39,
+            "relocalization_sweeps": 2
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s402",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.6544,
+            "slam_xy_rmse_cm": 21.417,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 42,
+            "relocalization_sweeps": 2
+          },
+          {
+            "scenario": "hard_held_out_maze_blind_s403",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2212,
+            "slam_xy_rmse_cm": 21.423,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s403",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2989,
+            "slam_xy_rmse_cm": 32.735,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s403",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2511,
+            "slam_xy_rmse_cm": 15.616,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s403",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2624,
+            "slam_xy_rmse_cm": 24.667,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          }
+        ]
+      },
+      "tuned_h7": {
+        "summary": {
+          "n_scenarios": 12,
+          "goal_completion_rate": 0.4167,
+          "mean_true_goal_dist_m": 0.4335,
+          "mean_time_to_goal_s": 21.752,
+          "mean_slam_xy_rmse_cm": 17.644,
+          "mean_slam_yaw_rmse_deg": 6.326,
+          "mean_eskf_xy_rmse_cm": 18.432,
+          "total_tactile_tp_obstacles": 17,
+          "total_phantom_obstacles": 1,
+          "total_repeat_static_hits": 89,
+          "total_relocalization_sweeps": 7,
+          "composite_score": -393.394
+        },
+        "episodes": [
+          {
+            "scenario": "hard_held_out_maze_blind_s401",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2659,
+            "slam_xy_rmse_cm": 21.79,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 1,
+            "repeat_static_hits": 8,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s401",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2133,
+            "slam_xy_rmse_cm": 14.859,
+            "tactile_true_positive_obstacles": 1,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 1
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s401",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1897,
+            "slam_xy_rmse_cm": 12.932,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s401",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.4853,
+            "slam_xy_rmse_cm": 26.744,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_blind_s402",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2482,
+            "slam_xy_rmse_cm": 21.527,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s402",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2204,
+            "slam_xy_rmse_cm": 21.169,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 0,
+            "relocalization_sweeps": 1
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s402",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.2383,
+            "slam_xy_rmse_cm": 8.049,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 16,
+            "relocalization_sweeps": 1
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s402",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2686,
+            "slam_xy_rmse_cm": 23.613,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_blind_s403",
+            "scenario_kind": "procedural_maze_blind_shortcut",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.1634,
+            "slam_xy_rmse_cm": 15.486,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_maze_attack_s403",
+            "scenario_kind": "procedural_maze_under_attack",
+            "goal_reached_true": true,
+            "true_goal_dist_m": 0.2187,
+            "slam_xy_rmse_cm": 19.447,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 21,
+            "relocalization_sweeps": 2
+          },
+          {
+            "scenario": "hard_held_out_dead_end_trap_s403",
+            "scenario_kind": "procedural_dead_end_trap",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 0.2609,
+            "slam_xy_rmse_cm": 15.367,
+            "tactile_true_positive_obstacles": 2,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 1,
+            "relocalization_sweeps": 0
+          },
+          {
+            "scenario": "hard_held_out_slalom_gauntlet_s403",
+            "scenario_kind": "procedural_slalom_gauntlet",
+            "goal_reached_true": false,
+            "true_goal_dist_m": 1.4296,
+            "slam_xy_rmse_cm": 10.749,
+            "tactile_true_positive_obstacles": 0,
+            "phantom_obstacles_written": 0,
+            "repeat_static_hits": 38,
+            "relocalization_sweeps": 2
+          }
+        ]
+      }
+    }
+  }
+}

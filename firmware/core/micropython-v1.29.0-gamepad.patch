@@ -1,0 +1,86 @@
+diff --git a/ports/esp32/CMakeLists.txt b/ports/esp32/CMakeLists.txt
+--- a/ports/esp32/CMakeLists.txt
++++ b/ports/esp32/CMakeLists.txt
+@@ -59,9 +59,28 @@
+ configure_file(${CMAKE_BINARY_DIR}/sdkconfig.combined.in ${CMAKE_BINARY_DIR}/sdkconfig.combined COPYONLY)
+ set(SDKCONFIG_DEFAULTS ${CMAKE_BINARY_DIR}/sdkconfig.combined)
+ 
++# OpenMBot gamepad: Bluepad32 + BTstack are IDF components kept outside this tree
++# (docs/GAMEPAD.md, build section).
++if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
++    set(OPENMBOT_BLUEPAD32_DIR $ENV{OPENMBOT_BLUEPAD32_DIR})
++    if(NOT EXISTS ${OPENMBOT_BLUEPAD32_DIR}/src/components/bluepad32/CMakeLists.txt)
++        message(FATAL_ERROR "OPENMBOT_GAMEPAD=1 needs OPENMBOT_BLUEPAD32_DIR (Bluepad32 checkout with submodules)")
++    endif()
++    set(ENV{BTSTACK_ROOT} ${OPENMBOT_BLUEPAD32_DIR}/external/btstack)
++    list(APPEND EXTRA_COMPONENT_DIRS ${OPENMBOT_BLUEPAD32_DIR}/src/components)
++    list(APPEND CMAKE_MODULE_PATH $ENV{BTSTACK_ROOT}/port/esp32/components/btstack/cmake)
++endif()
++
+ # Include main IDF cmake file.
+ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+ 
++if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
++    # Registers the BTstack component directory and its CMake helpers (needs project.cmake first).
++    include(BTstack_project)
++    # OpenMBot BTstack configuration (small HCI buffers); same component name, so it overrides the port's.
++    list(APPEND EXTRA_COMPONENT_DIRS $ENV{OPENMBOT_GAMEPAD_COMPONENTS})
++endif()
++
+ # Generate individual dependencies.lock files based on chip target
+ set(LOCKFILE_PATH lockfiles/dependencies.lock.${IDF_TARGET})
+ idf_build_set_property(DEPENDENCIES_LOCK ${LOCKFILE_PATH})
+diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
+--- a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
++++ b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
+@@ -24,6 +24,11 @@
+ if("$ENV{OPENMBOT_CONNECTED}" STREQUAL "1")
+     list(APPEND MICROPY_DEF_BOARD OPENMBOT_CONNECTED=1)
+     list(APPEND SDKCONFIG_DEFAULTS boards/sdkconfig.openmbot-connected)
++    # DualShock 4 over Bluetooth Classic (Bluepad32 on BTstack, docs/GAMEPAD.md). Opt-in:
++    # OPENMBOT_GAMEPAD=1 and OPENMBOT_BLUEPAD32_DIR. MicroPython's own bluetooth stays off.
++    if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
++        list(APPEND SDKCONFIG_DEFAULTS boards/sdkconfig.openmbot-gamepad)
++    endif()
+ else()
+     list(APPEND MICROPY_DEF_BOARD
+         MICROPY_PY_NETWORK=0
+diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
+--- a/ports/esp32/esp32_common.cmake
++++ b/ports/esp32/esp32_common.cmake
+@@ -203,6 +203,10 @@
+         esp_driver_touch_sens)
+ endif()
+ 
++if("$ENV{OPENMBOT_GAMEPAD}" STREQUAL "1")
++    list(APPEND IDF_COMPONENTS bluepad32 btstack)
++endif()
++
+ # Provide the default LD fragment if not set
+ if (MICROPY_USER_LDFRAGMENTS)
+     set(MICROPY_LDFRAGMENTS ${MICROPY_USER_LDFRAGMENTS})
+diff --git a/ports/esp32/boards/sdkconfig.openmbot-gamepad b/ports/esp32/boards/sdkconfig.openmbot-gamepad
+new file mode 100644
+--- /dev/null
++++ b/ports/esp32/boards/sdkconfig.openmbot-gamepad
+@@ -0,0 +1,20 @@
++# Bluetooth Classic HID host for the DualShock 4 (Bluepad32 on BTstack, docs/GAMEPAD.md).
++# BTstack is the only host stack: the controller is exposed through VHCI, Bluedroid and NimBLE are off.
++CONFIG_BT_ENABLED=y
++CONFIG_BT_CONTROLLER_ONLY=y
++CONFIG_BTDM_CTRL_MODE_BTDM=y
++CONFIG_BTDM_CTRL_BLE_MAX_CONN=1
++CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN=2
++CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN=0
++CONFIG_BTDM_CTRL_AUTO_LATENCY=y
++CONFIG_BTDM_CTRL_MODEM_SLEEP=n
++CONFIG_BTDM_CTRL_PINNED_TO_CORE_0=y
++CONFIG_BTSTACK_AUDIO=n
++# Wi-Fi + Bluetooth share the 2.4 GHz radio: software coexistence arbitrates in time.
++CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
++CONFIG_BLUEPAD32_PLATFORM_CUSTOM=y
++CONFIG_BLUEPAD32_MAX_DEVICES=1
++CONFIG_BLUEPAD32_MAX_ALLOWLIST=2
++CONFIG_BLUEPAD32_USB_CONSOLE_ENABLE=n
++CONFIG_BLUEPAD32_LOG_LEVEL_ERROR=y
++CONFIG_BLUEPAD32_ENABLE_BLE_BY_DEFAULT=n

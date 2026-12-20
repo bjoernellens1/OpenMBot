@@ -1,0 +1,970 @@
+{
+  "mujoco": "3.14.0",
+  "scope": "Native 600 mm hollow sphere. Zero initial angular and linear velocity, no push and noise-free simulated IMU readings.",
+  "method": "Call ball_push_recovery.replay_push with static_roll_deg, dt, ball_properties, duration and a zero force. The stock duty limit is 23%. Record support throughout the run, at least two terminal seconds of quiet, and at most 0.10 m displacement for a passing case.",
+  "training": "A native rollout search increased the release angle, then refined the launch for side-specific motor response. The scenarios below use a separate set of contact and timestep combinations. The final four cases screen the same policy from an exact 5 degree static release.",
+  "cases": [
+    {
+      "static_roll_deg": -2.8,
+      "dt": 0.001,
+      "ball_properties": {
+        "mass_kg": 1.415,
+        "tire_friction": 0.692,
+        "contact_time_s": 0.07
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.534999999998492,
+        "max_drift_m": 0.09031722587854843,
+        "final_heading_deg": 0.9368517857096446,
+        "peak_tilt_departure_deg": 3.156622385810018,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -2.8,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.6600000000000001
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 2.8,
+      "dt": 0.001,
+      "ball_properties": {
+        "mass_kg": 1.415,
+        "tire_friction": 0.692,
+        "contact_time_s": 0.07
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.93599999999827,
+        "max_drift_m": 0.08470476362080447,
+        "final_heading_deg": -0.14315484587697708,
+        "peak_tilt_departure_deg": 2.8151280725182457,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          2.8,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.08
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -2.9,
+      "dt": 0.001,
+      "ball_properties": {
+        "mass_kg": 1.415,
+        "tire_friction": 0.692,
+        "contact_time_s": 0.07
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.891999999998294,
+        "max_drift_m": 0.09345259722711467,
+        "final_heading_deg": 0.2376530476052849,
+        "peak_tilt_departure_deg": 2.915751422412973,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -2.9,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.06
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 2.9,
+      "dt": 0.001,
+      "ball_properties": {
+        "mass_kg": 1.415,
+        "tire_friction": 0.692,
+        "contact_time_s": 0.07
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.478999999998523,
+        "max_drift_m": 0.12302312859803759,
+        "final_heading_deg": -0.5195722252818386,
+        "peak_tilt_departure_deg": 3.008756972733872,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          2.9,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          0.9400000000000001
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -3.0,
+      "dt": 0.001,
+      "ball_properties": {
+        "mass_kg": 1.415,
+        "tire_friction": 0.692,
+        "contact_time_s": 0.07
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.251999999998649,
+        "max_drift_m": 0.12711147845581777,
+        "final_heading_deg": 0.2973896155830723,
+        "peak_tilt_departure_deg": 3.1663142773111086,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -3.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          0.88
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 3.0,
+      "dt": 0.001,
+      "ball_properties": {
+        "mass_kg": 1.415,
+        "tire_friction": 0.692,
+        "contact_time_s": 0.07
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.526999999998496,
+        "max_drift_m": 0.10602531454593524,
+        "final_heading_deg": -0.7862305263085902,
+        "peak_tilt_departure_deg": 3.0173271707228606,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          3.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.12
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -2.8,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.457,
+        "ground_friction": 0.683,
+        "contact_damping_ratio": 0.39
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 11.40299999999912,
+        "max_drift_m": 0.08855530529485611,
+        "final_heading_deg": 0.6641475194906367,
+        "peak_tilt_departure_deg": 3.050667968426124,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -2.8,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.74
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 2.8,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.457,
+        "ground_friction": 0.683,
+        "contact_damping_ratio": 0.39
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 11.9799999999988,
+        "max_drift_m": 0.08198327594100369,
+        "final_heading_deg": 0.1793994835730649,
+        "peak_tilt_departure_deg": 2.81534234064568,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          2.8,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.06
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -2.9,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.457,
+        "ground_friction": 0.683,
+        "contact_damping_ratio": 0.39
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 13.281999999998078,
+        "max_drift_m": 0.08727619592660718,
+        "final_heading_deg": -0.07250500960795497,
+        "peak_tilt_departure_deg": 2.915848978444404,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -2.9,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.04
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 2.9,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.457,
+        "ground_friction": 0.683,
+        "contact_damping_ratio": 0.39
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 11.529999999999049,
+        "max_drift_m": 0.09494535979332612,
+        "final_heading_deg": -0.8058062526583483,
+        "peak_tilt_departure_deg": 3.161145379873745,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          2.9,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.82
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -3.0,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.457,
+        "ground_friction": 0.683,
+        "contact_damping_ratio": 0.39
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.659999999998423,
+        "max_drift_m": 0.10567104322892353,
+        "final_heading_deg": 0.6095365977685773,
+        "peak_tilt_departure_deg": 3.0567201048865016,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -3.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.02
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 3.0,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.457,
+        "ground_friction": 0.683,
+        "contact_damping_ratio": 0.39
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.548999999998484,
+        "max_drift_m": 0.09321942328497883,
+        "final_heading_deg": -0.46855309271538814,
+        "peak_tilt_departure_deg": 3.017575341027271,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          3.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.16
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -2.8,
+      "dt": 0.00025,
+      "ball_properties": {
+        "mass_kg": 1.483,
+        "tire_friction": 0.724,
+        "contact_time_s": 0.078
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 13.472999999997972,
+        "max_drift_m": 0.08557785668478383,
+        "final_heading_deg": 0.07943371976719299,
+        "peak_tilt_departure_deg": 2.8177559058041943,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -2.8,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.06
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 2.8,
+      "dt": 0.00025,
+      "ball_properties": {
+        "mass_kg": 1.483,
+        "tire_friction": 0.724,
+        "contact_time_s": 0.078
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.131999999998715,
+        "max_drift_m": 0.08037080869585132,
+        "final_heading_deg": -0.3019418396455704,
+        "peak_tilt_departure_deg": 2.8158528524922826,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          2.8,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.06
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -2.9,
+      "dt": 0.00025,
+      "ball_properties": {
+        "mass_kg": 1.483,
+        "tire_friction": 0.724,
+        "contact_time_s": 0.078
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 13.826999999997776,
+        "max_drift_m": 0.08150853084860891,
+        "final_heading_deg": 0.21330955087795586,
+        "peak_tilt_departure_deg": 2.916164993658568,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -2.9,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.06
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 2.9,
+      "dt": 0.00025,
+      "ball_properties": {
+        "mass_kg": 1.483,
+        "tire_friction": 0.724,
+        "contact_time_s": 0.078
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 11.289999999999182,
+        "max_drift_m": 0.09817378170359872,
+        "final_heading_deg": -0.5578701140499644,
+        "peak_tilt_departure_deg": 3.114882582025768,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          2.9,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.92
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -3.0,
+      "dt": 0.00025,
+      "ball_properties": {
+        "mass_kg": 1.483,
+        "tire_friction": 0.724,
+        "contact_time_s": 0.078
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.50199999999851,
+        "max_drift_m": 0.10396103931954107,
+        "final_heading_deg": 0.23682837146265442,
+        "peak_tilt_departure_deg": 3.017192440394427,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -3.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.1
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 3.0,
+      "dt": 0.00025,
+      "ball_properties": {
+        "mass_kg": 1.483,
+        "tire_friction": 0.724,
+        "contact_time_s": 0.078
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.842999999998321,
+        "max_drift_m": 0.09074014248916053,
+        "final_heading_deg": -0.6537472727272793,
+        "peak_tilt_departure_deg": 3.0181639584567383,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          3.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.1
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -2.8,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.466,
+        "tire_friction": 0.693,
+        "ground_friction": 0.721,
+        "contact_time_s": 0.075
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 13.141999999998156,
+        "max_drift_m": 0.08964437735539585,
+        "final_heading_deg": 0.5872210185098985,
+        "peak_tilt_departure_deg": 2.8581329274951592,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -2.8,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.02
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 2.8,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.466,
+        "tire_friction": 0.693,
+        "ground_friction": 0.721,
+        "contact_time_s": 0.075
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 11.850999999998871,
+        "max_drift_m": 0.0802234167505281,
+        "final_heading_deg": 0.843794177060863,
+        "peak_tilt_departure_deg": 2.815572860271514,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          2.8,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.04
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -2.9,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.466,
+        "tire_friction": 0.693,
+        "ground_friction": 0.721,
+        "contact_time_s": 0.075
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 13.215999999998115,
+        "max_drift_m": 0.08735468062335736,
+        "final_heading_deg": 0.30936957645394964,
+        "peak_tilt_departure_deg": 2.9160045797370744,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -2.9,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.06
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 2.9,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.466,
+        "tire_friction": 0.693,
+        "ground_friction": 0.721,
+        "contact_time_s": 0.075
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 11.056999999999311,
+        "max_drift_m": 0.09317959342302953,
+        "final_heading_deg": -0.8305382221537758,
+        "peak_tilt_departure_deg": 3.2271919395377604,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          2.9,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.82
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -3.0,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.466,
+        "tire_friction": 0.693,
+        "ground_friction": 0.721,
+        "contact_time_s": 0.075
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 12.452999999998537,
+        "max_drift_m": 0.09973497295427718,
+        "final_heading_deg": 0.2586187494981486,
+        "peak_tilt_departure_deg": 3.017008187066379,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -3.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.1400000000000001
+        ]
+      }
+    },
+    {
+      "static_roll_deg": 3.0,
+      "dt": 0.0005,
+      "ball_properties": {
+        "mass_kg": 1.466,
+        "tire_friction": 0.693,
+        "ground_friction": 0.721,
+        "contact_time_s": 0.075
+      },
+      "duration_s": 30.0,
+      "result": {
+        "reason": "window_complete",
+        "hold_s": 30.0,
+        "terminal_quiet_s": 1.7609999999999169,
+        "max_drift_m": 0.09295072694152642,
+        "final_heading_deg": -0.7397000194257088,
+        "peak_tilt_departure_deg": 3.0178501176957004,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          3.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": [
+          1.18
+        ]
+      }
+    },
+    {
+      "static_roll_deg": -5.0,
+      "dt": 0.001,
+      "ball_properties": {},
+      "duration_s": 8.0,
+      "result": {
+        "reason": "driven_tire_liftoff",
+        "hold_s": 1.614,
+        "terminal_quiet_s": 0.0,
+        "max_drift_m": 0.21341260735551235,
+        "final_heading_deg": -86.80874033553096,
+        "peak_tilt_departure_deg": 47.77521946501769,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -5.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": []
+      }
+    },
+    {
+      "static_roll_deg": -5.0,
+      "dt": 0.0005,
+      "ball_properties": {},
+      "duration_s": 8.0,
+      "result": {
+        "reason": "driven_tire_liftoff",
+        "hold_s": 1.62,
+        "terminal_quiet_s": 0.0,
+        "max_drift_m": 0.21550887113668948,
+        "final_heading_deg": -87.57270205656081,
+        "peak_tilt_departure_deg": 49.00644544085188,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          -5.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": []
+      }
+    },
+    {
+      "static_roll_deg": 5.0,
+      "dt": 0.001,
+      "ball_properties": {},
+      "duration_s": 8.0,
+      "result": {
+        "reason": "driven_tire_liftoff",
+        "hold_s": 1.68,
+        "terminal_quiet_s": 0.0,
+        "max_drift_m": 0.22504425803363873,
+        "final_heading_deg": 92.61591702281551,
+        "peak_tilt_departure_deg": 49.65980890041534,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          5.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": []
+      }
+    },
+    {
+      "static_roll_deg": 5.0,
+      "dt": 0.0005,
+      "ball_properties": {},
+      "duration_s": 8.0,
+      "result": {
+        "reason": "driven_tire_liftoff",
+        "hold_s": 1.681,
+        "terminal_quiet_s": 0.0,
+        "max_drift_m": 0.22525698387056586,
+        "final_heading_deg": 92.55153334596537,
+        "peak_tilt_departure_deg": 50.51829521963575,
+        "max_applied_duty": 0.23,
+        "start_tilt_deg": [
+          5.0,
+          0.0
+        ],
+        "initial_inward_roll_rate_deg_s": 0.0,
+        "initial_yaw_rate_deg_s": 0.0,
+        "push_force_xy_n": [
+          0.0,
+          0.0
+        ],
+        "recovery_starts_s": [
+          0.0
+        ],
+        "stop_handoffs_s": []
+      }
+    }
+  ]
+}

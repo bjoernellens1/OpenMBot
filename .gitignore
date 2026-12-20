@@ -10,3 +10,6 @@ dist/
 /backup/
 /extract/
 *.bin
+
+/scripts/studio/node_modules/
+/scripts/web_static/studio/assets/

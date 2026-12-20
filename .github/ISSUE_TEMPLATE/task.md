@@ -1,16 +1,12 @@
 ---
 name: Bounded engineering task
-about: A concrete improvement within the active gate
+about: A concrete improvement supporting the active goal
 title: ''
 labels: ''
 ---
 
-**Gate / linked issue:**
+**Goal / linked milestone:**
 
-**Goal:**
+**Done when:**
 
-**Non-goals:**
-
-**Acceptance test:**
-
-**Evidence / constraints:**
+**Constraints or non-goals (if needed):**

@@ -1,17 +1,12 @@
 # Agent instructions
 
-Read ROADMAP.md, CONTRIBUTING.md and docs/ARCHITECTURE.md. ROADMAP.md is the sole active plan; GitHub issues are the execution queue.
+**Deliver working increments, integrate promptly, and stop at acceptance.** Read the relevant part of [ROADMAP.md](ROADMAP.md), [CONTRIBUTING.md](CONTRIBUTING.md) and the affected contract. Do not reread unrelated evidence or create parallel plans.
 
-For every task:
-1. Identify the gate, issue, acceptance test and non-goals. Do not broaden scope.
-2. Inspect code, tests and cleared donor implementations before writing new code.
-3. Build the smallest working vertical slice. Keep main runnable. No empty crates, speculative interfaces or duplicate production paths.
-4. Test behavior and report actual commands/results. Hardware claims require physical evidence; never fabricate or conceal failures.
-5. Review the diff for unused code, unnecessary dependencies, repetition and complexity. Remove replaced code after parity; update affected diagrams/contracts.
-6. Stop at acceptance. Record blockers, tradeoffs and the next bounded action. Do not create competing plans.
+1. Choose one useful outcome from the active gate. Inspect existing code and reuse qualified evidence. Implement the smallest complete vertical slice.
+2. Run targeted tests and a relevant demo; report actual results. Keep the required main CI green. Run expensive firmware, emulator and hardware suites only for affected boundaries, a new integrated candidate or release.
+3. Review the diff for unnecessary code, dependencies and interfaces. Open one reviewable PR per functional increment, not per witness. Land ready work before adding features to it. Do not grow dependent PR chains; at most two substantive open implementation PRs/workstreams, with a temporary integration effort to drain existing work.
+4. Stop when acceptance passes. Link existing test runs and backup records instead of repeating them; repeat only for changed inputs, a credible regression, or a release requirement. Do not invent extra acceptance gates or optimize speculative bottlenecks.
 
-Do not optimize without a baseline and profile unless correctness, safety or a demonstrated resource bound requires it. Native feasibility has a three-day cap and explicit fallback.
+Use one qualified primary dependency stack; keep fallbacks recorded, not in every test matrix. Keep [SECURITY.md](SECURITY.md) safeguards at the affected boundary: supervised physical motion, independent expiry, disarmed recovery, verified local backup/recovery before first destructive layout change. Do not imply simulation is hardware proof or expose vendor firmware, secrets or device identifiers. A safety limitation can restrict a capability without blocking unrelated work or an explicitly software-only preview.
 
-Do not import private donor code/assets, distribute firmware images, expose credentials/device identifiers, operate motors or flash hardware outside authorized, qualified procedures. Never treat simulation as hardware qualification. No false milestone completion.
-
-Use short-lived branches, linked issues and small PRs; no direct pushes after bootstrap. Tests and evidence precede merge.
+Use PRs with the required Host tests check; no force pushes or bypassing main protection. See [CONTRIBUTING.md](CONTRIBUTING.md) for risk-based validation and integration rules.
