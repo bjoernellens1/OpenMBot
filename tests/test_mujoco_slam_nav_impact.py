@@ -11,9 +11,12 @@ from dataclasses import replace
 
 from sim.mujoco.slam_nav_impact import (
     SlamNavTuningConfig,
+    default_hard_held_out_scenarios,
+    default_hard_train_scenarios,
     default_held_out_scenarios,
     default_train_scenarios,
     evaluate_configs_parallel,
+    generate_procedural_hard_scenarios,
     run_slam_nav_episode,
     score_episode_suite,
     tuned_h7_config,
@@ -89,3 +92,29 @@ def test_normal_guided_escape_and_look_where_you_bumped_run_cleanly():
     res = run_slam_nav_episode(replace(held_sc[4], duration_s=8.0), cfg)
     assert res["slam_neff"] >= 2.0
     assert res["physical_static_hits"] >= 1
+
+
+def test_tuned_h7_sustained_push_produces_zero_phantom_walls():
+    """Heavy slow lateral sustained push triggers uncertainty inflation with 0 phantom walls."""
+    sc = default_held_out_scenarios()[5]  # heldout_sustained_push_right
+    res = run_slam_nav_episode(sc, tuned_h7_config())
+    assert res["physical_external_hits"] >= 1
+    assert res["phantom_obstacles_written"] == 0
+    assert res["goal_reached_true"] is True
+
+
+def test_procedural_hard_maze_generator_and_zero_phantom_attack():
+    """Seeded procedural hard mazes have disjoint splits and 0 phantom walls under combined maze+attack stress."""
+    tr = default_hard_train_scenarios()
+    ho = default_hard_held_out_scenarios()
+    assert len(tr) == 12
+    assert len(ho) == 12
+    assert {s.seed for s in tr}.isdisjoint({s.seed for s in ho})
+    assert {s.name for s in tr}.isdisjoint({s.name for s in ho})
+    # Determinism check
+    assert generate_procedural_hard_scenarios((401,), split="hard_held_out") == ho[:4]
+    # Run one held-out procedural maze under attack (curb + baffle + external strike/push + brake/audio distractors)
+    attack_sc = ho[1]
+    res = run_slam_nav_episode(attack_sc, tuned_h7_config(particles=32))
+    assert res["phantom_obstacles_written"] == 0
+    assert res["slam_neff"] >= 2.0

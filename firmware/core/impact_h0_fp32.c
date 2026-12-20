@@ -1520,6 +1520,7 @@ bool impact_h04_estimate_ex(
     float cmd_step_w = 0.0f;
     float cmd_step_v_s = 0.0f;
     float cmd_step_w_s = 0.0f;
+    float cmd_v_delta_s = 0.0f;
     if (enc_valid != 0u) {
         float cv_min = ring_at(state, c_lo)->cmd_v_mps;
         float cv_max = cv_min;
@@ -1552,6 +1553,14 @@ bool impact_h04_estimate_ex(
         }
         cmd_step_v_s = csv_max - csv_min;
         cmd_step_w_s = csw_max - csw_min;
+        float cv_ip_sum = 0.0f;
+        uint16_t cv_ip_cnt = 0u;
+        for (uint16_t k = onset_idx; k <= post_end; ++k) {
+            cv_ip_sum += ring_at(state, k)->cmd_v_mps;
+            cv_ip_cnt++;
+        }
+        float cmd_v_post = (cv_ip_cnt > 0u) ? (cv_ip_sum / (float)cv_ip_cnt) : cmd_v_pre;
+        cmd_v_delta_s = cmd_v_post - cmd_v_pre;
     }
 
     float v_pre_vec[3] = {v_pre, 0.0f, 0.0f};
@@ -1855,6 +1864,50 @@ bool impact_h04_estimate_ex(
         if (out->hypothesis_probs[c] > best_hp) {
             best_hp = out->hypothesis_probs[c];
             top_hyp = c;
+        }
+    }
+
+    /* Commanded-braking / acceleration residual guard (mirrors impact_h0_variants.py):
+     * Rejects small longitudinal motor-torque transients aligned with an abrupt cmd_v step. */
+    if (is_contact && enc_valid != 0u) {
+        const float *j_chk = use_sust_branch ? J_sust : J;
+        float j_chk_mag = vec3_norm(j_chk);
+        if (cmd_step_v_s >= 0.15f
+            && (cmd_v_delta_s * j_chk[0] > 0.0f)
+            && j_chk_mag < 0.70f * mass * cmd_step_v_s
+            && fabsf(j_chk[1]) < 0.04f) {
+            is_contact = false;
+            top_hyp = (uint8_t)IMPACT_HYP_INTERNAL_DISTURBANCE;
+        }
+    }
+
+    /* Non-holonomic Newtonian passivity guard on flat ground (mirrors impact_h0_variants.py):
+     * A stationary obstacle cannot inject net linear kinetic energy via a lateral shove
+     * exceeding rotational-swing + friction bounds, nor push the chassis faster along its
+     * own travel direction. Prevents phantom walls from external lateral/rear pushes. */
+    if (is_contact && top_hyp == (uint8_t)IMPACT_HYP_STATIONARY_OBSTACLE && enc_valid != 0u) {
+        float up_x_sum = 0.0f;
+        float up_y_sum = 0.0f;
+        for (uint16_t k = 0; k < pre_count; ++k) {
+            up_x_sum += ring_at(state, k)->up[0];
+            up_y_sum += ring_at(state, k)->up[1];
+        }
+        float inv_pre = 1.0f / (float)pre_count;
+        bool flat_ground = (hypotf(up_x_sum * inv_pre, up_y_sum * inv_pre) < 0.20f);
+        if (flat_ground) {
+            const float *j_chk = use_sust_branch ? J_sust : J;
+            float dke_lin = j_chk[0] * v_pre
+                          + 0.5f * vec3_dot(j_chk, j_chk) / fmaxf(mass, 1e-6f);
+            float jy_passive_cap = 0.12f * fabsf(w_pre) + 0.65f * fabsf(j_chk[0]) + 0.045f;
+            bool lat_viol = (fabsf(j_chk[1]) > jy_passive_cap) && (dke_lin > 0.012f);
+            bool along_viol = (((v_pre >= 0.06f && j_chk[0] > 0.065f)
+                             || (v_pre <= -0.06f && j_chk[0] < -0.065f))
+                            && (dke_lin > 0.012f));
+            if (lat_viol || along_viol) {
+                top_hyp = (use_sust_branch || pulse_ms_sust >= 35.0f)
+                    ? (uint8_t)IMPACT_HYP_SUSTAINED_EXTERNAL_PUSH
+                    : (uint8_t)IMPACT_HYP_MOVING_EXTERNAL_OBJECT;
+            }
         }
     }
 
