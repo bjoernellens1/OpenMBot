@@ -40,39 +40,39 @@
           "/work/impact_h0_fp32_Os.o"
         ],
         "elf": {
-          "text_bytes": 8596,
-          "text_kib": 8.395,
-          "literal_bytes": 620,
-          "literal_kib": 0.605,
-          "code_bytes": 9216,
-          "code_kib": 9.0,
+          "text_bytes": 17694,
+          "text_kib": 17.279,
+          "literal_bytes": 1340,
+          "literal_kib": 1.309,
+          "code_bytes": 19034,
+          "code_kib": 18.588,
           "rodata_bytes": 3996,
           "rodata_kib": 3.902,
           "data_bytes": 0,
           "data_kib": 0.0,
           "bss_bytes": 0,
           "bss_kib": 0.0,
-          "flash_bytes": 13212,
-          "flash_kib": 12.902,
+          "flash_bytes": 23030,
+          "flash_kib": 22.49,
           "ram_static_bytes": 0,
           "ram_static_kib": 0.0,
           "sections": {
             ".bss": 0,
             ".comment": 48,
             ".data": 0,
-            ".literal": 620,
+            ".literal": 1340,
             ".rodata": 3996,
-            ".text": 8596,
+            ".text": 17694,
             ".xt.lit": 8,
-            ".xt.prop": 2952,
+            ".xt.prop": 5544,
             ".xtensa.info": 56
           },
           "berkeley": {
-            "text": 13212,
+            "text": 23030,
             "data": 0,
             "bss": 0,
-            "dec": 13212,
-            "hex": "339c",
+            "dec": 23030,
+            "hex": "59f6",
             "filename": "/work/impact_h0_fp32_Os.o"
           }
         },
@@ -213,6 +213,71 @@
             "bss_zero": true
           }
         }
+      },
+      "virtual_bumper_stub": {
+        "source": "firmware/core/virtual_bumper_logic.h + impact_h0_weights_default.h (compile-check stub)",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-Os",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/work/virtual_bumper_stub.c",
+          "-o",
+          "/work/virtual_bumper_stub_Os.o"
+        ],
+        "elf": {
+          "text_bytes": 759,
+          "text_kib": 0.741,
+          "literal_bytes": 44,
+          "literal_kib": 0.043,
+          "code_bytes": 803,
+          "code_kib": 0.784,
+          "rodata_bytes": 1824,
+          "rodata_kib": 1.781,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 2627,
+          "flash_kib": 2.565,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 44,
+            ".rodata": 1824,
+            ".text": 759,
+            ".xt.lit": 8,
+            ".xt.prop": 408,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 2627,
+            "data": 0,
+            "bss": 0,
+            "dec": 2627,
+            "hex": "a43",
+            "filename": "/work/virtual_bumper_stub_Os.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": 16384,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true,
+            "rodata_within_budget": true
+          }
+        }
       }
     },
     "-O2": {
@@ -235,39 +300,39 @@
           "/work/impact_h0_fp32_O2.o"
         ],
         "elf": {
-          "text_bytes": 11172,
-          "text_kib": 10.91,
-          "literal_bytes": 832,
-          "literal_kib": 0.812,
-          "code_bytes": 12004,
-          "code_kib": 11.723,
+          "text_bytes": 22398,
+          "text_kib": 21.873,
+          "literal_bytes": 1732,
+          "literal_kib": 1.691,
+          "code_bytes": 24130,
+          "code_kib": 23.564,
           "rodata_bytes": 3996,
           "rodata_kib": 3.902,
           "data_bytes": 0,
           "data_kib": 0.0,
           "bss_bytes": 0,
           "bss_kib": 0.0,
-          "flash_bytes": 16000,
-          "flash_kib": 15.625,
+          "flash_bytes": 28126,
+          "flash_kib": 27.467,
           "ram_static_bytes": 0,
           "ram_static_kib": 0.0,
           "sections": {
             ".bss": 0,
             ".comment": 48,
             ".data": 0,
-            ".literal": 832,
+            ".literal": 1732,
             ".rodata": 3996,
-            ".text": 11172,
+            ".text": 22398,
             ".xt.lit": 8,
-            ".xt.prop": 3372,
+            ".xt.prop": 6768,
             ".xtensa.info": 56
           },
           "berkeley": {
-            "text": 16000,
+            "text": 28126,
             "data": 0,
             "bss": 0,
-            "dec": 16000,
-            "hex": "3e80",
+            "dec": 28126,
+            "hex": "6dde",
             "filename": "/work/impact_h0_fp32_O2.o"
           }
         },
@@ -408,6 +473,71 @@
             "bss_zero": true
           }
         }
+      },
+      "virtual_bumper_stub": {
+        "source": "firmware/core/virtual_bumper_logic.h + impact_h0_weights_default.h (compile-check stub)",
+        "compile_cmd": [
+          "xtensa-esp32-elf-gcc",
+          "-O2",
+          "-mlongcalls",
+          "-mfix-esp32-psram-cache-issue",
+          "-std=c99",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-I/openmbot/firmware/core",
+          "-I/openmbot/firmware/core/drivers",
+          "-c",
+          "/work/virtual_bumper_stub.c",
+          "-o",
+          "/work/virtual_bumper_stub_O2.o"
+        ],
+        "elf": {
+          "text_bytes": 723,
+          "text_kib": 0.706,
+          "literal_bytes": 108,
+          "literal_kib": 0.105,
+          "code_bytes": 831,
+          "code_kib": 0.812,
+          "rodata_bytes": 1824,
+          "rodata_kib": 1.781,
+          "data_bytes": 0,
+          "data_kib": 0.0,
+          "bss_bytes": 0,
+          "bss_kib": 0.0,
+          "flash_bytes": 2655,
+          "flash_kib": 2.593,
+          "ram_static_bytes": 0,
+          "ram_static_kib": 0.0,
+          "sections": {
+            ".bss": 0,
+            ".comment": 48,
+            ".data": 0,
+            ".literal": 108,
+            ".rodata": 1824,
+            ".text": 723,
+            ".xt.lit": 8,
+            ".xt.prop": 420,
+            ".xtensa.info": 56
+          },
+          "berkeley": {
+            "text": 2655,
+            "data": 0,
+            "bss": 0,
+            "dec": 2655,
+            "hex": "a5f",
+            "filename": "/work/virtual_bumper_stub_O2.o"
+          }
+        },
+        "budget": {
+          "passed": true,
+          "rodata_budget_bytes": 16384,
+          "checks": {
+            "data_zero": true,
+            "bss_zero": true,
+            "rodata_within_budget": true
+          }
+        }
       }
     }
   },
@@ -426,6 +556,26 @@
       "total_state_ram_kib": 5.695,
       "rodata_within_budget": true,
       "state_ram_within_budget": true
+    },
+    "impact_h04_fp32": {
+      "learned_param_bytes": 1812,
+      "cad_surface_table_bytes": 3388,
+      "rigid_body_const_bytes": 136,
+      "streaming_buffer_bytes": 2880,
+      "working_scratch_bytes": 2952,
+      "total_const_rodata_bytes": 5336,
+      "total_const_rodata_kib": 5.211,
+      "total_state_ram_bytes": 5832,
+      "total_state_ram_kib": 5.695,
+      "rodata_within_budget": true,
+      "state_ram_within_budget": true
+    },
+    "virtual_bumper_logic": {
+      "state_struct_bytes": 7200,
+      "state_struct_kib": 7.031,
+      "event_struct_bytes": 72,
+      "event_ring_slots": 8,
+      "esp32_allocation": "psram_single_boot_calloc_zero_internal_dram_arrays"
     },
     "ball_policy_fp32": {
       "working_ram_bytes": 1004,

@@ -45,6 +45,9 @@
 #include "estimation.h"
 #include "imu.h"
 #endif
+#if OPENMBOT_IMPACT_H0
+#include "virtual_bumper.h"
+#endif
 #if OPENMBOT_GAMEPAD
 #include "gamepad.h"
 #endif
@@ -460,6 +463,9 @@ void app_main(void) {
     #endif
     #if OPENMBOT_IMU
     openmbot_imu_start();
+    #endif
+    #if OPENMBOT_IMPACT_H0
+    openmbot_virtual_bumper_start();
     #endif
     #if OPENMBOT_ESTIMATION
     #if OPENMBOT_SLAM
@@ -2022,6 +2028,9 @@ static const mp_rom_map_elem_t core_globals[] = {
     #if OPENMBOT_ESTIMATION
     { MP_ROM_QSTR(MP_QSTR_odometry), MP_ROM_PTR(&openmbot_estimation_odometry_obj) },
     { MP_ROM_QSTR(MP_QSTR_odometry_history), MP_ROM_PTR(&openmbot_estimation_history_obj) },
+    #endif
+    #if OPENMBOT_IMPACT_H0
+    { MP_ROM_QSTR(MP_QSTR_virtual_bumper), MP_ROM_PTR(&openmbot_virtual_bumper_obj) },
     #endif
     #if OPENMBOT_HISTORY
     { MP_ROM_QSTR(MP_QSTR_history_blocks), MP_ROM_PTR(&openmbot_history_blocks_obj) },

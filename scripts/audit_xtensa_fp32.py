@@ -63,6 +63,38 @@ int openmbot_imu_range_audit_probe(int fs_g, uint8_t cfg) {
 }
 """
 
+VIRTUAL_BUMPER_STUB_C = """/* Compile-check & footprint stub for virtual_bumper_logic.h + impact_h0_weights_default.h on Xtensa ESP32 LX6. */
+#include "virtual_bumper_logic.h"
+#include "impact_h0_weights_default.h"
+
+typedef char openmbot_h04_weights_size_check[(sizeof(impact_h04_weights_t) == 1812u) ? 1 : -1];
+
+void openmbot_vb_audit_init(virtual_bumper_state_t *st) {
+    virtual_bumper_init(st, &IMPACT_H04_DEFAULT_MODEL);
+}
+
+bool openmbot_vb_audit_step(
+    virtual_bumper_state_t *st,
+    uint64_t time_us,
+    const impact_h0_sample_t *sample,
+    virtual_bumper_event_t *ev
+) {
+    return virtual_bumper_step(st, time_us, sample, ev);
+}
+
+bool openmbot_vb_audit_footprint(impact_h0_footprint_t *fp) {
+    return impact_h04_get_footprint(&IMPACT_H04_DEFAULT_MODEL, fp);
+}
+
+size_t openmbot_vb_audit_state_bytes(void) {
+    return sizeof(virtual_bumper_state_t);
+}
+
+size_t openmbot_vb_audit_event_bytes(void) {
+    return sizeof(virtual_bumper_event_t);
+}
+"""
+
 
 def _kib(n_bytes: int) -> float:
     return round(n_bytes / 1024.0, 3)
@@ -157,7 +189,7 @@ def check_target_budget(target_name: str, summary: dict[str, Any]) -> dict[str, 
         "bss_zero": summary["bss_bytes"] == 0,
     }
     rodata_budget: int | None = None
-    if target_name == "impact_h0_fp32":
+    if target_name in ("impact_h0_fp32", "virtual_bumper_stub"):
         rodata_budget = IMPACT_H0_BUDGET_RODATA_BYTES
         checks["rodata_within_budget"] = summary["rodata_bytes"] <= rodata_budget
     elif target_name == "ball_policy_fp32":
@@ -228,6 +260,37 @@ def build_compile_plan() -> list[dict[str, Any]]:
     return plan
 
 
+def build_virtual_bumper_compile_plan() -> list[dict[str, Any]]:
+    """Return the Xtensa compile plan for virtual_bumper_logic.h + impact_h0_weights_default.h."""
+    plan: list[dict[str, Any]] = []
+    for opt in OPT_LEVELS:
+        obj = f"/work/virtual_bumper_stub_{opt}.o"
+        cmd = [
+            "xtensa-esp32-elf-gcc",
+            f"-{opt}",
+            *XTENSA_COMMON_FLAGS,
+            "-I/openmbot/firmware/core",
+            "-I/openmbot/firmware/core/drivers",
+            "-c",
+            "/work/virtual_bumper_stub.c",
+            "-o",
+            obj,
+        ]
+        plan.append(
+            {
+                "target": "virtual_bumper_stub",
+                "opt": f"-{opt}",
+                "opt_key": opt,
+                "source_repo": "firmware/core/virtual_bumper_logic.h + impact_h0_weights_default.h (compile-check stub)",
+                "object": obj,
+                "compile_cmd": cmd,
+                "size_sysv_cmd": ["xtensa-esp32-elf-size", "-A", obj],
+                "size_berkeley_cmd": ["xtensa-esp32-elf-size", obj],
+            }
+        )
+    return plan
+
+
 def collect_host_footprints() -> dict[str, Any]:
     """Query exact C99 struct footprints from impact_h0_get_footprint() and ball_policy_fp32."""
     cc = shutil.which("cc") or shutil.which("gcc")
@@ -268,12 +331,28 @@ def collect_host_footprints() -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="openmbot_host_fp_") as tmp:
         tmp_path = pathlib.Path(tmp)
         h0_so = tmp_path / "impact_h0.so"
+        vb_stub_c = tmp_path / "virtual_bumper_stub.c"
+        vb_so = tmp_path / "virtual_bumper.so"
         bp_so = tmp_path / "ball_policy.so"
+        vb_stub_c.write_text(VIRTUAL_BUMPER_STUB_C, encoding="utf-8")
         subprocess.run(
             [
                 cc, "-O2", "-std=c99", "-Wall", "-Wextra", "-Werror",
                 "-shared", "-fPIC", "-I", str(CORE),
                 str(CORE / "impact_h0_fp32.c"), "-o", str(h0_so), "-lm",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        subprocess.run(
+            [
+                cc, "-O2", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                "-shared", "-fPIC", "-I", str(CORE),
+                str(CORE / "impact_h0_fp32.c"),
+                str(vb_stub_c),
+                "-o", str(vb_so), "-lm",
             ],
             check=True,
             capture_output=True,
@@ -306,6 +385,17 @@ def collect_host_footprints() -> dict[str, Any]:
         if not ok:
             raise RuntimeError("impact_h0_get_footprint returned false")
 
+        vb_lib = ctypes.CDLL(str(vb_so))
+        vb_lib.openmbot_vb_audit_footprint.argtypes = [ctypes.POINTER(ImpactH0Footprint)]
+        vb_lib.openmbot_vb_audit_footprint.restype = ctypes.c_bool
+        vb_lib.openmbot_vb_audit_state_bytes.restype = ctypes.c_size_t
+        vb_lib.openmbot_vb_audit_event_bytes.restype = ctypes.c_size_t
+        fp4 = ImpactH0Footprint()
+        if not bool(vb_lib.openmbot_vb_audit_footprint(ctypes.byref(fp4))):
+            raise RuntimeError("impact_h04_get_footprint returned false")
+        vb_state_bytes = int(vb_lib.openmbot_vb_audit_state_bytes())
+        vb_event_bytes = int(vb_lib.openmbot_vb_audit_event_bytes())
+
         bp_lib = ctypes.CDLL(str(bp_so))
         bp_lib.ball_policy_input_dim.argtypes = [ctypes.POINTER(BallPolicyModel)]
         bp_lib.ball_policy_input_dim.restype = ctypes.c_size_t
@@ -335,6 +425,26 @@ def collect_host_footprints() -> dict[str, Any]:
                 "total_state_ram_kib": _kib(int(fp.total_state_ram_bytes)),
                 "rodata_within_budget": int(fp.total_const_rodata_bytes) <= IMPACT_H0_BUDGET_RODATA_BYTES,
                 "state_ram_within_budget": int(fp.total_state_ram_bytes) <= IMPACT_H0_BUDGET_STATE_RAM_BYTES,
+            },
+            "impact_h04_fp32": {
+                "learned_param_bytes": int(fp4.learned_param_bytes),
+                "cad_surface_table_bytes": int(fp4.cad_surface_table_bytes),
+                "rigid_body_const_bytes": int(fp4.rigid_body_const_bytes),
+                "streaming_buffer_bytes": int(fp4.streaming_buffer_bytes),
+                "working_scratch_bytes": int(fp4.working_scratch_bytes),
+                "total_const_rodata_bytes": int(fp4.total_const_rodata_bytes),
+                "total_const_rodata_kib": _kib(int(fp4.total_const_rodata_bytes)),
+                "total_state_ram_bytes": int(fp4.total_state_ram_bytes),
+                "total_state_ram_kib": _kib(int(fp4.total_state_ram_bytes)),
+                "rodata_within_budget": int(fp4.total_const_rodata_bytes) <= IMPACT_H0_BUDGET_RODATA_BYTES,
+                "state_ram_within_budget": int(fp4.total_state_ram_bytes) <= IMPACT_H0_BUDGET_STATE_RAM_BYTES,
+            },
+            "virtual_bumper_logic": {
+                "state_struct_bytes": vb_state_bytes,
+                "state_struct_kib": _kib(vb_state_bytes),
+                "event_struct_bytes": vb_event_bytes,
+                "event_ring_slots": 8,
+                "esp32_allocation": "psram_single_boot_calloc_zero_internal_dram_arrays",
             },
             "ball_policy_fp32": {
                 "working_ram_bytes": bp_ram,
@@ -366,6 +476,7 @@ def run_xtensa_audit(
     """Run (or dry-run) the Xtensa ESP32 LX6 cross-compilation & section size audit."""
     resolved_runtime = _detect_runtime(runtime)
     plan = build_compile_plan()
+    vb_plan = build_virtual_bumper_compile_plan()
 
     if dry_run:
         container_cmd = [
@@ -394,6 +505,7 @@ def run_xtensa_audit(
             "opt_levels": [f"-{o}" for o in OPT_LEVELS],
             "container_command_template": container_cmd,
             "compile_plan": plan,
+            "virtual_bumper_compile_plan": vb_plan,
             "budgets": {
                 "data_bytes_max": 0,
                 "bss_bytes_max": 0,
@@ -407,15 +519,17 @@ def run_xtensa_audit(
     if not shutil.which(resolved_runtime):
         raise RuntimeError(f"Container runtime '{resolved_runtime}' not found on PATH")
 
+    all_steps = plan + vb_plan
     with tempfile.TemporaryDirectory(prefix="openmbot_xtensa_audit_") as tmp:
         work_dir = pathlib.Path(tmp)
         (work_dir / "imu_range_stub.c").write_text(IMU_RANGE_STUB_C, encoding="utf-8")
+        (work_dir / "virtual_bumper_stub.c").write_text(VIRTUAL_BUMPER_STUB_C, encoding="utf-8")
 
         lines = [
             "set -euo pipefail",
             "xtensa-esp32-elf-gcc --version | head -n 1 > /work/gcc_version.txt",
         ]
-        for step in plan:
+        for step in all_steps:
             tag = f"{step['target']}_{step['opt_key']}"
             lines.append(shlex.join(step["compile_cmd"]))
             lines.append(f"{shlex.join(step['size_sysv_cmd'])} > /work/{tag}.sysv.txt")
@@ -455,7 +569,7 @@ def run_xtensa_audit(
         results: dict[str, dict[str, Any]] = {}
         all_passed = True
 
-        for step in plan:
+        for step in all_steps:
             tag = f"{step['target']}_{step['opt_key']}"
             sysv_txt = (work_dir / f"{tag}.sysv.txt").read_text(encoding="utf-8")
             berk_txt = (work_dir / f"{tag}.berkeley.txt").read_text(encoding="utf-8")
@@ -474,11 +588,14 @@ def run_xtensa_audit(
         host_footprints = collect_host_footprints() if include_host_footprints else {"available": False}
         if host_footprints.get("available"):
             h0_fp = host_footprints["impact_h0_fp32"]
+            h04_fp = host_footprints["impact_h04_fp32"]
             bp_fp = host_footprints["ball_policy_fp32"]
             all_passed = (
                 all_passed
                 and h0_fp["rodata_within_budget"]
                 and h0_fp["state_ram_within_budget"]
+                and h04_fp["rodata_within_budget"]
+                and h04_fp["state_ram_within_budget"]
                 and bp_fp["working_ram_within_budget"]
                 and bp_fp["canonical_b5_h5_hid24_phase1"]["within_budget"]
                 and bp_fp["max_b5_h10_hid24_phase1"]["within_budget"]

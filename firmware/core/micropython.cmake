@@ -215,11 +215,13 @@ if("$ENV{OPENMBOT_SLAM}" STREQUAL "1")
     target_include_directories(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/slam)
 endif()
 
-# Opt-in C99 FP32 H0 6D impact estimator kernel (off by default; default build unchanged).
+# Opt-in C99 FP32 H0/H0.4 6D impact estimator kernel & virtual bumper service (off by default; default build unchanged).
 if("$ENV{OPENMBOT_IMPACT_H0}" STREQUAL "1")
     target_compile_definitions(usermod_openmbot_core INTERFACE OPENMBOT_IMPACT_H0=1)
     list(APPEND MICROPY_CPP_DEF_EXTRA OPENMBOT_IMPACT_H0=1)
-    target_sources(usermod_openmbot_core INTERFACE ${CMAKE_CURRENT_LIST_DIR}/impact_h0_fp32.c)
+    target_sources(usermod_openmbot_core INTERFACE
+        ${CMAKE_CURRENT_LIST_DIR}/impact_h0_fp32.c
+        ${CMAKE_CURRENT_LIST_DIR}/virtual_bumper.c)
 endif()
 
 # Opt-in C99 FP32 ball-balance student inference kernel (off by default; default build unchanged).
