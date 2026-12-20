@@ -34,6 +34,46 @@ def test_free_sphere_shares_stock_model_and_initial_support():
     assert bench.trace(np.zeros(2))["support"] == sorted(SUPPORTS)
 
 
+def test_out_of_round_release_uses_a_floor_consistent_rolling_velocity():
+    from scipy.spatial.transform import Rotation
+
+    ball = Ball(diameter_mm=600, axis_scale=(1.03, 1., 1/1.03))
+    bench = Trial(ball, ball_phase_deg=(21., 56., 123.))
+    assert bench.geometry()["valid"]
+    assert bench.model.geom("ball").type[0] == mujoco.mjtGeom.mjGEOM_ELLIPSOID
+    requested = (.024, -.012)
+    bench.reset(ball_velocity_xy=requested)
+    rate = bench.model.joint("sphere_free").dofadr[0]
+    velocity = bench.data.qvel[rate:rate+3]
+    attitude = Rotation.from_quat(bench.data.qpos[bench.ball_qpos+3:bench.ball_qpos+7], scalar_first=True)
+    omega = attitude.apply(bench.data.qvel[rate+3:rate+6])
+    assert velocity[:2] == pytest.approx(requested)
+    np.testing.assert_allclose(velocity + np.cross(omega, bench.floor_arm(attitude)), 0., atol=1e-12)
+    bench.reset()
+    np.testing.assert_array_equal(bench.data.qvel, 0.)
+
+
+def test_preloaded_placement_preserves_lean_phase_and_rolling_velocity():
+    from sim.mujoco.ball_controls import preload_placement, support_signature
+
+    ball = replace(INFLATABLE, axis_scale=(1.03, 1., 1/1.03))
+    bench = Trial(ball, dt=.0005, ball_phase_deg=(21., 56., 123.))
+    bench.reset(roll_deg=-1., pitch_deg=-.33, ball_velocity_xy=(.024, -.012))
+    pose = bench.data.qpos.copy()
+    velocity = bench.data.qvel.copy()
+    before = support_signature(bench, np.zeros(6))
+    assert before != 7
+    report = preload_placement(bench)
+    assert report["fit_found"]
+    assert report["as_placed_support"] == before
+    assert report["release_support"] == 7
+    assert min(report["release_loads_n"]) > .1
+    for start in (bench.base_qpos, bench.ball_qpos):
+        np.testing.assert_array_equal(bench.data.qpos[start+3:start+7], pose[start+3:start+7])
+    np.testing.assert_array_equal(bench.data.qvel, velocity)
+    np.testing.assert_array_equal(bench.data.qpos[bench.wheel_angles], pose[bench.wheel_angles])
+
+
 def test_motor_pulse_sphere_motion_and_reset_reproduce(tmp_path):
     bench = Trial(Ball())
     request = np.array((.23, .23))
@@ -56,6 +96,31 @@ def test_inflatable_contact_increases_compression_and_rebound():
         "loaded_floor_contact_compression_m"] + .0003
     assert inflatable_result["loaded_two_tyre_support_s"] == pytest.approx(.7)
     assert not inflatable_result["loaded_chassis_contact"]
+
+
+def test_gym_ball_rib_grip_follows_the_ball_frame():
+    from scipy.spatial.transform import Rotation
+
+    from sim.mujoco.ball_ribs import GYM_BALL_RINGS, RibbedGrip
+
+    trial = Trial(INFLATABLE)
+    model = trial.model
+    floor_pair = np.flatnonzero(
+        (model.pair_geom1 == trial.floor) | (model.pair_geom2 == trial.floor)
+    ).item()
+    initial = model.pair_friction[floor_pair].copy()
+    grip = RibbedGrip(trial, .15)
+
+    grip.update()
+    np.testing.assert_allclose(model.pair_friction[floor_pair, :2], initial[:2] * 1.15)
+    trial.data.qpos[trial.ball_qpos+3:trial.ball_qpos+7] = Rotation.from_euler(
+        "x", np.pi / (2 * GYM_BALL_RINGS)
+    ).as_quat(scalar_first=True)
+    mujoco.mj_forward(model, trial.data)
+    grip.update()
+    grip.update()
+    np.testing.assert_allclose(model.pair_friction[floor_pair, :2], initial[:2] * .85)
+    np.testing.assert_array_equal(model.pair_friction[floor_pair, 2:], initial[2:])
 
 
 def test_tire_collision_resolution_preserves_dimensions_and_support():

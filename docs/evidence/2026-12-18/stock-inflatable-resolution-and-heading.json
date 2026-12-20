@@ -1,0 +1,914 @@
+{
+  "scope": "Native MuJoCo collision-resolution checks and stop-only heading diagnostics with fixed stock motor dynamics.",
+  "cold_starts": {
+    "384 segments, 0.001 s": {
+      "supported": 6,
+      "tested": 6,
+      "terminal_quiet_at_least_two_seconds": 4,
+      "mean_terminal_quiet_s": 5.330166666666518,
+      "worst_drift_m": 0.026723987940729107,
+      "terminal_quiet_s_by_case": {
+        "firm-lower-grip-1": 9.794000000000011,
+        "firm-lower-grip-2": 1.885999999999903,
+        "medium-grip-1": 11.218999999999221,
+        "medium-grip-2": 3.3929999999997373,
+        "soft-higher-grip-1": 5.6890000000002345,
+        "soft-higher-grip-2": 0.0
+      }
+    },
+    "384 segments, 0.0005 s": {
+      "supported": 6,
+      "tested": 6,
+      "terminal_quiet_at_least_two_seconds": 2,
+      "mean_terminal_quiet_s": 3.0744999999999796,
+      "worst_drift_m": 0.026063317004811726,
+      "terminal_quiet_s_by_case": {
+        "firm-lower-grip-1": 9.803000000000006,
+        "firm-lower-grip-2": 1.8269999999999096,
+        "medium-grip-1": 4.914999999999976,
+        "medium-grip-2": 1.1449999999999847,
+        "soft-higher-grip-1": 0.7570000000000006,
+        "soft-higher-grip-2": 0.0
+      }
+    },
+    "768 segments, 0.001 s": {
+      "supported": 6,
+      "tested": 6,
+      "terminal_quiet_at_least_two_seconds": 2,
+      "mean_terminal_quiet_s": 4.525833333332928,
+      "worst_drift_m": 0.027147071127876673,
+      "terminal_quiet_s_by_case": {
+        "firm-lower-grip-1": 9.800000000000008,
+        "firm-lower-grip-2": 1.8219999999999101,
+        "medium-grip-1": 14.023999999997667,
+        "medium-grip-2": 1.1479999999999844,
+        "soft-higher-grip-1": 0.36100000000000027,
+        "soft-higher-grip-2": 0.0
+      }
+    },
+    "768 segments, 0.0005 s": {
+      "supported": 6,
+      "tested": 6,
+      "terminal_quiet_at_least_two_seconds": 5,
+      "mean_terminal_quiet_s": 7.457666666666168,
+      "worst_drift_m": 0.025967313360227062,
+      "terminal_quiet_s_by_case": {
+        "firm-lower-grip-1": 12.832999999998327,
+        "firm-lower-grip-2": 5.574000000000196,
+        "medium-grip-1": 13.98199999999769,
+        "medium-grip-2": 5.777000000000264,
+        "soft-higher-grip-1": 6.580000000000532,
+        "soft-higher-grip-2": 0.0
+      }
+    },
+    "1536 segments, 0.001 s": {
+      "supported": 6,
+      "tested": 6,
+      "terminal_quiet_at_least_two_seconds": 4,
+      "mean_terminal_quiet_s": 6.774333333332697,
+      "worst_drift_m": 0.024706492174166286,
+      "terminal_quiet_s_by_case": {
+        "firm-lower-grip-1": 13.200999999998123,
+        "firm-lower-grip-2": 1.8979999999999018,
+        "medium-grip-1": 14.022999999997667,
+        "medium-grip-2": 5.803000000000273,
+        "soft-higher-grip-1": 5.639000000000218,
+        "soft-higher-grip-2": 0.08200000000000006
+      }
+    }
+  },
+  "cold_start_conditions": "Six original material holdouts, 30 seconds from the matched mesh-specific experimental equilibrium, 0.44 degree roll and -0.33 degree pitch, seeded IMU noise, and the same 0.17 N push at eight seconds.",
+  "fresh_course": {
+    "seed": 728451,
+    "command": "PYTHONPATH=. python docs/evidence/2026-12-18/replay_domain_resolution.py --out ./resolution-course",
+    "cases": [
+      {
+        "case": "firm-lower-grip-1",
+        "contact_profile": "firm-lower-grip",
+        "ball": {
+          "diameter_mm": 551,
+          "mass_kg": 1.1123,
+          "inertia_factor": 0.65389,
+          "tire_friction": 0.57904,
+          "caster_friction": 0.33801,
+          "ground_friction": 0.54905,
+          "contact_time_s": 0.06473,
+          "contact_damping_ratio": 0.38748
+        },
+        "route_seed": 1945832614,
+        "noise_seed": 1401125856,
+        "push_seed": 1976346073,
+        "motor_scale": 1.0224,
+        "course": {
+          "turns": 2,
+          "pause_seconds": 20.0,
+          "pause_every": 1,
+          "hold_seconds": 45.0
+        }
+      },
+      {
+        "case": "firm-lower-grip-2",
+        "contact_profile": "firm-lower-grip",
+        "ball": {
+          "diameter_mm": 674,
+          "mass_kg": 1.5796,
+          "inertia_factor": 0.66168,
+          "tire_friction": 0.56907,
+          "caster_friction": 0.34434,
+          "ground_friction": 0.63081,
+          "contact_time_s": 0.07036,
+          "contact_damping_ratio": 0.30994
+        },
+        "route_seed": 932431502,
+        "noise_seed": 1218065380,
+        "push_seed": 684237962,
+        "motor_scale": 1.0029,
+        "course": {
+          "turns": 2,
+          "pause_seconds": 20.0,
+          "pause_every": 1,
+          "hold_seconds": 45.0
+        }
+      },
+      {
+        "case": "medium-grip-1",
+        "contact_profile": "medium-grip",
+        "ball": {
+          "diameter_mm": 532,
+          "mass_kg": 1.0433,
+          "inertia_factor": 0.65753,
+          "tire_friction": 0.69485,
+          "caster_friction": 0.35941,
+          "ground_friction": 0.6294,
+          "contact_time_s": 0.07055,
+          "contact_damping_ratio": 0.36025
+        },
+        "route_seed": 1340548376,
+        "noise_seed": 1667201381,
+        "push_seed": 915491931,
+        "motor_scale": 1.0215,
+        "course": {
+          "turns": 2,
+          "pause_seconds": 20.0,
+          "pause_every": 1,
+          "hold_seconds": 45.0
+        }
+      },
+      {
+        "case": "medium-grip-2",
+        "contact_profile": "medium-grip",
+        "ball": {
+          "diameter_mm": 645,
+          "mass_kg": 1.7507,
+          "inertia_factor": 0.61951,
+          "tire_friction": 0.70107,
+          "caster_friction": 0.41579,
+          "ground_friction": 0.69286,
+          "contact_time_s": 0.07744,
+          "contact_damping_ratio": 0.42632
+        },
+        "route_seed": 1494747484,
+        "noise_seed": 490484793,
+        "push_seed": 166508382,
+        "motor_scale": 0.9899,
+        "course": {
+          "turns": 2,
+          "pause_seconds": 20.0,
+          "pause_every": 1,
+          "hold_seconds": 45.0
+        }
+      },
+      {
+        "case": "soft-higher-grip-1",
+        "contact_profile": "soft-higher-grip",
+        "ball": {
+          "diameter_mm": 535,
+          "mass_kg": 0.9912,
+          "inertia_factor": 0.66562,
+          "tire_friction": 0.7351,
+          "caster_friction": 0.43073,
+          "ground_friction": 0.76405,
+          "contact_time_s": 0.09507,
+          "contact_damping_ratio": 0.42876
+        },
+        "route_seed": 1727237257,
+        "noise_seed": 1030171794,
+        "push_seed": 1799458712,
+        "motor_scale": 0.9777,
+        "course": {
+          "turns": 2,
+          "pause_seconds": 20.0,
+          "pause_every": 1,
+          "hold_seconds": 45.0
+        }
+      },
+      {
+        "case": "soft-higher-grip-2",
+        "contact_profile": "soft-higher-grip",
+        "ball": {
+          "diameter_mm": 658,
+          "mass_kg": 1.598,
+          "inertia_factor": 0.61537,
+          "tire_friction": 0.90685,
+          "caster_friction": 0.40965,
+          "ground_friction": 0.79639,
+          "contact_time_s": 0.09131,
+          "contact_damping_ratio": 0.4183
+        },
+        "route_seed": 1637937738,
+        "noise_seed": 1616652971,
+        "push_seed": 1386622527,
+        "motor_scale": 1.0288,
+        "course": {
+          "turns": 2,
+          "pause_seconds": 20.0,
+          "pause_every": 1,
+          "hold_seconds": 45.0
+        }
+      }
+    ],
+    "results": {
+      "mesh-384-step-0.001": {
+        "complete": 6,
+        "quiet_stops": 8,
+        "scheduled_stops": 12,
+        "worst_stopped_drift_m": 0.04501247778265212,
+        "runs": [
+          {
+            "case": "firm-lower-grip-1",
+            "quiet_s": [
+              0.35700000000000026,
+              2.4669999999998393
+            ],
+            "worst_drift_m": 0.006466002796692609,
+            "final_heading_error_deg": 0.5092130420752454,
+            "signed_forward_m": 1.4387295570312242,
+            "reference_distance_m": 1.4643337953127251,
+            "measured_median_speeds_mps": [
+              0.011949462760823579,
+              0.008773858575042119
+            ]
+          },
+          {
+            "case": "firm-lower-grip-2",
+            "quiet_s": [
+              3.7909999999996935,
+              0.32900000000000024
+            ],
+            "worst_drift_m": 0.017289109144023727,
+            "final_heading_error_deg": 1.361701196534396,
+            "signed_forward_m": 1.7257601355186296,
+            "reference_distance_m": 1.7728829669715864,
+            "measured_median_speeds_mps": [
+              0.012088689691199833,
+              0.008863862565780417
+            ]
+          },
+          {
+            "case": "medium-grip-1",
+            "quiet_s": [
+              3.349999999999742,
+              0.16500000000000012
+            ],
+            "worst_drift_m": 0.015094867526228399,
+            "final_heading_error_deg": -0.3555449473685588,
+            "signed_forward_m": 1.8015637309440486,
+            "reference_distance_m": 1.8110438675899518,
+            "measured_median_speeds_mps": [
+              0.011837841646785401,
+              0.008957288487403573
+            ]
+          },
+          {
+            "case": "medium-grip-2",
+            "quiet_s": [
+              4.425999999999813,
+              11.017999999999333
+            ],
+            "worst_drift_m": 0.0068742660270837835,
+            "final_heading_error_deg": 0.09210943424531592,
+            "signed_forward_m": 1.8371620135397306,
+            "reference_distance_m": 1.8113998718050102,
+            "measured_median_speeds_mps": [
+              0.011980515985700945,
+              0.00924846203463898
+            ]
+          },
+          {
+            "case": "soft-higher-grip-1",
+            "quiet_s": [
+              3.677999999999706,
+              6.281000000000432
+            ],
+            "worst_drift_m": 0.04501247778265212,
+            "final_heading_error_deg": -0.4193299483425559,
+            "signed_forward_m": 1.469538501361542,
+            "reference_distance_m": 1.2919123673424444,
+            "measured_median_speeds_mps": [
+              0.012846566118344676,
+              0.009695269461482275
+            ]
+          },
+          {
+            "case": "soft-higher-grip-2",
+            "quiet_s": [
+              1.3859999999999582,
+              7.257000000000758
+            ],
+            "worst_drift_m": 0.01122776064916236,
+            "final_heading_error_deg": 0.4773133533171148,
+            "signed_forward_m": 1.3127135458269925,
+            "reference_distance_m": 1.250418397324959,
+            "measured_median_speeds_mps": [
+              0.012270778308327117,
+              0.009585526414121713
+            ]
+          }
+        ]
+      },
+      "mesh-768-step-0.0005": {
+        "complete": 6,
+        "quiet_stops": 10,
+        "scheduled_stops": 12,
+        "worst_stopped_drift_m": 0.043726781757366245,
+        "runs": [
+          {
+            "case": "firm-lower-grip-1",
+            "quiet_s": [
+              16.441999999997112,
+              8.618000000000663
+            ],
+            "worst_drift_m": 0.005908521018026756,
+            "final_heading_error_deg": -0.18996356686139393,
+            "signed_forward_m": 1.4221678014689687,
+            "reference_distance_m": 1.4643337953127251,
+            "measured_median_speeds_mps": [
+              0.011795059588566737,
+              0.008687749719108876
+            ]
+          },
+          {
+            "case": "firm-lower-grip-2",
+            "quiet_s": [
+              5.558000000000191,
+              0.3920000000000003
+            ],
+            "worst_drift_m": 0.018376961872449322,
+            "final_heading_error_deg": 0.877161868995219,
+            "signed_forward_m": 1.7198087419216206,
+            "reference_distance_m": 1.7728829669715864,
+            "measured_median_speeds_mps": [
+              0.01195004321895363,
+              0.008923617864366393
+            ]
+          },
+          {
+            "case": "medium-grip-1",
+            "quiet_s": [
+              5.154000000000056,
+              1.1939999999999793
+            ],
+            "worst_drift_m": 0.01397468061130574,
+            "final_heading_error_deg": -0.607682676603801,
+            "signed_forward_m": 1.7957769392233167,
+            "reference_distance_m": 1.8110438675899518,
+            "measured_median_speeds_mps": [
+              0.011763896423162664,
+              0.00903520976034332
+            ]
+          },
+          {
+            "case": "medium-grip-2",
+            "quiet_s": [
+              4.427999999999813,
+              9.595000000000121
+            ],
+            "worst_drift_m": 0.006432665726529045,
+            "final_heading_error_deg": 0.00539649203857806,
+            "signed_forward_m": 1.8237136985427373,
+            "reference_distance_m": 1.8113998718050102,
+            "measured_median_speeds_mps": [
+              0.011964893137728558,
+              0.009134707536727491
+            ]
+          },
+          {
+            "case": "soft-higher-grip-1",
+            "quiet_s": [
+              7.3060000000007745,
+              6.12500000000038
+            ],
+            "worst_drift_m": 0.043726781757366245,
+            "final_heading_error_deg": -0.23034975159964688,
+            "signed_forward_m": 1.4593932513260428,
+            "reference_distance_m": 1.2919123673424444,
+            "measured_median_speeds_mps": [
+              0.012750453424422978,
+              0.00968305867386982
+            ]
+          },
+          {
+            "case": "soft-higher-grip-2",
+            "quiet_s": [
+              3.339999999999743,
+              17.39099999999827
+            ],
+            "worst_drift_m": 0.0103350732029686,
+            "final_heading_error_deg": 0.42763403681544077,
+            "signed_forward_m": 1.3001241570973974,
+            "reference_distance_m": 1.250418397324959,
+            "measured_median_speeds_mps": [
+              0.012133861865418968,
+              0.009513987829936373
+            ]
+          }
+        ]
+      }
+    },
+    "finding": "Both resolutions completed all six courses. The finer solver setting passed ten of twelve stops, versus eight of twelve on the previous setting."
+  },
+  "last_two_second_gate_diagnostics": {
+    "firm-lower-grip-1": {
+      "heading_fail_fraction": 0.0,
+      "yaw_fail_fraction": 0.0,
+      "speed_fail_fraction": 0.0,
+      "any_gate_fail_fraction": 0.0,
+      "average_signed_heading_deg": -0.35284006711960547,
+      "mean_heading_observer_error_deg": 0.03024378115834745,
+      "rms_heading_observer_error_deg": 0.030508472898492615,
+      "rms_yaw_observer_error_deg_s": 0.25854488933447406,
+      "rms_yaw_deg_s": 1.1532694782117414,
+      "rms_roll_deg": 0.005908356567261813,
+      "rms_differential_duty": 0.012631611337084863
+    },
+    "firm-lower-grip-2": {
+      "heading_fail_fraction": 0.0,
+      "yaw_fail_fraction": 0.011,
+      "speed_fail_fraction": 0.0,
+      "any_gate_fail_fraction": 0.011,
+      "average_signed_heading_deg": 0.781501010299148,
+      "mean_heading_observer_error_deg": -0.10924306291418036,
+      "rms_heading_observer_error_deg": 0.10939332683634544,
+      "rms_yaw_observer_error_deg_s": 0.29491228483132875,
+      "rms_yaw_deg_s": 1.5358299392037902,
+      "rms_roll_deg": 0.008152327846576907,
+      "rms_differential_duty": 0.014298363380465879
+    },
+    "medium-grip-1": {
+      "heading_fail_fraction": 0.0,
+      "yaw_fail_fraction": 0.0,
+      "speed_fail_fraction": 0.0,
+      "any_gate_fail_fraction": 0.0,
+      "average_signed_heading_deg": -0.6192726365423574,
+      "mean_heading_observer_error_deg": 0.003024618797479247,
+      "rms_heading_observer_error_deg": 0.007772696147052453,
+      "rms_yaw_observer_error_deg_s": 0.25251319403260153,
+      "rms_yaw_deg_s": 1.2592357796030818,
+      "rms_roll_deg": 0.006764794358793693,
+      "rms_differential_duty": 0.013200972998213586
+    },
+    "medium-grip-2": {
+      "heading_fail_fraction": 0.0,
+      "yaw_fail_fraction": 0.0,
+      "speed_fail_fraction": 0.0,
+      "any_gate_fail_fraction": 0.0,
+      "average_signed_heading_deg": -0.29074669765199745,
+      "mean_heading_observer_error_deg": -0.057151588397212065,
+      "rms_heading_observer_error_deg": 0.05753358855679629,
+      "rms_yaw_observer_error_deg_s": 0.2707480884560862,
+      "rms_yaw_deg_s": 1.4267898753942247,
+      "rms_roll_deg": 0.005542894150347524,
+      "rms_differential_duty": 0.014039356535500692
+    },
+    "soft-higher-grip-1": {
+      "heading_fail_fraction": 0.0,
+      "yaw_fail_fraction": 0.0,
+      "speed_fail_fraction": 0.0,
+      "any_gate_fail_fraction": 0.0,
+      "average_signed_heading_deg": -1.0256498802586749,
+      "mean_heading_observer_error_deg": 0.058293761733252944,
+      "rms_heading_observer_error_deg": 0.0587767009775918,
+      "rms_yaw_observer_error_deg_s": 0.264280356653818,
+      "rms_yaw_deg_s": 1.7533003159902434,
+      "rms_roll_deg": 0.010320861442995079,
+      "rms_differential_duty": 0.012663430327267957
+    },
+    "soft-higher-grip-2": {
+      "heading_fail_fraction": 0.889,
+      "yaw_fail_fraction": 0.2965,
+      "speed_fail_fraction": 0.0,
+      "any_gate_fail_fraction": 0.9365,
+      "average_signed_heading_deg": 5.893190611025115,
+      "mean_heading_observer_error_deg": -0.06322367353192909,
+      "rms_heading_observer_error_deg": 0.06394813800152375,
+      "rms_yaw_observer_error_deg_s": 0.9606793630985209,
+      "rms_yaw_deg_s": 4.0758780577150455,
+      "rms_roll_deg": 0.03130576703953726,
+      "rms_differential_duty": 0.04206956062577142
+    }
+  },
+  "heading_envelope": {
+    "method": "Add bounded proportional or damped heading duty outside a 2.5 degree envelope with lean-dependent authority.",
+    "profiles": {
+      "baseline": [
+        0.0,
+        0.0
+      ],
+      "heading-envelope": [
+        0.22,
+        0.0
+      ],
+      "damped-heading-envelope": [
+        0.22,
+        0.15
+      ]
+    },
+    "training_scores": {
+      "baseline": [
+        9,
+        6,
+        4.254999999999756,
+        -1.6879199912381735
+      ],
+      "heading-envelope": [
+        9,
+        7,
+        5.322000000000112,
+        -1.211544868224676
+      ],
+      "damped-heading-envelope": [
+        9,
+        7,
+        5.485000000000166,
+        -1.7539856968424419
+      ]
+    },
+    "selected_on_training": "damped-heading-envelope",
+    "training": {
+      "baseline, 384 segments, 0.001 s": {
+        "supported": 9,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 6,
+        "mean_terminal_quiet_s": 4.584222222222153,
+        "worst_drift_m": 0.03650340671527305,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 5.484000000000166,
+          "firm-lower-grip-2": 0.3740000000000003,
+          "firm-lower-grip-3": 9.325000000000271,
+          "medium-grip-1": 4.254999999999756,
+          "medium-grip-2": 1.133999999999986,
+          "medium-grip-3": 1.5829999999999365,
+          "soft-higher-grip-1": 5.231000000000082,
+          "soft-higher-grip-2": 10.905999999999395,
+          "soft-higher-grip-3": 2.9659999999997844
+        }
+      },
+      "heading-envelope, 384 segments, 0.001 s": {
+        "supported": 9,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 7,
+        "mean_terminal_quiet_s": 4.592888888889126,
+        "worst_drift_m": 0.03630290880332881,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 8.034000000000987,
+          "firm-lower-grip-2": 0.3040000000000002,
+          "firm-lower-grip-3": 2.54999999999983,
+          "medium-grip-1": 7.033000000000683,
+          "medium-grip-2": 3.851999999999687,
+          "medium-grip-3": 1.5759999999999372,
+          "soft-higher-grip-1": 6.429000000000482,
+          "soft-higher-grip-2": 5.322000000000112,
+          "soft-higher-grip-3": 6.236000000000417
+        }
+      },
+      "damped-heading-envelope, 384 segments, 0.001 s": {
+        "supported": 9,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 7,
+        "mean_terminal_quiet_s": 6.432999999999572,
+        "worst_drift_m": 0.03545609948627414,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 5.485000000000166,
+          "firm-lower-grip-2": 1.55099999999994,
+          "firm-lower-grip-3": 14.74099999999727,
+          "medium-grip-1": 6.950000000000656,
+          "medium-grip-2": 3.614999999999713,
+          "medium-grip-3": 1.2589999999999721,
+          "soft-higher-grip-1": 11.350999999999148,
+          "soft-higher-grip-2": 10.905999999999395,
+          "soft-higher-grip-3": 2.0389999999998865
+        }
+      }
+    },
+    "holdout": {
+      "baseline, 384 segments, 0.001 s": {
+        "supported": 6,
+        "tested": 6,
+        "terminal_quiet_at_least_two_seconds": 4,
+        "mean_terminal_quiet_s": 5.330166666666518,
+        "worst_drift_m": 0.026723987940729107,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 9.794000000000011,
+          "firm-lower-grip-2": 1.885999999999903,
+          "medium-grip-1": 11.218999999999221,
+          "medium-grip-2": 3.3929999999997373,
+          "soft-higher-grip-1": 5.6890000000002345,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "damped-heading-envelope, 384 segments, 0.001 s": {
+        "supported": 6,
+        "tested": 6,
+        "terminal_quiet_at_least_two_seconds": 4,
+        "mean_terminal_quiet_s": 3.9343333333334125,
+        "worst_drift_m": 0.025993625084136843,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 8.755000000000587,
+          "firm-lower-grip-2": 5.414000000000143,
+          "medium-grip-1": 5.019000000000011,
+          "medium-grip-2": 2.7579999999998073,
+          "soft-higher-grip-1": 1.659999999999928,
+          "soft-higher-grip-2": 0.0
+        }
+      }
+    }
+  },
+  "yaw_servo": {
+    "method": "Replace the differential duty with a slow yaw-PD servo during low lean and sustained heading error. Scripted training heading offsets were 0 or \u00b16 degrees.",
+    "profiles": {
+      "baseline": null,
+      "slow-yaw": [
+        0.5,
+        0.15,
+        0.025
+      ],
+      "firm-yaw": [
+        0.8,
+        0.24,
+        0.045
+      ]
+    },
+    "training_scores": {
+      "baseline": [
+        9,
+        7,
+        5.231000000000082,
+        -7.022262371505181
+      ],
+      "slow-yaw": [
+        0,
+        0,
+        0.0,
+        -109.64537111107406
+      ],
+      "firm-yaw": [
+        0,
+        0,
+        0.0,
+        -115.14083955982355
+      ]
+    },
+    "selected_on_training": "baseline",
+    "training": {
+      "baseline, 384 segments, 0.001 s": {
+        "supported": 9,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 7,
+        "mean_terminal_quiet_s": 4.680777777777864,
+        "worst_drift_m": 0.03650340671527305,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 5.484000000000166,
+          "firm-lower-grip-2": 8.69600000000062,
+          "firm-lower-grip-3": 9.433000000000211,
+          "medium-grip-1": 4.254999999999756,
+          "medium-grip-2": 0.7180000000000005,
+          "medium-grip-3": 2.406999999999846,
+          "soft-higher-grip-1": 5.231000000000082,
+          "soft-higher-grip-2": 5.280000000000098,
+          "soft-higher-grip-3": 0.6230000000000004
+        }
+      },
+      "slow-yaw, 384 segments, 0.001 s": {
+        "supported": 0,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 0,
+        "mean_terminal_quiet_s": 0.0,
+        "worst_drift_m": 0.10750077753549446,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 0.0,
+          "firm-lower-grip-2": 0.0,
+          "firm-lower-grip-3": 0.0,
+          "medium-grip-1": 0.0,
+          "medium-grip-2": 0.0,
+          "medium-grip-3": 0.0,
+          "soft-higher-grip-1": 0.0,
+          "soft-higher-grip-2": 0.0,
+          "soft-higher-grip-3": 0.0
+        }
+      },
+      "firm-yaw, 384 segments, 0.001 s": {
+        "supported": 0,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 0,
+        "mean_terminal_quiet_s": 0.0,
+        "worst_drift_m": 0.1213476242149086,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 0.0,
+          "firm-lower-grip-2": 0.0,
+          "firm-lower-grip-3": 0.0,
+          "medium-grip-1": 0.0,
+          "medium-grip-2": 0.0,
+          "medium-grip-3": 0.0,
+          "soft-higher-grip-1": 0.0,
+          "soft-higher-grip-2": 0.0,
+          "soft-higher-grip-3": 0.0
+        }
+      }
+    },
+    "holdout": {
+      "baseline, 384 segments, 0.001 s": {
+        "supported": 6,
+        "tested": 6,
+        "terminal_quiet_at_least_two_seconds": 4,
+        "mean_terminal_quiet_s": 5.330166666666518,
+        "worst_drift_m": 0.026723987940729107,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 9.794000000000011,
+          "firm-lower-grip-2": 1.885999999999903,
+          "medium-grip-1": 11.218999999999221,
+          "medium-grip-2": 3.3929999999997373,
+          "soft-higher-grip-1": 5.6890000000002345,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "baseline, 768 segments, 0.0005 s": {
+        "supported": 6,
+        "tested": 6,
+        "terminal_quiet_at_least_two_seconds": 5,
+        "mean_terminal_quiet_s": 7.457666666666168,
+        "worst_drift_m": 0.025967313360227062,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 12.832999999998327,
+          "firm-lower-grip-2": 5.574000000000196,
+          "medium-grip-1": 13.98199999999769,
+          "medium-grip-2": 5.777000000000264,
+          "soft-higher-grip-1": 6.580000000000532,
+          "soft-higher-grip-2": 0.0
+        }
+      }
+    }
+  },
+  "selective_integral": {
+    "method": "Keep coupled feedback and add bounded integral yaw trim after a sustained 3.75 degree error at low lean. The stronger trained candidate reduced held-out quiet-stop counts.",
+    "profiles": {
+      "baseline": null,
+      "selective-integral": [
+        0.055,
+        0.01
+      ],
+      "selective-stronger-integral": [
+        0.08,
+        0.016
+      ]
+    },
+    "training_scores": {
+      "baseline": [
+        9,
+        7,
+        5.231000000000082,
+        -7.022262371505181
+      ],
+      "selective-integral": [
+        9,
+        5,
+        3.8999999999996815,
+        -7.233251772191933
+      ],
+      "selective-stronger-integral": [
+        9,
+        8,
+        3.903999999999681,
+        -8.171552843223434
+      ]
+    },
+    "selected_on_training": "selective-stronger-integral",
+    "training": {
+      "baseline, 384 segments, 0.001 s": {
+        "supported": 9,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 7,
+        "mean_terminal_quiet_s": 4.680777777777864,
+        "worst_drift_m": 0.03650340671527305,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 5.484000000000166,
+          "firm-lower-grip-2": 8.69600000000062,
+          "firm-lower-grip-3": 9.433000000000211,
+          "medium-grip-1": 4.254999999999756,
+          "medium-grip-2": 0.7180000000000005,
+          "medium-grip-3": 2.406999999999846,
+          "soft-higher-grip-1": 5.231000000000082,
+          "soft-higher-grip-2": 5.280000000000098,
+          "soft-higher-grip-3": 0.6230000000000004
+        }
+      },
+      "selective-integral, 384 segments, 0.001 s": {
+        "supported": 9,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 5,
+        "mean_terminal_quiet_s": 4.054000000000158,
+        "worst_drift_m": 0.03636269697385192,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 5.5720000000001955,
+          "firm-lower-grip-2": 0.2920000000000002,
+          "firm-lower-grip-3": 7.2250000000007475,
+          "medium-grip-1": 3.8999999999996815,
+          "medium-grip-2": 1.1259999999999868,
+          "medium-grip-3": 1.5849999999999362,
+          "soft-higher-grip-1": 9.0910000000004,
+          "soft-higher-grip-2": 6.475000000000497,
+          "soft-higher-grip-3": 1.2199999999999764
+        }
+      },
+      "selective-stronger-integral, 384 segments, 0.001 s": {
+        "supported": 9,
+        "tested": 9,
+        "terminal_quiet_at_least_two_seconds": 8,
+        "mean_terminal_quiet_s": 5.614222222221731,
+        "worst_drift_m": 0.03547135926048143,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 5.481000000000165,
+          "firm-lower-grip-2": 0.3740000000000003,
+          "firm-lower-grip-3": 15.537999999996828,
+          "medium-grip-1": 3.903999999999681,
+          "medium-grip-2": 2.086999999999881,
+          "medium-grip-3": 2.797999999999803,
+          "soft-higher-grip-1": 6.440000000000485,
+          "soft-higher-grip-2": 11.898999999998845,
+          "soft-higher-grip-3": 2.00699999999989
+        }
+      }
+    },
+    "holdout": {
+      "baseline, 384 segments, 0.001 s": {
+        "supported": 6,
+        "tested": 6,
+        "terminal_quiet_at_least_two_seconds": 4,
+        "mean_terminal_quiet_s": 5.330166666666518,
+        "worst_drift_m": 0.026723987940729107,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 9.794000000000011,
+          "firm-lower-grip-2": 1.885999999999903,
+          "medium-grip-1": 11.218999999999221,
+          "medium-grip-2": 3.3929999999997373,
+          "soft-higher-grip-1": 5.6890000000002345,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "baseline, 768 segments, 0.0005 s": {
+        "supported": 6,
+        "tested": 6,
+        "terminal_quiet_at_least_two_seconds": 5,
+        "mean_terminal_quiet_s": 7.457666666666168,
+        "worst_drift_m": 0.025967313360227062,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 12.832999999998327,
+          "firm-lower-grip-2": 5.574000000000196,
+          "medium-grip-1": 13.98199999999769,
+          "medium-grip-2": 5.777000000000264,
+          "soft-higher-grip-1": 6.580000000000532,
+          "soft-higher-grip-2": 0.0
+        }
+      },
+      "selective-stronger-integral, 384 segments, 0.001 s": {
+        "supported": 6,
+        "tested": 6,
+        "terminal_quiet_at_least_two_seconds": 1,
+        "mean_terminal_quiet_s": 2.259166666666664,
+        "worst_drift_m": 0.02715612239125755,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 9.803000000000006,
+          "firm-lower-grip-2": 1.2109999999999774,
+          "medium-grip-1": 0.9090000000000007,
+          "medium-grip-2": 0.7160000000000005,
+          "soft-higher-grip-1": 0.4170000000000003,
+          "soft-higher-grip-2": 0.4990000000000004
+        }
+      },
+      "selective-stronger-integral, 768 segments, 0.0005 s": {
+        "supported": 6,
+        "tested": 6,
+        "terminal_quiet_at_least_two_seconds": 1,
+        "mean_terminal_quiet_s": 1.5276666666666472,
+        "worst_drift_m": 0.02631106028910727,
+        "terminal_quiet_s_by_case": {
+          "firm-lower-grip-1": 1.6379999999999304,
+          "firm-lower-grip-2": 0.7180000000000005,
+          "medium-grip-1": 4.840999999999951,
+          "medium-grip-2": 0.8310000000000006,
+          "soft-higher-grip-1": 0.4170000000000003,
+          "soft-higher-grip-2": 0.7210000000000005
+        }
+      }
+    }
+  }
+}

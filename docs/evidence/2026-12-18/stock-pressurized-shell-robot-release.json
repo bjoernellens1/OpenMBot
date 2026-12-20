@@ -1,0 +1,851 @@
+{
+  "scope": "B4.1 and B4.2 simulation study for OpenMBot issue 151.",
+  "setup": "Stock mBot2 and a free 600 mm nominal MuJoCo Flex shell with a 1.05 kg mass and assumed membrane and gas parameters. The relaxed shell mesh is shared across all three assumed pressures. Balance uses the existing raw-duty motor model and the 23% cap.",
+  "release": "Fit the wheels and caster against the settled surface. Lower the robot on a removable virtual wrench support. Reduce the support smoothly to zero over 320 ms. Replay matched snapshots with and without added damping of deformation. The damping begins only when the support is off, and removes neither rigid translation nor rigid rotation.",
+  "calculations": "Pair positive work on the robot through the shell contacts at each pressure and timestep. Signed contact work includes transfer through the entire interface. Applied pressure work and polytropic gas-potential change provide a separate check on the pressure discretization. This is a partial work audit.",
+  "profiles": {
+    "soft": {
+      "mujoco": "4.2.0",
+      "radius_m": 0.3,
+      "gauge_pressure_pa": 3200.0,
+      "relaxed_shell_reference_gauge_pa": 4000.0,
+      "release_s": 0.32,
+      "pulse_s_after_release_and_duty": [
+        0.18,
+        0.28,
+        0.1
+      ],
+      "support_order": [
+        "left_tread",
+        "right_tread",
+        "caster_contact"
+      ],
+      "results": [
+        {
+          "name": "0.0005-2-reference-coast",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": false,
+          "loaded_contact_n": [
+            0.3896895335667406,
+            0.3902887849079751,
+            0.0
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.008413955011924141,
+          "final_ball_center_xyz_m": [
+            -0.03153712213214259,
+            -8.510051961681189e-06,
+            0.2907444628907965
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.07323884824080688,
+            -1.8520423951052194e-05,
+            -0.010960823540897224
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.0249138189055275,
+          "shell_positive_work_after_release_j": 0.024902318402615437,
+          "gas_potential_change_j": 0.02060082861878154,
+          "numerical_warnings": 0,
+          "support_work": -0.008377385739753928,
+          "motor_work": -0.000942288108013156,
+          "pressure_work": -0.024259408005874727,
+          "damping_work": 0.0,
+          "shell_on_robot_work": -0.010215958106532448
+        },
+        {
+          "name": "0.0005-2-reference-pulse",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.3896895335667406,
+            0.3902887849079751,
+            0.0
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.008414114335225995,
+          "final_ball_center_xyz_m": [
+            -0.03275607162915454,
+            -1.5029541760252836e-06,
+            0.2909588814568954
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.06768146921298383,
+            -5.276747467001248e-06,
+            -0.009261561610397484
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.027202175165003072,
+          "shell_positive_work_after_release_j": 0.027190657648395216,
+          "gas_potential_change_j": 0.018340007614070508,
+          "numerical_warnings": 0,
+          "support_work": -0.008377388996117435,
+          "motor_work": -0.00024189580366113146,
+          "pressure_work": -0.02185969086669199,
+          "damping_work": 0.0,
+          "shell_on_robot_work": -0.005963521081510793
+        },
+        {
+          "name": "0.0005-2-damped-coast",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": false,
+          "loaded_contact_n": [
+            0.3896895335667406,
+            0.3902887849079751,
+            0.0
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.008414083797954533,
+          "final_ball_center_xyz_m": [
+            -0.031494133912264424,
+            -8.96603580844709e-06,
+            0.2907665404326152
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.07322725017349213,
+            -1.796008567001104e-05,
+            -0.010954522239468578
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.019964373934851263,
+          "shell_positive_work_after_release_j": 0.01995285967948696,
+          "gas_potential_change_j": 0.02018969533232262,
+          "numerical_warnings": 0,
+          "support_work": -0.008377388374335661,
+          "motor_work": -0.0009555201302339961,
+          "pressure_work": -0.02383242888869933,
+          "damping_work": -0.0002753188207024082,
+          "shell_on_robot_work": -0.010125335982944673
+        },
+        {
+          "name": "0.0005-2-damped-pulse",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.3896895335667406,
+            0.3902887849079751,
+            0.0
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.008414108810154163,
+          "final_ball_center_xyz_m": [
+            -0.03269433210149997,
+            -1.4606439791688937e-06,
+            0.29102875381085447
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.0676494134482951,
+            -4.951789238051536e-06,
+            -0.009158279206006648
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.023198353460361393,
+          "shell_positive_work_after_release_j": 0.02318683653425883,
+          "gas_potential_change_j": 0.017002755593076735,
+          "numerical_warnings": 0,
+          "support_work": -0.008377388884307446,
+          "motor_work": -0.000259867640786919,
+          "pressure_work": -0.02049755748721237,
+          "damping_work": -0.0002769947979138136,
+          "shell_on_robot_work": -0.005426123173971935
+        },
+        {
+          "name": "0.00025-2-reference-pulse",
+          "subdivision": 2,
+          "dt_s": 0.00025,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.46170924169589755,
+            0.4622114427112849,
+            0.0
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.011108082355073793,
+          "final_ball_center_xyz_m": [
+            -0.0560221719624824,
+            0.0001342735189900337,
+            0.29198655770576976
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.0423602796551412,
+            0.0003136800485403168,
+            -0.0034735368090959007
+          ],
+          "driven_contact_s_after_release": 0.7799999999999419,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.04756178009872262,
+          "shell_positive_work_after_release_j": 0.047399981928069795,
+          "gas_potential_change_j": 0.009304792987319566,
+          "numerical_warnings": 0,
+          "support_work": -0.010961810529957667,
+          "motor_work": -0.026937755666937242,
+          "pressure_work": -0.013033135135489243,
+          "damping_work": 0.0,
+          "shell_on_robot_work": 0.01837370953545149
+        },
+        {
+          "name": "0.00025-2-damped-pulse",
+          "subdivision": 2,
+          "dt_s": 0.00025,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.46170924169589755,
+            0.4622114427112849,
+            0.0
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.011107991800592104,
+          "final_ball_center_xyz_m": [
+            -0.05595861058377659,
+            0.00013323066516157328,
+            0.2920153379983968
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.04222905260768361,
+            0.0003103637270547133,
+            -0.0034266232277510023
+          ],
+          "driven_contact_s_after_release": 0.7799999999999419,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.03969788188043664,
+          "shell_positive_work_after_release_j": 0.03953608655701133,
+          "gas_potential_change_j": 0.008917795906318027,
+          "numerical_warnings": 0,
+          "support_work": -0.010961826810347563,
+          "motor_work": -0.026821135547387336,
+          "pressure_work": -0.012627166756722739,
+          "damping_work": -0.0010362549832504126,
+          "shell_on_robot_work": 0.018429183249736122
+        }
+      ],
+      "pulse_pairs": [
+        {
+          "dt_s": 0.0005,
+          "reference_positive_interface_work_j": 0.027190657648395216,
+          "damped_positive_interface_work_j": 0.02318683653425883,
+          "fractional_reduction": 0.1472498814081714,
+          "reference_net_interface_work_j": -0.005963521081510793,
+          "damped_net_interface_work_j": -0.005426123173971935,
+          "pressure_discretization_residual_j": -0.003519683252621482
+        },
+        {
+          "dt_s": 0.00025,
+          "reference_positive_interface_work_j": 0.047399981928069795,
+          "damped_positive_interface_work_j": 0.03953608655701133,
+          "fractional_reduction": 0.16590502888781788,
+          "reference_net_interface_work_j": 0.01837370953545149,
+          "damped_net_interface_work_j": 0.018429183249736122,
+          "pressure_discretization_residual_j": -0.003728342148169677
+        }
+      ]
+    },
+    "nominal": {
+      "mujoco": "4.2.0",
+      "radius_m": 0.3,
+      "gauge_pressure_pa": 4000.0,
+      "relaxed_shell_reference_gauge_pa": 4000.0,
+      "release_s": 0.32,
+      "pulse_s_after_release_and_duty": [
+        0.18,
+        0.28,
+        0.1
+      ],
+      "support_order": [
+        "left_tread",
+        "right_tread",
+        "caster_contact"
+      ],
+      "results": [
+        {
+          "name": "0.0005-2-reference-coast",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": false,
+          "loaded_contact_n": [
+            0.3977695395836316,
+            0.39832064711975845,
+            0.2654334668714917
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005206114387233285,
+          "final_ball_center_xyz_m": [
+            -0.00988725690886801,
+            5.683903387660231e-06,
+            0.2945932702579864
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.02862282915471495,
+            8.750253478292232e-06,
+            -0.004991383572355623
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.012967955761840587,
+          "shell_positive_work_after_release_j": 0.012937752329571839,
+          "gas_potential_change_j": 0.02022629871537074,
+          "numerical_warnings": 0,
+          "support_work": -0.0052053410750276625,
+          "motor_work": -0.0004598734208360975,
+          "pressure_work": -0.020701865032285785,
+          "damping_work": 0.0,
+          "shell_on_robot_work": -0.008683956487764601
+        },
+        {
+          "name": "0.0005-2-reference-pulse",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.3977695395836316,
+            0.39832064711975845,
+            0.2654334668714917
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005206252030587169,
+          "final_ball_center_xyz_m": [
+            -0.010934382228396286,
+            9.588872571921732e-06,
+            0.2945535065193971
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.021897079835615514,
+            -2.3405632622849275e-05,
+            -0.003962468604773561
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.012991705265400744,
+          "shell_positive_work_after_release_j": 0.012961484367718884,
+          "gas_potential_change_j": 0.02024198351640827,
+          "numerical_warnings": 0,
+          "support_work": -0.005205330500610149,
+          "motor_work": 0.0002907167450487137,
+          "pressure_work": -0.02068646939181388,
+          "damping_work": 0.0,
+          "shell_on_robot_work": -0.008053035579276517
+        },
+        {
+          "name": "0.0005-2-damped-coast",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": false,
+          "loaded_contact_n": [
+            0.3977695395836316,
+            0.39832064711975845,
+            0.2654334668714917
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005206252320369933,
+          "final_ball_center_xyz_m": [
+            -0.009885886181948517,
+            5.241884156364536e-06,
+            0.2945623330207596
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.028618838942757824,
+            9.050220425229098e-06,
+            -0.005025188215590393
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.009938717339812567,
+          "shell_positive_work_after_release_j": 0.009908496393465896,
+          "gas_potential_change_j": 0.020502932659446138,
+          "numerical_warnings": 0,
+          "support_work": -0.005205330510966807,
+          "motor_work": -0.00046004547043226147,
+          "pressure_work": -0.02097845524882814,
+          "damping_work": -5.5783586805967246e-05,
+          "shell_on_robot_work": -0.008862218039644747
+        },
+        {
+          "name": "0.0005-2-damped-pulse",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.3977695395836316,
+            0.39832064711975845,
+            0.2654334668714917
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005206254392379381,
+          "final_ball_center_xyz_m": [
+            -0.010934098412796295,
+            9.551527172982023e-06,
+            0.29452265503184777
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.02189290505199048,
+            -2.3715306734945175e-05,
+            -0.003996102709377558
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.009980425406992576,
+          "shell_positive_work_after_release_j": 0.009950204112670578,
+          "gas_potential_change_j": 0.02051468776721954,
+          "numerical_warnings": 0,
+          "support_work": -0.005205330585014017,
+          "motor_work": 0.00029128754791266044,
+          "pressure_work": -0.020959335748359176,
+          "damping_work": -5.591153627572745e-05,
+          "shell_on_robot_work": -0.008230655355234335
+        },
+        {
+          "name": "0.00025-2-reference-pulse",
+          "subdivision": 2,
+          "dt_s": 0.00025,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.3349234019241407,
+            0.33544598319056684,
+            0.31278604953981926
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.00540489507785273,
+          "final_ball_center_xyz_m": [
+            -0.015685649364712735,
+            2.757637379909387e-05,
+            0.2943380799975226
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.03126301855627091,
+            6.654653508665894e-05,
+            -0.004648346856061303
+          ],
+          "driven_contact_s_after_release": 0.7799999999999419,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.014478589413190126,
+          "shell_positive_work_after_release_j": 0.014442809952770034,
+          "gas_potential_change_j": 0.02035718671200204,
+          "numerical_warnings": 0,
+          "support_work": -0.0054033368214243494,
+          "motor_work": 0.0003133602455927122,
+          "pressure_work": -0.020913502938009382,
+          "damping_work": 0.0,
+          "shell_on_robot_work": -0.007486769817613604
+        },
+        {
+          "name": "0.00025-2-damped-pulse",
+          "subdivision": 2,
+          "dt_s": 0.00025,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.3349234019241407,
+            0.33544598319056684,
+            0.31278604953981926
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005404969850470683,
+          "final_ball_center_xyz_m": [
+            -0.01568946182964511,
+            2.8366993542247195e-05,
+            0.2942987897158734
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.03124956171000252,
+            6.866659542334834e-05,
+            -0.004689148132775989
+          ],
+          "driven_contact_s_after_release": 0.7799999999999419,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.011110904200120912,
+          "shell_positive_work_after_release_j": 0.011075114571737932,
+          "gas_potential_change_j": 0.020698137712763298,
+          "numerical_warnings": 0,
+          "support_work": -0.005403339469465348,
+          "motor_work": 0.00031535503270633245,
+          "pressure_work": -0.021254738248014868,
+          "damping_work": -6.440367672062677e-05,
+          "shell_on_robot_work": -0.007708207787356991
+        }
+      ],
+      "pulse_pairs": [
+        {
+          "dt_s": 0.0005,
+          "reference_positive_interface_work_j": 0.012961484367718884,
+          "damped_positive_interface_work_j": 0.009950204112670578,
+          "fractional_reduction": 0.23232526226301853,
+          "reference_net_interface_work_j": -0.008053035579276517,
+          "damped_net_interface_work_j": -0.008230655355234335,
+          "pressure_discretization_residual_j": -0.0004444858754056105
+        },
+        {
+          "dt_s": 0.00025,
+          "reference_positive_interface_work_j": 0.014442809952770034,
+          "damped_positive_interface_work_j": 0.011075114571737932,
+          "fractional_reduction": 0.23317452712075604,
+          "reference_net_interface_work_j": -0.007486769817613604,
+          "damped_net_interface_work_j": -0.007708207787356991,
+          "pressure_discretization_residual_j": -0.0005563162260073425
+        }
+      ]
+    },
+    "firm": {
+      "mujoco": "4.2.0",
+      "radius_m": 0.3,
+      "gauge_pressure_pa": 4400.0,
+      "relaxed_shell_reference_gauge_pa": 4000.0,
+      "release_s": 0.32,
+      "pulse_s_after_release_and_duty": [
+        0.18,
+        0.28,
+        0.1
+      ],
+      "support_order": [
+        "left_tread",
+        "right_tread",
+        "caster_contact"
+      ],
+      "results": [
+        {
+          "name": "0.0005-2-reference-coast",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": false,
+          "loaded_contact_n": [
+            0.3351852197529884,
+            0.3357719942506101,
+            0.17623818142663694
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005433947243833417,
+          "final_ball_center_xyz_m": [
+            -0.010521089909185327,
+            1.3908938051157392e-06,
+            0.295842448922114
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.03020270016509486,
+            3.4202912672606e-08,
+            -0.005019382506434189
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.010615405064669787,
+          "shell_positive_work_after_release_j": 0.010526519885313834,
+          "gas_potential_change_j": 0.021791469499132354,
+          "numerical_warnings": 0,
+          "support_work": -0.0054336050623048455,
+          "motor_work": -0.0005032182016370437,
+          "pressure_work": -0.022367263734951705,
+          "damping_work": 0.0,
+          "shell_on_robot_work": -0.007949340640685186
+        },
+        {
+          "name": "0.0005-2-reference-pulse",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.3351852197529884,
+            0.3357719942506101,
+            0.17623818142663694
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005434125242672978,
+          "final_ball_center_xyz_m": [
+            -0.01141851643856668,
+            1.0905741593130383e-05,
+            0.29580729386983734
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.023132951886602623,
+            1.333666428951746e-05,
+            -0.003951663613814715
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.011052404407597659,
+          "shell_positive_work_after_release_j": 0.010963506599114863,
+          "gas_potential_change_j": 0.02182199375338989,
+          "numerical_warnings": 0,
+          "support_work": -0.005433610729978074,
+          "motor_work": 0.0002619892079756774,
+          "pressure_work": -0.022344710582925337,
+          "damping_work": 0.0,
+          "shell_on_robot_work": -0.007249438414441948
+        },
+        {
+          "name": "0.0005-2-damped-coast",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": false,
+          "loaded_contact_n": [
+            0.3351852197529884,
+            0.3357719942506101,
+            0.17623818142663694
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005434125569421555,
+          "final_ball_center_xyz_m": [
+            -0.010517739693371556,
+            1.6904541933507533e-06,
+            0.2957892838987031
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.030205865530736745,
+            4.186362444845726e-07,
+            -0.005082201082616589
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.008083460454915946,
+          "shell_positive_work_after_release_j": 0.007994562625219906,
+          "gas_potential_change_j": 0.022311047820249286,
+          "numerical_warnings": 0,
+          "support_work": -0.0054336107388708,
+          "motor_work": -0.0005040458505717616,
+          "pressure_work": -0.02288710420946328,
+          "damping_work": -3.913211852352552e-05,
+          "shell_on_robot_work": -0.008257960934821095
+        },
+        {
+          "name": "0.0005-2-damped-pulse",
+          "subdivision": 2,
+          "dt_s": 0.0005,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.3351852197529884,
+            0.3357719942506101,
+            0.17623818142663694
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.005434131642525003,
+          "final_ball_center_xyz_m": [
+            -0.011416952682910356,
+            1.0632491575847384e-05,
+            0.29575429680739673
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.02313235967717331,
+            1.2557112132410682e-05,
+            -0.004013779886997804
+          ],
+          "driven_contact_s_after_release": 0.7799999999999695,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.008508926971389445,
+          "shell_positive_work_after_release_j": 0.00842002874740156,
+          "gas_potential_change_j": 0.022338452139218035,
+          "numerical_warnings": 0,
+          "support_work": -0.005433610904136498,
+          "motor_work": 0.0002620513978664122,
+          "pressure_work": -0.02286147357001884,
+          "damping_work": -3.999469670410097e-05,
+          "shell_on_robot_work": -0.007556767511235302
+        },
+        {
+          "name": "0.00025-2-reference-pulse",
+          "subdivision": 2,
+          "dt_s": 0.00025,
+          "damp_rate_per_s": 0.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.4198896310402623,
+            0.42043452251742935,
+            0.0
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.0063964761318517985,
+          "final_ball_center_xyz_m": [
+            -0.025987757110018675,
+            -3.1924195346624175e-06,
+            0.2948274276531514
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.052605350032792916,
+            -4.213455267868579e-05,
+            -0.006957283081169829
+          ],
+          "driven_contact_s_after_release": 0.7799999999999419,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.011972658548474081,
+          "shell_positive_work_after_release_j": 0.01186006633547722,
+          "gas_potential_change_j": 0.0212743187467197,
+          "numerical_warnings": 0,
+          "support_work": -0.006382746723191958,
+          "motor_work": 8.925147551272703e-05,
+          "pressure_work": -0.02296459295864339,
+          "damping_work": 0.0,
+          "shell_on_robot_work": -0.006170178244120171
+        },
+        {
+          "name": "0.00025-2-damped-pulse",
+          "subdivision": 2,
+          "dt_s": 0.00025,
+          "damp_rate_per_s": 360.0,
+          "motor_pulse": true,
+          "loaded_contact_n": [
+            0.4198896310402623,
+            0.42043452251742935,
+            0.0
+          ],
+          "max_post_release_fixture_force_n": 0.0,
+          "support_absolute_work_j": 0.006396599573082193,
+          "final_ball_center_xyz_m": [
+            -0.025983868782568177,
+            -3.253195422181349e-06,
+            0.2947722494812749
+          ],
+          "chassis_displacement_xyz_m": [
+            -0.052597659967090774,
+            -4.236795167259287e-05,
+            -0.0070211530007608935
+          ],
+          "driven_contact_s_after_release": 0.7799999999999419,
+          "chassis_contact": false,
+          "shell_positive_work_j": 0.00934153553445507,
+          "shell_positive_work_after_release_j": 0.009228933065102515,
+          "gas_potential_change_j": 0.021810753314798426,
+          "numerical_warnings": 0,
+          "support_work": -0.0063827500094816225,
+          "motor_work": 9.038214210403057e-05,
+          "pressure_work": -0.02350152714338906,
+          "damping_work": -4.0675922740518115e-05,
+          "shell_on_robot_work": -0.0064856491525443
+        }
+      ],
+      "pulse_pairs": [
+        {
+          "dt_s": 0.0005,
+          "reference_positive_interface_work_j": 0.010963506599114863,
+          "damped_positive_interface_work_j": 0.00842002874740156,
+          "fractional_reduction": 0.23199492139847389,
+          "reference_net_interface_work_j": -0.007249438414441948,
+          "damped_net_interface_work_j": -0.007556767511235302,
+          "pressure_discretization_residual_j": -0.0005227168295354467
+        },
+        {
+          "dt_s": 0.00025,
+          "reference_positive_interface_work_j": 0.01186006633547722,
+          "damped_positive_interface_work_j": 0.009228933065102515,
+          "fractional_reduction": 0.22184810741775962,
+          "reference_net_interface_work_j": -0.006170178244120171,
+          "damped_net_interface_work_j": -0.0064856491525443,
+          "pressure_discretization_residual_j": -0.001690274211923689
+        }
+      ]
+    }
+  },
+  "pulse_timing": {
+    "pulse_duration_s": 0.1,
+    "duty": 0.16,
+    "calculation": "For each arm subtract its unpowered release baseline. Subtract the resulting damped pulse effect from the reference pulse effect.",
+    "summary": [
+      {
+        "dt_s": 0.0005,
+        "samples": [
+          {
+            "onset_s": 0.04,
+            "shell_positive_work_interaction_j": 5.62161403676268e-05,
+            "chassis_x_interaction_m": 3.760484512463358e-07
+          },
+          {
+            "onset_s": 0.1,
+            "shell_positive_work_interaction_j": 1.2982335660018801e-05,
+            "chassis_x_interaction_m": -3.2478361768686903e-06
+          },
+          {
+            "onset_s": 0.16,
+            "shell_positive_work_interaction_j": -4.2173176721132036e-05,
+            "chassis_x_interaction_m": 8.215576966230653e-07
+          },
+          {
+            "onset_s": 0.22,
+            "shell_positive_work_interaction_j": 5.282120384834596e-06,
+            "chassis_x_interaction_m": 1.520092025268649e-05
+          },
+          {
+            "onset_s": 0.28,
+            "shell_positive_work_interaction_j": -2.8197098781886087e-05,
+            "chassis_x_interaction_m": -5.396880688637862e-06
+          },
+          {
+            "onset_s": 0.34,
+            "shell_positive_work_interaction_j": -7.278591702960212e-05,
+            "chassis_x_interaction_m": 2.6677921555265383e-06
+          }
+        ]
+      },
+      {
+        "dt_s": 0.00025,
+        "samples": [
+          {
+            "onset_s": 0.04,
+            "shell_positive_work_interaction_j": 5.212721781822083e-05,
+            "chassis_x_interaction_m": 5.004781200690367e-06
+          },
+          {
+            "onset_s": 0.1,
+            "shell_positive_work_interaction_j": -1.3474180223630589e-05,
+            "chassis_x_interaction_m": -1.7332015949354795e-05
+          },
+          {
+            "onset_s": 0.16,
+            "shell_positive_work_interaction_j": -4.3697154568918956e-05,
+            "chassis_x_interaction_m": 3.6372890393626678e-06
+          },
+          {
+            "onset_s": 0.22,
+            "shell_positive_work_interaction_j": -1.5907853742802916e-05,
+            "chassis_x_interaction_m": 2.0174769498754186e-06
+          },
+          {
+            "onset_s": 0.28,
+            "shell_positive_work_interaction_j": -4.58251093270242e-05,
+            "chassis_x_interaction_m": 6.36637520144423e-05
+          },
+          {
+            "onset_s": 0.34,
+            "shell_positive_work_interaction_j": -0.00011184197882840169,
+            "chassis_x_interaction_m": -4.116789284643041e-06
+          }
+        ]
+      }
+    ]
+  },
+  "baseline_regression": {
+    "mujoco": "4.2.0",
+    "timestep_s": 0.0005,
+    "ipc_floor": true,
+    "nodes": 162,
+    "test_drop_m": 0.05,
+    "mass_kg": 1.05,
+    "gauge_pressure_nominal_pa": 4000.0,
+    "young_modulus_pa": 8000000.0,
+    "shell_thickness_m": 0.0018,
+    "initial_shell_height_m": 0.45009516123465165,
+    "settled_volume_m3": 0.046079484358219895,
+    "max_height_reduction_m": 0.01993999389925133,
+    "minimum_floor_clearance_m": -0.0003206835207313621,
+    "first_rebound_height_m": 0.021269561008792848,
+    "first_upward_motion_s": 0.12800000000000009,
+    "numerical_warnings": 0
+  },
+  "video": "stock-pressurized-shell-robot-release.mp4"
+}

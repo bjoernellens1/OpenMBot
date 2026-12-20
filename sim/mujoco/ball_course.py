@@ -14,11 +14,12 @@ from scipy.spatial.transform import Rotation
 
 from sim.mujoco.ball_balance import SHIELD_DT, WRITE_DT, Trial
 from sim.mujoco.ball_compliance import INFLATABLE
-from sim.mujoco.ball_controls import loaded_equilibrium, support_signature
+from sim.mujoco.ball_controls import loaded_equilibrium, preload_placement, support_signature
 from sim.mujoco.ball_learning import TICKS_PER_WRITE, attitude, write_report
 from sim.mujoco.ball_navigation import (
     IMU_TICKS, RestImuCalibration, SimulatedImuNoise, calibrate_rest_imu, simulated_imu,
 )
+from sim.mujoco.ball_ribs import GYM_BALL_RINGS, RibbedGrip
 from sim.mujoco.ball_stationary import (
     CHECKPOINT, LARGE_CHECKPOINT, RECOVERY_CHECKPOINT, ROLL_CHECKPOINT, RollRecovery, StationaryFeedback,
 )
@@ -185,8 +186,11 @@ class CourseFeedback(StationaryFeedback):
         self.brake_gains = checkpoint["stopping"]
         stationary, rows = _transfer_geometry(trial, json.loads(CHECKPOINT.read_text()), checkpoint["references"])
         self.residual = np.asarray(json.loads(RECOVERY_CHECKPOINT.read_text())["duty_gain"])
-        super().__init__(trial, dict(stationary, velocity_filter_s=self.course_gains["velocity_filter_s"],
-                                     yaw_gain=self.course_gains["yaw_gain"]))
+        reference_trial = trial
+        if trial.ball.axis_scale is not None:
+            reference_trial = Trial(replace(trial.ball, axis_scale=None), trial.model.opt.timestep)
+        super().__init__(reference_trial, dict(stationary, velocity_filter_s=self.course_gains["velocity_filter_s"],
+                                               yaw_gain=self.course_gains["yaw_gain"]))
         self.rolling_alpha = self.alpha
         self.stop_alpha = np.exp(-WRITE_DT/self.brake_gains["velocity_filter_s"])
         self.balance_pitch = attitude(np, stationary["equilibrium_qpos"])[1]
@@ -392,19 +396,30 @@ class CourseRecovery(CourseFeedback):
 def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(0., 0., 0.),
            calibrate=True, ball_properties=None, tilt=(0., 0.), motor_scale=1., trace=None,
            stop_window_s=STOP_WINDOW, recover_turns=False, sphere_pushes=(),
-           gyro_bias=(0., 0., 0.), calibrate_gyro=True, imu_noise=(0., 0., 0.), noise_seed=0):
+           gyro_bias=(0., 0., 0.), calibrate_gyro=True, imu_noise=(0., 0., 0.), noise_seed=0,
+           rib_grip_variation=0., rib_axis_deg=35., ball_phase_deg=(0., 0., 0.),
+           ball_velocity_xy=(0., 0.), preload=False):
     """Replay the course, using the true pose only to score and log the run."""
+    if not 0. <= rib_grip_variation < 1. or not math.isfinite(rib_axis_deg):
+        raise ValueError("Rib grip variation must be in [0, 1) and the axis angle must be finite")
     properties = dict(ball_properties or {}, tire_segments=checkpoint["tire_segments"])
     ball = replace(INFLATABLE, **properties)
-    trial = Trial(ball, dt)
+    if rib_grip_variation and not any(ball_phase_deg):
+        ball_phase_deg = (rib_axis_deg, 0., 0.)
+    trial = Trial(ball, dt, ball_phase_deg=ball_phase_deg)
     if checkpoint["duty_cap"] != trial.plant.duty_limit:
         raise ValueError("the course checkpoint and motor plant use different duty caps")
     if motor_scale != 1.:
         trial.plant = replace(trial.plant, stall_torque_nm=trial.plant.stall_torque_nm*motor_scale,
                               brake_torque_nm=trial.plant.brake_torque_nm*motor_scale)
         trial.drive = ShieldDrive(trial.plant)
-    trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1])
+    trial.reset(roll_deg=tilt[0], pitch_deg=tilt[1], ball_velocity_xy=ball_velocity_xy)
+    placement = preload_placement(trial) if preload else None
     d, m, drive = trial.data, trial.model, trial.drive
+    ribbed_grip = None
+    if rib_grip_variation:
+        ribbed_grip = RibbedGrip(trial, rib_grip_variation)
+        rib_axis_tilt = math.degrees(math.acos(np.clip(d.xmat[trial.sphere, 8], -1., 1.)))
     calibration = (calibrate_rest_imu(accel_bias, dt, ball.tire_segments, gyro_bias=gyro_bias)
                    if calibrate else RestImuCalibration(np.zeros(3), np.zeros(3), None))
     residual_bias = (np.asarray(accel_bias)-calibration.accel_bias)+np.asarray(bias_drift)
@@ -449,6 +464,8 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
             drive.command(request, ang)
         d.ctrl[:] = drive.advance(d.qvel[trial.wheel_rates])
         duty = max(duty, float(np.max(np.abs(drive.duty))))
+        if ribbed_grip is not None:
+            ribbed_grip.update()
         mujoco.mj_step(m, d, trial.physics_per_tick)
         mujoco.mj_forward(m, d)
         support = support_signature(trial, force)
@@ -478,8 +495,12 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
             for target, samples in plateau_samples.items():
                 if abs(command_speed-target) <= .00005:
                     samples.append(actual_speed)
-            omega = Rotation.from_quat(d.qpos[b+3:b+7], scalar_first=True).apply(d.qvel[s+3:s+6])
-            slip = d.qvel[s:s+2]+d.qpos[b+2]*np.array((-omega[1], omega[0]))
+            ball_attitude = Rotation.from_quat(d.qpos[b+3:b+7], scalar_first=True)
+            omega = ball_attitude.apply(d.qvel[s+3:s+6])
+            if ball.axis_scale is None:
+                slip = d.qvel[s:s+2]+d.qpos[b+2]*np.array((-omega[1], omega[0]))
+            else:
+                slip = d.qvel[s:s+2]+np.cross(omega, trial.floor_arm(ball_attitude))[:2]
             slip_squared += float(slip@slip)
             slip_count += 1
         if elapsed >= course.stop_s:
@@ -521,8 +542,19 @@ def replay(course, checkpoint, *, dt=.001, accel_bias=(0., 0., 0.), bias_drift=(
         "calibration_peak_gyro_rad_s": calibration.peak_gyro,
         "imu_noise": noise.report(),
     }
+    if ball.axis_scale is not None or any(ball_phase_deg) or any(ball_velocity_xy):
+        report["initial_ball_phase_deg"] = list(ball_phase_deg)
+        report["initial_ball_velocity_xy_mps"] = list(ball_velocity_xy)
+    if placement is not None:
+        report["placement_preload"] = placement
     if recover_turns:
         report["turn_recovery_starts_s"] = controller.recovery_starts
+    if ribbed_grip is not None:
+        report["gym_ball_ribs"] = {
+            "latitude_bands": GYM_BALL_RINGS,
+            "sliding_friction_variation": rib_grip_variation,
+            "initial_axis_tilt_deg": rib_axis_tilt,
+        }
     if pauses:
         report["pauses"] = pauses
     if pulses:
@@ -545,8 +577,17 @@ def main():
     parser.add_argument("--dt", type=float, choices=(.001, .0005), default=.001)
     parser.add_argument("--diameter", type=int, default=INFLATABLE.diameter_mm, help="ball diameter in mm")
     parser.add_argument("--mass", type=float, default=INFLATABLE.mass_kg, help="ball mass in kg")
+    parser.add_argument("--ball-axis-scale", type=float, nargs=3, metavar=("X", "Y", "Z"),
+                        help="ellipsoid semiaxes relative to the nominal radius")
+    parser.add_argument("--ball-phase-deg", type=float, nargs=3, default=(0., 0., 0.),
+                        metavar=("X", "Y", "Z"), help="initial ball attitude relative to the robot placement")
+    parser.add_argument("--ball-velocity-xy", type=float, nargs=2, default=(0., 0.), metavar=("X", "Y"),
+                        help="initial floor-relative ball velocity in m/s")
     parser.add_argument("--contact-time-s", type=float, default=INFLATABLE.contact_time_s)
     parser.add_argument("--contact-damping-ratio", type=float, default=INFLATABLE.contact_damping_ratio)
+    parser.add_argument("--rib-grip-variation", type=float, default=0.,
+                        help="fractional sliding-grip variation across gym-ball ribs (native MuJoCo)")
+    parser.add_argument("--rib-axis-deg", type=float, default=35., help="initial tilt of the rib axis")
     parser.add_argument("--accel-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"))
     parser.add_argument("--gyro-bias", type=float, nargs=3, default=(0., 0., 0.), metavar=("X", "Y", "Z"),
                         help="simulate constant body-frame gyroscope offsets in rad/s")
@@ -575,6 +616,12 @@ def main():
         parser.error("use finite, nonnegative IMU noise standard deviations and seed")
     if args.diameter <= 0 or not math.isfinite(args.mass) or args.mass <= 0.:
         parser.error("use a positive diameter and finite, positive mass")
+    if args.ball_axis_scale is not None and not all(math.isfinite(x) and x > 0. for x in args.ball_axis_scale):
+        parser.error("use finite, positive ball axis scales")
+    if not all(map(math.isfinite, (*args.ball_phase_deg, *args.ball_velocity_xy))):
+        parser.error("use a finite ball phase and initial velocity")
+    if not 0. <= args.rib_grip_variation < 1. or not math.isfinite(args.rib_axis_deg):
+        parser.error("use a rib grip variation in [0, 1) and a finite rib axis tilt")
     if args.recover_turns and args.diameter != 600:
         parser.error("--recover-turns uses the 600 mm calibration")
     for start, width, fx, fy in args.sphere_push:
@@ -583,7 +630,8 @@ def main():
     contact = dict(contact_time_s=args.contact_time_s, contact_damping_ratio=args.contact_damping_ratio)
     if not all(math.isfinite(value) and value > 0. for value in contact.values()):
         parser.error("use a finite, positive contact time and damping ratio")
-    ball_properties = dict(contact, diameter_mm=args.diameter, mass_kg=args.mass)
+    ball_properties = dict(contact, diameter_mm=args.diameter, mass_kg=args.mass,
+                           axis_scale=args.ball_axis_scale)
     checkpoint = json.loads(COURSE_CHECKPOINT.read_text())
     turn_deg = 90. if args.turn == "left" else -90.
     course = AlternatingCourse(args.turns, turn_deg) if args.turns > 1 else Course(1.18, turn_deg)
@@ -596,7 +644,9 @@ def main():
                         stop_window_s=args.hold_seconds, recover_turns=args.recover_turns,
                         sphere_pushes=args.sphere_push, gyro_bias=args.gyro_bias,
                         calibrate_gyro=not args.no_gyro_calibration, imu_noise=args.imu_noise,
-                        noise_seed=args.noise_seed)
+                        noise_seed=args.noise_seed, rib_grip_variation=args.rib_grip_variation,
+                        rib_axis_deg=args.rib_axis_deg, ball_phase_deg=args.ball_phase_deg,
+                        ball_velocity_xy=args.ball_velocity_xy)
     write_report(args.out/"course.json", result)
     print(json.dumps(result, indent=2))
 

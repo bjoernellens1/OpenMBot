@@ -77,7 +77,7 @@ def stock_model(dt=.001, visuals=False, stand=False, *,
     links = {"stock": LINKS, "legacy": _LEGACY_LINKS}[mass_profile]
     root = ET.Element("mujoco", model="OpenMBot STEP-refined mBot2")
     node(root, "compiler", angle="radian", inertiafromgeom="false")
-    options = node(root, "option", timestep=dt, integrator="implicitfast", cone="elliptic")
+    options = node(root, "option", timestep=dt, solver="Newton", integrator="implicitfast", cone="elliptic")
     node(options, "flag", multiccd="enable")
     defaults = node(root, "default")
     node(defaults, "geom", contype=2, conaffinity=1, condim=4, priority=1, group=3,
