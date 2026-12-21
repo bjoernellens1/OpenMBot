@@ -1,0 +1,54 @@
+{
+  "mbot2_wheel_204mm_half": {
+    "name": "mbot2_wheel_204mm_half",
+    "od_mm": 204.0,
+    "half_z_mm": 5.4,
+    "assembled_width_mm": 10.8,
+    "pause_z_mm": 3.0,
+    "pause_layer_0p20mm": 16,
+    "is_watertight": true,
+    "is_volume": true,
+    "n_vertices": 9332,
+    "n_faces": 18840,
+    "max_overhang_deg": 45.0,
+    "petg_tpu_bond_area_mm2": 3062.5,
+    "half_petg_solid_g": 30.0,
+    "half_tpu_solid_g": 10.9,
+    "half_total_fdm_g": 35.9,
+    "assembled_wheel_fdm_g": 71.8,
+    "assembled_wheel_solid_g": 81.8,
+    "bbox_mm": [
+      203.89,
+      203.89,
+      5.4
+    ],
+    "stl_path": "cad/wheels/mbot2_wheel_204mm_half.stl",
+    "stl_bytes": 942084
+  },
+  "mbot2_wheel_220mm_half": {
+    "name": "mbot2_wheel_220mm_half",
+    "od_mm": 220.0,
+    "half_z_mm": 5.4,
+    "assembled_width_mm": 10.8,
+    "pause_z_mm": 3.0,
+    "pause_layer_0p20mm": 16,
+    "is_watertight": true,
+    "is_volume": true,
+    "n_vertices": 9472,
+    "n_faces": 19120,
+    "max_overhang_deg": 45.0,
+    "petg_tpu_bond_area_mm2": 3313.8,
+    "half_petg_solid_g": 32.2,
+    "half_tpu_solid_g": 11.8,
+    "half_total_fdm_g": 38.7,
+    "assembled_wheel_fdm_g": 77.3,
+    "assembled_wheel_solid_g": 88.0,
+    "bbox_mm": [
+      219.88,
+      219.88,
+      5.4
+    ],
+    "stl_path": "cad/wheels/mbot2_wheel_220mm_half.stl",
+    "stl_bytes": 956084
+  }
+}
