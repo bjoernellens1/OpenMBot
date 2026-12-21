@@ -38,6 +38,9 @@ struct Wheel
   gz::sim::Joint joint{gz::sim::kNullEntity};
   gz::transport::Node::Publisher publisher;
   std::atomic<double> incoming{kUnset};
+  std::atomic<double> incomingDuty{kUnset};
+  bool pendingDutyMode = false;
+  bool dutyMode = false;
   double pending = 0;
   double target = 0;
   double receivedAt = kNever;
@@ -51,25 +54,39 @@ struct Wheel
   void Reset()
   {
     incoming.store(kUnset);
+    incomingDuty.store(kUnset);
+    pendingDutyMode = dutyMode = false;
     pending = target = integral = speed = torque = appliedTorque = 0;
     receivedAt = appliedAt = kNever;
   }
 
   void AcceptCommand(double now)
   {
-    const double received = incoming.exchange(kUnset, std::memory_order_relaxed);
-    if (std::isfinite(received))
+    const double receivedSpeed = incoming.exchange(kUnset, std::memory_order_relaxed);
+    const double receivedDuty = incomingDuty.exchange(kUnset, std::memory_order_relaxed);
+    if (std::isfinite(receivedDuty))
     {
-      pending = received;
+      pending = receivedDuty;
+      pendingDutyMode = true;
+      receivedAt = now;
+    }
+    else if (std::isfinite(receivedSpeed))
+    {
+      pending = receivedSpeed;
+      pendingDutyMode = false;
       receivedAt = now;
     }
     if (now - receivedAt >= kCommandExpiry - 1e-9)
     {
       target = 0;
     }
-    else if (pending != target && (pending == 0 || now - appliedAt >= kCommandPeriod - 1e-9))
+    else if ((pending != target || pendingDutyMode != dutyMode)
+             && (pending == 0 || now - appliedAt >= kCommandPeriod - 1e-9))
     {
       target = pending;
+      dutyMode = pendingDutyMode;
+      if (dutyMode)
+        integral = 0;
       appliedAt = now;
     }
   }
@@ -84,6 +101,14 @@ struct Wheel
       integral = 0;
       torque = 0;
       return;
+    }
+    else if (dutyMode)
+    {
+      // Direct DC-motor raw-duty torque (no velocity PID / zero integral windup).
+      integral = 0;
+      const double raw = target * driveLimit - (driveLimit / kFreeSpeed) * speed;
+      const double limit = raw * speed < 0 ? brakeLimit : driveLimit;
+      desired = std::clamp(raw, -limit, limit);
     }
     else
     {
@@ -146,6 +171,17 @@ class WheelDrive final : public gz::sim::System,
           }))
       {
         gzerr << "OpenMBot wheel drive could not subscribe to " << prefix << "/cmd_rad_s\n";
+        return;
+      }
+      if (!node.Subscribe<gz::msgs::Double>(prefix + "/cmd_duty",
+          [motor = &wheel](const gz::msgs::Double &msg)
+          {
+            if (std::isfinite(msg.data()))
+              motor->incomingDuty.store(std::clamp(msg.data(), -1.0, 1.0),
+                                        std::memory_order_relaxed);
+          }))
+      {
+        gzerr << "OpenMBot wheel drive could not subscribe to " << prefix << "/cmd_duty\n";
         return;
       }
     }

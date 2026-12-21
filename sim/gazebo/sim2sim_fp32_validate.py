@@ -38,7 +38,7 @@ IMAGE = "localhost/openmbot-gazebo:motor"
 def _run_grip_surface(surface: str, controllers: list[str], manoeuvres: list[str],
                       out_dir: Path, seed: int = 42) -> dict:
     """Launch one isolated Gazebo DART container for `surface` and run all (manoeuvre, controller) pairs."""
-    cname = f"openmbot-s2s-{surface}-{os.getpid()}-{int(time.time() * 10) % 10000}"
+    cname = f"openmbot-s2s-{surface}-s{seed}-{os.getpid()}-{int(time.time() * 10) % 10000}"
     sdir = out_dir / f"grip_{surface}"
     sdir.mkdir(parents=True, exist_ok=True)
     dev_args = ["--device", "/dev/dri/renderD128"] if Path("/dev/dri/renderD128").exists() else []

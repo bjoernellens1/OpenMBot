@@ -299,6 +299,15 @@ stuck_state_t stuck_step(stuck_t *s, const stuck_in_t *in) {
     }
 
     const bool veto = s->moving_hold_s > 0.0f || s->hit_hold_s > 0.0f;
+    // Track whether real ground acceleration or body rotation was confirmed during this spin episode.
+    // Prevents smooth flat floors with quiet IMU vibration from falsely triggering quiet-only STUCK_LIFTED,
+    // while clearing immediately on stop, vertical pickup acceleration, tilt, or free-fall.
+    if (s->spin_s <= 0.0f || s->fall_hold_s > 0.0f
+            || (in->accel_ok && ((in->az_g - 1.0f) > 0.12f || (level && tilt > 0.20f)))) {
+        s->ground_confirmed = false;
+    } else if (spinning && veto) {
+        s->ground_confirmed = true;
+    }
     // Driving reference: vibration level while motion is confirmed.
     if (in->accel_ok && spinning && s->impact_hold_s <= 0.0f && s->vib_g > 1.5f * STUCK_VIB_STILL_G) {
         if (s->ref_s <= 0.0f) {
@@ -405,8 +414,8 @@ stuck_state_t stuck_step(stuck_t *s, const stuck_in_t *in) {
     // Hysteresis: the quiet flag turns off only above 1.5 x the threshold.
     const float quiet_thr = s->quiet_on ? 1.5f * STUCK_VIB_QUIET_G : STUCK_VIB_QUIET_G;
     s->quiet_on = in->accel_ok && s->vib_g < quiet_thr;
-    if (in->accel_ok && s->spin_s >= 0.4f && s->quiet_on && fabsf(s->mag_g - 1.0f) < 0.03f && !veto
-            && s->impact_hold_s <= 0.0f) {
+    if (in->accel_ok && s->spin_s >= 0.4f && s->quiet_on && !s->ground_confirmed
+            && fabsf(s->mag_g - 1.0f) < 0.03f && !veto && s->impact_hold_s <= 0.0f) {
         lift = 0.65f;
         ev |= STUCK_EV_QUIET;
     }
@@ -420,7 +429,7 @@ stuck_state_t stuck_step(stuck_t *s, const stuck_in_t *in) {
     }
 #ifndef STUCK_DISABLE_FP32
     if (spinning && !veto && s->impact_hold_s <= 0.0f && s->fp32_probs[3] >= 0.72f
-            && (s->quiet_on || (level && tilt > 0.28f) || s->fall_hold_s > 0.0f)) {
+            && ((s->quiet_on && !s->ground_confirmed) || (level && tilt > 0.28f) || s->fall_hold_s > 0.0f)) {
         lift = fmaxf(lift, 0.85f * s->fp32_probs[3]);
     }
 #endif

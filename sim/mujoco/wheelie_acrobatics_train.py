@@ -93,6 +93,11 @@ class WheelieEpisode:
     duration_s: float = 2.6
     dt: float = 0.002
     seed: int = 100
+    free_speed_rpm: float = 350.0
+    motor_mode: str = "raw"  # "raw" | "pid" (Gazebo motor.cc velocity-PID emulation)
+    pid_kp: float = 0.0055
+    pid_ki: float = 0.012
+    pid_kd: float = 0.00006
 
 
 def _make_episode(kind: str, split: str, idx: int, seed: int) -> WheelieEpisode:
@@ -511,14 +516,24 @@ def run_wheelie_episode(
     gy_bias = float(rng.uniform(-0.006, 0.006))
     gz_bias = float(rng.uniform(-0.008, 0.008))
 
-    # First-order motor voltage lag + asymmetric L/R gain
+    # First-order motor voltage lag + asymmetric L/R gain (+ optional Gazebo velocity-PID emulation)
     volt_l = 0.0
     volt_r = 0.0
+    pid_spd_l = 0.0
+    pid_spd_r = 0.0
+    pid_int_l = 0.0
+    pid_int_r = 0.0
+    pid_tq_l = 0.0
+    pid_tq_r = 0.0
     u_l_cmd = 0.0
     u_r_cmd = 0.0
     u_v_cmd = 0.0
     u_w_cmd = 0.0
     alpha_v = 1.0 - math.exp(-ep.dt / max(0.005, ep.lag_s))
+    alpha_spd = -math.expm1(-ep.dt / 0.012)
+    alpha_tq = -math.expm1(-ep.dt / 0.014)
+    free_speed_rps = ep.free_speed_rpm * math.tau / 60.0
+    pid_speed_limit = 250.0 * math.tau / 60.0
     tq_l_scale = ep.torque_scale * (1.0 + ep.lr_asym)
     tq_r_scale = ep.torque_scale * (1.0 - ep.lr_asym)
 
@@ -560,17 +575,59 @@ def run_wheelie_episode(
     for step_i in range(1, n_steps + 1):
         t_s = step_i * ep.dt
 
-        # Geared DC motor torque with realistic voltage lag + back-EMF
-        volt_l += alpha_v * (_clamp(u_l_cmd, -1.0, 1.0) - volt_l)
-        volt_r += alpha_v * (_clamp(u_r_cmd, -1.0, 1.0) - volt_r)
         wl_now = float(data.qvel[lva])
         wr_now = float(data.qvel[rva])
-        tl_raw = STALL_TORQUE_NM * tq_l_scale * (volt_l - wl_now / FREE_SPEED_RPS)
-        tr_raw = STALL_TORQUE_NM * tq_r_scale * (volt_r - wr_now / FREE_SPEED_RPS)
-        lim_l = (BRAKE_TORQUE_NM if tl_raw * wl_now < 0.0 else STALL_TORQUE_NM) * tq_l_scale
-        lim_r = (BRAKE_TORQUE_NM if tr_raw * wr_now < 0.0 else STALL_TORQUE_NM) * tq_r_scale
-        data.ctrl[la] = _clamp(tl_raw, -lim_l, lim_l)
-        data.ctrl[ra] = _clamp(tr_raw, -lim_r, lim_r)
+        if ep.motor_mode == "pid":
+            # Gazebo motor.cc velocity-PID + 12ms speed LPF + 14ms torque LPF + back-EMF ceiling
+            drive_l = STALL_TORQUE_NM * tq_l_scale
+            brake_l = BRAKE_TORQUE_NM * tq_l_scale
+            drive_r = STALL_TORQUE_NM * tq_r_scale
+            brake_r = BRAKE_TORQUE_NM * tq_r_scale
+            prev_sl, prev_sr = pid_spd_l, pid_spd_r
+            pid_spd_l += alpha_spd * (wl_now - pid_spd_l)
+            pid_spd_r += alpha_spd * (wr_now - pid_spd_r)
+            tgt_l = 0.0 if abs(u_l_cmd) < 1e-4 else _clamp(u_l_cmd, -1.0, 1.0) * pid_speed_limit
+            tgt_r = 0.0 if abs(u_r_cmd) < 1e-4 else _clamp(u_r_cmd, -1.0, 1.0) * pid_speed_limit
+            if tgt_l == 0.0:
+                pid_int_l = 0.0
+                pid_tq_l = 0.0
+                data.ctrl[la] = _clamp(-0.008 * wl_now, -brake_l, brake_l)
+            else:
+                err_l = tgt_l - pid_spd_l
+                cand_l = pid_int_l + ep.pid_ki * err_l * ep.dt
+                raw_l = ep.pid_kp * err_l + cand_l - ep.pid_kd * (pid_spd_l - prev_sl) / ep.dt
+                ds_l = math.copysign(1.0, raw_l) * pid_spd_l
+                lim_l = brake_l if ds_l < 0.0 else drive_l * max(0.0, 1.0 - ds_l / free_speed_rps)
+                des_l = _clamp(raw_l, -lim_l, lim_l)
+                if raw_l == des_l or (raw_l - des_l) * err_l < 0.0:
+                    pid_int_l = cand_l
+                pid_tq_l += alpha_tq * (des_l - pid_tq_l)
+                data.ctrl[la] = pid_tq_l
+            if tgt_r == 0.0:
+                pid_int_r = 0.0
+                pid_tq_r = 0.0
+                data.ctrl[ra] = _clamp(-0.008 * wr_now, -brake_r, brake_r)
+            else:
+                err_r = tgt_r - pid_spd_r
+                cand_r = pid_int_r + ep.pid_ki * err_r * ep.dt
+                raw_r = ep.pid_kp * err_r + cand_r - ep.pid_kd * (pid_spd_r - prev_sr) / ep.dt
+                ds_r = math.copysign(1.0, raw_r) * pid_spd_r
+                lim_r = brake_r if ds_r < 0.0 else drive_r * max(0.0, 1.0 - ds_r / free_speed_rps)
+                des_r = _clamp(raw_r, -lim_r, lim_r)
+                if raw_r == des_r or (raw_r - des_r) * err_r < 0.0:
+                    pid_int_r = cand_r
+                pid_tq_r += alpha_tq * (des_r - pid_tq_r)
+                data.ctrl[ra] = pid_tq_r
+        else:
+            # Geared DC motor torque with realistic voltage lag + back-EMF
+            volt_l += alpha_v * (_clamp(u_l_cmd, -1.0, 1.0) - volt_l)
+            volt_r += alpha_v * (_clamp(u_r_cmd, -1.0, 1.0) - volt_r)
+            tl_raw = STALL_TORQUE_NM * tq_l_scale * (volt_l - wl_now / free_speed_rps)
+            tr_raw = STALL_TORQUE_NM * tq_r_scale * (volt_r - wr_now / free_speed_rps)
+            lim_l = (BRAKE_TORQUE_NM if tl_raw * wl_now < 0.0 else STALL_TORQUE_NM) * tq_l_scale
+            lim_r = (BRAKE_TORQUE_NM if tr_raw * wr_now < 0.0 else STALL_TORQUE_NM) * tq_r_scale
+            data.ctrl[la] = _clamp(tl_raw, -lim_l, lim_l)
+            data.ctrl[ra] = _clamp(tr_raw, -lim_r, lim_r)
         mujoco.mj_step(model, data)
 
         # Ground-truth contact kinematics & forces
