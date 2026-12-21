@@ -88,7 +88,7 @@ typedef struct {
     float v_s, w_s, g_s, spin_s, idle_s, straight_s;
     float speed_t[STUCK_SPEED_RING], speed_v[STUCK_SPEED_RING], speed_i[STUCK_SPEED_RING], cum_imu_mps;
     uint8_t speed_head, speed_n;
-    bool imu_init, vib_on, quiet_on;
+    bool imu_init, vib_on, quiet_on, ground_confirmed;
     float slow[3], gref[3], vib_sq, vib_raw_g, mag_g, fwd_base;
     float imp_cand_s, imp_cand_v, blank_s, ref_s, fall_s, fall_hold_s, rest_s;
     float lin_s, lin_hold_s, lin_conf;

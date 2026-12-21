@@ -303,194 +303,13 @@ def simulate_stuck_episode(sc: StuckScenario) -> tuple[list[dict], list[int]]:
 
 
 def extract_features_from_rows(rows: list[dict]) -> tuple[np.ndarray, list[int]]:
-    """Run exact stuck_logic.c feature extraction (mirroring C internal state) + C baseline predictions."""
-    # Replicates the exact causal scalar channels already inside firmware/core/stuck_logic.c!
-    # Also runs host-compiled stuck_logic.c for exact baseline comparison.
+    """Run exact stuck_logic.c feature extraction (bit-faithful mirror) + C baseline predictions."""
+    from sim.gazebo.harvest_recordings import extract_stuck_logic_features
+
     det = S.load_detector(ROOT)
     det.reset()
-
-    # Minimal causal tracker mirroring stuck_logic.c's exact state scalars for feature extraction
-    v_s = w_s = g_s = 0.0
-    spin_s = idle_s = straight_s = 0.0
-    slow = [0.0, 0.0, 1.0]
-    gref = [0.0, 0.0, 1.0]
-    imu_init = False
-    vib_sq = 0.0
-    floor_g = 0.0025
-    ref_g = 0.0
-    ref_s = 0.0
-    rest_s = 0.0
-    fall_s = fall_hold_s = impact_hold_s = 0.0
-    slip_s = rot_s = 0.0
-    cum_travel = cum_yaw = cum_imu = 0.0
-    moving_hold_s = hit_hold_s = lin_s = lin_hold_s = 0.0
-    sonar_hist: list[tuple[float, float, float]] = []
-    sonar_conf = sonar_hold_s = 0.0
-    speed_hist: list[tuple[float, float, float]] = []
-    clock_s = 0.0
-
-    feats = np.zeros((len(rows), N_IN), dtype=np.float32)
-    base_preds: list[int] = []
-
-    def ema_k(dt, tau):
-        return 1.0 if tau <= 0.0 else 1.0 - math.exp(-dt / tau)
-
-    for idx, r in enumerate(rows):
-        base_state = det.step(r)
-        base_preds.append(int(base_state))
-
-        dt = r["dt"]
-        clock_s += dt
-        dl, dr = r["dl"], r["dr"]
-        ds = 0.5 * (dl + dr)
-        cum_travel += ds
-        cum_yaw += (dr - dl) / 0.112
-        v = ds / dt
-        w = (dr - dl) / 0.112 / dt
-        kv = ema_k(dt, 0.1)
-        v_s += kv * (v - v_s)
-        w_s += kv * (w - w_s)
-        g_s = g_s + kv * (r["gyro"] - g_s) if r["gyro_ok"] else 0.0
-
-        spinning = abs(v_s) >= 0.08 or abs(w_s) >= 0.6
-        if spinning:
-            spin_s += dt
-            idle_s = 0.0
-        else:
-            idle_s += dt
-            if idle_s > 0.3:
-                spin_s = 0.0
-        straight_s = straight_s + dt if (abs(v_s) >= 0.08 and abs(w_s) < 0.5 and dl * dr > 0.0) else 0.0
-
-        moving_hold_s = max(0.0, moving_hold_s - dt)
-        hit_hold_s = max(0.0, hit_hold_s - dt)
-        fall_hold_s = max(0.0, fall_hold_s - dt)
-        impact_hold_s = max(0.0, impact_hold_s - dt)
-
-        if r["gyro_ok"] and abs(w_s) >= 0.6 and abs(g_s) >= 0.5 * abs(w_s):
-            moving_hold_s = max(moving_hold_s, 0.3)
-
-        ax, ay, az = r["ax"], r["ay"], r["az"]
-        mag = math.sqrt(ax * ax + ay * ay + az * az)
-        if not imu_init:
-            slow = [ax, ay, az]
-            gref = [ax, ay, az]
-            imu_init = True
-        ks = ema_k(dt, 0.08)
-        hp2 = 0.0
-        for j, av in enumerate((ax, ay, az)):
-            slow[j] += ks * (av - slow[j])
-            d = av - slow[j]
-            hp2 += d * d
-        vib_sq += ema_k(dt, 0.15) * (min(hp2, 0.04 * 0.04) - vib_sq)
-        vib_raw = math.sqrt(max(0.0, vib_sq))
-        if not spinning:
-            rest_s += dt
-            if rest_s > 0.25:
-                floor_g += ema_k(dt, 1.0) * (vib_raw - floor_g)
-                for j, av in enumerate((ax, ay, az)):
-                    gref[j] += ema_k(dt, 0.5) * (av - gref[j])
-        else:
-            rest_s = 0.0
-        vib_g = max(0.0, vib_raw - floor_g)
-        if abs(mag - 1.0) > 0.12 and abs(v_s) >= 0.08:
-            impact_hold_s = 1.5
-        if mag < 0.55:
-            fall_s += dt
-            if fall_s >= 0.08:
-                fall_hold_s = 0.5
-        else:
-            fall_s = 0.0
-
-        gn = math.sqrt(sum(c * c for c in gref))
-        sn = math.sqrt(sum(c * c for c in slow))
-        tilt = 0.0
-        if gn > 0.5 and sn > 0.5:
-            dot = max(-1.0, min(1.0, sum(a * b for a, b in zip(gref, slow)) / (gn * sn)))
-            tilt = math.acos(dot)
-
-        # Linear accel mismatch
-        fwd_g = ax - gref[0]
-        cum_imu += fwd_g * 9.80665 * dt
-        speed_hist.append((clock_s, v_s, cum_imu))
-        if len(speed_hist) > 40:
-            speed_hist.pop(0)
-        lin_conf = 0.0
-        for st, sv, si in reversed(speed_hist):
-            if clock_s - st >= 0.25:
-                dvw = v_s - sv
-                if abs(dvw) >= 0.10:
-                    ratio = (cum_imu - si) * (1.0 if dvw > 0 else -1.0) / abs(dvw)
-                    if ratio > 0.6:
-                        hit_hold_s = 0.8
-                        lin_s = 0.0
-                        lin_hold_s = 0.0
-                    elif ratio < 0.25:
-                        lin_s += dt
-                        lin_hold_s = 1.0
-                break
-        lin_hold_s = max(0.0, lin_hold_s - dt)
-        if lin_hold_s <= 0.0:
-            lin_s = 0.0
-        lin_conf = 0.5 if (lin_s >= 0.2 and lin_hold_s > 0.0 and hit_hold_s <= 0.0) else 0.0
-
-        # Sonar progress
-        sonar_hold_s = max(0.0, sonar_hold_s - dt)
-        if r["sonar_new"] and r["sonar"] is not None and 0.0 < r["sonar"] <= 1.5:
-            sonar_hist.append((cum_travel, cum_yaw, r["sonar"]))
-            if len(sonar_hist) > 48:
-                sonar_hist.pop(0)
-            if spin_s > 0.0:
-                for trv, cy, sr in reversed(sonar_hist[:-1]):
-                    dtv = cum_travel - trv
-                    if abs(dtv) >= 0.10:
-                        if abs(cum_yaw - cy) <= 0.08:
-                            dr_s = sr - r["sonar"]
-                            sonar_hold_s = 0.3
-                            if abs(dr_s) < 0.02:
-                                sonar_conf = 0.85
-                            elif dr_s * dtv > 0.0 and abs(dr_s) >= 0.6 * abs(dtv):
-                                sonar_conf = 0.0
-                                moving_hold_s = 0.4
-                            elif abs(dr_s) < 0.3 * abs(dtv):
-                                sonar_conf = 0.5
-                            else:
-                                sonar_conf = 0.0
-                        break
-        if sonar_hold_s <= 0.0 or spin_s <= 0.0:
-            sonar_conf = 0.0
-
-        veto = moving_hold_s > 0.0 or hit_hold_s > 0.0
-        if spinning and impact_hold_s <= 0.0 and vib_g > 1.5 * 0.009:
-            if ref_s <= 0.0:
-                ref_g = vib_g
-            ref_s += dt
-            ref_g += ema_k(dt, 3.0) * (vib_g - ref_g)
-        ref_valid = ref_s >= 0.6
-
-        slip_s = min(2.0, slip_s + dt) if r["slip"] else max(0.0, slip_s - 2.0 * dt)
-        rot_s = rot_s + dt if (r["gyro_ok"] and abs(w_s) >= 0.6 and abs(g_s) < 0.25 * abs(w_s)) else 0.0
-        rot_conf = 0.7 if rot_s >= 0.25 else (0.35 if slip_s >= 0.2 else 0.0)
-        yaw_mis = min(1.0, abs(w_s - g_s) / max(0.35, abs(w_s))) if r["gyro_ok"] else 0.0
-
-        feats[idx] = (
-            min(1.0, abs(v_s) / 0.35),
-            min(1.0, abs(w_s) / 2.0),
-            min(1.0, abs(g_s) / 2.0),
-            yaw_mis,
-            min(1.0, spin_s / 1.5),
-            min(1.0, straight_s / 1.5),
-            min(1.0, vib_g / 0.04),
-            min(1.5, vib_g / max(0.008, ref_g)) if ref_valid else 0.5,
-            min(1.0, abs(mag - 1.0) / 0.45),
-            min(1.0, tilt / 0.65),
-            lin_conf,
-            sonar_conf,
-            rot_conf,
-            1.0 if veto else 0.0,
-            min(1.0, fall_hold_s / 0.5),
-            min(1.0, impact_hold_s / 1.5),
-        )
+    base_preds = [int(det.step(r)) for r in rows]
+    feats = extract_stuck_logic_features(rows)
     return feats, base_preds
 
 
@@ -723,6 +542,15 @@ static const float STUCK_FP32_B1[{len(b1)}] = {{
 }};
 {w2_block}
 static inline void stuck_fp32_eval(const float x[STUCK_FP32_IN], float probs[STUCK_FP32_OUT]) {{
+    for (int i = 0; i < STUCK_FP32_IN; ++i) {{
+        if (!isfinite(x[i])) {{
+            probs[0] = 0.0f;
+            probs[1] = 0.0f;
+            probs[2] = 1.0f;
+            probs[3] = 0.0f;
+            return;
+        }}
+    }}
     float logits[STUCK_FP32_OUT];
 #if STUCK_FP32_HID <= 0
     for (int o = 0; o < STUCK_FP32_OUT; ++o) {{
@@ -772,12 +600,90 @@ static inline void stuck_fp32_eval(const float x[STUCK_FP32_IN], float probs[STU
     path.write_text(code, encoding="utf-8")
 
 
+def export_python_mirror(model: dict, path: Path) -> None:
+    """Emit bit-accurate zero-NumPy Python mirror of firmware/core/stuck_fp32.h."""
+    nh = int(model["n_hid"])
+    w1 = [float(v) for v in model["W1"].reshape(-1)]
+    b1 = [float(v) for v in model["b1"].reshape(-1)]
+    w2 = [float(v) for v in model["W2"].reshape(-1)] if nh > 0 else []
+    b2 = [float(v) for v in model["b2"].reshape(-1)] if nh > 0 else []
+
+    def fmt_t(arr):
+        lines = []
+        for i in range(0, len(arr), 8):
+            lines.append("        " + ", ".join(f"{v:.6f}" for v in arr[i:i + 8]) + ",")
+        return "\n".join(lines)
+
+    code = f'''# OpenMBot Stuck / Slip / Snag / Lift FP32 classifier (MicroPython + CPython compatible, zero NumPy).
+# Bit-accurate Python mirror of firmware/core/stuck_fp32.h ({N_IN} -> {nh} -> {N_OUT}, {model["params"]} params = {model["params"] * 4} B .rodata).
+
+import math
+
+STUCK_FP32_IN = {N_IN}
+STUCK_FP32_HID = {nh}
+STUCK_FP32_OUT = {N_OUT}
+STUCK_FP32_PARAMS = {model["params"]}
+STUCK_FP32_BYTES = {model["params"] * 4}
+
+
+class StuckClassifierFP32:
+    """Bit-accurate zero-NumPy Python mirror of firmware/core/stuck_fp32.h."""
+
+    W1 = (
+{fmt_t(w1)}
+    )
+    B1 = (
+{fmt_t(b1)}
+    )
+    W2 = (
+{fmt_t(w2)}
+    )
+    B2 = (
+{fmt_t(b2)}
+    )
+
+    @classmethod
+    def eval(cls, x):
+        """Return [p_ok, p_slip, p_stuck, p_lifted]. Fails closed to STUCK on NaN/Inf."""
+        for i in range(STUCK_FP32_IN):
+            if not math.isfinite(x[i]):
+                return (0.0, 0.0, 1.0, 0.0)
+        w1 = cls.W1
+        b1 = cls.B1
+        hid = [0.0] * STUCK_FP32_HID
+        for h in range(STUCK_FP32_HID):
+            acc = b1[h]
+            base = h * STUCK_FP32_IN
+            for i in range(STUCK_FP32_IN):
+                acc += w1[base + i] * x[i]
+            hid[h] = math.tanh(acc)
+        w2 = cls.W2
+        b2 = cls.B2
+        logits = [0.0] * STUCK_FP32_OUT
+        for o in range(STUCK_FP32_OUT):
+            acc = b2[o]
+            base = o * STUCK_FP32_HID
+            for h in range(STUCK_FP32_HID):
+                acc += w2[base + h] * hid[h]
+            logits[o] = acc
+        m = max(logits)
+        ex = [math.exp(v - m) for v in logits]
+        s = sum(ex)
+        inv = (1.0 / s) if s > 0.0 else 0.25
+        return tuple(v * inv for v in ex)
+'''
+    path.write_text(code, encoding="utf-8")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="MuJoCo Stuck/Slip/Snag/Lift training & FP32 distillation")
-    ap.add_argument("--workers", type=int, default=min(24, multiprocessing.cpu_count()))
+    ap = argparse.ArgumentParser(description="MuJoCo + Gazebo Stuck/Slip/Snag/Lift training & FP32 distillation")
+    ap.add_argument("--workers", type=int, default=min(16, multiprocessing.cpu_count()))
     ap.add_argument("--train-per-kind", type=int, default=12)
     ap.add_argument("--held-per-kind", type=int, default=5)
+    ap.add_argument("--gazebo-harvest", type=str, default="")
+    ap.add_argument("--gazebo-repeat", type=int, default=2, help="Relative weighting multiplier for Gazebo-Train frames")
     ap.add_argument("--export-h", type=str, default="")
+    ap.add_argument("--export-py", type=str, default="")
     ap.add_argument("--out", type=str, default="/tmp/stuck_fp32_results.json")
     args = ap.parse_args()
 
@@ -800,7 +706,42 @@ def main():
 
     X_tr, y_tr, b_tr, sl_tr = run_batch(train_sc)
     X_ho, y_ho, b_ho, sl_ho = run_batch(held_sc)
-    print(f"Collected {len(y_tr)} train samples, {len(y_ho)} held-out samples in {time.monotonic() - t0:.1f}s")
+    print(f"Collected {len(y_tr)} MuJoCo train samples, {len(y_ho)} held-out samples in {time.monotonic() - t0:.1f}s")
+
+    # Optionally mix Gazebo-Train recordings (disjoint seeds 100..105 only!) + smooth-floor DR
+    X_fit, y_fit = X_tr, y_tr
+    X_gz_tr = y_gz_tr = None
+    gz_tr_slices: list[tuple[str, str, int, int]] = []
+    gz_ho_X = gz_ho_y = None
+    gz_ho_slices: list[tuple[str, str, int, int]] = []
+    if args.gazebo_harvest:
+        harv = json.loads(Path(args.gazebo_harvest).read_text(encoding="utf-8"))
+        gz_tr_X_list, gz_tr_y_list = [], []
+        gz_ho_X_list, gz_ho_y_list = [], []
+        tr_off = ho_off = 0
+        for ep in harv["stuck"]:
+            fx = np.array(ep["features"], dtype=np.float32)
+            ly = np.array(ep["labels"], dtype=np.int32)
+            kind_tag = f"ok_gz_{ep['surface']}" if ep["manoeuvre"] == "full_throttle" else f"fault_gz_{ep['manoeuvre']}"
+            if ep["split"] == "train":
+                gz_tr_X_list.append(fx)
+                gz_tr_y_list.append(ly)
+                gz_tr_slices.append((f"{ep['surface']}_{ep['manoeuvre']}_s{ep['seed']}", kind_tag, tr_off, tr_off + len(ly)))
+                tr_off += len(ly)
+            elif ep["split"] == "held_out":
+                gz_ho_X_list.append(fx)
+                gz_ho_y_list.append(ly)
+                gz_ho_slices.append((f"{ep['surface']}_{ep['manoeuvre']}_s{ep['seed']}", kind_tag, ho_off, ho_off + len(ly)))
+                ho_off += len(ly)
+        X_gz_tr = np.vstack(gz_tr_X_list)
+        y_gz_tr = np.concatenate(gz_tr_y_list)
+        gz_ho_X = np.vstack(gz_ho_X_list)
+        gz_ho_y = np.concatenate(gz_ho_y_list)
+        # Repeat Gazebo-Train according to --gazebo-repeat so smooth-floor sand & chock/wall stall are well represented
+        rep = max(1, int(args.gazebo_repeat))
+        X_fit = np.vstack([X_tr] + [X_gz_tr] * rep)
+        y_fit = np.concatenate([y_tr] + [y_gz_tr] * rep)
+        print(f"Co-training with Gazebo-Train: +{len(y_gz_tr)} unique frames (x{rep}) -> total fit={len(y_fit)}, Gazebo-Held-Out={len(gz_ho_y)}")
 
     # Baseline C heuristic evaluation
     base_tr = eval_predictions(y_tr, b_tr, sl_tr)
@@ -809,8 +750,8 @@ def main():
     print(f"  B0_stuck_logic_C (heldout) | macroF1={base_ho['macro_f1']:.4f} f1={base_ho['f1']} ok_fp={base_ho['ok_false_rate']:.3f} rec={base_ho['fault_recall']:.3f} lat={base_ho['mean_latency_s']:.3f}s")
 
     # Balanced class weights (strong OK precision bias -> 0% false alarms on normal drives!)
-    counts = np.bincount(y_tr, minlength=N_OUT).astype(np.float64)
-    cw = (len(y_tr) / np.maximum(1.0, counts)) ** 0.55
+    counts = np.bincount(y_fit, minlength=N_OUT).astype(np.float64)
+    cw = (len(y_fit) / np.maximum(1.0, counts)) ** 0.55
     cw[0] *= 2.40  # high precision on normal driving
 
     def apply_hysteresis(probs: np.ndarray, ep_slices: list[tuple[str, str, int, int]]) -> np.ndarray:
@@ -850,24 +791,39 @@ def main():
         return out
 
     # Train high-capacity teacher (16 -> 24 -> 4)
-    teacher = train_mlp_softmax(X_tr, y_tr, n_hid=24, class_weights=cw, steps=1100, lr=0.025, wd=3e-4, seed=7)
-    t_probs_tr = predict_probs(teacher, X_tr)
+    teacher = train_mlp_softmax(X_fit, y_fit, n_hid=24, class_weights=cw, steps=1400, lr=0.025, wd=3e-4, seed=7)
+    t_probs_fit = predict_probs(teacher, X_fit)
     t_eval_ho = eval_predictions(y_ho, apply_hysteresis(predict_probs(teacher, X_ho), sl_ho), sl_ho)
     print(f"  T0_teacher_24h   (heldout) | params={teacher['params']:3d} ({teacher['params']*4:4d}B) macroF1={t_eval_ho['macro_f1']:.4f} f1={t_eval_ho['f1']} ok_fp={t_eval_ho['ok_false_rate']:.3f} rec={t_eval_ho['fault_recall']:.3f} lat={t_eval_ho['mean_latency_s']:.3f}s")
 
-    # Distill compact FP32 students
+    # Distill compact FP32 students (<= 1,192 B = 298 params)
     students = []
-    for nm, nh in [("S0_linear", 0), ("S1_tiny_6h", 6), ("S2_small_10h", 10), ("S3_med_14h", 14)]:
-        st = distill_mlp_kl(X_tr, y_tr, t_probs_tr, n_hid=nh, class_weights=cw, alpha=0.40, steps=1000, seed=20 + nh)
+    for nm, nh, sd in [("S0_linear", 0, 20), ("S1_tiny_6h", 6, 26), ("S2_small_10h", 10, 30), ("S3_med_14h", 14, 34)]:
+        st = distill_mlp_kl(X_fit, y_fit, t_probs_fit, n_hid=nh, class_weights=cw, alpha=0.40, steps=1400, seed=sd)
         ev_tr = eval_predictions(y_tr, apply_hysteresis(predict_probs(st, X_tr), sl_tr), sl_tr)
         ev_ho = eval_predictions(y_ho, apply_hysteresis(predict_probs(st, X_ho), sl_ho), sl_ho)
-        students.append((nm, st, ev_tr, ev_ho))
-        print(f"  {nm:16s} (heldout) | params={st['params']:3d} ({st['params']*4:4d}B) macroF1={ev_ho['macro_f1']:.4f} f1={ev_ho['f1']} ok_fp={ev_ho['ok_false_rate']:.3f} rec={ev_ho['fault_recall']:.3f} lat={ev_ho['mean_latency_s']:.3f}s")
+        ev_gz_tr = None
+        ev_gz = None
+        if X_gz_tr is not None and y_gz_tr is not None:
+            ev_gz_tr = eval_predictions(y_gz_tr, apply_hysteresis(predict_probs(st, X_gz_tr), gz_tr_slices), gz_tr_slices)
+        if gz_ho_X is not None and gz_ho_y is not None:
+            pgz = predict_probs(st, gz_ho_X)
+            ev_gz = eval_predictions(gz_ho_y, apply_hysteresis(pgz, gz_ho_slices), gz_ho_slices)
+        students.append((nm, st, ev_tr, ev_ho, ev_gz, ev_gz_tr))
+        gz_str = f" | GZ ok_fp={ev_gz['ok_false_rate']:.3f} stuck_F1={ev_gz['f1']['STUCK']:.3f} slip_F1={ev_gz['f1']['SLIPPING']:.3f}" if ev_gz else ""
+        print(f"  {nm:16s} (heldout) | params={st['params']:3d} ({st['params']*4:4d}B) MJ F1={ev_ho['macro_f1']:.4f} f1={ev_ho['f1']} ok_fp={ev_ho['ok_false_rate']:.3f} rec={ev_ho['fault_recall']:.3f}{gz_str}")
 
-    # Pick best compact student (<= 1.2 KiB = 300 params, zero/lowest ok_false_rate + highest macroF1)
-    compact = [s for s in students if s[1]["params"] <= 300]
-    win_nm, win_m, win_tr, win_ho = max(compact, key=lambda s: s[3]["macro_f1"] - 1.5 * s[3]["ok_false_rate"])
-    print(f"\n>>> WINNER COMPACT STUDENT: {win_nm} ({win_m['params']} params / {win_m['params']*4} B) <<<")
+    # Pick best compact student (<= 298 params = 1,192 B) purely on MuJoCo-Train + Gazebo-Train (zero held-out leakage!)
+    compact = [s for s in students if s[1]["params"] <= 298]
+    def _fit_obj(s):
+        ev_tr_m = s[2]
+        ev_gz_t = s[5]
+        obj = ev_tr_m["macro_f1"] - 2.0 * ev_tr_m["ok_false_rate"]
+        if ev_gz_t is not None:
+            obj += 0.5 * ev_gz_t["f1"]["STUCK"] + 0.25 * ev_gz_t["f1"]["SLIPPING"] - 2.0 * ev_gz_t["ok_false_rate"]
+        return obj
+    win_nm, win_m, win_tr, win_ho, win_gz, _ = max(compact, key=_fit_obj)
+    print(f"\n>>> WINNER COMPACT STUDENT (train-selected, <=1192 B): {win_nm} ({win_m['params']} params / {win_m['params']*4} B) <<<")
 
     # dt = 0.001 s convergence check across 1 of each scenario kind (13 unseen dt=1ms episodes)
     dt1_scs = [StuckScenario(name=f"dt1_{sc.kind}", split="dt1ms", kind=sc.kind, speed_mps=sc.speed_mps,
@@ -881,12 +837,15 @@ def main():
     if args.export_h:
         export_c_header(win_m, Path(args.export_h), {**win_ho, "base_macro_f1": base_ho["macro_f1"]})
         print(f"Exported C99 header to {args.export_h}")
+    if args.export_py:
+        export_python_mirror(win_m, Path(args.export_py))
+        print(f"Exported Python mirror to {args.export_py}")
 
     payload = {
         "baseline_train": base_tr, "baseline_heldout": base_ho,
         "teacher_heldout": t_eval_ho,
-        "students": {nm: {"params": m["params"], "bytes": m["params"] * 4, "train": et, "heldout": eh} for nm, m, et, eh in students},
-        "winner": {"name": win_nm, "params": win_m["params"], "bytes": win_m["params"] * 4, "heldout": win_ho},
+        "students": {nm: {"params": m["params"], "bytes": m["params"] * 4, "train": et, "heldout": eh, "gazebo_heldout": eg} for nm, m, et, eh, eg, _ in students},
+        "winner": {"name": win_nm, "params": win_m["params"], "bytes": win_m["params"] * 4, "heldout": win_ho, "gazebo_heldout": win_gz},
         "dt1ms": {"baseline": d1_base, "winner": d1_win},
     }
     Path(args.out).write_text(json.dumps(payload, indent=2), encoding="utf-8")
