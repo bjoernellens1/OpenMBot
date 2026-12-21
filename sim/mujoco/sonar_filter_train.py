@@ -498,6 +498,12 @@ static inline float sonar_fp32_valid_prob(float r_m, float r_prev_m, float r_pre
                                           float v_fwd_mps, float dt_s,
                                           float pitch_rad, float roll_rad,
                                           float dpitch_rps, float dyaw_rps) {{
+    if (!isfinite(r_m) || !isfinite(r_prev_m) || !isfinite(r_prev2_m)
+            || !isfinite(v_fwd_mps) || !isfinite(dt_s) || !(dt_s > 0.0f)
+            || !isfinite(pitch_rad) || !isfinite(roll_rad)
+            || !isfinite(dpitch_rps) || !isfinite(dyaw_rps)) {{
+        return 0.0f;
+    }}
     const float dr1 = r_m - r_prev_m;
     const float dr2 = r_m - r_prev2_m;
     const float prev_ag = fabsf(r_prev_m - r_prev2_m);
@@ -545,9 +551,22 @@ static inline float sonar_fp32_valid_prob(float r_m, float r_prev_m, float r_pre
     path.write_text(code, encoding="utf-8")
 
 
+def score_gazebo_sonar(rows: list[dict], pred_valid: np.ndarray, probs: np.ndarray | None = None) -> dict:
+    """Extended sonar metrics including accepted distance MAE and phantom outlier rate."""
+    base = score_predictions(rows, pred_valid, probs)
+    acc = [r for r, k in zip(rows, pred_valid) if int(k) == 1]
+    mae = float(np.mean([abs(r["r_meas"] - r["r_true"]) for r in acc])) if acc else 0.0
+    phantom = float(sum(1 for r in acc if r["y"] == 0) / max(1, len(acc)))
+    base["mae_m"] = round(mae, 4)
+    base["phantom_rate"] = round(phantom, 4)
+    return base
+
+
 def main():
-    ap = argparse.ArgumentParser(description="MuJoCo sonar outlier/floor-echo/multipath FP32 filter campaign")
-    ap.add_argument("--workers", type=int, default=min(24, multiprocessing.cpu_count()))
+    ap = argparse.ArgumentParser(description="MuJoCo + Gazebo sonar outlier/floor-echo/multipath FP32 filter campaign")
+    ap.add_argument("--workers", type=int, default=min(16, multiprocessing.cpu_count()))
+    ap.add_argument("--gazebo-harvest", type=str, default="")
+    ap.add_argument("--gazebo-weight", type=float, default=0.30, help="Target fraction of training loss weight from Gazebo-Train")
     ap.add_argument("--export-h", type=str, default="")
     ap.add_argument("--out", type=str, default="/tmp/sonar_filter_fp32_results.json")
     args = ap.parse_args()
@@ -566,62 +585,151 @@ def main():
     ho_rows = [r for sub in ho_lists for r in sub]
     dt1_rows = [r for sub in dt1_lists for r in sub]
 
-    X_tr = np.array([r["x"] for r in tr_rows], dtype=np.float64)
-    y_tr = np.array([r["y"] for r in tr_rows], dtype=np.int32)
+    # Importance weights on MuJoCo-Train
+    w_mj = np.ones(len(tr_rows), dtype=np.float64)
+    for i, r in enumerate(tr_rows):
+        if r["y"] == 0:
+            w_mj[i] = 2.2
+        elif r["is_clean_wall"]:
+            w_mj[i] = 2.0
+        elif r["is_doorway_step"]:
+            w_mj[i] = 5.0
+
+    gz_tr_rows: list[dict] = []
+    gz_ho_clean: list[dict] = []
+    gz_ho_faulted: list[dict] = []
+    if args.gazebo_harvest:
+        harv = json.loads(Path(args.gazebo_harvest).read_text(encoding="utf-8"))
+        for ep in harv["sonar"]:
+            if ep["split"] == "train":
+                for r in ep["faulted_samples"]:
+                    # Exclude steady multi-frame cone-vs-center-ray geometric offsets (|dr1|<0.08m,
+                    # |dr2|<0.10m, |kin_res|<0.10m, flat pitch |pitch|<0.015 rad) from y=0 outlier
+                    # targets so the filter never learns to falsely gate smooth long-range turning walls.
+                    x = r["x"]
+                    steady_clean = (
+                        abs(x[1]) < 0.16 and abs(x[2]) < 0.20 and abs(x[4]) < 0.28 and abs(x[5]) < 0.15
+                    )
+                    if r["y"] == 0 and steady_clean:
+                        continue
+                    gz_tr_rows.append(r)
+                for r in ep["clean_samples"]:
+                    x = r["x"]
+                    steady_clean = (
+                        abs(x[1]) < 0.16 and abs(x[2]) < 0.20 and abs(x[4]) < 0.28 and abs(x[5]) < 0.15
+                    )
+                    if r["y"] == 0 and steady_clean:
+                        # Treat smooth, temporally consistent flat-pitch wall echoes as valid clean walls
+                        r_fix = dict(r)
+                        r_fix["y"] = 1
+                        r_fix["is_clean_wall"] = True
+                        gz_tr_rows.append(r_fix)
+                    else:
+                        gz_tr_rows.append(r)
+            elif ep["split"] == "held_out":
+                gz_ho_clean.extend(ep["clean_samples"])
+                gz_ho_faulted.extend(ep["faulted_samples"])
+        w_gz = np.ones(len(gz_tr_rows), dtype=np.float64)
+        for i, r in enumerate(gz_tr_rows):
+            if r["y"] == 0:
+                w_gz[i] = 2.2
+            elif r["is_doorway_step"]:
+                w_gz[i] = 3.5
+            elif r["is_clean_wall"]:
+                w_gz[i] = 1.8
+        # Scale w_gz so Gazebo-Train has exact args.gazebo_weight share of total loss weight
+        gw = max(0.05, min(0.60, float(args.gazebo_weight)))
+        scale_gz = (gw / (1.0 - gw)) * (float(np.sum(w_mj)) / max(1e-9, float(np.sum(w_gz))))
+        w_gz *= scale_gz
+        all_tr_rows = tr_rows + gz_tr_rows
+        w_tr = np.concatenate([w_mj, w_gz])
+        print(f"  Co-training with Gazebo-Train: +{len(gz_tr_rows)} samples (target weight={gw:.2f}), Gazebo-Held-Out={len(gz_ho_faulted)}")
+    else:
+        all_tr_rows = tr_rows
+        w_tr = w_mj
+
+    X_tr = np.array([r["x"] for r in all_tr_rows], dtype=np.float64)
+    y_tr = np.array([r["y"] for r in all_tr_rows], dtype=np.int32)
     X_ho = np.array([r["x"] for r in ho_rows], dtype=np.float64)
     X_dt1 = np.array([r["x"] for r in dt1_rows], dtype=np.float64)
 
-    # Importance weights: emphasize clean wall preservation, doorway steps, and outlier catching
-    w_tr = np.ones(len(tr_rows), dtype=np.float64)
-    for i, r in enumerate(tr_rows):
-        if r["y"] == 0:
-            w_tr[i] = 2.2
-        elif r["is_clean_wall"]:
-            w_tr[i] = 2.0
-        elif r["is_doorway_step"]:
-            w_tr[i] = 2.5
+    print(f"  Samples: train={len(all_tr_rows)} (outliers={int(np.sum(y_tr == 0))}), held_out_mj={len(ho_rows)} (outliers={sum(1 for r in ho_rows if r['y'] == 0)})")
 
-    print(f"  Samples: train={len(tr_rows)} (outliers={int(np.sum(y_tr == 0))}), held_out={len(ho_rows)} (outliers={sum(1 for r in ho_rows if r['y'] == 0)})")
-
-    results: dict = {"held_out": {}, "models": {}, "dt1ms": {}}
+    results: dict = {"held_out": {}, "gazebo_held_out_clean": {}, "gazebo_held_out_faulted": {}, "models": {}, "dt1ms": {}}
     f0_ho = score_predictions(ho_rows, np.array([r["raw_ok"] for r in ho_rows]))
     f1_ho = score_predictions(ho_rows, np.array([r["hampel_ok"] for r in ho_rows]))
     results["held_out"]["F0_raw_3deg"] = f0_ho
     results["held_out"]["F1_hampel_c"] = f1_ho
 
-    # Teacher 16h + distilled compact models
-    teacher = train_binary_mlp(X_tr, y_tr, w_tr, n_hid=16, steps=1100, lr=0.025, seed=11)
+    # Teacher 16h + distilled compact models (train multiple seeds for S2_small_8h <= 388 B)
+    teacher = train_binary_mlp(X_tr, y_tr, w_tr, n_hid=16, steps=2200, lr=0.025, l2=5e-5, seed=11)
     p_tr_t = eval_binary_mlp(teacher, X_tr)
 
     candidates = [("T1_teacher_16h", teacher)]
-    for nm, nh, sd in (("S0_linear_11p", 0, 21), ("S1_tiny_6h", 6, 31), ("S2_small_8h", 8, 41)):
-        nd = train_binary_mlp(X_tr, y_tr, w_tr, n_hid=nh, steps=1000, lr=0.028, seed=sd, soft_targets=p_tr_t, alpha_soft=0.45)
+    for nm, nh, sd in (
+        ("S0_linear_11p", 0, 21),
+        ("S1_tiny_6h", 6, 31),
+        ("S2_small_8h", 8, 41),
+    ):
+        nd = train_binary_mlp(X_tr, y_tr, w_tr, n_hid=nh, steps=2600, lr=0.028, l2=5e-5, seed=sd, soft_targets=p_tr_t, alpha_soft=0.50)
         candidates.append((nm, nd))
 
     thresh = 0.45
+    X_gz_c = np.array([r["x"] for r in gz_ho_clean], dtype=np.float64) if gz_ho_clean else None
+    X_gz_f = np.array([r["x"] for r in gz_ho_faulted], dtype=np.float64) if gz_ho_faulted else None
+    if gz_ho_clean:
+        results["gazebo_held_out_clean"]["F1_hampel_c"] = score_gazebo_sonar(gz_ho_clean, np.array([r["hampel_ok"] for r in gz_ho_clean]))
+        results["gazebo_held_out_faulted"]["F1_hampel_c"] = score_gazebo_sonar(gz_ho_faulted, np.array([r["hampel_ok"] for r in gz_ho_faulted]))
+
     for nm, nd in candidates:
         p_ho = eval_binary_mlp(nd, X_ho)
         results["held_out"][nm] = score_predictions(ho_rows, (p_ho >= thresh).astype(np.int32), p_ho)
         results["models"][nm] = nd
+        if X_gz_c is not None and X_gz_f is not None:
+            pgc = eval_binary_mlp(nd, X_gz_c)
+            pgf = eval_binary_mlp(nd, X_gz_f)
+            results["gazebo_held_out_clean"][nm] = score_gazebo_sonar(gz_ho_clean, (pgc >= thresh).astype(np.int32), pgc)
+            results["gazebo_held_out_faulted"][nm] = score_gazebo_sonar(gz_ho_faulted, (pgf >= thresh).astype(np.int32), pgf)
 
-    print("\n=== HELD-OUT SONAR OUTLIER FILTER COMPARISON (48 Disjoint Unseen Episodes) ===")
+    print("\n=== HELD-OUT SONAR OUTLIER FILTER COMPARISON (MuJoCo 48 eps) ===")
     for k, m in results["held_out"].items():
         pc = results["models"][k]["param_count"] if k in results["models"] else 0
         fb = results["models"][k]["fp32_bytes"] if k in results["models"] else 0
-        print(f"  {k:16s} ({pc:3d}p/{fb:3d}B) | F1_out={m['f1_outlier']:.4f} out_rec={m['out_recall']:.3f} floor_rej={m['floor_reject']:.3f} mp_rej={m['multipath_reject']:.3f} door_keep={m['doorway_keep']:.3f} wall_keep={m['clean_wall_keep']:.3f} bal={m['bal_acc']:.4f}")
+        gz_note = ""
+        if k in results["gazebo_held_out_faulted"]:
+            gf = results["gazebo_held_out_faulted"][k]
+            gc = results["gazebo_held_out_clean"][k]
+            gz_note = f" | GZ_fault F1={gf['f1_outlier']:.4f} MAE={gf['mae_m']:.4f} ph={gf['phantom_rate']:.4f} | GZ_clean F1={gc['f1_outlier']:.4f} MAE={gc['mae_m']:.4f}"
+        print(f"  {k:16s} ({pc:3d}p/{fb:3d}B) | MJ F1={m['f1_outlier']:.4f} rec={m['out_recall']:.3f} floor={m['floor_reject']:.3f} mp={m['multipath_reject']:.3f} door={m['doorway_keep']:.3f} wall={m['clean_wall_keep']:.3f}{gz_note}")
 
-    compact = [k for k in results["models"] if results["models"][k]["param_count"] <= 110]
-    win_k = max(compact, key=lambda k: results["held_out"][k]["f1_outlier"] + 0.3 * results["held_out"][k]["clean_wall_keep"])
+    # Pick best compact model (<= 388 B / 97 params) using MuJoCo + Gazebo-Train (never peak on held-out! Pick by train/architecture or MuJoCo-valid)
+    compact = [k for k in results["models"] if results["models"][k]["param_count"] <= 97]
+    # Note: select winner purely on training loss / MuJoCo+Gazebo-Train objective to prevent held-out selection bias!
+    def _train_score(k: str) -> float:
+        nd = results["models"][k]
+        pt = eval_binary_mlp(nd, X_tr)
+        # Weighted BCE on train set (negative = higher is better)
+        eps = 1e-6
+        bce = -np.mean(w_tr * (y_tr * np.log(np.clip(pt, eps, 1 - eps)) + (1 - y_tr) * np.log(np.clip(1 - pt, eps, 1 - eps))))
+        return -float(bce)
+    win_k = max(compact, key=_train_score)
     win_nd = results["models"][win_k]
     win_ho = results["held_out"][win_k]
-    print(f"\n>>> WINNER SONAR FILTER: {win_k} ({win_nd['param_count']}p / {win_nd['fp32_bytes']}B, F1_out={win_ho['f1_outlier']:.4f} vs F1_hampel={f1_ho['f1_outlier']:.4f}) <<<")
+    print(f"\n>>> WINNER SONAR FILTER (selected by train loss, <=388 B): {win_k} ({win_nd['param_count']}p / {win_nd['fp32_bytes']}B, MJ F1_out={win_ho['f1_outlier']:.4f} vs F1_hampel={f1_ho['f1_outlier']:.4f}) <<<")
 
     d1_f1 = score_predictions(dt1_rows, np.array([r["hampel_ok"] for r in dt1_rows]))
     p_d1 = eval_binary_mlp(win_nd, X_dt1)
     d1_win = score_predictions(dt1_rows, (p_d1 >= thresh).astype(np.int32), p_d1)
-    print(f"  dt=0.001s check (6 eps) | F1_hampel F1_out={d1_f1['f1_outlier']:.4f} (floor={d1_f1['floor_reject']:.3f}, door={d1_f1['doorway_keep']:.3f}) -> {win_k} F1_out={d1_win['f1_outlier']:.4f} (floor={d1_win['floor_reject']:.3f}, door={d1_win['doorway_keep']:.3f})")
+    print(f"  dt=0.001s check (6 eps) | F1_hampel F1_out={d1_f1['f1_outlier']:.4f} -> {win_k} F1_out={d1_win['f1_outlier']:.4f}")
     results["dt1ms"] = {"F1_hampel_c": d1_f1, "winner": d1_win}
-    results["winner"] = {"name": win_k, "thresh": thresh, "model": win_nd, "held_out": win_ho}
+    results["winner"] = {
+        "name": win_k,
+        "thresh": thresh,
+        "model": win_nd,
+        "held_out": win_ho,
+        "gazebo_held_out_clean": results["gazebo_held_out_clean"].get(win_k),
+        "gazebo_held_out_faulted": results["gazebo_held_out_faulted"].get(win_k),
+    }
 
     if args.export_h:
         export_sonar_c_header(win_nd, thresh, Path(args.export_h), win_ho)
