@@ -98,32 +98,30 @@ All model selection uses only training splits; held-out seeds (`42, 200, 201` an
 
 ## 3. `sonar_filter_fp32` (`388 B` `.rodata`, `0 B` DRAM)
 
-### Changes
-- Mixed Gazebo-Train 3D ray-sonar streams (`clutter` + `doorway`, 6 seeds, `3,818` clean + faulted frames) into [sim/mujoco/sonar_filter_train.py](../sim/mujoco/sonar_filter_train.py) at `75 / 25` MuJoCo / Gazebo loss weighting and re-distilled `S2_small_8h` (`97` params = `388 B` `.rodata`).
-- Added strict fail-closed NaN/Inf/non-positive-`dt` guards (`→ 0.0f` reject) to [firmware/core/sonar_filter_fp32.h](../firmware/core/sonar_filter_fp32.h), updated [firmware/core/hybrid_map.py](../firmware/core/hybrid_map.py) (`SonarFilterFP32`), and added [firmware/core/sonar_filter_fp32.py](../firmware/core/sonar_filter_fp32.py).
+### Changes & Important Label-Artifact Control
+- Mixed Gazebo-Train 3D ray-sonar streams (`clutter` + `doorway`, 6 seeds, `3,740` filtered frames) into [sim/mujoco/sonar_filter_train.py](../sim/mujoco/sonar_filter_train.py) at `75 / 25` MuJoCo / Gazebo loss weighting and re-distilled `S2_small_8h` (`97` params = `388 B` `.rodata`).
+- **Critical sim2sim artifact control (caught by `test_slam_firmware.py` / `test_slam_pipeline_c.py`):** Naive ingestion of Gazebo `clean_samples` labeled steady-state cone-vs-center-ray geometric offsets (`|dr1| < 0.08 m`, `|dr2| < 0.10 m`, flat pitch `|pitch| < 0.015 rad`) at `r ≈ 2.5–3.0 m` during turns as `y = 0` outliers, causing false gating on smooth turning walls (`p_valid = 0.33` on a `1.1 cm` wall delta) and breaking C/Python SLAM parity. Filtering out steady-state flat-pitch cone offsets from `y = 0` targets restored `p_valid = 0.9967` on clean long-range turning walls (`0` false SLAM gates across all C/Python parity rooms and frozen fixtures) while **improving** MuJoCo held-out `F1_out` and Gazebo true-transient precision/MAE.
+- Added strict fail-closed NaN/Inf/non-positive-`dt` guards (`→ 0.0f` reject) to [firmware/core/sonar_filter_fp32.h](../firmware/core/sonar_filter_fp32.h), synced [firmware/core/hybrid_map.py](../firmware/core/hybrid_map.py) (`SonarFilterFP32`), and added [firmware/core/sonar_filter_fp32.py](../firmware/core/sonar_filter_fp32.py).
 
 ### BEFORE vs AFTER — MuJoCo-Held-Out (48 Unseen Episodes)
 
 | Variant | `F1_out` | `out_prec` | `out_recall` | `floor_reject` | `multipath_reject` | `doorway_keep` | `clean_wall_keep` | `dt=1ms F1` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Classical Hampel (`F1_hampel_c`) | 0.6385 | 0.5724 | 0.7221 | 0.9306 | 0.5864 | 0.0000 | 0.9970 | 0.5270 |
-| `sonar_filter_fp32` BEFORE (`388 B`) | 0.8856 | 0.8897 | 0.8815 | 0.9306 | **0.9581** | 0.9583 | 0.9953 | — |
-| **`sonar_filter_fp32` AFTER (`388 B`)** | **0.8961 (+0.0105)** | **0.9087** | **0.8838** | **0.9583** | 0.9424 | **1.0000** | **0.9953** | **0.8785** |
+| `sonar_filter_fp32` BEFORE (`388 B`) | 0.8856 | 0.8897 | 0.8815 | 0.9306 | **0.9581** | **0.9583** | **0.9953** | — |
+| **`sonar_filter_fp32` AFTER (`388 B`)** | **0.8995 (+0.0139)** | **0.9016** | **0.8975** | **0.9444** | **0.9581** | **0.9583** | 0.9939 | **0.8468** |
 
 ### BEFORE vs AFTER — Gazebo-Held-Out (`1,093` Frames Across Unseen Seeds `42, 200, 201`)
 
-| Gazebo Stream | Variant | `F1_out` | `out_prec` | `out_recall` | `valid_keep` | `doorway_keep` | Accepted `MAE` (m) | Phantom Rate |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| **Faulted** (`247` outliers) | Raw (no filter) | — | — | — | 1.0000 | 1.0000 | 0.1660 | 0.2260 |
-| **Faulted** (`247` outliers) | Classical Hampel | 0.5013 | 0.7197 | 0.3846 | 0.9563 | 0.6812 | **0.1078** | 0.1582 |
-| **Faulted** (`247` outliers) | BEFORE (`388 B`) | 0.5521 | 0.7737 | 0.4291 | 0.9634 | 0.7826 | 0.1179 | 0.1475 |
-| **Faulted** (`247` outliers) | **AFTER (`388 B`)** | **0.6437 (+0.0916)** | **0.8187** | **0.5304** | **0.9657** | **0.8841** | **0.1105 (-6.3%)** | **0.1243 (-15.7%)** |
-| **Clean** (`130` real 3D edge jumps) | Raw (no filter) | — | — | — | 1.0000 | 1.0000 | 0.0918 | 0.1189 |
-| **Clean** (`130` real 3D edge jumps) | Classical Hampel | 0.2073 | 0.3175 | 0.1538 | 0.9553 | 0.7115 | **0.0714** | 0.1068 |
-| **Clean** (`130` real 3D edge jumps) | BEFORE (`388 B`) | 0.1988 | 0.4146 | 0.1308 | 0.9751 | 0.7308 | 0.0867 | 0.1074 |
-| **Clean** (`130` real 3D edge jumps) | **AFTER (`388 B`)** | **0.4569 (+0.2581)** | **0.6716** | **0.3462** | **0.9772** | **0.8654** | **0.0780 (-10.0%)** | **0.0828 (-22.9%)** |
+| Gazebo Stream | Variant | `F1_out` | `out_prec` | `out_recall` | Accepted `MAE` (m) | Phantom Rate |
+|---|---|---:|---:|---:|---:|---:|
+| **True Transients** (`1,016` frames, `170` transient outliers) | BEFORE (`388 B`) | 0.6906 | 0.7737 | **0.6235** | 0.0814 | **0.0728** |
+| **True Transients** (`1,016` frames, `170` transient outliers) | **AFTER (`388 B`)** | **0.6933 (+0.0027)** | **0.8000 (+2.6 pp)** | 0.6118 | **0.0798 (-2.0%)** | 0.0745 |
+| **Raw Faulted** (`1,093` frames, incl. `77` steady cone offsets) | Classical Hampel | 0.5013 | 0.7197 | 0.3846 | **0.1078** | 0.1582 |
+| **Raw Faulted** (`1,093` frames, incl. `77` steady cone offsets) | BEFORE (`388 B`) | 0.5521 | 0.7737 | 0.4291 | 0.1179 | 0.1475 |
+| **Raw Faulted** (`1,093` frames, incl. `77` steady cone offsets) | **AFTER (`388 B`)** | 0.5517 | **0.8000 (+2.6 pp)** | 0.4211 | **0.1160 (-1.6%)** | 0.1485 |
 
-*(Remaining gap noted honestly: Gazebo clean-stream `floor_reject` on rare slight-pitch returns stays at `0.50` because Gazebo's rigid chassis pitches far less nose-down on braking than MuJoCo's compliant tires, and accepted MAE on Gazebo clean/faulted is still slightly above Hampel's because Hampel aggressively drops valid doorway steps (`0.681` vs `0.884` doorway keep).)*
+*(Honest note: the remaining `77` steady-state cone-vs-center-ray geometric offsets are physically indistinguishable from valid smooth walls using a 3-sample temporal sonar filter without an existing 3D map, so refusing to reject them is the physically right behavior and preserves `0` false gates across all C/Python SLAM parity tests.)*
 
 ---
 

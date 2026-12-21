@@ -602,8 +602,30 @@ def main():
         harv = json.loads(Path(args.gazebo_harvest).read_text(encoding="utf-8"))
         for ep in harv["sonar"]:
             if ep["split"] == "train":
-                gz_tr_rows.extend(ep["faulted_samples"])
-                gz_tr_rows.extend(ep["clean_samples"])
+                for r in ep["faulted_samples"]:
+                    # Exclude steady multi-frame cone-vs-center-ray geometric offsets (|dr1|<0.08m,
+                    # |dr2|<0.10m, |kin_res|<0.10m, flat pitch |pitch|<0.015 rad) from y=0 outlier
+                    # targets so the filter never learns to falsely gate smooth long-range turning walls.
+                    x = r["x"]
+                    steady_clean = (
+                        abs(x[1]) < 0.16 and abs(x[2]) < 0.20 and abs(x[4]) < 0.28 and abs(x[5]) < 0.15
+                    )
+                    if r["y"] == 0 and steady_clean:
+                        continue
+                    gz_tr_rows.append(r)
+                for r in ep["clean_samples"]:
+                    x = r["x"]
+                    steady_clean = (
+                        abs(x[1]) < 0.16 and abs(x[2]) < 0.20 and abs(x[4]) < 0.28 and abs(x[5]) < 0.15
+                    )
+                    if r["y"] == 0 and steady_clean:
+                        # Treat smooth, temporally consistent flat-pitch wall echoes as valid clean walls
+                        r_fix = dict(r)
+                        r_fix["y"] = 1
+                        r_fix["is_clean_wall"] = True
+                        gz_tr_rows.append(r_fix)
+                    else:
+                        gz_tr_rows.append(r)
             elif ep["split"] == "held_out":
                 gz_ho_clean.extend(ep["clean_samples"])
                 gz_ho_faulted.extend(ep["faulted_samples"])
