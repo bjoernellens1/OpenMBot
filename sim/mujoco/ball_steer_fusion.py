@@ -103,6 +103,11 @@ class BallSteerCourse:
     dt: float
     seed: int
     base_seed: int = 151
+    free_speed_rpm: float = 350.0
+    gyro_bias_scale: float = 1.0
+    use_causal_crown_proxy: bool = False
+    stiff_contact: bool = False
+    low_lag: bool = False
 
 
 def build_course_suites(base_seed: int = 151) -> tuple[list[BallSteerCourse], list[BallSteerCourse]]:
@@ -363,10 +368,13 @@ def run_ball_steer_episode(
     ctrl_every = max(1, int(round(WRITE_DT / c.dt)))
     imu_every = max(1, int(round(0.005 / c.dt)))
 
-    # Realistic 120-200 ms total shield lag:
+    # Realistic 120-200 ms total shield lag (or low-lag Gazebo raw-duty DR when c.low_lag=True):
     # ShieldDrive (~35 ms motor/ZOH lag) + UART/I2C queue (delay_s=20 ms) + 1st-order shield bridge lag (tau_s)
     q_len = max(1, int(round(c.delay_s / WRITE_DT)))
-    tau_s = max(0.02, c.lag_s - 0.035 - c.delay_s)
+    if c.low_lag:
+        tau_s = max(0.008, c.lag_s)
+    else:
+        tau_s = max(0.02, c.lag_s - 0.035 - c.delay_s)
     lag_alpha = 1.0 - math.exp(-WRITE_DT / tau_s)
     motor_gain_lr = np.asarray(inst.motor_gain_lr, dtype=np.float64)
     support_every = max(1, int(round(0.010 / c.dt)))  # 100 Hz contact-support monitor
@@ -376,11 +384,19 @@ def run_ball_steer_episode(
     imu_gyro_sd = float(inst.imu_noise_sd[1])
     imu_acc_sd = float(inst.imu_noise_sd[2])
     accel_bias = rng.normal(0.0, 0.015, size=3)
-    gyro_bias = rng.normal(0.0, 0.003, size=3)
+    gyro_bias = rng.normal(0.0, 0.003 * c.gyro_bias_scale, size=3)
 
     tracker = TractionStateTracker(track_m=TRACK_M)
+    orig_free_speed = trial.drive.free_speed
+    orig_solref = model.geom_solref.copy() if c.stiff_contact else None
+    trial.drive.free_speed = c.free_speed_rpm * math.tau / 60.0
+    if c.stiff_contact:
+        # Stiffen contact compliance toward Gazebo DART rigid-sphere regime (DR training branch only)
+        model.geom_solref[:, 0] = np.where(model.geom_solref[:, 0] < 0.0, model.geom_solref[:, 0] * 3.5, model.geom_solref[:, 0])
+        model.geom_solref[:, 1] = np.where(model.geom_solref[:, 1] < 0.0, model.geom_solref[:, 1] * 2.0, model.geom_solref[:, 1])
 
-    with trial:
+    try:
+      with trial:
         mujoco.mj_resetData(model, data)
         data.qpos[:] = snap.qpos
         data.qvel[:] = snap.qvel
@@ -507,9 +523,14 @@ def run_ball_steer_episode(
                 )
 
                 # Downward 4-spot quad reflectance crown curvature sensor at QUAD_X = +94 mm
-                quad_drop_front, quad_lr_asym, _ = _quad_crown_sensors(
-                    model, data, trial.chassis, geomgroup, gid, rng, quad_d_nom
-                )
+                if c.use_causal_crown_proxy:
+                    drop_m = 0.094 * (pitch_s - pitch_init) + 0.004 * max(0.0, -az_ema)
+                    quad_drop_front = _clamp(drop_m / 0.025, -1.0, 1.0)
+                    quad_lr_asym = _clamp((0.030 * roll_s) / 0.015, -1.0, 1.0)
+                else:
+                    quad_drop_front, quad_lr_asym, _ = _quad_crown_sensors(
+                        model, data, trial.chassis, geomgroup, gid, rng, quad_d_nom
+                    )
 
                 steer_on = mode != "BS0_balance_only"
                 c_base, d_base = inner_balance_and_classical_steer(
@@ -624,6 +645,10 @@ def run_ball_steer_episode(
                 else:
                     break
             alive_steps += 1
+    finally:
+        trial.drive.free_speed = orig_free_speed
+        if orig_solref is not None:
+            model.geom_solref[:] = orig_solref
 
     surv_frac = alive_steps / max(1, n_steps)
     full_surv = 1.0 if alive_steps == n_steps else 0.0
@@ -1062,6 +1087,35 @@ def _isfinite(v):
     return not (math.isnan(v) or math.isinf(v))
 
 
+def calibrate_rest_gyro(samples, max_abs_rps=0.5):
+    \"\"\"Causal startup rest gyro-bias estimator (zero NumPy, zero ground truth).
+
+    Accepts an iterable of (gx, gy, gz) rad/s samples collected while stationary
+    and returns (bias_x, bias_y, bias_z, n_used). Non-finite or high-rate samples
+    exceeding max_abs_rps are rejected fail-safely.
+    \"\"\"
+    sx = 0.0
+    sy = 0.0
+    sz = 0.0
+    n = 0
+    for sample in samples:
+        if len(sample) < 3:
+            continue
+        gx, gy, gz = float(sample[0]), float(sample[1]), float(sample[2])
+        if not (_isfinite(gx) and _isfinite(gy) and _isfinite(gz)):
+            continue
+        if abs(gx) > max_abs_rps or abs(gy) > max_abs_rps or abs(gz) > max_abs_rps:
+            continue
+        sx += gx
+        sy += gy
+        sz += gz
+        n += 1
+    if n <= 0:
+        return 0.0, 0.0, 0.0, 0
+    inv = 1.0 / n
+    return sx * inv, sy * inv, sz * inv, n
+
+
 class BallSteerFP32:
     \"\"\"Bit-accurate Python mirror of firmware/core/ball_steer_fp32.h ({nd['param_count']} params / {nd['fp32_bytes']} B).\"\"\"
 
@@ -1126,6 +1180,13 @@ class BallSteerTier1Fusion:
         "prev_common",
         "prev_diff",
         "az_prev",
+        "gyro_bias_x",
+        "gyro_bias_y",
+        "gyro_bias_z",
+        "_gyro_cal_sum_x",
+        "_gyro_cal_sum_y",
+        "_gyro_cal_sum_z",
+        "_gyro_cal_n",
     )
 
     def __init__(self, pitch_ref=0.042):
@@ -1140,6 +1201,50 @@ class BallSteerTier1Fusion:
         self.prev_common = 0.0
         self.prev_diff = 0.0
         self.az_prev = 0.0
+        self.gyro_bias_x = 0.0
+        self.gyro_bias_y = 0.0
+        self.gyro_bias_z = 0.0
+        self._gyro_cal_sum_x = 0.0
+        self._gyro_cal_sum_y = 0.0
+        self._gyro_cal_sum_z = 0.0
+        self._gyro_cal_n = 0
+
+    def calibrate_rest_gyro(self, gx, gy, gz, max_abs_rps=0.5):
+        \"\"\"Accumulate one causal stationary gyro sample (rad/s) and update rest bias.\"\"\"
+        gx = float(gx)
+        gy = float(gy)
+        gz = float(gz)
+        if not (_isfinite(gx) and _isfinite(gy) and _isfinite(gz)):
+            return False
+        if abs(gx) > max_abs_rps or abs(gy) > max_abs_rps or abs(gz) > max_abs_rps:
+            return False
+        self._gyro_cal_sum_x += gx
+        self._gyro_cal_sum_y += gy
+        self._gyro_cal_sum_z += gz
+        self._gyro_cal_n += 1
+        inv = 1.0 / self._gyro_cal_n
+        self.gyro_bias_x = self._gyro_cal_sum_x * inv
+        self.gyro_bias_y = self._gyro_cal_sum_y * inv
+        self.gyro_bias_z = self._gyro_cal_sum_z * inv
+        return True
+
+    def set_gyro_bias(self, bx, by, bz):
+        \"\"\"Set causal rest gyro bias explicitly (fail-safe: ignores non-finite values).\"\"\"
+        bx, by, bz = float(bx), float(by), float(bz)
+        if not (_isfinite(bx) and _isfinite(by) and _isfinite(bz)):
+            return False
+        self.gyro_bias_x = bx
+        self.gyro_bias_y = by
+        self.gyro_bias_z = bz
+        return True
+
+    def remove_gyro_bias(self, gx, gy, gz):
+        \"\"\"Return bias-compensated (gx, gy, gz) using causal startup rest calibration.\"\"\"
+        return (
+            gx - self.gyro_bias_x,
+            gy - self.gyro_bias_y,
+            gz - self.gyro_bias_z,
+        )
 
     def step(
         self,
@@ -1161,6 +1266,9 @@ class BallSteerTier1Fusion:
         dt=0.02,
     ):
         \"\"\"Compute bounded (left_duty, right_duty, ok, feats) from strictly stock onboard sensors.\"\"\"
+        gx = gx - self.gyro_bias_x
+        gy = gy - self.gyro_bias_y
+        gz = gz - self.gyro_bias_z
         wm = 0.5 * (wl_rad_s + wr_rad_s)
         wd = 0.5 * (wr_rad_s - wl_rad_s)
         v_l = wl_rad_s * WHEEL_RADIUS_M

@@ -144,6 +144,13 @@ class WheelieStateTracker:
         "x_odo",
         "v_wheel_lpf",
         "prev_v",
+        "gyro_bias_x",
+        "gyro_bias_y",
+        "gyro_bias_z",
+        "_gyro_cal_sum_x",
+        "_gyro_cal_sum_y",
+        "_gyro_cal_sum_z",
+        "_gyro_cal_n",
     )
 
     def __init__(self, track_m=0.114):
@@ -157,6 +164,36 @@ class WheelieStateTracker:
         self.x_odo = 0.0
         self.v_wheel_lpf = 0.0
         self.prev_v = 0.0
+        self.gyro_bias_x = 0.0
+        self.gyro_bias_y = 0.0
+        self.gyro_bias_z = 0.0
+        self._gyro_cal_sum_x = 0.0
+        self._gyro_cal_sum_y = 0.0
+        self._gyro_cal_sum_z = 0.0
+        self._gyro_cal_n = 0
+
+    def calibrate_rest_gyro(self, gx, gy, gz, max_abs_rps=0.5):
+        """Accumulate one causal stationary gyro sample (rad/s) and update rest bias."""
+        gx, gy, gz = float(gx), float(gy), float(gz)
+        if any(math.isnan(v) or math.isinf(v) or abs(v) > max_abs_rps for v in (gx, gy, gz)):
+            return False
+        self._gyro_cal_sum_x += gx
+        self._gyro_cal_sum_y += gy
+        self._gyro_cal_sum_z += gz
+        self._gyro_cal_n += 1
+        inv = 1.0 / self._gyro_cal_n
+        self.gyro_bias_x = self._gyro_cal_sum_x * inv
+        self.gyro_bias_y = self._gyro_cal_sum_y * inv
+        self.gyro_bias_z = self._gyro_cal_sum_z * inv
+        return True
+
+    def remove_gyro_bias(self, gx, gy, gz):
+        """Return bias-compensated (gx, gy, gz) using causal startup rest calibration."""
+        return (
+            gx - self.gyro_bias_x,
+            gy - self.gyro_bias_y,
+            gz - self.gyro_bias_z,
+        )
 
     def update_imu_200hz(self, sf_x, sf_z, pitch_rate, gyro_z, dt=0.005):
         """Causal 200 Hz IMU attitude update with encoder-accel-compensated gravity tilt."""
