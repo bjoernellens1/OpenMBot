@@ -515,7 +515,17 @@ def _gz_stamp(msg) -> float:
 
 
 def _run_gz_ball_episode_in_container(
-    scenario: str, controller: str, work_dir: Path, seed: int
+    scenario: str,
+    controller: str,
+    work_dir: Path,
+    seed: int,
+    *,
+    motor_mode: str = "pid",
+    gyro_zero: bool = False,
+    gyro_cal_s: float = 0.20,
+    ball_radius: float = BALL_RADIUS_M,
+    ball_mass: float = BALL_MASS_KG,
+    weights: dict | None = None,
 ) -> dict:
     """Launch fresh CPU-only Gazebo DART server for one ball episode and run closed-loop."""
     import gz.msgs10  # noqa: F401
@@ -524,10 +534,16 @@ def _run_gz_ball_episode_in_container(
 
     ball_xy = (0.0, TERRAIN_LANE_Y_M) if scenario == "gz_ball_terrain_5deg_bar" else (0.0, 0.0)
     duration_s = 6.0 if scenario == "gz_ball_hold" else 7.0
-    sdf_path = work_dir / f"{scenario}_{controller}.sdf"
-    build_ball_world_sdf(sdf_path, ball_xy=ball_xy, rtf=1.0)
+    sdf_path = work_dir / f"{scenario}_{controller}_{motor_mode}_r{int(round(ball_radius * 2000))}.sdf"
+    build_ball_world_sdf(
+        sdf_path,
+        ball_xy=ball_xy,
+        ball_radius=ball_radius,
+        ball_mass=ball_mass,
+        rtf=1.0,
+    )
 
-    part = f"ball-{scenario}-{controller}-{os.getpid()}-{int(time.time() * 100) % 100000}"
+    part = f"ball-{scenario}-{controller}-{motor_mode}-{os.getpid()}-{int(time.time() * 1000) % 100000}"
     env = dict(os.environ)
     env["GZ_PARTITION"] = part
     os.environ["GZ_PARTITION"] = part
@@ -549,7 +565,8 @@ def _run_gz_ball_episode_in_container(
         "joints": None,
         "truth_log": [],
     }
-    pubs = [node.advertise(f"{ROBOT}/{side}/cmd_rad_s", double_pb2.Double) for side in SIDES]
+    topic_suffix = "cmd_duty" if motor_mode == "duty" else "cmd_rad_s"
+    pubs = [node.advertise(f"{ROBOT}/{side}/{topic_suffix}", double_pb2.Double) for side in SIDES]
 
     def on_pose(msg):
         t = _gz_stamp(msg)
@@ -577,6 +594,8 @@ def _run_gz_ball_episode_in_container(
         av = msg.angular_velocity
         with lock:
             state["imu_buf"].append((t, la.x, la.y, la.z, av.x, av.y, av.z))
+            if t > state["clock"]:
+                state["clock"] = t
 
     def on_joints(msg):
         t = _gz_stamp(msg)
@@ -608,8 +627,32 @@ def _run_gz_ball_episode_in_container(
             time.sleep(0.01)
 
         with lock:
+            t_cal0 = state["clock"]
+            cal_imu = list(state["imu_buf"])
+            state["imu_buf"].clear()
+
+        fusion = BallSteerTier1Fusion(pitch_ref=0.042)
+        if gyro_zero and gyro_cal_s > 0.0:
+            # Causal startup stationary gyro-bias calibration (zero privileged ground truth)
+            for _t_i, _ax, _ay, _az, gx_c, gy_c, gz_c in cal_imu:
+                fusion.calibrate_rest_gyro(gx_c, gy_c, gz_c)
+            cal_deadline = time.monotonic() + 15.0
+            while True:
+                with lock:
+                    now_c = state["clock"]
+                    batch_c = list(state["imu_buf"])
+                    state["imu_buf"].clear()
+                for _t_i, _ax, _ay, _az, gx_c, gy_c, gz_c in batch_c:
+                    fusion.calibrate_rest_gyro(gx_c, gy_c, gz_c)
+                if now_c - t_cal0 >= gyro_cal_s and fusion._gyro_cal_n >= 10:
+                    break
+                if time.monotonic() > cal_deadline or gz_proc.poll() is not None:
+                    break
+                time.sleep(0.002)
+
+        with lock:
             t_start = state["clock"]
-            imu0 = state["imu_buf"][-1]
+            imu0 = state["imu_buf"][-1] if state["imu_buf"] else (cal_imu[-1] if cal_imu else (t_start, 0.0, 0.0, 9.80665, 0.0, 0.0, 0.0))
             j0 = state["joints"]
             ball0 = state["ball_pose"]
             robot0 = state["robot_pose"]
@@ -626,7 +669,8 @@ def _run_gz_ball_episode_in_container(
         az_ema = imu0[3] - 9.80665
         az_prev = az_ema
         az_hf_ema = 0.0
-        gx_s, gy_s, gz_s = imu0[4], imu0[5], imu0[6]
+        gx_raw, gy_raw, gz_raw = imu0[4], imu0[5], imu0[6]
+        gx_s, gy_s, gz_s = fusion.remove_gyro_bias(gx_raw, gy_raw, gz_raw)
 
         last_enc_deg_l = round(math.degrees(j0[1]))
         last_enc_deg_r = round(math.degrees(j0[2]))
@@ -634,7 +678,16 @@ def _run_gz_ball_episode_in_container(
         pos_est_x = 0.0
         pos_est_y = 0.0
 
-        fusion = BallSteerTier1Fusion(pitch_ref=pitch_ref)
+        fusion.pitch_ref = pitch_ref
+        custom_net = None
+        if weights is not None:
+            from firmware.core.explore_policy_fp32 import TinyMLPFP32
+            custom_net = TinyMLPFP32(
+                int(weights["n_in"]),
+                int(weights["n_hid"]),
+                2,
+                [float(v) for v in weights["params"]],
+            )
 
         start_ball_x, start_ball_y = ball0[0], ball0[1]
         _, pitch0_true, yaw0_true = _quat_roll_pitch_yaw(robot0[3:])
@@ -654,6 +707,7 @@ def _run_gz_ball_episode_in_container(
         surv_s = 0.0
 
         next_ctrl_t = t_start
+        last_ctrl_t = t_start - 0.02
         wall_deadline = time.monotonic() + duration_s * 6.0 + 30.0
         prev_b_t = t_start
         prev_b_x, prev_b_y = start_ball_x, start_ball_y
@@ -670,9 +724,11 @@ def _run_gz_ball_episode_in_container(
                 b_pose = state["ball_pose"]
 
             # Process 200 Hz IMU packets causally
-            for t_i, ax, ay, az, gx, gy, gz in imu_batch:
+            for t_i, ax, ay, az, gx_in, gy_in, gz_in in imu_batch:
                 dt_i = _clamp(t_i - last_imu_t, 0.001, 0.05)
                 last_imu_t = t_i
+                gx_raw, gy_raw, gz_raw = gx_in, gy_in, gz_in
+                gx, gy, gz = fusion.remove_gyro_bias(gx_in, gy_in, gz_in)
                 r_acc = math.atan2(ay, az) if abs(az) > 1.0 else roll_est
                 p_acc = math.atan2(ax, math.hypot(ay, az)) if abs(az) > 1.0 else pitch_est
                 roll_est = 0.985 * (roll_est + gx * dt_i) + 0.015 * r_acc
@@ -697,12 +753,14 @@ def _run_gz_ball_episode_in_container(
             if tilt_deg > max_tilt_deg:
                 max_tilt_deg = tilt_deg
             horiz_off = math.hypot(r_pose[0] - b_pose[0], r_pose[1] - b_pose[1])
-            if tilt_deg > 35.0 or horiz_off > 0.14 or r_pose[2] < 0.14:
+            horiz_lim = max(0.14, 1.12 * ball_radius)
+            z_floor_lim = ball_radius + 0.015
+            if tilt_deg > 35.0 or horiz_off > horiz_lim or r_pose[2] < z_floor_lim:
                 fallen = True
                 surv_s = elapsed
-                if r_pose[2] < 0.14:
+                if r_pose[2] < z_floor_lim:
                     fall_reason = "chassis_floor_hit"
-                elif horiz_off > 0.14:
+                elif horiz_off > horiz_lim:
                     fall_reason = "off_crown"
                 else:
                     fall_reason = "tilt_exceeded_35deg"
@@ -710,8 +768,11 @@ def _run_gz_ball_episode_in_container(
 
             # 50 Hz control tick
             if now >= next_ctrl_t - 1e-6:
-                dt_c = 0.02
-                next_ctrl_t += dt_c
+                dt_c = _clamp(now - last_ctrl_t, 0.005, 0.08)
+                last_ctrl_t = now
+                next_ctrl_t += 0.02
+                if now - next_ctrl_t > 0.04:
+                    next_ctrl_t = now + 0.02
                 ctrl_ticks += 1
 
                 enc_l = round(math.degrees(j_now[1]))
@@ -748,12 +809,12 @@ def _run_gz_ball_episode_in_container(
                         w_des_z=w_des_z,
                     )
                 else:
-                    left_d, right_d, ok, _ = fusion.step(
+                    left_d, right_d, ok, feats = fusion.step(
                         roll=roll_est,
                         pitch=pitch_est,
-                        gx=gx_s,
-                        gy=gy_s,
-                        gz=gz_s,
+                        gx=gx_raw,
+                        gy=gy_raw,
+                        gz=gz_raw,
                         wl_rad_s=wl,
                         wr_rad_s=wr,
                         a_imu_x=ax_ema,
@@ -766,6 +827,31 @@ def _run_gz_ball_episode_in_container(
                         w_des_z=w_des_z,
                         dt=dt_c,
                     )
+                    if custom_net is not None and ok:
+                        cl, cr = ball_classical_step(
+                            roll=roll_est,
+                            pitch=pitch_est,
+                            pitch_ref=pitch_ref,
+                            gx=gx_s,
+                            gy=gy_s,
+                            gz=gz_s,
+                            wm=wm,
+                            az_centered=az_ema,
+                            d_az=d_az,
+                            v_des_x=v_des_x,
+                            w_des_z=w_des_z,
+                        )
+                        c_base = 0.5 * (cl + cr)
+                        d_base = 0.5 * (cr - cl)
+                        out_nn = custom_net.forward(feats)
+                        dc = 0.14 * math.tanh(_clamp(out_nn[0], -12.0, 12.0))
+                        dd = 0.14 * math.tanh(_clamp(out_nn[1], -12.0, 12.0))
+                        c_cmd = _clamp(c_base + dc, -BALL_STEER_DUTY_CAP, BALL_STEER_DUTY_CAP)
+                        d_cmd = _clamp(d_base + dd, -BALL_STEER_DUTY_CAP, BALL_STEER_DUTY_CAP)
+                        left_d = _clamp(c_cmd - d_cmd, -BALL_STEER_DUTY_CAP, BALL_STEER_DUTY_CAP)
+                        right_d = _clamp(c_cmd + d_cmd, -BALL_STEER_DUTY_CAP, BALL_STEER_DUTY_CAP)
+                        fusion.prev_common = 0.5 * (left_d + right_d)
+                        fusion.prev_diff = 0.5 * (right_d - left_d)
                     if not ok:
                         left_d, right_d = 0.0, 0.0
 
@@ -773,7 +859,10 @@ def _run_gz_ball_episode_in_container(
                     cmd_sat_count += 1
 
                 for pub, duty in zip(pubs, (left_d, right_d)):
-                    cmd = 0.0 if abs(duty) < 1e-5 else duty * BALL_DUTY_TO_RAD_S
+                    if motor_mode == "duty":
+                        cmd = 0.0 if abs(duty) < 1e-5 else _clamp(duty, -1.0, 1.0)
+                    else:
+                        cmd = 0.0 if abs(duty) < 1e-5 else duty * BALL_DUTY_TO_RAD_S
                     pub.publish(double_pb2.Double(data=cmd))
 
                 # Ground-truth tracking metrics
@@ -822,7 +911,11 @@ def _run_gz_ball_episode_in_container(
             "ctrl_ticks": ctrl_ticks,
             "cmd_sat_pct": round(100.0 * cmd_sat_count / max(1, ctrl_ticks), 1),
             "pitch_ref_deg": round(math.degrees(pitch_ref), 2),
-            "reached_14mm_bar": bool(scenario == "gz_ball_terrain_5deg_bar" and b_end[0] >= TERRAIN_BAR_X_M - BALL_RADIUS_M),
+            "motor_mode": motor_mode,
+            "gyro_zero": gyro_zero,
+            "gyro_bias_x_rps": round(fusion.gyro_bias_x, 5),
+            "ball_radius_m": ball_radius,
+            "reached_14mm_bar": bool(scenario == "gz_ball_terrain_5deg_bar" and b_end[0] >= TERRAIN_BAR_X_M - ball_radius),
             "cleared_14mm_bar": bool(scenario == "gz_ball_terrain_5deg_bar" and b_end[0] >= TERRAIN_BAR_X_M + 0.04),
             "reached_5deg_ramp": bool(scenario == "gz_ball_terrain_5deg_bar" and b_end[0] >= TERRAIN_RAMP_START_X_M),
         }
@@ -846,7 +939,15 @@ def _run_gz_ball_episode_in_container(
 
 
 def _run_gz_wheelie_episode_in_container(
-    scenario: str, controller: str, work_dir: Path, seed: int
+    scenario: str,
+    controller: str,
+    work_dir: Path,
+    seed: int,
+    *,
+    motor_mode: str = "pid",
+    gyro_zero: bool = False,
+    gyro_cal_s: float = 0.20,
+    weights: dict | None = None,
 ) -> dict:
     """Launch fresh CPU-only Gazebo DART server for one wheelie/curb-hop episode and run closed-loop."""
     import gz.msgs10  # noqa: F401
@@ -855,7 +956,7 @@ def _run_gz_wheelie_episode_in_container(
 
     is_curb = scenario == "gz_stock_curb_hop_15mm"
     duration_s = 3.2 if is_curb else 2.6
-    sdf_path = work_dir / f"{scenario}_{controller}.sdf"
+    sdf_path = work_dir / f"{scenario}_{controller}_{motor_mode}.sdf"
     build_wheelie_world_sdf(
         sdf_path,
         curb_height_m=CURB_HOP_BAR_H_M if is_curb else 0.0,
@@ -864,7 +965,7 @@ def _run_gz_wheelie_episode_in_container(
         rtf=1.0,
     )
 
-    part = f"wheelie-{scenario}-{controller}-{os.getpid()}-{int(time.time() * 100) % 100000}"
+    part = f"wheelie-{scenario}-{controller}-{motor_mode}-{os.getpid()}-{int(time.time() * 1000) % 100000}"
     env = dict(os.environ)
     env["GZ_PARTITION"] = part
     os.environ["GZ_PARTITION"] = part
@@ -888,7 +989,8 @@ def _run_gz_wheelie_episode_in_container(
         "truth_log": [],
         "wheel_log": [],
     }
-    pubs = [node.advertise(f"{ROBOT}/{side}/cmd_rad_s", double_pb2.Double) for side in SIDES]
+    topic_suffix = "cmd_duty" if motor_mode == "duty" else "cmd_rad_s"
+    pubs = [node.advertise(f"{ROBOT}/{side}/{topic_suffix}", double_pb2.Double) for side in SIDES]
 
     def on_pose(msg):
         t = _gz_stamp(msg)
@@ -908,6 +1010,8 @@ def _run_gz_wheelie_episode_in_container(
         av = msg.angular_velocity
         with lock:
             state["imu_buf"].append((t, la.x, la.y, la.z, av.x, av.y, av.z))
+            if t > state["clock"]:
+                state["clock"] = t
 
     def on_joints(msg):
         t = _gz_stamp(msg)
@@ -948,16 +1052,41 @@ def _run_gz_wheelie_episode_in_container(
                 raise RuntimeError(f"Gazebo wheelie server failed to start for {scenario}/{controller}")
             time.sleep(0.01)
 
+        tracker = WheelieStateTracker(track_m=spec.WHEEL_TRACK_M)
+        if gyro_zero and gyro_cal_s > 0.0:
+            with lock:
+                t_cal0 = state["clock"]
+                cal_batch = list(state["imu_buf"])
+                state["imu_buf"].clear()
+            for _t_i, _ax, _ay, _az, gx_c, gy_c, gz_c in cal_batch:
+                tracker.calibrate_rest_gyro(gx_c, gy_c, gz_c)
+            cal_deadline = time.monotonic() + 15.0
+            while True:
+                with lock:
+                    now_c = state["clock"]
+                    batch_c = list(state["imu_buf"])
+                    state["imu_buf"].clear()
+                for _t_i, _ax, _ay, _az, gx_c, gy_c, gz_c in batch_c:
+                    tracker.calibrate_rest_gyro(gx_c, gy_c, gz_c)
+                if now_c - t_cal0 >= gyro_cal_s and tracker._gyro_cal_n >= 10:
+                    break
+                if time.monotonic() > cal_deadline or gz_proc.poll() is not None:
+                    break
+                time.sleep(0.002)
+
         with lock:
             t_start = state["clock"]
-            imu0 = state["imu_buf"][-1]
+            imu0 = state["imu_buf"][-1] if state["imu_buf"] else (t_start, 0.0, 0.0, 9.80665, 0.0, 0.0, 0.0)
             j0 = state["joints"]
             state["imu_buf"].clear()
             state["truth_log"].clear()
             state["wheel_log"].clear()
             state["rear_contact_log"].clear()
 
-        tracker = WheelieStateTracker(track_m=spec.WHEEL_TRACK_M)
+        custom_net = None
+        if weights is not None:
+            from firmware.core.explore_policy_fp32 import TinyMLPFP32
+            custom_net = TinyMLPFP32(10, int(weights["n_hid"]), 2, [float(v) for v in weights["params"]])
         phase_state: dict = {}
         last_imu_t = imu0[0]
         sfz_ema = imu0[3]
@@ -965,6 +1094,7 @@ def _run_gz_wheelie_episode_in_container(
         imu_n = 0
         prev_ql, prev_qr = j0[1], j0[2]
         next_ctrl_t = t_start
+        last_ctrl_t = t_start - 0.02
         ctrl_ticks = 0
 
         wall_deadline = time.monotonic() + duration_s * 6.0 + 30.0
@@ -977,9 +1107,10 @@ def _run_gz_wheelie_episode_in_container(
                 state["imu_buf"].clear()
                 j_now = state["joints"]
 
-            for t_i, ax, ay, az, _gx, gy, gz in imu_batch:
+            for t_i, ax, ay, az, gx_in, gy_in, gz_in in imu_batch:
                 dt_i = _clamp(t_i - last_imu_t, 0.001, 0.05)
                 last_imu_t = t_i
+                _gx, gy, gz = tracker.remove_gyro_bias(gx_in, gy_in, gz_in)
                 prate = -gy  # positive = nose up
                 tracker.update_imu_200hz(ax, az, prate, gz, dt=dt_i)
                 sfx_acc += ax
@@ -996,8 +1127,11 @@ def _run_gz_wheelie_episode_in_container(
                 break
 
             if now >= next_ctrl_t - 1e-6:
-                dt_c = 0.02
-                next_ctrl_t += dt_c
+                dt_c = _clamp(now - last_ctrl_t, 0.005, 0.08)
+                last_ctrl_t = now
+                next_ctrl_t += 0.02
+                if now - next_ctrl_t > 0.04:
+                    next_ctrl_t = now + 0.02
                 ctrl_ticks += 1
 
                 ql, qr = j_now[1], j_now[2]
@@ -1017,7 +1151,7 @@ def _run_gz_wheelie_episode_in_container(
                 target_pitch, w_req, v_hint = wheelie_outer_reference(
                     scenario, elapsed, tracker, phase_state, bar_x_m=CURB_HOP_BAR_X_M
                 )
-                u_l, u_r, _uv, _uw, _ = tracker.step(
+                u_l, u_r, _uv, _uw, feats = tracker.step(
                     mode=WHEELIE_MODE_STOCK,
                     v_l=v_l,
                     v_r=v_r,
@@ -1031,6 +1165,13 @@ def _run_gz_wheelie_episode_in_container(
                     v_req_hint=v_hint,
                     dt=dt_c,
                 )
+                if custom_net is not None and controller != "open_loop":
+                    out_nn = custom_net.forward(feats)
+                    uv_c = math.tanh(_clamp(out_nn[0], -12.0, 12.0))
+                    uw_c = math.tanh(_clamp(out_nn[1], -12.0, 12.0))
+                    tracker.prev_v = uv_c
+                    u_l = _clamp(uv_c - uw_c, -1.0, 1.0)
+                    u_r = _clamp(uv_c + uw_c, -1.0, 1.0)
 
                 if controller == "open_loop":
                     if scenario == "gz_stock_dynamic_wheelie":
@@ -1039,7 +1180,10 @@ def _run_gz_wheelie_episode_in_container(
                         u_l = u_r = 0.45 if elapsed < 2.60 else 0.0
 
                 for pub, duty in zip(pubs, (u_l, u_r)):
-                    cmd = 0.0 if abs(duty) < 1e-4 else duty * WHEELIE_DUTY_TO_RAD_S
+                    if motor_mode == "duty":
+                        cmd = 0.0 if abs(duty) < 1e-4 else _clamp(duty, -1.0, 1.0)
+                    else:
+                        cmd = 0.0 if abs(duty) < 1e-4 else duty * WHEELIE_DUTY_TO_RAD_S
                     pub.publish(double_pb2.Double(data=cmd))
 
             time.sleep(0.002)
@@ -1127,6 +1271,8 @@ def _run_gz_wheelie_episode_in_container(
             "end_x_m": round(end_x_m, 3),
             "cleared_15mm_bar": cleared_15mm if is_curb else None,
             "ctrl_ticks": ctrl_ticks,
+            "motor_mode": motor_mode,
+            "gyro_zero": gyro_zero,
         }
     finally:
         for pub in pubs:
@@ -1153,18 +1299,44 @@ def _run_gz_wheelie_episode_in_container(
             gz_proc.wait(timeout=5)
 
 
-def _in_container_entry(part: str, scenarios: list[str], out_json: Path, work_dir: Path, seed: int) -> None:
+def _in_container_entry(
+    part: str,
+    scenarios: list[str],
+    out_json: Path,
+    work_dir: Path,
+    seed: int,
+    *,
+    motor_mode: str = "pid",
+    gyro_zero: bool = False,
+    gyro_cal_s: float = 0.20,
+    ball_radius: float = BALL_RADIUS_M,
+    ball_mass: float = BALL_MASS_KG,
+    controllers: list[str] | None = None,
+    weights: dict | None = None,
+) -> None:
     """Execute one container batch (`ball` or `wheelie`) and write JSON results."""
     work_dir.mkdir(parents=True, exist_ok=True)
     out: dict[str, dict] = {}
     if part == "ball":
+        ctrls = controllers if controllers else list(BALL_CONTROLLERS)
         for sc in scenarios:
             out[sc] = {}
-            for ctrl in BALL_CONTROLLERS:
-                res = _run_gz_ball_episode_in_container(sc, ctrl, work_dir, seed)
+            for ctrl in ctrls:
+                res = _run_gz_ball_episode_in_container(
+                    sc,
+                    ctrl,
+                    work_dir,
+                    seed,
+                    motor_mode=motor_mode,
+                    gyro_zero=gyro_zero,
+                    gyro_cal_s=gyro_cal_s,
+                    ball_radius=ball_radius,
+                    ball_mass=ball_mass,
+                    weights=weights if ctrl == "ball_steer_fp32" else None,
+                )
                 out[sc][ctrl] = res
                 print(
-                    f"  [Gazebo Ball | {sc:24s} | {ctrl:16s}] "
+                    f"  [Gazebo Ball {motor_mode}{'+gz' if gyro_zero else ''} R={ball_radius*2000:.0f}mm | {sc:24s} | {ctrl:16s}] "
                     f"surv={res['surv_s']:4.2f}/{res['duration_s']:.1f}s ({res['surv_pct']:5.1f}%) "
                     f"tilt={res['max_tilt_deg']:5.1f}deg dx={res['ball_dx_m']:+.3f}m "
                     f"disp={res['ball_disp_m']:.3f}m yaw_span={res['yaw_span_deg']:4.1f}deg "
@@ -1172,14 +1344,24 @@ def _in_container_entry(part: str, scenarios: list[str], out_json: Path, work_di
                     flush=True,
                 )
     else:
+        ctrls = controllers if controllers else list(WHEELIE_CONTROLLERS)
         for sc in scenarios:
             out[sc] = {}
-            for ctrl in WHEELIE_CONTROLLERS:
-                res = _run_gz_wheelie_episode_in_container(sc, ctrl, work_dir, seed)
+            for ctrl in ctrls:
+                res = _run_gz_wheelie_episode_in_container(
+                    sc,
+                    ctrl,
+                    work_dir,
+                    seed,
+                    motor_mode=motor_mode,
+                    gyro_zero=gyro_zero,
+                    gyro_cal_s=gyro_cal_s,
+                    weights=weights if ctrl == "wheelie_fp32" else None,
+                )
                 out[sc][ctrl] = res
                 extra = f" cleared={res['cleared_15mm_bar']} near_bar={res['caster_clear_near_bar_mm']}mm" if sc == "gz_stock_curb_hop_15mm" else ""
                 print(
-                    f"  [Gazebo Wheelie | {sc:24s} | {ctrl:12s}] "
+                    f"  [Gazebo Wheelie {motor_mode}{'+gz' if gyro_zero else ''} | {sc:24s} | {ctrl:12s}] "
                     f"clr={res['max_caster_clear_mm']:5.1f}mm hov={res['hover_s']:.3f}s "
                     f"band={res['band_hover_s']:.3f}s pitch={res['max_pitch_deg']:4.1f}deg "
                     f"slip95={res['slip_p95_m_s']:.3f}m/s peak_slip={res['peak_slip_m_s']:.3f}m/s "
@@ -1195,16 +1377,44 @@ def _in_container_entry(part: str, scenarios: list[str], out_json: Path, work_di
 # ---------------------------------------------------------------------------
 
 def _run_container_batch(
-    tag: str, part: str, scenarios: list[str], out_dir: Path, seed: int
+    tag: str,
+    part: str,
+    scenarios: list[str],
+    out_dir: Path,
+    seed: int,
+    *,
+    image: str = IMAGE,
+    motor_mode: str = "pid",
+    gyro_zero: bool = False,
+    gyro_cal_s: float = 0.20,
+    ball_radius: float = BALL_RADIUS_M,
+    ball_mass: float = BALL_MASS_KG,
+    controllers: list[str] | None = None,
+    weights: dict | None = None,
 ) -> dict:
-    """Run one isolated `localhost/openmbot-gazebo:motor` container batch cleanly."""
+    """Run one isolated Gazebo container batch cleanly."""
     bdir = out_dir / tag
     bdir.mkdir(parents=True, exist_ok=True)
     res_file = bdir / "batch_results.json"
     res_file.unlink(missing_ok=True)
-    cname = f"openmbot-ball-s2s-{tag}-{os.getpid()}-{int(time.time() * 10) % 10000}"
+    cname = f"openmbot-ball-s2s-{tag}-{os.getpid()}-{int(time.time() * 100) % 100000}"
     domain_id = 40 + (abs(hash(cname)) % 120)
     sc_arg = ",".join(scenarios)
+
+    extra_args = (
+        f" --motor-mode {motor_mode}"
+        f" --gyro-cal-s {gyro_cal_s}"
+        f" --ball-radius {ball_radius}"
+        f" --ball-mass {ball_mass}"
+    )
+    if gyro_zero:
+        extra_args += " --gyro-zero"
+    if controllers:
+        extra_args += f" --controllers {','.join(controllers)}"
+    if weights is not None:
+        wpath = bdir / "weights.json"
+        wpath.write_text(json.dumps(weights), encoding="utf-8")
+        extra_args += " --weights-json /data/weights.json"
 
     cmd = [
         "podman", "run", "--rm", "--name", cname,
@@ -1215,12 +1425,13 @@ def _run_container_batch(
         "-v", f"{ROOT}:/work:ro",
         "-v", f"{bdir}:/data",
         "-w", "/work",
-        IMAGE,
+        image,
         "bash", "-c",
         (
             f"source /opt/ros/jazzy/setup.bash && "
             f"python3 -m sim.gazebo.ball_sim2sim --in-container {part} "
             f"--scenarios {sc_arg} --work-dir /data --json /data/batch_results.json --seed {seed}"
+            f"{extra_args}"
         ),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
@@ -1241,26 +1452,55 @@ def main() -> None:
     )
     ap.add_argument("--in-container", choices=("ball", "wheelie"), default=None)
     ap.add_argument("--scenarios", default="")
+    ap.add_argument("--controllers", default="")
     ap.add_argument("--work-dir", type=Path, default=Path("/tmp/openmbot_gazebo_ball_s2s"))
     ap.add_argument("--json", type=Path, default=Path("/tmp/openmbot_gazebo_ball_s2s/results.json"))
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--image", default=IMAGE)
+    ap.add_argument("--motor-mode", choices=("pid", "duty"), default="pid")
+    ap.add_argument("--gyro-zero", action="store_true")
+    ap.add_argument("--gyro-cal-s", type=float, default=0.20)
+    ap.add_argument("--ball-radius", type=float, default=BALL_RADIUS_M)
+    ap.add_argument("--ball-mass", type=float, default=BALL_MASS_KG)
+    ap.add_argument("--weights-json", type=Path, default=None)
     args = ap.parse_args()
+
+    weights = json.loads(args.weights_json.read_text(encoding="utf-8")) if args.weights_json else None
+    ctrl_list = [c.strip() for c in args.controllers.split(",") if c.strip()] or None
 
     if args.in_container is not None:
         sc_list = [s.strip() for s in args.scenarios.split(",") if s.strip()]
         if not sc_list:
             sc_list = list(BALL_SCENARIOS if args.in_container == "ball" else WHEELIE_SCENARIOS)
-        _in_container_entry(args.in_container, sc_list, args.json, args.work_dir, args.seed)
+        _in_container_entry(
+            args.in_container,
+            sc_list,
+            args.json,
+            args.work_dir,
+            args.seed,
+            motor_mode=args.motor_mode,
+            gyro_zero=args.gyro_zero,
+            gyro_cal_s=args.gyro_cal_s,
+            ball_radius=args.ball_radius,
+            ball_mass=args.ball_mass,
+            controllers=ctrl_list,
+            weights=weights,
+        )
         return
 
     args.work_dir.mkdir(parents=True, exist_ok=True)
     # Also emit canonical reference SDFs for inspection/verification
-    build_ball_world_sdf(args.work_dir / "ball_world.sdf")
+    build_ball_world_sdf(
+        args.work_dir / "ball_world.sdf",
+        ball_radius=args.ball_radius,
+        ball_mass=args.ball_mass,
+    )
     build_wheelie_world_sdf(args.work_dir / "wheelie_world.sdf", curb_height_m=CURB_HOP_BAR_H_M)
 
     print(
-        "Running Zero-Shot MuJoCo -> Gazebo Harmonic/DART Ball & Wheelie Sim2Sim Pass "
-        "(3 parallel isolated containers)...",
+        f"Running MuJoCo -> Gazebo Harmonic/DART Ball & Wheelie Sim2Sim Pass "
+        f"(image={args.image}, motor_mode={args.motor_mode}, gyro_zero={args.gyro_zero}, "
+        f"ball_R={args.ball_radius}m, 3 parallel isolated containers)...",
         flush=True,
     )
     t0 = time.monotonic()
@@ -1272,6 +1512,14 @@ def main() -> None:
             ["gz_ball_hold", "gz_ball_straight_steer"],
             args.work_dir,
             args.seed,
+            image=args.image,
+            motor_mode=args.motor_mode,
+            gyro_zero=args.gyro_zero,
+            gyro_cal_s=args.gyro_cal_s,
+            ball_radius=args.ball_radius,
+            ball_mass=args.ball_mass,
+            controllers=ctrl_list,
+            weights=weights,
         )
         f_ball_b = ex.submit(
             _run_container_batch,
@@ -1280,6 +1528,14 @@ def main() -> None:
             ["gz_ball_curved_steer", "gz_ball_terrain_5deg_bar"],
             args.work_dir,
             args.seed,
+            image=args.image,
+            motor_mode=args.motor_mode,
+            gyro_zero=args.gyro_zero,
+            gyro_cal_s=args.gyro_cal_s,
+            ball_radius=args.ball_radius,
+            ball_mass=args.ball_mass,
+            controllers=ctrl_list,
+            weights=weights,
         )
         f_wheelie = ex.submit(
             _run_container_batch,
@@ -1288,21 +1544,29 @@ def main() -> None:
             list(WHEELIE_SCENARIOS),
             args.work_dir,
             args.seed,
+            image=args.image,
+            motor_mode=args.motor_mode,
+            gyro_zero=args.gyro_zero,
+            gyro_cal_s=args.gyro_cal_s,
+            controllers=ctrl_list,
+            weights=weights,
         )
         ball_a = f_ball_a.result()
         ball_b = f_ball_b.result()
         wheelie_res = f_wheelie.result()
 
     ball_res = {**ball_a, **ball_b}
-    pose_info = compute_ball_crown_pose()
+    pose_info = compute_ball_crown_pose(ball_radius=args.ball_radius)
     summary = {
         "elapsed_s": round(time.monotonic() - t0, 1),
         "seed": args.seed,
-        "image": IMAGE,
+        "image": args.image,
+        "motor_mode": args.motor_mode,
+        "gyro_zero": args.gyro_zero,
         "physics": {
-            "ball_radius_m": BALL_RADIUS_M,
-            "ball_mass_kg": BALL_MASS_KG,
-            "ball_inertia_kg_m2": round(thin_shell_inertia(), 8),
+            "ball_radius_m": args.ball_radius,
+            "ball_mass_kg": args.ball_mass,
+            "ball_inertia_kg_m2": round(thin_shell_inertia(args.ball_mass, args.ball_radius), 8),
             "ball_kp_n_m": BALL_KP,
             "ball_kd_ns_m": BALL_KD,
             "ball_mu": BALL_MU,
