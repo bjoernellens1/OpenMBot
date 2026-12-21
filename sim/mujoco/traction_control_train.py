@@ -60,6 +60,9 @@ class TractionEpisode:
     duration_s: float = 3.6
     dt: float = 0.002
     seed: int = 100
+    gazebo_motor_dr: bool = False
+    free_rpm: float = 265.0
+    drop_hf_mic: bool = False
 
 
 def _make_episode(kind: str, split: str, idx: int, seed: int) -> TractionEpisode:
@@ -118,6 +121,44 @@ def build_traction_suites() -> tuple[list[TractionEpisode], list[TractionEpisode
     train = [_make_episode(k, "train", i, 6100 + ki * 100 + i) for ki, k in enumerate(kinds) for i in range(5)]
     held = [_make_episode(k, "held_out", i, 9600 + ki * 100 + i) for ki, k in enumerate(kinds) for i in range(3)]
     return train, held
+
+
+def build_gazebo_dr_train_suite() -> list[TractionEpisode]:
+    """Gazebo-identified actuator/sensor DR branch (265-350 RPM back-EMF, motor.cc 5 ms PID + 14 ms lag,
+    office mu=0.80 / sand mu=0.45 / slick mu=0.14..0.24, 100% mic_hf=0 & imu_hf_vib=0 modality dropout)."""
+    kinds = (
+        "high_grip_sprint",
+        "slick_tile_launch",
+        "sudden_slick_patch",
+        "split_mu_drag",
+        "slick_corner_turn",
+    )
+    eps: list[TractionEpisode] = []
+    for ki, kind in enumerate(kinds):
+        for i in range(3):
+            seed = 7400 + ki * 100 + i
+            rng = np.random.default_rng(seed)
+            sgn = 1.0 if (i % 2 == 0) else -1.0
+            free_rpm = float(rng.uniform(265.0, 350.0))
+            if kind == "high_grip_sprint":
+                mu1, mu2, vtop = float(rng.choice([0.80, 0.45, 0.72])), 0.80, float(rng.uniform(0.50, 0.68))
+            elif kind == "slick_tile_launch":
+                mu1, mu2, vtop = float(rng.uniform(0.18, 0.46)), 0.35, float(rng.uniform(0.50, 0.68))
+            elif kind == "sudden_slick_patch":
+                mu1, mu2, vtop = 0.80, float(rng.uniform(0.12, 0.25)), float(rng.uniform(0.52, 0.66))
+            elif kind == "split_mu_drag":
+                mu1, mu2, vtop = float(rng.choice([0.80, 0.45])), float(rng.uniform(0.11, 0.16)), float(rng.uniform(0.52, 0.68))
+            else:
+                mu1, mu2, vtop = float(rng.choice([0.45, 0.24, 0.80])), 0.45, float(rng.uniform(0.46, 0.60))
+            eps.append(TractionEpisode(
+                f"gzdr_{kind}_{i}", "train", kind,
+                mu_primary=mu1, mu_secondary=mu2, v_top=vtop, turn_sign=sgn,
+                patch_x=float(rng.uniform(0.24, 0.34)), patch_len=float(rng.uniform(0.65, 0.85)),
+                lag_s=0.020, torque_scale=float(rng.uniform(0.95, 1.15)),
+                duration_s=3.4, seed=seed,
+                gazebo_motor_dr=True, free_rpm=free_rpm, drop_hf_mic=True,
+            ))
+    return eps
 
 
 def _build_traction_mjcf(ep: TractionEpisode):
@@ -386,6 +427,13 @@ def run_traction_episode(
     w_out = 0.0
     n_steps = int(round(ep.duration_s / ep.dt))
     dt_ctrl_nom = 0.02
+    # Gazebo motor.cc state (used only when ep.gazebo_motor_dr is True)
+    m_speed = [0.0, 0.0]
+    m_integ = [0.0, 0.0]
+    m_torque = [0.0, 0.0]
+    m_last_pid_t = 0.0
+    free_rad_s = ep.free_rpm * math.tau / 60.0
+    speed_lim_rad_s = 250.0 * math.tau / 60.0
 
     for step_i in range(1, n_steps + 1):
         t_s = step_i * ep.dt
@@ -395,10 +443,40 @@ def run_traction_episode(
         ve, we = cmd_q.pop(0)
         wl_des = (ve - 0.5 * we * TRACK_M) / wheel_r
         wr_des = (ve + 0.5 * we * TRACK_M) / wheel_r
-        kp = 0.016
-        tmax = 0.095 * ep.torque_scale
-        data.ctrl[la] = _clamp(kp * (wl_des - float(data.qvel[lva])), -tmax, tmax)
-        data.ctrl[ra] = _clamp(kp * (wr_des - float(data.qvel[rva])), -tmax, tmax)
+        if ep.gazebo_motor_dr:
+            # Mirrors sim/gazebo/motor.cc: 5 ms PID + 12 ms speed filter + 14 ms torque lag + back-EMF ceiling
+            wl_des = _clamp(wl_des, -speed_lim_rad_s, speed_lim_rad_s)
+            wr_des = _clamp(wr_des, -speed_lim_rad_s, speed_lim_rad_s)
+            if t_s - m_last_pid_t >= 0.005 - 1e-6:
+                dt_m = t_s - m_last_pid_t
+                m_last_pid_t = t_s
+                a_spd = -math.expm1(-dt_m / 0.012)
+                a_tq = -math.expm1(-dt_m / 0.014)
+                drive_lim = 0.145 * ep.torque_scale
+                brake_lim = 0.115 * ep.torque_scale
+                for wi, (tgt, meas) in enumerate(((wl_des, float(data.qvel[lva])), (wr_des, float(data.qvel[rva])))):
+                    prev_s = m_speed[wi]
+                    m_speed[wi] += a_spd * (meas - m_speed[wi])
+                    if abs(tgt) < 1e-4:
+                        m_integ[wi] = 0.0
+                        m_torque[wi] = _clamp(-0.008 * meas, -brake_lim, brake_lim)
+                    else:
+                        err = tgt - m_speed[wi]
+                        cand = m_integ[wi] + 0.012 * err * dt_m
+                        raw = 0.0055 * err + cand - 0.00006 * (m_speed[wi] - prev_s) / dt_m
+                        dir_s = (1.0 if raw >= 0.0 else -1.0) * m_speed[wi]
+                        lim = brake_lim if dir_s < 0.0 else drive_lim * max(0.0, 1.0 - dir_s / free_rad_s)
+                        des = _clamp(raw, -lim, lim)
+                        if raw == des or (raw - des) * err < 0.0:
+                            m_integ[wi] = cand
+                        m_torque[wi] += a_tq * (des - m_torque[wi])
+            data.ctrl[la] = m_torque[0]
+            data.ctrl[ra] = m_torque[1]
+        else:
+            kp = 0.016
+            tmax = 0.095 * ep.torque_scale
+            data.ctrl[la] = _clamp(kp * (wl_des - float(data.qvel[lva])), -tmax, tmax)
+            data.ctrl[ra] = _clamp(kp * (wr_des - float(data.qvel[rva])), -tmax, tmax)
         mujoco.mj_step(model, data)
 
         # True physical wheel-floor contact slip velocity & normal load from MuJoCo
@@ -516,6 +594,7 @@ def run_traction_episode(
             yaw_slip = w_enc_z - gyro_z
             wheel_asym = abs(v_l - v_r) - abs(w_req * TRACK_M)
 
+            drop_hf = zero_hf_mic or ep.drop_hf_mic
             feats = (
                 _clamp(v_req / 0.45, -1.0, 1.0),
                 _clamp(a_req_x / 3.0, -1.0, 1.0),
@@ -524,8 +603,8 @@ def run_traction_episode(
                 _clamp(yaw_slip / 2.0, -1.0, 1.0),
                 _clamp(wheel_asym / 0.25, -1.0, 1.0),
                 _clamp(abs(a_imu_y) / 3.0, 0.0, 1.0),
-                0.0 if zero_hf_mic else _clamp(imu_hf_vib / 0.35, 0.0, 1.0),
-                0.0 if zero_hf_mic else mic_hf_ratio,
+                0.0 if drop_hf else _clamp(imu_hf_vib / 0.35, 0.0, 1.0),
+                0.0 if drop_hf else mic_hf_ratio,
                 _clamp(prev_scale_v, 0.18, 1.0),
             )
 
@@ -737,7 +816,7 @@ def fit_traction_bc(
     return _fit_mlp_ridge_adam(X, Y, TRACTION_IN, n_hid, TRACTION_OUT, steps=steps, lr=0.022, seed=seed)
 
 
-def _sanity_penalty(params: list[float], n_hid: int, zero_hf: bool) -> float:
+def _sanity_penalty(params: list[float], n_hid: int, zero_hf: bool, include_dropout_checks: bool = False) -> float:
     """Soft physics-consistency regularizer during ES so policy stays faithful on edge cases."""
     net = TinyMLPFP32(TRACTION_IN, n_hid, TRACTION_OUT, params)
     pen = 0.0
@@ -756,6 +835,17 @@ def _sanity_penalty(params: list[float], n_hid: int, zero_hf: bool) -> float:
     sv_slip = 0.18 + 0.82 * _sigmoid(net.forward(f_slip)[0])
     if sv_slip > 0.45:
         pen += 120.0 * (sv_slip - 0.45)
+    if include_dropout_checks:
+        # 4. Gazebo modality-dropout clean accel (mic_hf=0, imu_hf_vib=0) -> stay fast (>=0.88)
+        f_gz_ok = (0.90, 0.60, 0.02, 0.01, 0.0, 0.0, 0.05, 0.0, 0.0, 0.95)
+        sv_gz_ok = 0.18 + 0.82 * _sigmoid(net.forward(f_gz_ok)[0])
+        if sv_gz_ok < 0.88:
+            pen += 120.0 * (0.88 - sv_gz_ok)
+        # 5. Gazebo modality-dropout mechanical wheelspin (mic_hf=0, imu_hf_vib=0) -> decisive cut (<=0.50)
+        f_gz_sl = (0.95, 0.60, 0.65, 0.60, 0.35, 0.30, 0.25, 0.0, 0.0, 0.85)
+        sv_gz_sl = 0.18 + 0.82 * _sigmoid(net.forward(f_gz_sl)[0])
+        if sv_gz_sl > 0.50:
+            pen += 120.0 * (sv_gz_sl - 0.50)
     return pen
 
 
@@ -771,6 +861,7 @@ def run_traction_es(
     label: str,
     zero_hf: bool,
     tc0_hg_dist: float,
+    include_dropout_checks: bool = False,
 ):
     rng = np.random.default_rng(seed)
     mu = np.array(init_p, dtype=np.float64)
@@ -779,7 +870,7 @@ def run_traction_es(
     best_p = list(init_p)
     best_agg, _, _ = eval_traction_suite(pool, eps, "mlp", {"n_hid": n_hid, "params": best_p},
                                          zero_hf=zero_hf, tc0_hg_dist=tc0_hg_dist)
-    best_obj = best_agg["composite_score"] - _sanity_penalty(best_p, n_hid, zero_hf)
+    best_obj = best_agg["composite_score"] - _sanity_penalty(best_p, n_hid, zero_hf, include_dropout_checks)
     print(
         f"  [{label}] gen 00 | score={best_agg['composite_score']:6.2f} "
         f"grip_loss={best_agg['grip_loss_pct']:5.2f}% peak={best_agg['peak_slip_mps']:.3f} "
@@ -799,7 +890,7 @@ def run_traction_es(
             rows = [o[0] for o in outs[ci * nc:(ci + 1) * nc]]
             agg = _aggregate_rows(rows, tc0_hg_dist=tc0_hg_dist)
             hg_pen = 6.0 * max(0.0, 92.0 - agg["high_grip_speed_pct"])
-            obj = agg["composite_score"] - hg_pen - _sanity_penalty(v.tolist(), n_hid, zero_hf) - 0.015 * float(np.mean(v * v))
+            obj = agg["composite_score"] - hg_pen - _sanity_penalty(v.tolist(), n_hid, zero_hf, include_dropout_checks) - 0.015 * float(np.mean(v * v))
             scored.append((obj, v, agg))
         scored.sort(key=lambda x: x[0], reverse=True)
         elites = scored[:max(3, pop // 3)]
@@ -886,6 +977,13 @@ static inline float traction_fp32_clampf(float v, float lo, float hi) {{
 
 static inline void traction_fp32_scales(const float x[TRACTION_FP32_IN],
                                         float *scale_v, float *scale_w) {{
+    for (int i = 0; i < TRACTION_FP32_IN; ++i) {{
+        if (!isfinite(x[i])) {{
+            *scale_v = TRACTION_FP32_MIN_SV;
+            *scale_w = TRACTION_FP32_MIN_SW;
+            return;
+        }}
+    }}
     float out[TRACTION_FP32_OUT];
 #if TRACTION_FP32_HID <= 0
     for (int o = 0; o < TRACTION_FP32_OUT; ++o) {{
@@ -927,6 +1025,11 @@ static inline void traction_fp32_scales(const float x[TRACTION_FP32_IN],
 static inline void traction_fp32_modulate(const float x[TRACTION_FP32_IN],
                                           float v_req, float w_req,
                                           float *v_out, float *w_out) {{
+    if (!isfinite(v_req) || !isfinite(w_req)) {{
+        *v_out = 0.0f;
+        *w_out = 0.0f;
+        return;
+    }}
     float sv = 1.0f;
     float sw = 1.0f;
     traction_fp32_scales(x, &sv, &sw);
@@ -937,12 +1040,169 @@ static inline void traction_fp32_modulate(const float x[TRACTION_FP32_IN],
     path.write_text(code, encoding="utf-8")
 
 
+def export_traction_python_mirror(nd: dict, path: Path) -> None:
+    """Emit bit-accurate zero-NumPy Python mirror of firmware/core/traction_fp32.h."""
+    nh = int(nd["n_hid"])
+    p = [float(v) for v in nd["params"]]
+    n_w1 = TRACTION_IN * nh
+    w1 = p[:n_w1]
+    b1 = p[n_w1:n_w1 + nh]
+    n_w2 = nh * TRACTION_OUT
+    w2 = p[n_w1 + nh:n_w1 + nh + n_w2]
+    b2 = p[n_w1 + nh + n_w2:]
+
+    def fmt_t(arr):
+        lines = []
+        for i in range(0, len(arr), 8):
+            lines.append("        " + ", ".join(f"{v:.6f}" for v in arr[i:i + 8]) + ",")
+        return "\n".join(lines)
+
+    code = f'''# OpenMBot Anti-Slip / Traction-Control FP32 policy (MicroPython + CPython compatible, zero NumPy).
+# Bit-accurate Python mirror of firmware/core/traction_fp32.h (TC4_tiny_{nh}h: {TRACTION_IN} -> {nh} -> {TRACTION_OUT}, {nd["param_count"]} params = {nd["fp32_bytes"]} B .rodata).
+#
+# Non-bypassable modulation:
+#   scale_v = 0.18 + 0.82 * sigmoid(dv) in [0.18, 1.0]
+#   scale_w = 0.25 + 0.75 * sigmoid(dw) in [0.25, 1.0]
+#   v_out = v_req * scale_v, w_out = w_req * scale_w
+# Can NEVER amplify above requested (v_req, w_req) or bypass deterministic safety shields.
+
+import math
+
+TRACTION_IN = {TRACTION_IN}
+TRACTION_HID = {nh}
+TRACTION_OUT = {TRACTION_OUT}
+TRACTION_PARAMS = {nd["param_count"]}
+TRACTION_BYTES = {nd["fp32_bytes"]}
+TRACTION_MIN_SV = 0.18
+TRACTION_MIN_SW = 0.25
+
+
+def _clamp(v, lo, hi):
+    if v < lo:
+        return lo
+    if v > hi:
+        return hi
+    return v
+
+
+class TractionControlFP32:
+    """Bit-accurate Python mirror of firmware/core/traction_fp32.h (TC4_tiny_{nh}h, {nd["param_count"]} params / {nd["fp32_bytes"]} B)."""
+
+    W1 = (
+{fmt_t(w1)}
+    )
+    B1 = ({", ".join(f"{v:.6f}" for v in b1)})
+    W2 = (
+{fmt_t(w2)}
+    )
+    B2 = ({", ".join(f"{v:.6f}" for v in b2)})
+
+    @classmethod
+    def scales(cls, feats):
+        """Return (scale_v in [0.18, 1.0], scale_w in [0.25, 1.0]) from 10 causal traction features. Fails closed on NaN/Inf."""
+        for i in range(TRACTION_IN):
+            if not math.isfinite(feats[i]):
+                return TRACTION_MIN_SV, TRACTION_MIN_SW
+        hid = [0.0] * TRACTION_HID
+        w1 = cls.W1
+        b1 = cls.B1
+        for h in range(TRACTION_HID):
+            acc = b1[h]
+            base = h * TRACTION_IN
+            for i in range(TRACTION_IN):
+                acc += w1[base + i] * feats[i]
+            hid[h] = math.tanh(_clamp(acc, -12.0, 12.0))
+        w2 = cls.W2
+        b2 = cls.B2
+        out0 = b2[0]
+        out1 = b2[1]
+        for h in range(TRACTION_HID):
+            out0 += w2[h] * hid[h]
+            out1 += w2[TRACTION_HID + h] * hid[h]
+        dv = _clamp(out0, -12.0, 12.0)
+        dw = _clamp(out1, -12.0, 12.0)
+        sv = TRACTION_MIN_SV + (1.0 - TRACTION_MIN_SV) / (1.0 + math.exp(-dv))
+        sw = TRACTION_MIN_SW + (1.0 - TRACTION_MIN_SW) / (1.0 + math.exp(-dw))
+        return _clamp(sv, TRACTION_MIN_SV, 1.0), _clamp(sw, TRACTION_MIN_SW, 1.0)
+
+    @classmethod
+    def modulate(cls, feats, v_req, w_req):
+        """Non-bypassable traction modulator: returns (v_req * scale_v, w_req * scale_w). Fails closed on NaN/Inf."""
+        if not (math.isfinite(v_req) and math.isfinite(w_req)):
+            return 0.0, 0.0
+        sv, sw = cls.scales(feats)
+        return v_req * sv, w_req * sw
+
+
+class TractionStateTracker:
+    """Zero-heap causal 10-feature builder & stateful modulator for 50 Hz runtime control loops."""
+
+    __slots__ = ("track_m", "v_wheel_prev", "a_wheel_ema", "v_imu_fused", "v_prev_cmd", "prev_scale_v")
+
+    def __init__(self, track_m=0.114):
+        self.track_m = float(track_m)
+        self.reset()
+
+    def reset(self):
+        self.v_wheel_prev = 0.0
+        self.a_wheel_ema = 0.0
+        self.v_imu_fused = 0.0
+        self.v_prev_cmd = 0.0
+        self.prev_scale_v = 1.0
+
+    def step(self, v_req, w_req, v_l, v_r, a_imu_x, a_imu_y, gyro_z,
+             imu_hf_vib=0.0, mic_hf_ratio=0.0, dt=0.02):
+        """Build the 10 causal features and return (v_out, w_out, scale_v, scale_w, feats)."""
+        if not all(math.isfinite(x) for x in (v_req, w_req, v_l, v_r, a_imu_x, a_imu_y, gyro_z, imu_hf_vib, mic_hf_ratio, dt)):
+            return 0.0, 0.0, TRACTION_MIN_SV, TRACTION_MIN_SW, (0.0,) * TRACTION_IN
+        dt = _clamp(float(dt), 1e-3, 0.1)
+        v_wheel_enc = 0.5 * (v_l + v_r)
+        w_enc_z = (v_r - v_l) / self.track_m
+        a_wheel_raw = (v_wheel_enc - self.v_wheel_prev) / dt
+        self.v_wheel_prev = v_wheel_enc
+        self.a_wheel_ema = 0.55 * a_wheel_raw + 0.45 * self.a_wheel_ema
+
+        if abs(v_wheel_enc) < 0.015 and abs(self.v_prev_cmd) < 0.02:
+            self.v_imu_fused *= 0.65
+        else:
+            self.v_imu_fused = 0.90 * (self.v_imu_fused + a_imu_x * dt) + 0.10 * v_wheel_enc
+        v_slip_est = v_wheel_enc - self.v_imu_fused
+
+        a_req_x = (v_req - self.v_prev_cmd) / dt
+        yaw_slip = w_enc_z - gyro_z
+        wheel_asym = abs(v_l - v_r) - abs(w_req * self.track_m)
+
+        feats = (
+            _clamp(v_req / 0.45, -1.0, 1.0),
+            _clamp(a_req_x / 3.0, -1.0, 1.0),
+            _clamp((self.a_wheel_ema - a_imu_x) / 3.0, -1.0, 1.0),
+            _clamp(v_slip_est / 0.25, -1.0, 1.0),
+            _clamp(yaw_slip / 2.0, -1.0, 1.0),
+            _clamp(wheel_asym / 0.25, -1.0, 1.0),
+            _clamp(abs(a_imu_y) / 3.0, 0.0, 1.0),
+            _clamp(imu_hf_vib / 0.35, 0.0, 1.0),
+            _clamp(mic_hf_ratio, 0.0, 1.0),
+            _clamp(self.prev_scale_v, TRACTION_MIN_SV, 1.0),
+        )
+        sv, sw = TractionControlFP32.scales(feats)
+        v_out = v_req * sv
+        w_out = w_req * sw
+        self.prev_scale_v = sv
+        self.v_prev_cmd = v_out
+        return v_out, w_out, sv, sw, feats
+'''
+    path.write_text(code, encoding="utf-8")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="MuJoCo anti-slip / traction-control FP32 training & ablation")
+    ap = argparse.ArgumentParser(description="MuJoCo + Gazebo-DR anti-slip / traction-control FP32 training & ablation")
     ap.add_argument("--workers", type=int, default=min(16, multiprocessing.cpu_count()))
     ap.add_argument("--gens", type=int, default=20)
     ap.add_argument("--pop", type=int, default=20)
+    ap.add_argument("--cotrain-gazebo-dr", action="store_true",
+                    help="Fine-tune/co-train 80p/320B TC4_tiny_6h with Gazebo motor.cc DR + 40% HF modality dropout")
     ap.add_argument("--export-h", type=str, default="")
+    ap.add_argument("--export-py", type=str, default="")
     ap.add_argument(
         "--out",
         type=str,
@@ -951,6 +1211,122 @@ def main():
     args = ap.parse_args()
 
     train_eps, held_eps = build_traction_suites()
+    if args.cotrain_gazebo_dr:
+        from firmware.core.traction_fp32 import TractionControlFP32
+        gz_dr_eps = build_gazebo_dr_train_suite()
+        # 25 MuJoCo-Train (full sensors) + 15 Gazebo-DR (100% HF dropout) -> 40 eps total, 37.5% (~40%) HF dropout!
+        cotrain_eps = list(train_eps) + gz_dr_eps
+        n_mj = len(train_eps)
+        base_p = list(TractionControlFP32.W1) + list(TractionControlFP32.B1) + list(TractionControlFP32.W2) + list(TractionControlFP32.B2)
+        base_nd = {"n_hid": 6, "params": base_p, "param_count": 80, "fp32_bytes": 320}
+        print(f"Co-training traction_fp32 (80p/320B) on {n_mj} MuJoCo (full) + {len(gz_dr_eps)} Gazebo-motor-DR (no-HF, 37.5% dropout) eps ({args.workers} workers)...")
+        with ProcessPoolExecutor(max_workers=args.workers) as pool:
+            tc0_mj, _, _ = eval_traction_suite(pool, train_eps, "TC0_raw")
+            tc0_gz, _, _ = eval_traction_suite(pool, gz_dr_eps, "TC0_raw")
+            tc0_ho, _, _ = eval_traction_suite(pool, held_eps, "TC0_raw")
+            ho_hg_ref = tc0_ho["high_grip_dist_m"]
+            mj_hg_ref = tc0_mj["high_grip_dist_m"]
+            gz_hg_ref = tc0_gz["high_grip_dist_m"]
+
+            bef_ho_full, _, _ = eval_traction_suite(pool, held_eps, "mlp", base_nd, zero_hf=False, tc0_hg_dist=ho_hg_ref)
+            bef_ho_nohf, _, _ = eval_traction_suite(pool, held_eps, "mlp", base_nd, zero_hf=True, tc0_hg_dist=ho_hg_ref)
+            bef_mj_tr, _, _ = eval_traction_suite(pool, train_eps, "mlp", base_nd, zero_hf=False, tc0_hg_dist=mj_hg_ref)
+            bef_gz_tr, _, _ = eval_traction_suite(pool, gz_dr_eps, "mlp", base_nd, zero_hf=False, tc0_hg_dist=gz_hg_ref)
+            print(f"  [BEFORE MuJoCo-Train    full ] score={bef_mj_tr['composite_score']:6.2f} | Gazebo-DR-Train score={bef_gz_tr['composite_score']:6.2f}")
+            print(f"  [BEFORE MuJoCo-Held-Out full ] score={bef_ho_full['composite_score']:6.2f} grip_loss={bef_ho_full['grip_loss_pct']:5.2f}% peak={bef_ho_full['peak_slip_mps']:.4f} yaw={bef_ho_full['yaw_err_deg']:4.2f}deg hg={bef_ho_full['high_grip_speed_pct']:5.1f}%")
+            print(f"  [BEFORE MuJoCo-Held-Out no-HF] score={bef_ho_nohf['composite_score']:6.2f} grip_loss={bef_ho_nohf['grip_loss_pct']:5.2f}% peak={bef_ho_nohf['peak_slip_mps']:.4f} yaw={bef_ho_nohf['yaw_err_deg']:4.2f}deg hg={bef_ho_nohf['high_grip_speed_pct']:5.1f}%")
+
+            # Balanced dual-regime ES warm-started from baseline 80p/320B weights:
+            # improves Gazebo-DR + HF-dropout robustness while protecting full-sensor MuJoCo-Train!
+            rng = np.random.default_rng(779)
+            mu = np.array(base_p, dtype=np.float64)
+            dim = len(mu)
+            sigma = 0.085
+            best_p = list(base_p)
+
+            def _score_dual(rows_all, vec):
+                am = _aggregate_rows(rows_all[:n_mj], tc0_hg_dist=mj_hg_ref)
+                ag = _aggregate_rows(rows_all[n_mj:], tc0_hg_dist=gz_hg_ref)
+                hg_pen = 6.0 * max(0.0, 92.0 - am["high_grip_speed_pct"]) + 2.0 * max(0.0, 82.0 - ag["high_grip_speed_pct"])
+                mj_drop_pen = 4.0 * max(0.0, bef_mj_tr["composite_score"] - 0.05 - am["composite_score"])
+                # Emphasize mechanical slip & yaw-spin-out suppression under Gazebo motor.cc DR + HF dropout
+                gz_slip_term = -0.35 * ag["grip_loss_pct"] - 18.0 * ag["peak_slip_mps"] - 0.35 * ag["yaw_err_deg"]
+                obj = (0.55 * am["composite_score"] + 0.45 * (ag["composite_score"] + gz_slip_term)
+                       - hg_pen - mj_drop_pen
+                       - _sanity_penalty(vec, 6, False, include_dropout_checks=True)
+                       - 0.015 * float(np.mean(np.square(vec))))
+                return obj, am, ag
+
+            outs0 = list(pool.map(_worker_tc, [(ep, "mlp", base_nd, False, False) for ep in cotrain_eps]))
+            best_obj, best_am, best_ag = _score_dual([o[0] for o in outs0], best_p)
+            nc = len(cotrain_eps)
+            for gen in range(1, args.gens + 1):
+                cands = []
+                for _ in range(args.pop // 2):
+                    e = rng.normal(0.0, sigma, dim)
+                    cands.append(mu + e)
+                    cands.append(mu - e)
+                tasks = [(ep, "mlp", {"n_hid": 6, "params": v.tolist()}, False, False) for v in cands for ep in cotrain_eps]
+                outs = list(pool.map(_worker_tc, tasks))
+                scored = []
+                for ci, v in enumerate(cands):
+                    rows = [o[0] for o in outs[ci * nc:(ci + 1) * nc]]
+                    obj, am, ag = _score_dual(rows, v.tolist())
+                    scored.append((obj, v, am, ag))
+                scored.sort(key=lambda x: x[0], reverse=True)
+                elites = scored[:max(3, args.pop // 3)]
+                ws = np.array([math.log(len(elites) + 0.5) - math.log(i + 1) for i in range(len(elites))])
+                ws /= ws.sum()
+                mu = 0.65 * sum(w * e[1] for w, e in zip(ws, elites)) + 0.35 * mu
+                if elites[0][0] > best_obj:
+                    best_obj = elites[0][0]
+                    best_p = elites[0][1].tolist()
+                    best_am, best_ag = elites[0][2], elites[0][3]
+                sigma = max(0.03, sigma * 0.91)
+                if gen % 4 == 0 or gen == args.gens:
+                    print(
+                        f"  [TC4_cotrain_6h] gen {gen:02d} | MJ_tr={best_am['composite_score']:6.2f} "
+                        f"(gl={best_am['grip_loss_pct']:5.2f}%, hg={best_am['high_grip_speed_pct']:5.1f}%) | "
+                        f"GZDR_tr={best_ag['composite_score']:6.2f} (gl={best_ag['grip_loss_pct']:5.2f}%, yaw={best_ag['yaw_err_deg']:4.1f}deg)"
+                    )
+
+            co_nd = {"n_hid": 6, "params": [round(float(x), 6) for x in best_p], "param_count": len(best_p), "fp32_bytes": len(best_p) * 4}
+            co_tr = {"mujoco_train": best_am, "gazebo_dr_train": best_ag}
+            aft_ho_full, _, _ = eval_traction_suite(pool, held_eps, "mlp", co_nd, zero_hf=False, tc0_hg_dist=ho_hg_ref)
+            aft_ho_nohf, _, _ = eval_traction_suite(pool, held_eps, "mlp", co_nd, zero_hf=True, tc0_hg_dist=ho_hg_ref)
+            print(f"  [AFTER  MuJoCo-Held-Out full ] score={aft_ho_full['composite_score']:6.2f} grip_loss={aft_ho_full['grip_loss_pct']:5.2f}% peak={aft_ho_full['peak_slip_mps']:.4f} yaw={aft_ho_full['yaw_err_deg']:4.2f}deg hg={aft_ho_full['high_grip_speed_pct']:5.1f}%")
+            print(f"  [AFTER  MuJoCo-Held-Out no-HF] score={aft_ho_nohf['composite_score']:6.2f} grip_loss={aft_ho_nohf['grip_loss_pct']:5.2f}% peak={aft_ho_nohf['peak_slip_mps']:.4f} yaw={aft_ho_nohf['yaw_err_deg']:4.2f}deg hg={aft_ho_nohf['high_grip_speed_pct']:5.1f}%")
+
+            dt1_eps = [replace(held_eps[i * 3], name=f"dt1_{held_eps[i * 3].kind}", split="dt1ms", dt=0.001, seed=9900 + i)
+                       for i in range(5)]
+            d1_tc0, _, _ = eval_traction_suite(pool, dt1_eps, "TC0_raw")
+            d1_hg_ref = d1_tc0["high_grip_dist_m"]
+            d1_bef, _, _ = eval_traction_suite(pool, dt1_eps, "mlp", base_nd, zero_hf=False, tc0_hg_dist=d1_hg_ref)
+            d1_aft, _, _ = eval_traction_suite(pool, dt1_eps, "mlp", co_nd, zero_hf=False, tc0_hg_dist=d1_hg_ref)
+            print(f"  [dt=0.001s] BEFORE score={d1_bef['composite_score']:6.2f} -> AFTER score={d1_aft['composite_score']:6.2f}")
+
+            if args.export_h:
+                export_traction_c_header(co_nd, Path(args.export_h), aft_ho_full)
+                print(f"Exported C99 header to {args.export_h}")
+            if args.export_py:
+                export_traction_python_mirror(co_nd, Path(args.export_py))
+                print(f"Exported Python mirror to {args.export_py}")
+
+            out_payload = {
+                "mode": "cotrain_gazebo_dr",
+                "before_held_out_full": bef_ho_full,
+                "before_held_out_nohf": bef_ho_nohf,
+                "after_held_out_full": aft_ho_full,
+                "after_held_out_nohf": aft_ho_nohf,
+                "cotrain_train": co_tr,
+                "dt1ms": {"before": d1_bef, "after": d1_aft},
+                "policy": co_nd,
+            }
+            out_path = Path(args.out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(out_payload, indent=2), encoding="utf-8")
+            print(f"Saved co-trained traction JSON to {out_path}")
+        return
     print(f"MuJoCo Traction-Control Campaign: {len(train_eps)} train + {len(held_eps)} held-out episodes ({args.workers} workers)")
     results: dict = {"train": {}, "held_out": {}, "policies": {}}
 
