@@ -21,6 +21,8 @@ WHEELIE_IN = 10
 WHEELIE_OUT = 2
 WHEELIE_MODE_STOCK = 0
 WHEELIE_MODE_BALLASTED = 1
+WHEELIE_MODE_BIG_WHEELS = 2
+WHEELIE_BIG_WHEEL_EQ_PITCH_RAD = 0.982132
 
 WHEELIE_STOCK_HID = 4
 WHEELIE_BAL_HID = 5
@@ -28,6 +30,10 @@ WHEELIE_STOCK_PARAMS = 54
 WHEELIE_BAL_PARAMS = 67
 WHEELIE_TOTAL_PARAMS = 121
 WHEELIE_TOTAL_BYTES = 484
+WHEELIE_BIG_HID = 5
+WHEELIE_BIG_PARAMS = 67
+WHEELIE_BIG_BYTES = 268
+WHEELIE_ALL_BYTES = 752
 
 _GRAV = 9.80665
 
@@ -76,6 +82,25 @@ class WheeliePolicyFP32:
         -0.473654, -0.292519,
     )
     BAL_B2 = (0.296919, -0.088969)
+
+    BIG_HID = 5
+    BIG_W1 = (
+        1.454144, 1.146477, -0.347090, 1.168502, 0.748823, -0.867358, -0.225161, 0.189459,
+        0.822126, -0.629486, 0.281488, -3.098352, 0.362459, -0.383250, -1.255568, 0.090904,
+        -0.797946, -0.337798, -0.328601, 0.035153, 0.673594, 1.749511, -1.950329, -0.327800,
+        -1.210133, -0.031834, -0.519956, -1.445102, -0.788732, -0.854586, -1.602852, -1.119034,
+        0.498190, 0.288413, -0.336180, 0.033348, -0.630319, -0.336150, -0.413582, 1.604709,
+        0.369127, 1.642433, -0.386369, 0.924580, 0.581939, -0.254024, 0.199118, 1.134081,
+        1.076046, -0.515645,
+    )
+    BIG_B1 = (
+        -0.514919, -0.617986, 0.734075, 0.146661, 0.872254,
+    )
+    BIG_W2 = (
+        -1.871879, 1.984378, -1.233996, 1.727636, -1.164940, -1.376705, -0.233097, 0.165558,
+        -1.423251, -0.375206,
+    )
+    BIG_B2 = (0.311812, 0.273646)
     # --- END AUTO-GENERATED WEIGHTS ---
 
     @classmethod
@@ -106,6 +131,10 @@ class WheeliePolicyFP32:
     @classmethod
     def step(cls, mode, feats):
         """Return strictly bounded linear & yaw motor duties (u_v, u_w) in [-1.0, 1.0]."""
+        if mode == WHEELIE_MODE_BIG_WHEELS:
+            return cls._forward(
+                feats, cls.BIG_HID, cls.BIG_W1, cls.BIG_B1, cls.BIG_W2, cls.BIG_B2
+            )
         if mode == WHEELIE_MODE_BALLASTED:
             return cls._forward(
                 feats, cls.BAL_HID, cls.BAL_W1, cls.BAL_B1, cls.BAL_W2, cls.BAL_B2
@@ -140,6 +169,7 @@ class WheelieStateTracker:
     __slots__ = (
         "traction",
         "pitch_est",
+        "pitch_offset_rad",
         "yaw_est",
         "x_odo",
         "v_wheel_lpf",
@@ -153,7 +183,8 @@ class WheelieStateTracker:
         "_gyro_cal_n",
     )
 
-    def __init__(self, track_m=0.114):
+    def __init__(self, track_m=0.114, pitch_offset_rad=0.0):
+        self.pitch_offset_rad = float(pitch_offset_rad)
         self.traction = TractionStateTracker(track_m=track_m)
         self.reset()
 
@@ -198,7 +229,7 @@ class WheelieStateTracker:
     def update_imu_200hz(self, sf_x, sf_z, pitch_rate, gyro_z, dt=0.005):
         """Causal 200 Hz IMU attitude update with encoder-accel-compensated gravity tilt."""
         dt = _clamp(float(dt), 1e-4, 0.05)
-        self.pitch_est = _clamp(self.pitch_est + pitch_rate * dt, -1.2, 1.2)
+        self.pitch_est = _clamp(self.pitch_est + pitch_rate * dt, -1.5, 1.5)
         self.yaw_est = math.atan2(
             math.sin(self.yaw_est + gyro_z * dt),
             math.cos(self.yaw_est + gyro_z * dt),
@@ -212,7 +243,7 @@ class WheelieStateTracker:
             dyn_err = abs(math.hypot(a_x_grav, sf_z) - _GRAV)
             alpha_acc = 0.015 if dyn_err < 1.2 else 0.003
             self.pitch_est = _clamp(
-                (1.0 - alpha_acc) * self.pitch_est + alpha_acc * p_acc, -1.2, 1.2
+                (1.0 - alpha_acc) * self.pitch_est + alpha_acc * p_acc, -1.5, 1.5
             )
 
     def build_features(
@@ -250,7 +281,7 @@ class WheelieStateTracker:
             dt=dt,
         )
         feats = (
-            _clamp(self.pitch_est / 0.55, -1.0, 1.0),
+            _clamp((self.pitch_est - self.pitch_offset_rad) / 0.55, -1.0, 1.0),
             _clamp(pitch_rate / 6.0, -1.0, 1.0),
             _clamp(v_wheel / 1.0, -1.0, 1.0),
             _clamp((gyro_z - w_req) / 6.0, -1.0, 1.0),
@@ -259,7 +290,7 @@ class WheelieStateTracker:
             tr_feats[4],  # yaw_slip
             tr_feats[7],  # imu_hf_vib
             _clamp(self.prev_v, -1.0, 1.0),
-            _clamp(target_pitch / 0.55, -1.0, 1.0),
+            _clamp((target_pitch - self.pitch_offset_rad) / 0.55, -1.0, 1.0),
         )
         return feats
 
