@@ -53,6 +53,11 @@ from firmware.core.wheelie_fp32 import (
     WheelieStateTracker,
 )
 from openmbot.model import mbot2_spec as spec
+from openmbot.model.ball_caster_physics import (
+    BALL_CASTER_CENTER_M,
+    BALL_CASTER_RADIUS_M,
+    ball_caster_assembled,
+)
 from openmbot.model.mass_properties import ASSEMBLED
 from sim.gazebo import generate
 
@@ -122,17 +127,26 @@ def compute_ball_crown_pose(
     ball_radius: float = BALL_RADIUS_M,
     ball_xy: tuple[float, float] = (0.0, 0.0),
     z_clearance: float = 0.0004,
+    caster_profile: str = "stock",
 ) -> dict:
-    """Exact analytical static crown contact pose for stock `openmbot` atop a sphere of radius R.
+    """Exact analytical static crown contact pose for `openmbot` atop a sphere of radius R.
 
     Computes sphere center `(cx, 0, cz)` in `base_link` tangent simultaneously to both cylinder
     tires (inner face at `y = HALF_TRACK_M - WHEEL_WIDTH_M / 2`, radius `WHEEL_RADIUS_M`) and
-    the front spherical caster (`CASTER_X_M`, `CASTER_RADIUS_M`), then rotates `base_link` about
-    Y so the assembled robot CoM sits vertically above the sphere center.
+    the front spherical caster (stock or `pom25_ball`), then rotates `base_link` about Y so the
+    assembled robot CoM sits vertically above the sphere center.
     """
     rw = spec.WHEEL_RADIUS_M
-    rc = spec.CASTER_RADIUS_M
-    xc = spec.CASTER_X_M
+    if caster_profile == "pom25_ball":
+        rc = BALL_CASTER_RADIUS_M
+        xc = BALL_CASTER_CENTER_M[0]
+        com = np.asarray(ball_caster_assembled().centroid_m, dtype=np.float64)
+    elif caster_profile == "stock":
+        rc = spec.CASTER_RADIUS_M
+        xc = spec.CASTER_X_M
+        com = np.asarray(ASSEMBLED.centroid_m, dtype=np.float64)
+    else:
+        raise ValueError(f"Unknown caster_profile {caster_profile!r}")
     zc = rc - rw
     y_in = spec.HALF_TRACK_M - 0.5 * spec.WHEEL_WIDTH_M
     if ball_radius <= y_in + 1e-4:
@@ -150,7 +164,6 @@ def compute_ball_crown_pose(
     cz = (-b_coef - math.sqrt(disc)) / (2.0 * a_coef)
     cx = (rhs - 2.0 * zc * cz) / (2.0 * xc)
 
-    com = np.asarray(ASSEMBLED.centroid_m, dtype=np.float64)
     from_center = com - np.array([cx, 0.0, cz], dtype=np.float64)
     # SDF pitch Ry(theta_y): nose-down is +theta_y, nose-up is -theta_y
     sdf_pitch_y = math.atan2(-float(from_center[0]), float(from_center[2]))

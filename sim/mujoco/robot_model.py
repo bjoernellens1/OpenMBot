@@ -5,6 +5,12 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from openmbot.model import mbot2_spec as spec
+from openmbot.model.ball_caster_physics import (
+    BALL_CASTER_CENTER_M,
+    BALL_CASTER_RADIUS_M,
+    HOUSING_COLLISION_BOXES,
+    ball_caster_links,
+)
 from scripts import gen_robot_model as meshgen
 from openmbot.model.mass_properties import LINKS, MassProperties
 from sim.mujoco.contact_geometry import aluminium_contacts
@@ -70,11 +76,24 @@ def _component_bounds(body, name):
 ROOF_GEOMS = ("electronics", "shield_shell", "joystick")
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=24)
 def stock_model(dt=.001, visuals=False, stand=False, *,
-                tire_radius=spec.WHEEL_RADIUS_M, mass_profile="stock", tire_segments=48):
-    """Return MJCF and mesh assets. The stand profile fixes the base for motor identification."""
-    links = {"stock": LINKS, "legacy": _LEGACY_LINKS}[mass_profile]
+                tire_radius=spec.WHEEL_RADIUS_M, mass_profile="stock", tire_segments=48,
+                caster_profile="stock"):
+    """Return MJCF and mesh assets. The stand profile fixes the base for motor identification.
+
+    caster_profile:
+      - "stock": canonical ground-tangent Ø16 mm spherical proxy at X = 60.14 mm (default, unchanged).
+      - "stock_fixed_roller": physically faithful 1-DOF Y-hinge stock roller (rolls forward, scrubs on yaw).
+      - "pom25_ball": audited Ø25.0 mm POM ball roller caster at (43.5, 0, -19.75) mm with exact
+        STL-derived clamshell inertia and beveled housing-lip collision geoms.
+    """
+    if caster_profile not in ("stock", "stock_fixed_roller", "pom25_ball"):
+        raise ValueError(f"Unknown caster_profile {caster_profile!r}")
+    if caster_profile == "pom25_ball":
+        links = ball_caster_links()
+    else:
+        links = {"stock": LINKS, "legacy": _LEGACY_LINKS}[mass_profile]
     root = ET.Element("mujoco", model="OpenMBot STEP-refined mBot2")
     node(root, "compiler", angle="radian", inertiafromgeom="false")
     options = node(root, "option", timestep=dt, solver="Newton", integrator="implicitfast", cone="elliptic")
@@ -126,10 +145,32 @@ def stock_model(dt=.001, visuals=False, stand=False, *,
             _visual_geom(wheel, name, side)
         node(motors, "motor", name=f"{side}_motor", joint=f"{side}_hinge")
 
-    r = spec.CASTER_RADIUS_M
-    caster = node(body, "body", name="caster", pos=(spec.CASTER_X_M,0,r-radius))
-    _inertial(caster, links["caster_link"])
-    node(caster, "joint", name="caster_ball", type="ball", damping=.00001)
-    node(caster, "geom", name="caster_contact", type="sphere", size=r, condim=6,
-         group=0, friction=(.42,.0004,.00003), rgba=(.55,.59,.65,1))
+    if caster_profile == "pom25_ball":
+        r = BALL_CASTER_RADIUS_M
+        cx = BALL_CASTER_CENTER_M[0]
+        # Attach beveled PETG clamshell underside collision geoms to chassis (detects gym-ball / curb lip drag!)
+        for h_name, h_pos, h_size in HOUSING_COLLISION_BOXES:
+            node(body, "geom", name=h_name, type="box", pos=h_pos, size=h_size,
+                 contype=2, conaffinity=5, condim=4, friction=(.45, .002, .00005),
+                 rgba=(.14, .46, .47, .90))
+        caster = node(body, "body", name="caster", pos=(cx, 0, r - radius))
+        _inertial(caster, links["caster_link"])
+        node(caster, "joint", name="caster_ball", type="ball", damping=.00002)
+        node(caster, "geom", name="caster_contact", type="sphere", size=r, condim=6,
+             group=0, friction=(.45, .0004, .00003), rgba=(.94, .67, .29, 1))
+    elif caster_profile == "stock_fixed_roller":
+        r = spec.CASTER_RADIUS_M
+        caster = node(body, "body", name="caster", pos=(spec.CASTER_X_M, 0, r - radius))
+        _inertial(caster, links["caster_link"])
+        # 1-DOF Y-axis hinge faithfully reproduces fixed-axis roller (free forward roll, full lateral scrub on yaw!)
+        node(caster, "joint", name="caster_roller_hinge", type="hinge", axis=(0, 1, 0), damping=.00002)
+        node(caster, "geom", name="caster_contact", type="sphere", size=r, condim=6,
+             group=0, friction=(.55, .0004, .00003), rgba=(.55, .59, .65, 1))
+    else:
+        r = spec.CASTER_RADIUS_M
+        caster = node(body, "body", name="caster", pos=(spec.CASTER_X_M, 0, r - radius))
+        _inertial(caster, links["caster_link"])
+        node(caster, "joint", name="caster_ball", type="ball", damping=.00001)
+        node(caster, "geom", name="caster_contact", type="sphere", size=r, condim=6,
+             group=0, friction=(.42, .0004, .00003), rgba=(.55, .59, .65, 1))
     return ET.tostring(root, encoding="unicode"), assets
