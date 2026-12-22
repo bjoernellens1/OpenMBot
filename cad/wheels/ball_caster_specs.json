@@ -1,0 +1,81 @@
+{
+  "step_mm": {
+    "chassis": {
+      "cup": 0.0,
+      "ball": 11.32928,
+      "fasteners": 0.0
+    },
+    "quad": {
+      "cup": 0.0,
+      "ball": 11.161724,
+      "fasteners": 0.0
+    },
+    "connector": {
+      "cup": 7.141593,
+      "ball": 29.98988,
+      "fasteners": 10.340908
+    },
+    "motor": {
+      "cup": 1.766144,
+      "ball": 7.979898,
+      "fasteners": 6.426112
+    },
+    "gearbox": {
+      "cup": 1.0,
+      "ball": 8.09057,
+      "fasteners": 5.376112
+    },
+    "tires": {
+      "cup": 37.0,
+      "ball": 39.623881,
+      "fasteners": 31.043542
+    }
+  },
+  "bottom_opening_max_mm": 23.0257,
+  "side_opening_max_mm": 19.0409,
+  "bearing_radial_clearance_mm": 0.15,
+  "relief_normal_mm": 0.4502,
+  "m4_gable_outer_wall_mm": 2.8,
+  "clamp_x_mm": [
+    27.5,
+    61.0
+  ],
+  "clamp_z_mm": -18.5,
+  "lip_z_mm": -27.25,
+  "flat_floor_lip_clearance_mm": 5.0,
+  "gym_ball_clearance": [
+    {
+      "gym_ball_diam_mm": 600.0,
+      "equilibrium_pitch_deg": 2.976,
+      "min_housing_clearance_mm": 2.759,
+      "closest_vertex_robot_xz_mm": [
+        30.0,
+        -27.25
+      ]
+    },
+    {
+      "gym_ball_diam_mm": 650.0,
+      "equilibrium_pitch_deg": 2.744,
+      "min_housing_clearance_mm": 2.924,
+      "closest_vertex_robot_xz_mm": [
+        30.0,
+        -27.25
+      ]
+    }
+  ],
+  "non_manifold_edges": 0,
+  "triangles_per_half": 1610,
+  "center_mm": [
+    43.5,
+    0,
+    -19.75
+  ],
+  "diameter_mm": 25.0,
+  "half_volume_mm3": 5950.124,
+  "max_overhang_deg": 44.3563,
+  "mount_mm": [
+    72.14159265359,
+    8,
+    -12.320811140013
+  ]
+}
