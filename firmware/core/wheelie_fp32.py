@@ -23,6 +23,8 @@ WHEELIE_MODE_STOCK = 0
 WHEELIE_MODE_BALLASTED = 1
 WHEELIE_MODE_BIG_WHEELS = 2
 WHEELIE_BIG_WHEEL_EQ_PITCH_RAD = 0.982132
+WHEELIE_BIG_WHEEL_V_SCALE = 2.0
+WHEELIE_BIG_WHEEL_PITCH_SCALE = 1.0
 
 WHEELIE_STOCK_HID = 4
 WHEELIE_BAL_HID = 5
@@ -30,10 +32,10 @@ WHEELIE_STOCK_PARAMS = 54
 WHEELIE_BAL_PARAMS = 67
 WHEELIE_TOTAL_PARAMS = 121
 WHEELIE_TOTAL_BYTES = 484
-WHEELIE_BIG_HID = 5
-WHEELIE_BIG_PARAMS = 67
-WHEELIE_BIG_BYTES = 268
-WHEELIE_ALL_BYTES = 752
+WHEELIE_BIG_HID = 8
+WHEELIE_BIG_PARAMS = 106
+WHEELIE_BIG_BYTES = 424
+WHEELIE_ALL_BYTES = 908
 
 _GRAV = 9.80665
 
@@ -83,24 +85,27 @@ class WheeliePolicyFP32:
     )
     BAL_B2 = (0.296919, -0.088969)
 
-    BIG_HID = 5
+    BIG_HID = 8
     BIG_W1 = (
-        1.454144, 1.146477, -0.347090, 1.168502, 0.748823, -0.867358, -0.225161, 0.189459,
-        0.822126, -0.629486, 0.281488, -3.098352, 0.362459, -0.383250, -1.255568, 0.090904,
-        -0.797946, -0.337798, -0.328601, 0.035153, 0.673594, 1.749511, -1.950329, -0.327800,
-        -1.210133, -0.031834, -0.519956, -1.445102, -0.788732, -0.854586, -1.602852, -1.119034,
-        0.498190, 0.288413, -0.336180, 0.033348, -0.630319, -0.336150, -0.413582, 1.604709,
-        0.369127, 1.642433, -0.386369, 0.924580, 0.581939, -0.254024, 0.199118, 1.134081,
-        1.076046, -0.515645,
+        2.655114, 1.573772, -1.076860, 1.157755, 0.155008, -0.616780, -0.196011, 0.380884,
+        1.004366, -1.597491, 0.457595, -2.654798, 1.116626, -0.547187, -1.091389, 0.196150,
+        -0.724735, -0.442152, -0.554506, 0.452201, 1.038383, 2.011007, -3.782358, -0.750832,
+        -1.118258, 0.538725, -0.563886, -1.244297, -1.255875, -2.149262, -2.779468, -1.622933,
+        0.588488, 1.123642, -0.148539, 0.265982, -0.140389, 0.165230, -0.733499, 2.376177,
+        0.431337, 1.773188, -1.468705, 0.985383, 0.053666, 0.101590, 0.383140, 1.040881,
+        1.123663, -1.191511, 0.578556, 0.545576, -0.866000, 0.084730, 0.430308, -0.068296,
+        0.158130, -0.015587, 0.271619, -0.699323, 0.001701, 0.050484, 0.362653, -0.944149,
+        -0.149505, 0.265093, 0.808203, 0.208112, -0.029655, -0.028725, -0.542273, -0.405121,
+        0.431025, -0.064331, -0.243395, -0.292820, -0.112566, 0.273417, -0.307242, 0.434033,
     )
     BIG_B1 = (
-        -0.514919, -0.617986, 0.734075, 0.146661, 0.872254,
+        -0.754456, -0.232301, 0.628379, 0.056841, 0.830408, 0.278918, 0.001798, -0.108252,
     )
     BIG_W2 = (
-        -1.871879, 1.984378, -1.233996, 1.727636, -1.164940, -1.376705, -0.233097, 0.165558,
-        -1.423251, -0.375206,
+        -1.756861, 2.447560, -1.385743, 1.596220, -1.541373, -0.208264, 0.146490, 0.162067,
+        -1.677195, 0.282062, -0.195120, -1.611810, -0.389354, 0.087130, 0.029649, 0.134503,
     )
-    BIG_B2 = (0.311812, 0.273646)
+    BIG_B2 = (-0.132578, 0.121991)
     # --- END AUTO-GENERATED WEIGHTS ---
 
     @classmethod
@@ -170,6 +175,8 @@ class WheelieStateTracker:
         "traction",
         "pitch_est",
         "pitch_offset_rad",
+        "v_scale",
+        "pitch_scale",
         "yaw_est",
         "x_odo",
         "v_wheel_lpf",
@@ -183,8 +190,10 @@ class WheelieStateTracker:
         "_gyro_cal_n",
     )
 
-    def __init__(self, track_m=0.114, pitch_offset_rad=0.0):
+    def __init__(self, track_m=0.114, pitch_offset_rad=0.0, v_scale=1.0, pitch_scale=0.55):
         self.pitch_offset_rad = float(pitch_offset_rad)
+        self.v_scale = float(v_scale)
+        self.pitch_scale = float(pitch_scale)
         self.traction = TractionStateTracker(track_m=track_m)
         self.reset()
 
@@ -281,16 +290,16 @@ class WheelieStateTracker:
             dt=dt,
         )
         feats = (
-            _clamp((self.pitch_est - self.pitch_offset_rad) / 0.55, -1.0, 1.0),
+            _clamp((self.pitch_est - self.pitch_offset_rad) / self.pitch_scale, -1.0, 1.0),
             _clamp(pitch_rate / 6.0, -1.0, 1.0),
-            _clamp(v_wheel / 1.0, -1.0, 1.0),
+            _clamp(v_wheel / self.v_scale, -1.0, 1.0),
             _clamp((gyro_z - w_req) / 6.0, -1.0, 1.0),
             tr_feats[2],  # a_mismatch
             tr_feats[3],  # v_slip_est
             tr_feats[4],  # yaw_slip
             tr_feats[7],  # imu_hf_vib
             _clamp(self.prev_v, -1.0, 1.0),
-            _clamp((target_pitch - self.pitch_offset_rad) / 0.55, -1.0, 1.0),
+            _clamp((target_pitch - self.pitch_offset_rad) / self.pitch_scale, -1.0, 1.0),
         )
         return feats
 
@@ -328,3 +337,62 @@ class WheelieStateTracker:
         u_l = _clamp(u_v - u_w, -1.0, 1.0)
         u_r = _clamp(u_v + u_w, -1.0, 1.0)
         return u_l, u_r, u_v, u_w, feats
+
+
+def wheelie_world_yaw_rate(gx_rps, gz_rps, pitch_rad):
+    """Bit-accurate mirror of C99 wheelie_world_yaw_rate(gx, gz, pitch_rad)."""
+    return float(gx_rps) * math.sin(float(pitch_rad)) + float(gz_rps) * math.cos(float(pitch_rad))
+
+
+class WheelieBigWheelOuter:
+    """Bit-accurate MicroPython/CPython mirror of C99 WheelieBigWheelOuterState."""
+
+    __slots__ = ("eq_pitch_rad", "v_ref", "v_int", "standup_done")
+
+    def __init__(self, eq_pitch_rad=WHEELIE_BIG_WHEEL_EQ_PITCH_RAD, standup_done=True):
+        self.eq_pitch_rad = float(eq_pitch_rad)
+        self.v_ref = 0.0
+        self.v_int = 0.0
+        self.standup_done = bool(standup_done)
+
+    def reset(self, standup_done=True):
+        self.v_ref = 0.0
+        self.v_int = 0.0
+        self.standup_done = bool(standup_done)
+
+    def step(self, v_cmd, w_cmd, v_lpf, pitch_est, dt=0.02):
+        """Return (target_pitch_rad, w_req_rps, v_ref_mps)."""
+        if not self.standup_done:
+            if pitch_est > self.eq_pitch_rad - 0.31415927:
+                self.standup_done = True
+                self.v_int = 0.0
+                self.v_ref = _clamp(v_lpf, -1.0, 1.0)
+            else:
+                return self.eq_pitch_rad + 0.20943951, 0.0, 0.0
+
+        dv_max = 2.0 * dt
+        self.v_ref += _clamp(v_cmd - self.v_ref, -dv_max, dv_max)
+
+        v_err = self.v_ref - v_lpf
+        p_rel = pitch_est - self.eq_pitch_rad
+        v_abs = abs(v_lpf)
+        if -0.78 < p_rel < 0.55 and v_abs < 1.30:
+            self.v_int = _clamp(self.v_int + 0.34 * v_err * dt, -0.42, 0.62)
+        else:
+            self.v_int *= 0.90
+
+        excess_hr = (v_abs - 1.20) if v_abs > 1.20 else 0.0
+        headroom = _clamp(1.0 - excess_hr / 0.65, 0.0, 1.0)
+        fwd_cap = (0.72 * headroom) if v_lpf >= 0.0 else 0.72
+        rev_cap = (0.50 * headroom) if v_lpf <= 0.0 else 0.50
+        excess_pb = (v_abs - 1.38) if v_abs > 1.38 else 0.0
+        pushback = 0.45 * excess_pb * (1.0 if v_lpf >= 0.0 else -1.0)
+
+        pitch_trim = _clamp(0.28 * v_err + self.v_int - pushback, -rev_cap, fwd_cap)
+        target_pitch = self.eq_pitch_rad - pitch_trim
+
+        v_floor = v_abs if v_abs > 0.35 else 0.35
+        w_roll = 3.0 / v_floor
+        w_cap = w_roll if w_roll < 3.2 else 3.2
+        w_req = _clamp(w_cmd, -w_cap, w_cap)
+        return target_pitch, w_req, self.v_ref
