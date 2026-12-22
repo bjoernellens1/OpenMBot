@@ -35,7 +35,26 @@ from openmbot.model.mass_properties import COMPONENTS, MassProperties, combine
 # ---------------------------------------------------------------------------
 BALL_CASTER_CENTER_M: tuple[float, float, float] = (0.0435, 0.0, -0.01975)
 BALL_CASTER_RADIUS_M: float = 0.0125
+STOCK_ROLLER_WIDTH_M: float = 0.0235  # MBOT2.STEP Solid 27 lateral barrel width (Y = [-11.80, +11.70] mm)
 POM_DENSITY_KG_M3: float = 1410.0
+
+CASTER_PROFILE_ALIASES: Mapping[str, str] = {
+    "stock": "legacy_ball",
+    "legacy_ball": "legacy_ball",
+    "stock_axle": "stock_axle",
+    "stock_fixed_roller": "stock_axle",
+    "pom25": "pom25_ball",
+    "pom25_ball": "pom25_ball",
+}
+
+
+def normalize_caster_profile(profile: str) -> str:
+    """Resolve canonical caster profile name ('legacy_ball', 'stock_axle', or 'pom25_ball')."""
+    if profile not in CASTER_PROFILE_ALIASES:
+        raise ValueError(
+            f"Unknown caster_profile {profile!r}; expected one of {sorted(CASTER_PROFILE_ALIASES)}"
+        )
+    return CASTER_PROFILE_ALIASES[profile]
 BALL_CASTER_BALL_MASS_KG: float = (4.0 / 3.0) * math.pi * (BALL_CASTER_RADIUS_M ** 3) * POM_DENSITY_KG_M3
 BALL_CASTER_BALL_INERTIA_KG_M2: float = 0.4 * BALL_CASTER_BALL_MASS_KG * (BALL_CASTER_RADIUS_M ** 2)
 

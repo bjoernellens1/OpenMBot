@@ -42,10 +42,23 @@ class BallInstance:
     encoder_quant_deg: float
     control_delay_s: float
 
-    def make_trial(self, dt: float = 0.001, *, visuals: bool = False) -> ElasticTrial:
+    def make_trial(
+        self,
+        dt: float = 0.001,
+        *,
+        visuals: bool = False,
+        caster_profile: str = "stock",
+        cup_preset: str = "dry_petg_pom",
+    ) -> ElasticTrial:
         surface_hook = BodyFixedSurface(self.surface)
         return ElasticTrial(
-            self.ball, self.elastic, dt=dt, visuals=visuals, surface_hook=surface_hook
+            self.ball,
+            self.elastic,
+            dt=dt,
+            visuals=visuals,
+            surface_hook=surface_hook,
+            caster_profile=caster_profile,
+            cup_preset=cup_preset,
         )
 
 

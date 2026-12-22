@@ -38,18 +38,49 @@ At every step, given external ground/ball contact force `F` on the ball (in `bas
 
 ---
 
-## 3. MuJoCo A/B Benchmark Summary (`sim/mujoco/ball_caster_sim.py`)
+## 3. Caster Profiles & Frozen-Policy Comparison (`legacy_ball` vs `stock_axle` vs `pom25_ball`)
 
-| Scenario | Stock Fixed-Axis Roller (1-DOF Y-hinge) | Ø25 mm POM Ball (`dry_petg_pom`, `μ_cup = 0.18`) | Ø25 mm POM Ball (`ptfe_lubed`, `μ_cup = 0.10`) |
+Both MuJoCo (`sim/mujoco/robot_model.py`, `ball_balance.py`, `ball_elastic.py`, `ball_steer_fusion.py`) and Gazebo (`sim/gazebo/generate.py`, `ball_sim2sim.py`) now expose three explicit caster profiles via `normalize_caster_profile(...)`:
+
+| Profile | Contact Geometry | Joint DOF | Purpose |
+|---|---|---|---|
+| `legacy_ball` (alias `stock`) | `Ø16 mm` sphere at `X = 60.14 mm` | 3-DOF free `ball` | Reproduces historical published baselines without silent drift |
+| `stock_axle` (alias `stock_fixed_roller`) | **`Ø16 × 23.5 mm` cylinder** (`MBOT2.STEP` Solid 27) at `X = 60.14 mm` | **1-DOF `Y`-axis hinge/revolute** | Physically faithful stock mBot2 roller (rolls longitudinally, scrubs laterally on yaw) |
+| `pom25_ball` (alias `pom25`) | `Ø25 mm` POM sphere at `X = 43.5 mm` + beveled PETG housing lip boxes | 3-DOF `ball` + 4-facet Coulomb cup friction | Audited printed Ø25 mm POM ball roller caster (PR #264) |
+
+### A. Frozen-Policy 32-Run Elastic-Ball Comparison (`run_frozen_policy_comparison`, 4 paired 4.0 s maneuvers)
+
+| Caster Profile | Frozen M2 `BallSteerFP32` Survival (`s`) | M2 Score | Classical Steer Survival (`s`) | Classical Score |
+|---|---:|---:|---:|---:|
+| `legacy_ball` (old idealized free sphere) | `92.6%` (`3.703 s`, `2/4` full) | `49.10` | `74.8%` (`2.992 s`, `1/4` full) | `36.39` |
+| **`stock_axle` (cylindrical 1-DOF stock roller)** | **`56.0%`** (`2.240 s`, `0/4` full) | `33.39` | **`53.7%`** (`2.147 s`, `0/4` full) | `33.53` |
+| **`pom25_ball` (`dry_petg_pom`, `μ_cup = 0.18`)** | **`68.8%`** (`2.752 s`, `+12.8 pp` vs `stock_axle`) | `36.54` | **`60.5%`** (`2.420 s`, `+6.8 pp`) | `32.89` |
+| **`pom25_ball` (`ptfe_lubed`, `μ_cup = 0.10`)** | **`98.6%`** (`3.945 s`, **`+42.6 pp` vs `stock_axle`**) | **`56.35`** | **`73.4%`** (`2.935 s`, `1/4` full) | **`37.99`** |
+
+*Takeaway:* The legacy free-sphere proxy hid a **`−36.6 pp`** lateral-scrub penalty on the real cylindrical stock roller (`92.6% → 56.0%`), while the Ø25 mm POM ball caster recovers **`+12.8 pp`** dry and **`+42.6 pp`** with a light dry-PTFE smear (`98.6%`, score `56.35`).
+
+### B. Controlled MuJoCo Yaw & Lip-Clearance A/B Benchmark (`sim/mujoco/ball_caster_sim.py`)
+
+| Scenario | Cylindrical `stock_axle` (1-DOF Y-hinge) | Ø25 mm POM Ball (`dry_petg_pom`, `μ_cup = 0.18`) | Ø25 mm POM Ball (`ptfe_lubed`, `μ_cup = 0.10`) |
 |---|---:|---:|---:|
-| **Flat grippy floor (`μ = 0.86`, `0.022 N·m` diff)** | `0.03 rad/s` (stalled in yaw) | **`10.32 rad/s`** (`roll = 0.89`, `0.0 N` lip) | **`11.57 rad/s`** (`roll = 0.87`, `0.0 N` lip) |
-| **Slick floor (`μ = 0.18`, `0.016 N·m` diff)** | `6.41 rad/s` (`roll = 0.13`, slides) | `8.24 rad/s` (`roll = 0.18`, **slides!**) | **`7.41 rad/s`** (**`roll = 0.84`, rolls!**) |
-| **Firm `Ø600 mm` PVC gym ball (`μ = 0.80`, `0.022 N·m` diff)** | `0.85 rad/s` (`0.86 mm` indent) | **`9.75 rad/s`** (`11.5×`, `0.0 N` lip) | **`10.93 rad/s`** (`12.9×`, `0.0 N` lip) |
-| **Soft under-inflated `Ø600 mm` PVC (`> 2.8 mm` indent)** | — | Physically detects housing-lip contact (`~1.2 N`) | Physically detects housing-lip contact (`~1.8 N`) |
+| **Flat grippy floor (`μ = 0.86`, `0.022 N·m` diff)** | `0.02 rad/s` (stalled in yaw) | **`10.41 rad/s`** (`roll = 0.93`, `0.0 N` lip) | **`11.69 rad/s`** (`roll = 0.90`, `0.0 N` lip) |
+| **Slick floor (`μ = 0.18`, `0.016 N·m` diff)** | `6.29 rad/s` (`roll = 0.12`, slides) | `8.20 rad/s` (`roll = −0.13`, **slides!**) | **`7.48 rad/s`** (**`roll = 0.91`, rolls!**) |
+| **Firm `Ø600 mm` PVC gym ball (`μ = 0.80`, `0.022 N·m` diff)** | `0.84 rad/s` (`0.86 mm` indent) | **`10.01 rad/s`** (`11.9×`, `0.0 N` lip) | **`11.20 rad/s`** (`13.3×`, `0.0 N` lip) |
+| **Soft under-inflated `Ø600 mm` PVC (`> 2.8 mm` indent)** | — | Physically detects housing-lip contact (`~1.59 N`) | Physically detects housing-lip contact |
 
 ---
 
-## 4. Usage
+## 4. Passive Bench Friction-Measurement Protocol (Disarmed, Zero Actuation)
+
+Before relying on `μ_cup` presets (`ptfe_lubed = 0.10`, `dry_petg_pom = 0.18`, `rough_dry = 0.26`) for physical tuning, measure actual printed PETG-on-POM cup friction passively (motors unpowered / robot disarmed):
+
+1. **Dead-weight inclined-plane rolling onset (dry vs PTFE-lubed):** Place the assembled caster housing under a `250 g` (`2.45 N`, matching static caster load) mass on a high-grip mat (`μ_ground ≥ 0.80`, e.g., rubber mat or deflated PVC sheet) so the ball rolls rather than slides. Slowly tilt the plane until smooth rolling begins at angle `θ_fwd` (longitudinal) and `θ_lat` (lateral). Infer `μ_cup ≈ tan(θ_fwd) / 1.1547` and verify `tan(θ_lat) / tan(θ_fwd) ≈ 0.962`.
+2. **Smooth-surface slide-vs-roll check:** Repeat on a clean laminated desk / tile (`μ_ground ≈ 0.20–0.25`) with a small ink mark on the POM ball; verify whether the mark rotates cleanly (rolling regime) or drags without rotating (sliding regime — apply dry PTFE spray to the 4 upper PETG facets and re-test).
+3. **Loaded lip-clearance gauge on inflated gym ball:** Set the disarmed robot on the inflated `Ø600–650 mm` gym ball and slide a `1.0 mm` / `2.0 mm` feeler strip under both rear/front capture lips (`X = 30..57 mm`) to confirm zero housing-lip drag at working inflation pressure.
+
+---
+
+## 5. Usage
 
 ```python
 from openmbot.model.ball_caster_physics import BallCasterPhysicsParams

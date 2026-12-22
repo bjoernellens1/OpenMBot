@@ -14,7 +14,12 @@ from scipy.optimize import least_squares, nnls
 from scipy.spatial.transform import Rotation
 
 from openmbot.model import mbot2_spec as spec
-from openmbot.model.ball_caster_physics import HOUSING_COLLISION_BOXES
+from openmbot.model.ball_caster_physics import (
+    HOUSING_COLLISION_BOXES,
+    BallCasterPhysicsParams,
+    ball_caster_assembled,
+    normalize_caster_profile,
+)
 from openmbot.model.mass_properties import ASSEMBLED
 from sim.mujoco.drive import MotorPlant, ShieldDrive
 from sim.mujoco.ball_ribs import TEXTURE_NAME, paint_bands
@@ -73,9 +78,10 @@ class Ball:
 
 
 def sphere_model(ball, dt=.001, *, visuals=False, paint_ribs=False, caster_profile="stock"):
-    """Add a free ball to the robot model (supports stock, stock_fixed_roller, and pom25_ball casters)."""
+    """Add a free ball to the robot model (supports legacy_ball/stock, stock_axle, and pom25_ball casters)."""
+    profile = normalize_caster_profile(caster_profile)
     stock_xml, assets = stock_model(
-        dt=dt, visuals=visuals, tire_segments=ball.tire_segments, caster_profile=caster_profile,
+        dt=dt, visuals=visuals, tire_segments=ball.tire_segments, caster_profile=profile,
     )
     root = ET.fromstring(stock_xml)
     world = root.find("worldbody")
@@ -112,7 +118,7 @@ def sphere_model(ball, dt=.001, *, visuals=False, paint_ribs=False, caster_profi
         node(pairs, "pair", geom1="ball", geom2=geom, condim=6,
              friction=(friction, friction, .001, .00005, .00005),
              solref=solref)
-    if caster_profile == "pom25_ball":
+    if profile == "pom25_ball":
         # Add gym-ball contact pairs for the beveled PETG clamshell housing lips to detect PVC indentation drag
         for h_name, _, _ in HOUSING_COLLISION_BOXES:
             node(pairs, "pair", geom1="ball", geom2=h_name, condim=4,
@@ -125,14 +131,22 @@ def sphere_model(ball, dt=.001, *, visuals=False, paint_ribs=False, caster_profi
 
 
 class Trial:
-    def __init__(self, ball, dt=.001, *, visuals=False, ball_phase_deg=(0., 0., 0.)):
+    def __init__(self, ball, dt=.001, *, visuals=False, ball_phase_deg=(0., 0., 0.),
+                 caster_profile="stock", cup_preset="dry_petg_pom"):
         self.ball = ball
+        self.caster_profile = normalize_caster_profile(caster_profile)
+        self.cup_preset = cup_preset
         if len(ball_phase_deg) != 3 or not all(map(math.isfinite, ball_phase_deg)):
             raise ValueError("Ball phase must contain three finite Euler angles")
         self.ball_phase = Rotation.from_euler("xyz", ball_phase_deg, degrees=True)
         self.ball_axes = ball.radius * np.asarray(ball.axis_scale or (1., 1., 1.))
-        self.model = sphere_model(ball, dt, visuals=visuals)
+        self.model = sphere_model(ball, dt, visuals=visuals, caster_profile=self.caster_profile)
         self.data = mujoco.MjData(self.model)
+        self.cup_physics = None
+        if self.caster_profile == "pom25_ball":
+            from sim.mujoco.ball_caster_sim import BallCasterCupPhysics
+            self.cup_physics = BallCasterCupPhysics(self.model, BallCasterPhysicsParams.preset(cup_preset))
+        self.assembled_props = ball_caster_assembled() if self.caster_profile == "pom25_ball" else ASSEMBLED
         self.chassis = self.model.body("chassis").id
         self.sphere = self.model.body("sphere").id
         self.floor = self.model.geom("floor").id
@@ -180,7 +194,7 @@ class Trial:
                             bounds=((-radius, -.025, -2*radius), (radius, .025, 0.)),
                             xtol=1e-10, gtol=1e-10, ftol=1e-10)
         center = fit.x
-        from_center = np.asarray(ASSEMBLED.centroid_m) - center
+        from_center = np.asarray(self.assembled_props.centroid_m) - center
         axis = np.cross(from_center, (0., 0., 1.))
         axis_norm = np.linalg.norm(axis)
         angle = math.atan2(axis_norm, from_center[2])
@@ -244,7 +258,7 @@ class Trial:
         residual = None
         static_loads = dict.fromkeys(SUPPORTS, 0.)
         if normals:
-            weight = ASSEMBLED.mass_kg * 9.81
+            weight = self.assembled_props.mass_kg * 9.81
             loads, residual = nnls(np.stack(normals, axis=1), np.array((0., 0., weight)))
             for name, load in zip(support_names, loads):
                 static_loads[name] += float(load)
@@ -323,7 +337,11 @@ class Trial:
                     command = request if pulse_start <= t < pulse_start + pulse_duration - 1e-9 else np.zeros(2)
                     self.drive.command(command, self.data.qpos[self.wheel_angles])
                 self.data.ctrl[:] = self.drive.advance(self.data.qvel[self.wheel_rates])
-                mujoco.mj_step(self.model, self.data, self.physics_per_tick)
+                if self.cup_physics is not None:
+                    for _ in range(self.physics_per_tick):
+                        self.cup_physics.step(self.data)
+                else:
+                    mujoco.mj_step(self.model, self.data, self.physics_per_tick)
                 mujoco.mj_forward(self.model, self.data)
                 row = self.trace(command)
                 if row["support"] == sorted(SUPPORTS) and row["clearance_m"] > 0 and not row["unwanted_support"]:

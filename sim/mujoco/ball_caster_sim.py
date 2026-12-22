@@ -85,12 +85,13 @@ class BallCasterCupPhysics:
     def apply(self, data: mujoco.MjData) -> dict:
         """Evaluate 4-facet bearing friction from current state & apply equal-and-opposite world torques."""
         self.clear(data)
-        r_chassis = data.xmat[self.chassis_body].reshape(3, 3)  # local -> world
+        r_chassis = data.xmat[self.chassis_body].reshape(3, 3)  # chassis -> world
+        r_caster = data.xmat[self.caster_body].reshape(3, 3)    # caster -> world
         f_world, housing_n = self.measure_contacts(data)
-        # Force exerted by ball INTO housing in chassis frame equals external floor force ON ball (quasi-static)
         load_local = r_chassis.T @ f_world
-        # Relative ball angular velocity in chassis frame = ball joint qvel (already in parent/chassis frame!)
-        omega_rel_local = np.asarray(data.qvel[self.dof_adr : self.dof_adr + 3], dtype=np.float64)
+        # MuJoCo ball joint qvel is expressed in the child (caster) body frame -> rotate to chassis frame!
+        qvel_ball = np.asarray(data.qvel[self.dof_adr : self.dof_adr + 3], dtype=np.float64)
+        omega_rel_local = r_chassis.T @ (r_caster @ qvel_ball)
 
         tau_local, info = cup_friction_torque(omega_rel_local, load_local, self.params)
         tau_world = r_chassis @ tau_local
@@ -102,6 +103,23 @@ class BallCasterCupPhysics:
         info["housing_lip_contact_n"] = round(housing_n, 5)
         info["caster_ground_load_n"] = round(float(np.linalg.norm(f_world)), 5)
         info["tau_local_nm"] = [round(float(x), 7) for x in tau_local]
+        return info
+
+    def add_passive_qfrc(self, data: mujoco.MjData) -> dict:
+        """Add passive cup friction directly to data.qfrc_passive (for mjcb_passive callbacks)."""
+        r_chassis = data.xmat[self.chassis_body].reshape(3, 3)
+        r_caster = data.xmat[self.caster_body].reshape(3, 3)
+        f_world, housing_n = self.measure_contacts(data)
+        load_local = r_chassis.T @ f_world
+        qvel_ball = np.asarray(data.qvel[self.dof_adr : self.dof_adr + 3], dtype=np.float64)
+        omega_rel_local = r_chassis.T @ (r_caster @ qvel_ball)
+
+        tau_local, info = cup_friction_torque(omega_rel_local, load_local, self.params)
+        tau_ball_frame = r_caster.T @ (r_chassis @ tau_local)
+        data.qfrc_passive[self.dof_adr : self.dof_adr + 3] += tau_ball_frame
+
+        info["housing_lip_contact_n"] = round(housing_n, 5)
+        info["caster_ground_load_n"] = round(float(np.linalg.norm(f_world)), 5)
         return info
 
     def step(self, data: mujoco.MjData) -> dict:
@@ -301,10 +319,72 @@ def _run_gym_ball_yaw_trial(
     }
 
 
+def run_frozen_policy_comparison(
+    duration_s: float = 4.0,
+    dt: float = 0.002,
+) -> dict:
+    """Compare frozen M2 BallSteerFP32 finalist vs classical steer across legacy_ball, stock_axle, and pom25_ball.
+
+    Runs 4 paired elastic-ball courses (crown_hold_disturb, straight_transport_stop, curve_turn_90,
+    slalom_weave) per (caster_profile, policy) using the exact `ball_steer_fusion` pipeline.
+    """
+    from dataclasses import replace
+
+    from sim.gazebo.cotrain_control import current_ball_steer_net
+    from sim.mujoco.ball_steer_fusion import build_course_suites, run_ball_steer_episode
+
+    _, held_courses = build_course_suites()
+    # Select 1 paired course of each kind (4 distinct maneuvers: hold, straight, 90 deg turn, slalom)
+    selected = []
+    seen = set()
+    for c in held_courses:
+        if c.kind not in seen:
+            seen.add(c.kind)
+            selected.append(replace(c, duration_s=duration_s, dt=dt))
+        if len(selected) == 4:
+            break
+
+    m2_net = current_ball_steer_net()
+    configs = [
+        ("legacy_ball", "dry_petg_pom", "legacy_ball"),
+        ("stock_axle", "dry_petg_pom", "stock_axle"),
+        ("pom25_ball", "dry_petg_pom", "pom25_dry"),
+        ("pom25_ball", "ptfe_lubed", "pom25_ptfe"),
+    ]
+    summary = {}
+    for prof, preset, label in configs:
+        summary[label] = {}
+        for pol_label, mode, net_d in (
+            ("m2_fp32", "BS3_fp32_tier1_fused", m2_net),
+            ("classical_steer", "BS1_classical_steer", None),
+        ):
+            surv_fracs = []
+            scores = []
+            yaw_maes = []
+            full_survives = 0
+            for c in selected:
+                c_prof = replace(c, caster_profile=prof, cup_preset=preset)
+                res = run_ball_steer_episode(c_prof, mode, net_d)
+                surv = float(res["surv_frac"])
+                surv_fracs.append(surv)
+                scores.append(float(res["score"]))
+                yaw_maes.append(float(res["yaw_mae_deg"]))
+                if surv >= 0.99:
+                    full_survives += 1
+            summary[label][pol_label] = {
+                "mean_survival_pct": round(100.0 * float(np.mean(surv_fracs)), 1),
+                "mean_survival_s": round(duration_s * float(np.mean(surv_fracs)), 3),
+                "full_survival": f"{full_survives}/{len(selected)}",
+                "mean_score": round(float(np.mean(scores)), 2),
+                "mean_yaw_mae_deg": round(float(np.mean(yaw_maes)), 1),
+            }
+    return summary
+
+
 def run_ab_benchmark() -> dict:
     """Run full head-to-head MuJoCo A/B benchmark across flat floor, slick floor, and Ø600 mm gym ball."""
     configs = [
-        ("stock_fixed_roller", None),
+        ("stock_axle", None),
         ("pom25_ball", "dry_petg_pom"),
         ("pom25_ball", "ptfe_lubed"),
     ]
@@ -327,6 +407,7 @@ def run_ab_benchmark() -> dict:
         "gym_ball_600mm_soft_lip_check": _run_gym_ball_yaw_trial(
             "pom25_ball", "dry_petg_pom", ball_diameter_mm=600, soft_pvc=True
         ),
+        "frozen_policy_3caster_comparison": run_frozen_policy_comparison(),
     }
 
 
