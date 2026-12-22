@@ -19,6 +19,8 @@
 #define WHEELIE_FP32_OUT            2
 #define WHEELIE_MODE_STOCK          0
 #define WHEELIE_MODE_BALLASTED      1
+#define WHEELIE_MODE_BIG_WHEELS     2
+#define WHEELIE_BIG_WHEEL_EQ_PITCH_RAD 0.982132f
 
 #define WHEELIE_FP32_STOCK_HID      4
 #define WHEELIE_FP32_STOCK_PARAMS   54
@@ -26,6 +28,10 @@
 #define WHEELIE_FP32_BAL_PARAMS     67
 #define WHEELIE_FP32_TOTAL_PARAMS   121
 #define WHEELIE_FP32_TOTAL_BYTES    484
+#define WHEELIE_FP32_BIG_HID        5
+#define WHEELIE_FP32_BIG_PARAMS     67
+#define WHEELIE_FP32_BIG_BYTES      268
+#define WHEELIE_FP32_ALL_BYTES      752
 
 static const float WHEELIE_STOCK_W1[40] = {
     2.641135f, 1.445146f, -1.194441f, -0.151233f, -0.185086f, -0.067787f, -0.226767f, 0.109165f,
@@ -62,6 +68,30 @@ static const float WHEELIE_BAL_W2[10] = {
 };
 static const float WHEELIE_BAL_B2[2] = {
     0.296919f, -0.088969f,
+};
+
+
+/* Mode 2: 204/220 mm PETG+TPU Big-Wheel Inverted-Pendulum Balance + Self-Standup (67 params / 268 B .rodata).
+ * Held-out: MuJoCo 16/16 full (96.8% upright, dt=1ms 8/8), Gazebo Harmonic 100.0% (8/8 full, 2/2 standup).
+ */
+static const float WHEELIE_BIG_W1[50] = {
+    1.454144f, 1.146477f, -0.347090f, 1.168502f, 0.748823f, -0.867358f, -0.225161f, 0.189459f,
+    0.822126f, -0.629486f, 0.281488f, -3.098352f, 0.362459f, -0.383250f, -1.255568f, 0.090904f,
+    -0.797946f, -0.337798f, -0.328601f, 0.035153f, 0.673594f, 1.749511f, -1.950329f, -0.327800f,
+    -1.210133f, -0.031834f, -0.519956f, -1.445102f, -0.788732f, -0.854586f, -1.602852f, -1.119034f,
+    0.498190f, 0.288413f, -0.336180f, 0.033348f, -0.630319f, -0.336150f, -0.413582f, 1.604709f,
+    0.369127f, 1.642433f, -0.386369f, 0.924580f, 0.581939f, -0.254024f, 0.199118f, 1.134081f,
+    1.076046f, -0.515645f,
+};
+static const float WHEELIE_BIG_B1[5] = {
+    -0.514919f, -0.617986f, 0.734075f, 0.146661f, 0.872254f,
+};
+static const float WHEELIE_BIG_W2[10] = {
+    -1.871879f, 1.984378f, -1.233996f, 1.727636f, -1.164940f, -1.376705f, -0.233097f, 0.165558f,
+    -1.423251f, -0.375206f,
+};
+static const float WHEELIE_BIG_B2[2] = {
+    0.311812f, 0.273646f,
 };
 
 static inline float wheelie_fp32_clampf(float v, float lo, float hi) {
@@ -104,7 +134,13 @@ static inline void wheelie_fp32_step(
     float *u_v,
     float *u_w
 ) {
-    if (mode == WHEELIE_MODE_BALLASTED) {
+    if (mode == WHEELIE_MODE_BIG_WHEELS) {
+        wheelie_fp32_eval_net(
+            x, WHEELIE_FP32_BIG_HID,
+            WHEELIE_BIG_W1, WHEELIE_BIG_B1, WHEELIE_BIG_W2, WHEELIE_BIG_B2,
+            u_v, u_w
+        );
+    } else if (mode == WHEELIE_MODE_BALLASTED) {
         wheelie_fp32_eval_net(
             x, WHEELIE_FP32_BAL_HID,
             WHEELIE_BAL_W1, WHEELIE_BAL_B1, WHEELIE_BAL_W2, WHEELIE_BAL_B2,
