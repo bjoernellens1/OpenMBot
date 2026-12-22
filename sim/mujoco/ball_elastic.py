@@ -16,6 +16,13 @@ import xml.etree.ElementTree as ET
 import mujoco
 import numpy as np
 
+from openmbot.model.ball_caster_physics import (
+    HOUSING_COLLISION_BOXES,
+    BallCasterPhysicsParams,
+    ball_caster_assembled,
+    normalize_caster_profile,
+)
+from openmbot.model.mass_properties import ASSEMBLED
 from sim.mujoco.ball_balance import Ball, CONTACT_GAP, SHIELD_DT, SUPPORTS, Trial, WRITE_DT
 from sim.mujoco.ball_profiles import BallCalibrationProfile, ModalParameters, provisional_profiles
 from sim.mujoco.robot_model import node, stock_model
@@ -107,9 +114,19 @@ def build_modal_matrices(modal: ModalParameters) -> tuple[np.ndarray, np.ndarray
     return m_vec, K, C
 
 
-def elastic_sphere_model(ball: Ball, elastic: ElasticBallConfig, dt: float = 0.001, *, visuals: bool = False):
+def elastic_sphere_model(
+    ball: Ball,
+    elastic: ElasticBallConfig,
+    dt: float = 0.001,
+    *,
+    visuals: bool = False,
+    caster_profile: str = "stock",
+):
     """Build a MuJoCo model with the free sphere and 5 gravity-neutral modal DOFs."""
-    stock_xml, assets = stock_model(dt=dt, visuals=visuals, tire_segments=ball.tire_segments)
+    profile = normalize_caster_profile(caster_profile)
+    stock_xml, assets = stock_model(
+        dt=dt, visuals=visuals, tire_segments=ball.tire_segments, caster_profile=profile,
+    )
     root = ET.fromstring(stock_xml)
     world = root.find("worldbody")
     radius = ball.radius
@@ -174,6 +191,17 @@ def elastic_sphere_model(ball: Ball, elastic: ElasticBallConfig, dt: float = 0.0
             friction=(friction, friction, 0.001, 0.00005, 0.00005),
             solref=solref,
         )
+    if profile == "pom25_ball":
+        for h_name, _, _ in HOUSING_COLLISION_BOXES:
+            node(
+                pairs,
+                "pair",
+                geom1="ball",
+                geom2=h_name,
+                condim=4,
+                friction=(0.55, 0.55, 0.001, 0.00005, 0.00005),
+                solref=ball.caster_solref or default_solref,
+            )
     return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets)
 
 
@@ -188,15 +216,26 @@ class ElasticTrial(Trial):
         *,
         visuals: bool = False,
         surface_hook=None,
+        caster_profile: str = "stock",
+        cup_preset: str = "dry_petg_pom",
     ):
         self.elastic = elastic or ElasticBallConfig()
         self.surface_hook = surface_hook
+        self.caster_profile = normalize_caster_profile(caster_profile)
+        self.cup_preset = cup_preset
+        self.assembled_props = ball_caster_assembled() if self.caster_profile == "pom25_ball" else ASSEMBLED
         self._m_modal, self._K, self._C = build_modal_matrices(self.elastic.modal)
         self._K_off = self._K - np.diag(np.diag(self._K))
         self._C_off = self._C - np.diag(np.diag(self._C))
         self.ball = ball
-        self.model = elastic_sphere_model(ball, self.elastic, dt, visuals=visuals)
+        self.model = elastic_sphere_model(
+            ball, self.elastic, dt, visuals=visuals, caster_profile=self.caster_profile,
+        )
         self.data = mujoco.MjData(self.model)
+        self.cup_physics = None
+        if self.caster_profile == "pom25_ball":
+            from sim.mujoco.ball_caster_sim import BallCasterCupPhysics
+            self.cup_physics = BallCasterCupPhysics(self.model, BallCasterPhysicsParams.preset(cup_preset))
         self.chassis = self.model.body("chassis").id
         self.sphere = self.model.body("sphere").id
         self.floor = self.model.geom("floor").id
@@ -330,6 +369,8 @@ class ElasticTrial(Trial):
         # 4. Optional body-fixed rib/anisotropy tangential/normal hook (Slice 4).
         if self.surface_hook is not None:
             self.surface_hook.apply_passive(model, data, self)
+        if self.cup_physics is not None:
+            self.cup_physics.add_passive_qfrc(data)
 
         data.qfrc_passive[self.mode_dof] += qfrc_modes
 

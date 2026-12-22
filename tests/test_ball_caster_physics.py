@@ -15,10 +15,12 @@ from openmbot.model.ball_caster_physics import (
     BALL_CASTER_RADIUS_M,
     FACET_UNIT_VECTORS,
     HOUSING_COLLISION_BOXES,
+    STOCK_ROLLER_WIDTH_M,
     BallCasterPhysicsParams,
     ball_caster_assembled,
     ball_caster_links,
     cup_friction_torque,
+    normalize_caster_profile,
     rolling_regime_analysis,
     solve_facet_loads,
 )
@@ -152,6 +154,17 @@ def test_gazebo_sdf_and_crown_pose_pom25_ball():
     dist_caster = math.hypot(BALL_CASTER_CENTER_M[0] - cx, BALL_CASTER_CENTER_M[2] - cz)
     assert dist_caster == pytest.approx(0.30 + BALL_CASTER_RADIUS_M, abs=1e-5)
 
+    # Cylindrical axle-bound stock_axle profile in Gazebo SDF
+    world_ax = ET.Element("world", name="test_axle")
+    gz_robot(world_ax, (0.45, 0.25, 0.015), 0.045, 0.145, 0.055, False, 0.0001, caster_profile="stock_axle")
+    jnt_ax = world_ax.find(".//joint[@name='caster_joint']")
+    assert jnt_ax is not None and jnt_ax.get("type") == "revolute"
+    cyl_len = world_ax.findtext(".//link[@name='caster_link']//collision[@name='ball']//cylinder/length")
+    assert float(cyl_len) == pytest.approx(STOCK_ROLLER_WIDTH_M, abs=1e-6)
+    assert normalize_caster_profile("stock") == "legacy_ball"
+    assert normalize_caster_profile("stock_fixed_roller") == "stock_axle"
+    assert normalize_caster_profile("pom25") == "pom25_ball"
+
 
 def test_mujoco_cup_physics_passivity_and_momentum_conservation():
     """Verify MuJoCo model builds cleanly, conserves angular momentum, and drops cup torque to 0 when airborne."""
@@ -165,6 +178,14 @@ def test_mujoco_cup_physics_passivity_and_momentum_conservation():
     assert float(model.geom_size[caster_geom, 0]) == pytest.approx(BALL_CASTER_RADIUS_M, abs=1e-6)
     for h_name, _, _ in HOUSING_COLLISION_BOXES:
         assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, h_name) >= 0
+
+    # Verify cylindrical stock_axle profile in MuJoCo (1-DOF Y-hinge + cylindrical contact geom)
+    xml_ax, assets_ax = stock_model(dt=0.001, caster_profile="stock_axle")
+    m_ax = mujoco.MjModel.from_xml_string(xml_ax, assets_ax)
+    cg_ax = mujoco.mj_name2id(m_ax, mujoco.mjtObj.mjOBJ_GEOM, "caster_contact")
+    assert int(m_ax.geom_type[cg_ax]) == int(mujoco.mjtGeom.mjGEOM_CYLINDER)
+    assert float(m_ax.geom_size[cg_ax, 1]) == pytest.approx(0.5 * STOCK_ROLLER_WIDTH_M, abs=1e-6)
+    assert mujoco.mj_name2id(m_ax, mujoco.mjtObj.mjOBJ_JOINT, "caster_roller_hinge") >= 0
 
     data = mujoco.MjData(model)
     cup = BallCasterCupPhysics(model, BallCasterPhysicsParams.preset("dry_petg_pom"))
@@ -194,8 +215,8 @@ def test_mujoco_yaw_advantage_slick_transition_and_gym_ball_lip_detection():
     pytest.importorskip("mujoco")
     from sim.mujoco.ball_caster_sim import _run_flat_yaw_trial, _run_gym_ball_yaw_trial
 
-    # 1. Flat grippy floor: fixed-axis roller stalls in yaw while Ø25 mm POM ball spins smoothly with 0 lip contact
-    fixed_g = _run_flat_yaw_trial("stock_fixed_roller", None, floor_mu=0.86)
+    # 1. Flat grippy floor: cylindrical stock_axle roller stalls in yaw while Ø25 mm POM ball spins smoothly with 0 lip contact
+    fixed_g = _run_flat_yaw_trial("stock_axle", None, floor_mu=0.86)
     pom_dry_g = _run_flat_yaw_trial("pom25_ball", "dry_petg_pom", floor_mu=0.86)
     assert pom_dry_g["mean_yaw_rate_rad_s"] > 5.0 * max(0.5, fixed_g["mean_yaw_rate_rad_s"])
     assert pom_dry_g["mean_roll_ratio"] >= 0.70
@@ -208,8 +229,8 @@ def test_mujoco_yaw_advantage_slick_transition_and_gym_ball_lip_detection():
     assert pom_ptfe_s["mean_roll_ratio"] > pom_dry_s["mean_roll_ratio"] + 0.35
     assert pom_ptfe_s["mean_roll_ratio"] >= 0.70
 
-    # 3. Ø600 mm gym ball: firm ball has 0 lip drag and faster yaw than fixed roller; soft ball triggers lip contact!
-    gym_fixed = _run_gym_ball_yaw_trial("stock_fixed_roller", None, ball_diameter_mm=600, soft_pvc=False)
+    # 3. Ø600 mm gym ball: firm ball has 0 lip drag and faster yaw than cylindrical stock_axle; soft ball triggers lip contact!
+    gym_fixed = _run_gym_ball_yaw_trial("stock_axle", None, ball_diameter_mm=600, soft_pvc=False)
     gym_pom_firm = _run_gym_ball_yaw_trial("pom25_ball", "ptfe_lubed", ball_diameter_mm=600, soft_pvc=False)
     gym_pom_soft = _run_gym_ball_yaw_trial("pom25_ball", "dry_petg_pom", ball_diameter_mm=600, soft_pvc=True)
     assert gym_pom_firm["mean_yaw_rate_rad_s"] > 1.5 * max(0.2, gym_fixed["mean_yaw_rate_rad_s"])

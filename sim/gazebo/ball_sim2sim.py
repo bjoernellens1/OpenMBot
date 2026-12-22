@@ -57,6 +57,7 @@ from openmbot.model.ball_caster_physics import (
     BALL_CASTER_CENTER_M,
     BALL_CASTER_RADIUS_M,
     ball_caster_assembled,
+    normalize_caster_profile,
 )
 from openmbot.model.mass_properties import ASSEMBLED
 from sim.gazebo import generate
@@ -137,16 +138,15 @@ def compute_ball_crown_pose(
     assembled robot CoM sits vertically above the sphere center.
     """
     rw = spec.WHEEL_RADIUS_M
-    if caster_profile == "pom25_ball":
+    profile = normalize_caster_profile(caster_profile)
+    if profile == "pom25_ball":
         rc = BALL_CASTER_RADIUS_M
         xc = BALL_CASTER_CENTER_M[0]
         com = np.asarray(ball_caster_assembled().centroid_m, dtype=np.float64)
-    elif caster_profile == "stock":
+    else:
         rc = spec.CASTER_RADIUS_M
         xc = spec.CASTER_X_M
         com = np.asarray(ASSEMBLED.centroid_m, dtype=np.float64)
-    else:
-        raise ValueError(f"Unknown caster_profile {caster_profile!r}")
     zc = rc - rw
     y_in = spec.HALF_TRACK_M - 0.5 * spec.WHEEL_WIDTH_M
     if ball_radius <= y_in + 1e-4:
@@ -237,6 +237,8 @@ def build_ball_world_sdf(
     ball_kd: float = BALL_KD,
     ball_mu: float = BALL_MU,
     rtf: float = 1.0,
+    caster_profile: str = "stock",
+    ball_inertia: float | None = None,
 ) -> ET.ElementTree:
     """Build Gazebo DART Ball Arena SDF (`ball_world.sdf`) reusing `sim/gazebo/generate.py`."""
     tree = generate.build(
@@ -247,6 +249,7 @@ def build_ball_world_sdf(
         0.11,
         limit_fixtures=False,
         surface="office",
+        caster_profile=caster_profile,
     )
     sdf = tree.getroot()
     world = sdf.find("world")
@@ -292,9 +295,9 @@ def build_ball_world_sdf(
         friction=ball_mu,
     )
 
-    # Freely rolling thin-shell compliant sphere: I = (2/3) * m * R^2
-    pose_info = compute_ball_crown_pose(ball_radius=ball_radius, ball_xy=ball_xy)
-    i_shell = thin_shell_inertia(ball_mass, ball_radius)
+    # Freely rolling thin-shell compliant sphere: I = (2/3) * m * R^2 (or explicit ball_inertia override)
+    pose_info = compute_ball_crown_pose(ball_radius=ball_radius, ball_xy=ball_xy, caster_profile=caster_profile)
+    i_shell = thin_shell_inertia(ball_mass, ball_radius) if ball_inertia is None else float(ball_inertia)
     ball_model = generate.element(world, "model", name="ball", canonical_link="sphere_link")
     generate.element(ball_model, "pose", pose_info["ball_pose"])
     ball_link = generate.element(ball_model, "link", name="sphere_link")

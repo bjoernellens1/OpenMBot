@@ -1,5 +1,6 @@
 """Generate MuJoCo geometry and inertia from the OpenMBot STEP-refined twin."""
 from functools import lru_cache
+import math
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -9,7 +10,9 @@ from openmbot.model.ball_caster_physics import (
     BALL_CASTER_CENTER_M,
     BALL_CASTER_RADIUS_M,
     HOUSING_COLLISION_BOXES,
+    STOCK_ROLLER_WIDTH_M,
     ball_caster_links,
+    normalize_caster_profile,
 )
 from scripts import gen_robot_model as meshgen
 from openmbot.model.mass_properties import LINKS, MassProperties
@@ -83,14 +86,15 @@ def stock_model(dt=.001, visuals=False, stand=False, *,
     """Return MJCF and mesh assets. The stand profile fixes the base for motor identification.
 
     caster_profile:
-      - "stock": canonical ground-tangent Ø16 mm spherical proxy at X = 60.14 mm (default, unchanged).
-      - "stock_fixed_roller": physically faithful 1-DOF Y-hinge stock roller (rolls forward, scrubs on yaw).
-      - "pom25_ball": audited Ø25.0 mm POM ball roller caster at (43.5, 0, -19.75) mm with exact
-        STL-derived clamshell inertia and beveled housing-lip collision geoms.
+      - "legacy_ball" (alias "stock"): canonical Ø16 mm spherical proxy at X = 60.14 mm (default for
+        historical baseline reproducibility).
+      - "stock_axle" (alias "stock_fixed_roller"): physically faithful MBOT2.STEP cylindrical lateral
+        roller (r = 8 mm, width = 23.5 mm) on a 1-DOF Y-axis hinge (rolls longitudinally, scrubs on yaw).
+      - "pom25_ball" (alias "pom25"): audited Ø25.0 mm POM ball roller caster at (43.5, 0, -19.75) mm
+        with exact STL-derived clamshell inertia and beveled housing-lip collision geoms.
     """
-    if caster_profile not in ("stock", "stock_fixed_roller", "pom25_ball"):
-        raise ValueError(f"Unknown caster_profile {caster_profile!r}")
-    if caster_profile == "pom25_ball":
+    profile = normalize_caster_profile(caster_profile)
+    if profile == "pom25_ball":
         links = ball_caster_links()
     else:
         links = {"stock": LINKS, "legacy": _LEGACY_LINKS}[mass_profile]
@@ -145,7 +149,7 @@ def stock_model(dt=.001, visuals=False, stand=False, *,
             _visual_geom(wheel, name, side)
         node(motors, "motor", name=f"{side}_motor", joint=f"{side}_hinge")
 
-    if caster_profile == "pom25_ball":
+    if profile == "pom25_ball":
         r = BALL_CASTER_RADIUS_M
         cx = BALL_CASTER_CENTER_M[0]
         # Attach beveled PETG clamshell underside collision geoms to chassis (detects gym-ball / curb lip drag!)
@@ -158,13 +162,14 @@ def stock_model(dt=.001, visuals=False, stand=False, *,
         node(caster, "joint", name="caster_ball", type="ball", damping=.00002)
         node(caster, "geom", name="caster_contact", type="sphere", size=r, condim=6,
              group=0, friction=(.45, .0004, .00003), rgba=(.94, .67, .29, 1))
-    elif caster_profile == "stock_fixed_roller":
+    elif profile == "stock_axle":
         r = spec.CASTER_RADIUS_M
         caster = node(body, "body", name="caster", pos=(spec.CASTER_X_M, 0, r - radius))
         _inertial(caster, links["caster_link"])
-        # 1-DOF Y-axis hinge faithfully reproduces fixed-axis roller (free forward roll, full lateral scrub on yaw!)
+        # 1-DOF Y-axis hinge + cylindrical lateral roller matching MBOT2.STEP Solid 27 (r=8 mm, width=23.5 mm)
         node(caster, "joint", name="caster_roller_hinge", type="hinge", axis=(0, 1, 0), damping=.00002)
-        node(caster, "geom", name="caster_contact", type="sphere", size=r, condim=6,
+        node(caster, "geom", name="caster_contact", type="cylinder",
+             size=(r, 0.5 * STOCK_ROLLER_WIDTH_M), euler=(math.pi / 2, 0, 0), condim=6,
              group=0, friction=(.55, .0004, .00003), rgba=(.55, .59, .65, 1))
     else:
         r = spec.CASTER_RADIUS_M

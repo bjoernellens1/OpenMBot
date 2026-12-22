@@ -108,6 +108,8 @@ class BallSteerCourse:
     use_causal_crown_proxy: bool = False
     stiff_contact: bool = False
     low_lag: bool = False
+    caster_profile: str = "stock"
+    cup_preset: str = "dry_petg_pom"
 
 
 def build_course_suites(base_seed: int = 151) -> tuple[list[BallSteerCourse], list[BallSteerCourse]]:
@@ -303,9 +305,9 @@ _WORKER_TRIAL_CACHE: dict[tuple[str, float], tuple[Any, BallInstance]] = {}
 _PRECOMPUTED_SNAPS: dict[tuple[str, float], tuple[ReleaseSnapshot, float, float]] = {}
 
 
-def _precompute_one_snap(c: BallSteerCourse) -> tuple[tuple[str, float], tuple[ReleaseSnapshot, float, float]]:
+def _precompute_one_snap(c: BallSteerCourse) -> tuple[tuple[str, float, str, str], tuple[ReleaseSnapshot, float, float]]:
     inst, rel = _sample_course_physics(c)
-    trial = inst.make_trial(dt=c.dt)
+    trial = inst.make_trial(dt=c.dt, caster_profile=c.caster_profile, cup_preset=c.cup_preset)
     with trial:
         snap = VirtualHandRelease(trial, rel).execute()
         trial.data.qpos[:] = snap.qpos
@@ -317,22 +319,22 @@ def _precompute_one_snap(c: BallSteerCourse) -> tuple[tuple[str, float], tuple[R
         gid = np.array([-1], dtype=np.int32)
         rng0 = np.random.default_rng(c.seed + 17)
         _, _, d_nom = _quad_crown_sensors(trial.model, trial.data, trial.chassis, geomgroup, gid, rng0, QUAD_NOM_D_M)
-    return (c.name, c.dt), (snap, float(pitch_init), float(d_nom))
+    return (c.name, c.dt, c.caster_profile, c.cup_preset), (snap, float(pitch_init), float(d_nom))
 
 
-def _init_worker(snaps: dict[tuple[str, float], tuple[ReleaseSnapshot, float, float]]) -> None:
+def _init_worker(snaps: dict[tuple, tuple[ReleaseSnapshot, float, float]]) -> None:
     global _PRECOMPUTED_SNAPS
     _PRECOMPUTED_SNAPS = snaps
 
 
 def _get_cached_trial(c: BallSteerCourse):
-    key = (c.name, c.dt)
+    key = (c.name, c.dt, c.caster_profile, c.cup_preset)
     snap_entry = _PRECOMPUTED_SNAPS.get(key)
     cached = _WORKER_TRIAL_CACHE.get(key)
     if cached is not None and snap_entry is not None:
         return cached[0], cached[1], snap_entry[0], snap_entry[1], snap_entry[2]
     inst, rel = _sample_course_physics(c)
-    trial = inst.make_trial(dt=c.dt)
+    trial = inst.make_trial(dt=c.dt, caster_profile=c.caster_profile, cup_preset=c.cup_preset)
     _WORKER_TRIAL_CACHE[key] = (trial, inst)
     if snap_entry is None:
         _, snap_entry = _precompute_one_snap(c)
