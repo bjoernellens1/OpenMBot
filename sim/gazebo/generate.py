@@ -193,6 +193,26 @@ def robot(world, gains, slip, drive_torque, brake_torque, limit_fixtures, dampin
         caster_x = spec.CASTER_X_M
         element(caster, "pose", (caster_x, 0, r - radius, 0, 0, 0))
         inertia(caster, links["caster_link"])
+        roller_stl = meshdir / "stock_caster_roller.stl"
+        if not roller_stl.exists():
+            from openmbot.model.ball_caster_physics import stock_roller_stl_bytes
+
+            roller_stl.parent.mkdir(parents=True, exist_ok=True)
+            roller_stl.write_bytes(stock_roller_stl_bytes())
+        mesh_geom = {"mesh": {"uri": roller_stl.as_uri()}}
+        shape(caster, "ball", mesh_geom, (0, 0, 0, 0, 0, 0), friction=0.55)
+        shape(caster, "ball_visual", mesh_geom, (0, 0, 0, 0, 0, 0), color=(0.45, 0.48, 0.52, 1))
+        joint = element(model, "joint", name="caster_joint", type="revolute")
+        element(joint, "parent", "base_link")
+        element(joint, "child", "caster_link")
+        c_axis = element(joint, "axis")
+        element(c_axis, "xyz", (0, 1, 0))
+        element(element(c_axis, "dynamics"), "damping", 0.00002)
+    elif profile == "stock_cylinder":
+        r = spec.CASTER_RADIUS_M
+        caster_x = spec.CASTER_X_M
+        element(caster, "pose", (caster_x, 0, r - radius, 0, 0, 0))
+        inertia(caster, links["caster_link"])
         cyl = {"cylinder": {"radius": r, "length": STOCK_ROLLER_WIDTH_M}}
         shape(caster, "ball", cyl, (0, 0, 0, math.pi / 2, 0, 0), friction=0.55)
         shape(caster, "ball_visual", cyl, (0, 0, 0, math.pi / 2, 0, 0), color=(0.45, 0.48, 0.52, 1))

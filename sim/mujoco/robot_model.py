@@ -13,6 +13,7 @@ from openmbot.model.ball_caster_physics import (
     STOCK_ROLLER_WIDTH_M,
     ball_caster_links,
     normalize_caster_profile,
+    stock_roller_mesh_trimesh,
 )
 from scripts import gen_robot_model as meshgen
 from openmbot.model.mass_properties import LINKS, MassProperties
@@ -166,7 +167,16 @@ def stock_model(dt=.001, visuals=False, stand=False, *,
         r = spec.CASTER_RADIUS_M
         caster = node(body, "body", name="caster", pos=(spec.CASTER_X_M, 0, r - radius))
         _inertial(caster, links["caster_link"])
-        # 1-DOF Y-axis hinge + cylindrical lateral roller matching MBOT2.STEP Solid 27 (r=8 mm, width=23.5 mm)
+        # 1-DOF Y-axis hinge + STEP Solid 27 crowned/tapered tread mesh (3.31 mm crown @ R=8 mm, 1.5 mm fillets, 3.25 mm ends)
+        roller_mesh = _mesh(asset, assets, "stock_caster_roller", stock_roller_mesh_trimesh())
+        node(caster, "joint", name="caster_roller_hinge", type="hinge", axis=(0, 1, 0), damping=.00002)
+        node(caster, "geom", name="caster_contact", type="mesh", mesh=roller_mesh, condim=6,
+             group=0, friction=(.55, .0004, .00003), rgba=(.55, .59, .65, 1))
+    elif profile == "stock_cylinder":
+        r = spec.CASTER_RADIUS_M
+        caster = node(body, "body", name="caster", pos=(spec.CASTER_X_M, 0, r - radius))
+        _inertial(caster, links["caster_link"])
+        # Previous full-width cylindrical lateral roller (r=8 mm, width=23.5 mm) preserved for A/B comparison
         node(caster, "joint", name="caster_roller_hinge", type="hinge", axis=(0, 1, 0), damping=.00002)
         node(caster, "geom", name="caster_contact", type="cylinder",
              size=(r, 0.5 * STOCK_ROLLER_WIDTH_M), euler=(math.pi / 2, 0, 0), condim=6,

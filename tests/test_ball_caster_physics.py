@@ -154,16 +154,53 @@ def test_gazebo_sdf_and_crown_pose_pom25_ball():
     dist_caster = math.hypot(BALL_CASTER_CENTER_M[0] - cx, BALL_CASTER_CENTER_M[2] - cz)
     assert dist_caster == pytest.approx(0.30 + BALL_CASTER_RADIUS_M, abs=1e-5)
 
-    # Cylindrical axle-bound stock_axle profile in Gazebo SDF
+    # STEP Solid 27 crowned/tapered stock_axle tread mesh + preserved stock_cylinder in Gazebo SDF
     world_ax = ET.Element("world", name="test_axle")
     gz_robot(world_ax, (0.45, 0.25, 0.015), 0.045, 0.145, 0.055, False, 0.0001, caster_profile="stock_axle")
     jnt_ax = world_ax.find(".//joint[@name='caster_joint']")
     assert jnt_ax is not None and jnt_ax.get("type") == "revolute"
-    cyl_len = world_ax.findtext(".//link[@name='caster_link']//collision[@name='ball']//cylinder/length")
+    mesh_uri = world_ax.findtext(".//link[@name='caster_link']//collision[@name='ball']//mesh/uri")
+    assert mesh_uri is not None and mesh_uri.endswith("stock_caster_roller.stl")
+
+    world_cyl = ET.Element("world", name="test_cyl")
+    gz_robot(world_cyl, (0.45, 0.25, 0.015), 0.045, 0.145, 0.055, False, 0.0001, caster_profile="stock_cylinder")
+    cyl_len = world_cyl.findtext(".//link[@name='caster_link']//collision[@name='ball']//cylinder/length")
     assert float(cyl_len) == pytest.approx(STOCK_ROLLER_WIDTH_M, abs=1e-6)
     assert normalize_caster_profile("stock") == "legacy_ball"
     assert normalize_caster_profile("stock_fixed_roller") == "stock_axle"
+    assert normalize_caster_profile("stock_cylinder") == "stock_cylinder"
     assert normalize_caster_profile("pom25") == "pom25_ball"
+
+
+def test_step_stock_roller_contour_and_lean_reach():
+    """Verify STEP Solid 27 roller contour dimensions and exact 10 deg lean reach (8.19 mm vs 9.92 mm cylinder)."""
+    from openmbot.model.ball_caster_physics import (
+        STOCK_ROLLER_CROWN_WIDTH_M,
+        STOCK_ROLLER_END_RADIUS_M,
+        STOCK_ROLLER_RADIUS_M,
+        stock_roller_contour_points,
+        stock_roller_lean_reach_m,
+        stock_roller_stl_bytes,
+    )
+
+    pts = stock_roller_contour_points(fillet_steps=8)
+    ys = [p[0] for p in pts]
+    rs = [p[1] for p in pts]
+    assert min(ys) == pytest.approx(-0.5 * STOCK_ROLLER_WIDTH_M, abs=1e-9)
+    assert max(ys) == pytest.approx(0.5 * STOCK_ROLLER_WIDTH_M, abs=1e-9)
+    assert max(rs) == pytest.approx(STOCK_ROLLER_RADIUS_M, abs=1e-9)
+    assert pts[0][1] == pytest.approx(STOCK_ROLLER_END_RADIUS_M, abs=1e-9)
+    assert pts[-1][1] == pytest.approx(STOCK_ROLLER_END_RADIUS_M, abs=1e-9)
+    # Central flat crown spans +-1.655 mm at R = 8.00 mm
+    crown_ys = [abs(y) for y, r in pts if abs(r - STOCK_ROLLER_RADIUS_M) < 1e-9]
+    assert max(crown_ys) == pytest.approx(0.5 * STOCK_ROLLER_CROWN_WIDTH_M, abs=1e-9)
+
+    # Exact 10 deg sideways lean reach: 8.19 mm crowned vs 9.92 mm full cylinder
+    assert stock_roller_lean_reach_m(10.0) * 1000.0 == pytest.approx(8.19, abs=0.01)
+    assert stock_roller_lean_reach_m(10.0, cylinder=True) * 1000.0 == pytest.approx(9.92, abs=0.01)
+
+    stl = stock_roller_stl_bytes()
+    assert len(stl) > 10_000 and (len(stl) - 84) % 50 == 0
 
 
 def test_mujoco_cup_physics_passivity_and_momentum_conservation():
@@ -179,13 +216,19 @@ def test_mujoco_cup_physics_passivity_and_momentum_conservation():
     for h_name, _, _ in HOUSING_COLLISION_BOXES:
         assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, h_name) >= 0
 
-    # Verify cylindrical stock_axle profile in MuJoCo (1-DOF Y-hinge + cylindrical contact geom)
+    # Verify STEP crowned stock_axle (mesh) AND preserved stock_cylinder (cylinder) in MuJoCo
     xml_ax, assets_ax = stock_model(dt=0.001, caster_profile="stock_axle")
     m_ax = mujoco.MjModel.from_xml_string(xml_ax, assets_ax)
     cg_ax = mujoco.mj_name2id(m_ax, mujoco.mjtObj.mjOBJ_GEOM, "caster_contact")
-    assert int(m_ax.geom_type[cg_ax]) == int(mujoco.mjtGeom.mjGEOM_CYLINDER)
-    assert float(m_ax.geom_size[cg_ax, 1]) == pytest.approx(0.5 * STOCK_ROLLER_WIDTH_M, abs=1e-6)
+    assert int(m_ax.geom_type[cg_ax]) == int(mujoco.mjtGeom.mjGEOM_MESH)
+    assert "stock_caster_roller.obj" in assets_ax
     assert mujoco.mj_name2id(m_ax, mujoco.mjtObj.mjOBJ_JOINT, "caster_roller_hinge") >= 0
+
+    xml_cyl, assets_cyl = stock_model(dt=0.001, caster_profile="stock_cylinder")
+    m_cyl = mujoco.MjModel.from_xml_string(xml_cyl, assets_cyl)
+    cg_cyl = mujoco.mj_name2id(m_cyl, mujoco.mjtObj.mjOBJ_GEOM, "caster_contact")
+    assert int(m_cyl.geom_type[cg_cyl]) == int(mujoco.mjtGeom.mjGEOM_CYLINDER)
+    assert float(m_cyl.geom_size[cg_cyl, 1]) == pytest.approx(0.5 * STOCK_ROLLER_WIDTH_M, abs=1e-6)
 
     data = mujoco.MjData(model)
     cup = BallCasterCupPhysics(model, BallCasterPhysicsParams.preset("dry_petg_pom"))
