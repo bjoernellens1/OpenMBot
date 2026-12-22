@@ -541,6 +541,10 @@ def _run_gz_ball_episode_in_container(
     gyro_cal_s: float = 0.20,
     ball_radius: float = BALL_RADIUS_M,
     ball_mass: float = BALL_MASS_KG,
+    ball_mu: float = BALL_MU,
+    ball_inertia: float | None = None,
+    caster_profile: str = "stock",
+    duty_gain: float = 1.0,
     weights: dict | None = None,
 ) -> dict:
     """Launch fresh CPU-only Gazebo DART server for one ball episode and run closed-loop."""
@@ -550,12 +554,15 @@ def _run_gz_ball_episode_in_container(
 
     ball_xy = (0.0, TERRAIN_LANE_Y_M) if scenario == "gz_ball_terrain_5deg_bar" else (0.0, 0.0)
     duration_s = 6.0 if scenario == "gz_ball_hold" else 7.0
-    sdf_path = work_dir / f"{scenario}_{controller}_{motor_mode}_r{int(round(ball_radius * 2000))}.sdf"
+    sdf_path = work_dir / f"{scenario}_{controller}_{motor_mode}_{caster_profile}_r{int(round(ball_radius * 2000))}.sdf"
     build_ball_world_sdf(
         sdf_path,
         ball_xy=ball_xy,
         ball_radius=ball_radius,
         ball_mass=ball_mass,
+        ball_mu=ball_mu,
+        ball_inertia=ball_inertia,
+        caster_profile=caster_profile,
         rtf=1.0,
     )
 
@@ -875,10 +882,11 @@ def _run_gz_ball_episode_in_container(
                     cmd_sat_count += 1
 
                 for pub, duty in zip(pubs, (left_d, right_d)):
+                    scaled_d = duty * duty_gain
                     if motor_mode == "duty":
-                        cmd = 0.0 if abs(duty) < 1e-5 else _clamp(duty, -1.0, 1.0)
+                        cmd = 0.0 if abs(scaled_d) < 1e-5 else _clamp(scaled_d, -1.0, 1.0)
                     else:
-                        cmd = 0.0 if abs(duty) < 1e-5 else duty * BALL_DUTY_TO_RAD_S
+                        cmd = 0.0 if abs(scaled_d) < 1e-5 else scaled_d * BALL_DUTY_TO_RAD_S
                     pub.publish(double_pb2.Double(data=cmd))
 
                 # Ground-truth tracking metrics
@@ -1327,6 +1335,10 @@ def _in_container_entry(
     gyro_cal_s: float = 0.20,
     ball_radius: float = BALL_RADIUS_M,
     ball_mass: float = BALL_MASS_KG,
+    ball_mu: float = BALL_MU,
+    ball_inertia: float | None = None,
+    caster_profile: str = "stock",
+    duty_gain: float = 1.0,
     controllers: list[str] | None = None,
     weights: dict | None = None,
 ) -> None:
@@ -1348,6 +1360,10 @@ def _in_container_entry(
                     gyro_cal_s=gyro_cal_s,
                     ball_radius=ball_radius,
                     ball_mass=ball_mass,
+                    ball_mu=ball_mu,
+                    ball_inertia=ball_inertia,
+                    caster_profile=caster_profile,
+                    duty_gain=duty_gain,
                     weights=weights if ctrl == "ball_steer_fp32" else None,
                 )
                 out[sc][ctrl] = res
@@ -1405,6 +1421,10 @@ def _run_container_batch(
     gyro_cal_s: float = 0.20,
     ball_radius: float = BALL_RADIUS_M,
     ball_mass: float = BALL_MASS_KG,
+    ball_mu: float = BALL_MU,
+    ball_inertia: float | None = None,
+    caster_profile: str = "stock",
+    duty_gain: float = 1.0,
     controllers: list[str] | None = None,
     weights: dict | None = None,
 ) -> dict:
@@ -1422,7 +1442,12 @@ def _run_container_batch(
         f" --gyro-cal-s {gyro_cal_s}"
         f" --ball-radius {ball_radius}"
         f" --ball-mass {ball_mass}"
+        f" --ball-mu {ball_mu}"
+        f" --caster-profile {caster_profile}"
+        f" --duty-gain {duty_gain}"
     )
+    if ball_inertia is not None:
+        extra_args += f" --ball-inertia {ball_inertia}"
     if gyro_zero:
         extra_args += " --gyro-zero"
     if controllers:
@@ -1478,6 +1503,10 @@ def main() -> None:
     ap.add_argument("--gyro-cal-s", type=float, default=0.20)
     ap.add_argument("--ball-radius", type=float, default=BALL_RADIUS_M)
     ap.add_argument("--ball-mass", type=float, default=BALL_MASS_KG)
+    ap.add_argument("--ball-mu", type=float, default=BALL_MU)
+    ap.add_argument("--ball-inertia", type=float, default=None)
+    ap.add_argument("--caster-profile", default="stock")
+    ap.add_argument("--duty-gain", type=float, default=1.0)
     ap.add_argument("--weights-json", type=Path, default=None)
     args = ap.parse_args()
 
@@ -1499,6 +1528,10 @@ def main() -> None:
             gyro_cal_s=args.gyro_cal_s,
             ball_radius=args.ball_radius,
             ball_mass=args.ball_mass,
+            ball_mu=args.ball_mu,
+            ball_inertia=args.ball_inertia,
+            caster_profile=args.caster_profile,
+            duty_gain=args.duty_gain,
             controllers=ctrl_list,
             weights=weights,
         )
