@@ -45,8 +45,16 @@ Both MuJoCo (`sim/mujoco/robot_model.py`, `ball_balance.py`, `ball_elastic.py`, 
 | Profile | Contact Geometry | Joint DOF | Purpose |
 |---|---|---|---|
 | `legacy_ball` (alias `stock`) | `Ø16 mm` sphere at `X = 60.14 mm` | 3-DOF free `ball` | Reproduces historical published baselines without silent drift |
-| `stock_axle` (alias `stock_fixed_roller`) | **`Ø16 × 23.5 mm` cylinder** (`MBOT2.STEP` Solid 27) at `X = 60.14 mm` | **1-DOF `Y`-axis hinge/revolute** | Physically faithful stock mBot2 roller (rolls longitudinally, scrubs laterally on yaw) |
+| `stock_axle` (alias `stock_fixed_roller`) | **STEP Solid 27 crowned/tapered tread mesh** (`23.50 mm` total width, `3.31 mm` central crown at `R = 8.00 mm`, `1.50 mm` shoulder fillets, tapering to `R = 3.25 mm` at ends; `8.19 mm` reach at `10°` lean) at `X = 60.14 mm` | **1-DOF `Y`-axis hinge/revolute** | Physically faithful stock mBot2 roller (short flat-floor line contact, rounded shoulder contact on lean, rolls longitudinally, scrubs laterally on yaw) |
+| `stock_cylinder` | Previous full-width `Ø16 × 23.5 mm` cylinder (`9.92 mm` reach at `10°` lean) at `X = 60.14 mm` | 1-DOF `Y`-axis hinge/revolute | Preserved full-width cylinder baseline for contour A/B comparison |
 | `pom25_ball` (alias `pom25`) | `Ø25 mm` POM sphere at `X = 43.5 mm` + beveled PETG housing lip boxes | 3-DOF `ball` + 4-facet Coulomb cup friction | Audited printed Ø25 mm POM ball roller caster (PR #264) |
+
+### STEP Solid 27 Stock Roller Contour vs Full-Width Cylinder (`stock_axle` vs `stock_cylinder`)
+
+- **Geometry (`MBOT2.STEP` Solid 27, revolved around `Y`):** Total width `23.50 mm` (`Y ∈ [−11.75, +11.75] mm`), central cylindrical crown `3.31 mm` (`|Y| ≤ 1.655 mm`) at `R = 8.00 mm`, `1.50 mm` shoulder fillets tangent to linear end cones tapering to `R = 3.25 mm` at the ends.
+- **Lean reach (`10°` sideways lean):** `8.19 mm` below the axle (vs `9.92 mm` for `stock_cylinder`, `−1.73 mm` less false sharp-edge reach). Shared across MuJoCo (`stock_caster_roller.obj`) and Gazebo (`ros/openmbot_ros/meshes/stock_caster_roller.stl`).
+- **Matched 4-course MuJoCo M3 comparison (`4.0 s` elastic ball):** `stock_axle` (STEP contour) vs `stock_cylinder` shifts survival by `−0.080 s` to `+0.120 s` (mean `+0.020 s`: `56.25%` vs `55.75%`).
+- **Real Gazebo Harmonic/DART (`600 mm @ 1.30 kg`, M3, seed 42):** `stock_axle` (STEP STL tread mesh) achieves `69.6%` (`0/4` full, `yaw_span 2.2°–17.8°`) vs `88.2%` (`1/4` full) for the artificially wide `stock_cylinder` (`−18.6 pp` roll-off sensitivity revealed once the `9.92 mm → 8.19 mm` shoulder taper is modeled). Loaded physical footprint on the real robot still requires passive bench measurement.
 
 ### A. Frozen-Policy 32-Run Elastic-Ball Comparison (`run_frozen_policy_comparison`, 4 paired 4.0 s maneuvers)
 

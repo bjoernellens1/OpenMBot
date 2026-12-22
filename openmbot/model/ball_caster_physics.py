@@ -35,7 +35,14 @@ from openmbot.model.mass_properties import COMPONENTS, MassProperties, combine
 # ---------------------------------------------------------------------------
 BALL_CASTER_CENTER_M: tuple[float, float, float] = (0.0435, 0.0, -0.01975)
 BALL_CASTER_RADIUS_M: float = 0.0125
-STOCK_ROLLER_WIDTH_M: float = 0.0235  # MBOT2.STEP Solid 27 lateral barrel width (Y = [-11.80, +11.70] mm)
+# MBOT2.STEP Solid 27 stock lateral roller contour (revolved about Y-axis):
+#   Total width 23.50 mm, central cylindrical crown 3.31 mm at R = 8.00 mm,
+#   1.50 mm shoulder fillets tapering linearly to R = 3.25 mm at ends (|Y| = 11.75 mm).
+STOCK_ROLLER_WIDTH_M: float = 0.02350
+STOCK_ROLLER_CROWN_WIDTH_M: float = 0.00331
+STOCK_ROLLER_RADIUS_M: float = 0.00800
+STOCK_ROLLER_FILLET_RADIUS_M: float = 0.00150
+STOCK_ROLLER_END_RADIUS_M: float = 0.00325
 POM_DENSITY_KG_M3: float = 1410.0
 
 CASTER_PROFILE_ALIASES: Mapping[str, str] = {
@@ -43,18 +50,135 @@ CASTER_PROFILE_ALIASES: Mapping[str, str] = {
     "legacy_ball": "legacy_ball",
     "stock_axle": "stock_axle",
     "stock_fixed_roller": "stock_axle",
+    "stock_cylinder": "stock_cylinder",
     "pom25": "pom25_ball",
     "pom25_ball": "pom25_ball",
 }
 
 
 def normalize_caster_profile(profile: str) -> str:
-    """Resolve canonical caster profile name ('legacy_ball', 'stock_axle', or 'pom25_ball')."""
+    """Resolve canonical caster profile ('legacy_ball', 'stock_axle', 'stock_cylinder', or 'pom25_ball')."""
     if profile not in CASTER_PROFILE_ALIASES:
         raise ValueError(
             f"Unknown caster_profile {profile!r}; expected one of {sorted(CASTER_PROFILE_ALIASES)}"
         )
     return CASTER_PROFILE_ALIASES[profile]
+
+
+def stock_roller_contour_points(fillet_steps: int = 8) -> tuple[tuple[float, float], ...]:
+    """Return symmetric (y_m, r_m) meridian points for the STEP Solid 27 crowned/tapered stock roller.
+
+    Profile is revolved around the transverse Y-axis:
+      - |Y| <= 1.655 mm : cylindrical flat crown at R = 8.00 mm
+      - Shoulder fillets : R_fillet = 1.50 mm tangent to outer cone
+      - Outer ends       : linear taper to R = 3.25 mm at |Y| = 11.75 mm
+    """
+    y_flat = 0.5 * STOCK_ROLLER_CROWN_WIDTH_M
+    r_max = STOCK_ROLLER_RADIUS_M
+    r_fillet = STOCK_ROLLER_FILLET_RADIUS_M
+    y_end = 0.5 * STOCK_ROLLER_WIDTH_M
+    r_end = STOCK_ROLLER_END_RADIUS_M
+
+    yc, rc = y_flat, r_max - r_fillet
+    dy, dr = y_end - yc, r_end - rc
+    dist = math.hypot(dy, dr)
+    theta_tan = math.asin(r_fillet / dist) - math.atan2(dr, dy)
+
+    pos_half: list[tuple[float, float]] = [(y_flat, r_max)]
+    for k in range(1, fillet_steps + 1):
+        t = theta_tan * k / fillet_steps
+        pos_half.append((yc + r_fillet * math.sin(t), rc + r_fillet * math.cos(t)))
+    pos_half.append((y_end, r_end))
+
+    neg_half = [(-y, r) for y, r in reversed(pos_half)]
+    return tuple(neg_half + pos_half)
+
+
+def stock_roller_lean_reach_m(lean_deg: float, *, cylinder: bool = False) -> float:
+    """Return vertical reach below the caster axle at a given lateral chassis lean angle (deg)."""
+    rad = math.radians(abs(float(lean_deg)))
+    if cylinder:
+        return STOCK_ROLLER_RADIUS_M * math.cos(rad) + (0.5 * STOCK_ROLLER_WIDTH_M) * math.sin(rad)
+    pts = stock_roller_contour_points(fillet_steps=16)
+    return max(r * math.cos(rad) + abs(y) * math.sin(rad) for y, r in pts)
+
+
+def stock_roller_mesh_arrays(
+    segments: int = 48, fillet_steps: int = 8
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build watertight revolved (vertices_m, faces) arrays for the STEP stock roller around Y-axis."""
+    profile = stock_roller_contour_points(fillet_steps=fillet_steps)
+    angles = np.linspace(0.0, math.tau, segments, endpoint=False)
+    ca = np.cos(angles)
+    sa = np.sin(angles)
+
+    verts: list[tuple[float, float, float]] = []
+    # South/north pole end-cap centers
+    verts.append((0.0, profile[0][0], 0.0))
+    verts.append((0.0, profile[-1][0], 0.0))
+    ring_start = 2
+    for y_m, r_m in profile:
+        for c, s in zip(ca, sa):
+            verts.append((r_m * float(c), y_m, r_m * float(s)))
+
+    faces: list[tuple[int, int, int]] = []
+    n_rings = len(profile)
+    # Negative-Y end cap (outward normal -Y)
+    for j in range(segments):
+        jn = (j + 1) % segments
+        faces.append((0, ring_start + j, ring_start + jn))
+    # Side surface quads split into triangles (outward radial normal)
+    for i in range(n_rings - 1):
+        r0 = ring_start + i * segments
+        r1 = ring_start + (i + 1) * segments
+        for j in range(segments):
+            jn = (j + 1) % segments
+            faces.append((r0 + j, r1 + j, r1 + jn))
+            faces.append((r0 + j, r1 + jn, r0 + jn))
+    # Positive-Y end cap (outward normal +Y)
+    last_ring = ring_start + (n_rings - 1) * segments
+    for j in range(segments):
+        jn = (j + 1) % segments
+        faces.append((1, last_ring + jn, last_ring + j))
+
+    return np.asarray(verts, dtype=np.float64), np.asarray(faces, dtype=np.int32)
+
+
+def stock_roller_mesh_trimesh(segments: int = 48, fillet_steps: int = 8):
+    """Return convex `trimesh.Trimesh` for the STEP Solid 27 stock roller (lazy trimesh import)."""
+    import trimesh
+
+    verts, faces = stock_roller_mesh_arrays(segments=segments, fillet_steps=fillet_steps)
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=True)
+    return mesh.convex_hull
+
+
+def stock_roller_stl_bytes(segments: int = 48, fillet_steps: int = 8) -> bytes:
+    """Serialize the STEP Solid 27 stock roller mesh as deterministic binary STL (zero trimesh dependency)."""
+    import struct
+
+    verts, faces = stock_roller_mesh_arrays(segments=segments, fillet_steps=fillet_steps)
+    header = b"OpenMBot STEP Solid 27 crowned stock roller (m)".ljust(80, b"\x00")[:80]
+    chunks = [header, struct.pack("<I", len(faces))]
+    for i0, i1, i2 in faces:
+        v0, v1, v2 = verts[i0], verts[i1], verts[i2]
+        n = np.cross(v1 - v0, v2 - v0)
+        ln = float(np.linalg.norm(n))
+        if ln > 1e-15:
+            n = n / ln
+        else:
+            n = np.zeros(3)
+        chunks.append(
+            struct.pack(
+                "<12fH",
+                float(n[0]), float(n[1]), float(n[2]),
+                float(v0[0]), float(v0[1]), float(v0[2]),
+                float(v1[0]), float(v1[1]), float(v1[2]),
+                float(v2[0]), float(v2[1]), float(v2[2]),
+                0,
+            )
+        )
+    return b"".join(chunks)
 BALL_CASTER_BALL_MASS_KG: float = (4.0 / 3.0) * math.pi * (BALL_CASTER_RADIUS_M ** 3) * POM_DENSITY_KG_M3
 BALL_CASTER_BALL_INERTIA_KG_M2: float = 0.4 * BALL_CASTER_BALL_MASS_KG * (BALL_CASTER_RADIUS_M ** 2)
 
