@@ -1,0 +1,115 @@
+{
+  "mbot2_caster_spacer_204mm": {
+    "name": "mbot2_caster_spacer_204mm",
+    "wheel_od_mm": 204.0,
+    "height_mm": 69.75,
+    "print_orientation": "side_lying_X_robot_is_print_Z",
+    "shared_mount_datum_robot_x_mm": 72.142,
+    "shared_mount_y_mm": 8.0,
+    "top_slots_release_dir": "+X_slots_slide_spacer_-X",
+    "min_structural_wall_mm": 3.4,
+    "bottom_gable_ligament_mm": 3.0,
+    "bolt_axis_to_truss_clearance_mm": 7.0,
+    "is_watertight": true,
+    "is_volume": true,
+    "n_faces": 604,
+    "max_overhang_deg": 45.0,
+    "petg_mass_fdm_g": 24.9,
+    "petg_mass_solid_g": 28.3,
+    "bbox_mm": [
+      69.75,
+      29.0,
+      31.4
+    ],
+    "stl_path": "cad/wheels/mbot2_caster_spacer_204mm.stl",
+    "stl_bytes": 30284
+  },
+  "mbot2_caster_spacer_220mm": {
+    "name": "mbot2_caster_spacer_220mm",
+    "wheel_od_mm": 220.0,
+    "height_mm": 77.75,
+    "print_orientation": "side_lying_X_robot_is_print_Z",
+    "shared_mount_datum_robot_x_mm": 72.142,
+    "shared_mount_y_mm": 8.0,
+    "top_slots_release_dir": "+X_slots_slide_spacer_-X",
+    "min_structural_wall_mm": 3.4,
+    "bottom_gable_ligament_mm": 3.0,
+    "bolt_axis_to_truss_clearance_mm": 7.0,
+    "is_watertight": true,
+    "is_volume": true,
+    "n_faces": 604,
+    "max_overhang_deg": 45.0,
+    "petg_mass_fdm_g": 26.8,
+    "petg_mass_solid_g": 30.4,
+    "bbox_mm": [
+      77.75,
+      29.0,
+      31.4
+    ],
+    "stl_path": "cad/wheels/mbot2_caster_spacer_220mm.stl",
+    "stl_bytes": 30284
+  },
+  "mbot2_caster_shim_2mm": {
+    "name": "mbot2_caster_shim_2mm",
+    "thickness_mm": 2.0,
+    "is_watertight": true,
+    "is_volume": true,
+    "max_overhang_deg": 0.0,
+    "petg_mass_solid_g": 0.76,
+    "bbox_mm": [
+      11.4,
+      29.0,
+      2.0
+    ],
+    "stl_path": "cad/wheels/mbot2_caster_shim_2mm.stl",
+    "stl_bytes": 28284
+  },
+  "mbot2_tpu_nose_skid": {
+    "name": "mbot2_tpu_nose_skid",
+    "material": "TPU 95A",
+    "retention": "closed_45deg_teardrop_M4_plus_7p7mm_ear_boss_plus_dual_3p7mm_step_hex_keys",
+    "ear_datum_robot_xz_mm": [
+      96.0,
+      0.0
+    ],
+    "antirotation_key_robot_xz_mm": [
+      [
+        89.072,
+        -4.0
+      ],
+      [
+        89.072,
+        4.0
+      ]
+    ],
+    "protrusion_x_mm": 118.5,
+    "sonar_front_x_mm": 104.0,
+    "sonar_eye_vertical_clearance_mm": 9.05,
+    "side_plate_slip_clearance_mm": 0.5,
+    "first_floor_contact": {
+      "od_204mm": {
+        "skid_contact_deg": 55.4,
+        "sonar_aabb_clearance_mm": 18.52,
+        "alu_ear_clearance_mm": 11.71
+      },
+      "od_220mm": {
+        "skid_contact_deg": 64.0,
+        "sonar_aabb_clearance_mm": 18.17,
+        "alu_ear_clearance_mm": 12.91
+      }
+    },
+    "is_watertight": true,
+    "is_volume": true,
+    "n_faces": 1140,
+    "max_overhang_deg": 45.0,
+    "tpu_mass_fdm_g": 14.8,
+    "tpu_mass_solid_g": 19.0,
+    "bbox_mm": [
+      34.3,
+      89.6,
+      16.0
+    ],
+    "stl_path": "cad/wheels/mbot2_tpu_nose_skid.stl",
+    "stl_bytes": 57084
+  }
+}

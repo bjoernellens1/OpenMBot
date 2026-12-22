@@ -1,72 +1,101 @@
-# Single-Pause Printable PETG + TPU 95A High-Speed Wheels for mBot2
+# Printable PETG + TPU 95A High-Speed Wheels & Accessories for mBot2
 
-Ultralight, rigid **geodesic V-truss replacement wheels** designed for **any single-extruder (non-toolchanger) FDM printer** using **one manual filament pause (`M600` / Pause at Height)** per wheel half.
+Audit-hardened, support-free **geodesic V-truss replacement wheels** and companion front-end hardware designed for **any single-extruder (non-toolchanger) FDM printer**. The wheels use **one manual filament pause (`M600` / Pause at Height)** per wheel half to combine a rigid PETG structural core with chemically bonded TPU 95A tires.
 
-These wheels unlock **both** static 2-wheel inverted-pendulum balancing (`0 g` extra ballast; full chassis clearance past the `54.9°` balance angle) **and** self-powered flat-floor 360° vertical looping on stock `350 RPM / 0.145 N·m` mBot2 motors.
+All mounting datums, fastener stacks, and clearances are cross-checked against the third-party `MBOT2.STEP` assembly (see [docs/ROBOT-MODEL.md](../../docs/ROBOT-MODEL.md)) and an independent Codex `gpt-6.3-astra` CAD/DFM audit. Because `MBOT2.STEP` is a third-party reference rather than metrology on your specific robot, verify hole alignment and clearances on the physical chassis before tightening.
 
 ---
 
 ## 1. Ready-to-Slice Files
 
-| File | Outer Diameter | Fits Printer Beds | Assembled Width | Printed Weight / Wheel | PETG ↔ TPU Weld Area | Max Overhang |
+### A. Single-Pause PETG + TPU 95A Wheels (Print 2 Identical Halves per Wheel)
+
+| File | Outer Diameter | Fits Printer Beds | Assembled Width (Crown) | Printed Mass / Wheel (Solid) | PETG ↔ TPU Weld Area | Max Overhang |
 |---|---:|---|---:|---:|---:|---:|
-| [mbot2_wheel_204mm_half.stl](mbot2_wheel_204mm_half.stl) | **`204 mm`** | **Prusa MK4 (`250×210`), Ender 3 (`220×220`), Bambu (`256×256`)** | `10.8 mm` | **`~71.8 g`** (`35.9 g/half`) | `3,063 mm²` / side | **`45.0°` (0 supports)** |
-| [mbot2_wheel_220mm_half.stl](mbot2_wheel_220mm_half.stl) | **`220 mm`** | **Bambu A1/P1S/X1C (`256×256`), Voron, large beds** | `10.8 mm` | **`~77.3 g`** (`38.7 g/half`) | `3,314 mm²` / side | **`45.0°` (0 supports)** |
-| [mbot2_wheel_petg_tpu.scad](mbot2_wheel_petg_tpu.scad) | Parametric | OpenSCAD customizable | Parametric | Parametric | Parametric | `45.0°` |
-| [generate_petg_tpu_wheel.py](generate_petg_tpu_wheel.py) | Parametric | Python STL + verification generator | Parametric | Verified watertight | Verified | Verified |
+| [mbot2_wheel_204mm_half.stl](mbot2_wheel_204mm_half.stl) | **`204 mm`** | **Prusa MK4 (`250×210`), Ender 3 (`220×220`), Bambu (`256×256`)** | `12.0 mm` (`2.0 mm`) | **`~77.2 g`** (`88.3 g`) | `3,063 mm²` / side | **`45.0°` (0 supports)** |
+| [mbot2_wheel_220mm_half.stl](mbot2_wheel_220mm_half.stl) | **`220 mm`** | **Bambu A1/P1S/X1C (`256×256`), Voron, large beds** | `12.0 mm` (`2.0 mm`) | **`~83.1 g`** (`95.1 g`) | `3,314 mm²` / side | **`45.0°` (0 supports)** |
+| [mbot2_wheel_petg_tpu.scad](mbot2_wheel_petg_tpu.scad) | Parametric | OpenSCAD customizable (synchronized with Python generator) | Parametric | Parametric | Parametric | `45.0°` |
+| [generate_petg_tpu_wheel.py](generate_petg_tpu_wheel.py) | Parametric | Python STL + `wheel_specs.json` generator | Verified | Verified | Verified | Verified |
+
+### B. Companion Accessories (Caster Drop-Spacers, Leveling Shim & TPU Nose-Skid)
+
+With `204 mm` or `220 mm` wheels, the stock caster sits `69.75 mm` / `77.75 mm` too high for level 3-wheel driving, and the unpowered chassis tips nose-down without a caster. Choose the accessory matching your operating mode:
+
+| File | Material | Supports / Overhang | Printed Mass (Solid) | Purpose & Audited Mounting Interface |
+|---|---|---|---:|---|
+| [mbot2_caster_spacer_204mm.stl](mbot2_caster_spacer_204mm.stl) | PETG (`0.20 mm`) | **None (`45.0°` max)** | `~24.9 g` (`28.3 g`) | **Mode 1 (`204 mm`, 3-wheel driving):** Side-printed (`X_robot = print Z`) `+69.75 mm` ribbed PETG spacer anchored on STEP shared datum `(X = 72.142, Y = ±8.0 mm)`. Parallel `+X`-opening top quick-detach M4 U-slots; closed `45°` gable-roofed bottom M4 holes (`3.0 mm` front gable ligament) preserving the intact stock caster + quad stack (`+6.1 mm` clear of quad connector); main walls `≥ 3.4 mm` and `7.0 mm` open wrench clearance behind bolts. |
+| [mbot2_caster_spacer_220mm.stl](mbot2_caster_spacer_220mm.stl) | PETG (`0.20 mm`) | **None (`45.0°` max)** | `~26.8 g` (`30.4 g`) | **Mode 1 (`220 mm`, 3-wheel driving):** Identical side-printed quick-detach spacer at `+77.75 mm` drop height. |
+| [mbot2_caster_shim_2mm.stl](mbot2_caster_shim_2mm.stl) | PETG (`0.20 mm`) | **None (`0.0°` max)** | `0.76 g` | Optional `2.0 mm` PETG roller-leveling shim matching the shared `(72.142, ±8.0 mm)` flange (compensates the STEP `1.93 mm` roller height offset; note that adding the shim lowers the quad sensor by `2.0 mm`, so verify roller leveling and Quad RGB optical height separately). |
+| [mbot2_tpu_nose_skid.stl](mbot2_tpu_nose_skid.stl) | **100% TPU 95A** | **None (`45.0°` max)** | `~14.8 g` (`19.0 g`) | **Mode 2 (caster-less 2-wheel balancing & looping):** Positively retained bumper centered on STEP ear hole `(X = 96.0, Z_axle = 0.0)` with **closed `45°` teardrop M4 holes**, `Ø7.7 mm` eccentric locating bosses inside `Ø8.0 mm` aluminum ears, dual `Ø3.7 mm` anti-rotation key bosses inside STEP `Ø4.2 mm` hex-ring holes `(89.07, ±4.0 mm)`, and zero rigid boss interference across the entire `0.0–0.5 mm` clamping stroke. Rigid-body tip-over contacts TPU first (`55.3°` on `204 mm`, `64.0°` on `220 mm`) with `> 18 mm` AABB (`> 23 mm` STEP) sonar clearance and `≥ 11.0 mm` STEP aluminum ear clearance (`11.05 mm` / `11.73 mm`). |
+| [mbot2_caster_and_skid.scad](mbot2_caster_and_skid.scad) | Parametric | OpenSCAD (synchronized with Python generator) | — | Parametric OpenSCAD source for spacers, shim, and nose-skid. |
+| [generate_accessories.py](generate_accessories.py) | Generator | Python STL + `accessories_specs.json` generator | Verified | Generates watertight STLs + mesh-derived clearance/contact specs. |
 
 ---
 
-## 2. Why This Architecture Works on a Non-Toolchanger Printer
+## 2. Single-Extruder Wheel Architecture (`M600` Pause)
 
-A standard single-piece cylindrical wheel puts PETG (hub/spokes) and TPU (outer tire) at the **same Z heights**, which requires a dual-extruder/toolchanger. This design solves that cleanly:
-
-1. **Print 2 identical halves flat on the bed (`Z = 0 → 5.40 mm`), with ONE manual `M600` swap per print:**
-   - **`Z = 0.00 → 3.00 mm` (Layers 1–15 @ `0.20 mm`):** **PETG** prints the Makeblock M4 hub, 6 pairs of triangulated geodesic V-truss spokes (`2.4 mm` = 6 solid perimeters), intermediate anti-buckling ring, 6 filament-dowel bosses, 6 M3 rim clamp bosses, and outer structural rim (`OD = 200 mm` / `216 mm`).
+1. **Print 2 identical halves flat on the bed (`Z = 0.00 → 6.00 mm`), with ONE manual `M600` swap per print:**
+   - **`Z = 0.00 → 3.00 mm` (Layers 1–15 @ `0.20 mm`):** **PETG** prints the `Ø10.5 mm` center shaft-screw clearance bore, `Ø4.4 mm` M4 through-hole grid (`15.84 mm` square + `31.68 mm` cross BCD), 6 triangulated geodesic V-truss spoke pairs (`2.4 mm` solid perimeter struts), intermediate anti-buckling ring, reflection-symmetric kinematic 2-pin locating holes (`2× Ø1.85 mm` on the `90° / 270°` mirror axis + `4× Ø2.15 mm` relieved), 6 inward-shifted M3 rim clamp bosses (`5.8 mm` bolt-axis-to-TPU clearance), and outer structural rim.
    - **Manual Pause (`M600` / Pause at Height) at `Z = 3.00 mm` (start of Layer 16):** Swap **PETG → TPU 95A**.
-   - **`Z = 3.00 → 5.40 mm` (Layers 16–27 @ `0.20 mm`):** **ONLY the outer TPU 95A tire ring prints** — flaring cleanly at **`45.0°`** (zero supports!) from `200 → 204 mm` (or `216 → 220 mm`) across a continuous `5.0 mm` flat chemical weld land (`> 3,000 mm²` per side!) with 48 shallow traction sipes. **Zero soft TPU enters the structural spokes or hub.**
+   - **`Z = 3.00 → 6.00 mm` (Layers 16–30 @ `0.20 mm`):** **ONLY the outer TPU 95A tire ring prints** — flaring cleanly at **`45.0°`** (zero supports) across a `5.0 mm` flat weld land (`> 3,000 mm²` per side) into a smooth `1.0 mm` flat outer tread crown (`2.0 mm` combined full-radius contact width across both halves; zero soft TPU enters the spokes or hub).
 2. **Bolt the 2 halves back-to-back (`Z = 0` flat bed face to `Z = 0` flat bed face):**
-   - Creates a **perfectly symmetric `6.0 mm` rigid PETG box-truss core** (`8×` higher lateral bending stiffness than a single `3 mm` plate) flanked by **twin chemically fused TPU 95A tread rails** protruding `2.0 mm` radially past the PETG core (`10.8 mm` total width).
-   - Because PETG and TPU 95A fuse chemically at `235 °C`, the tire cannot slip or peel off the rim even under `10 g` loop loads.
+   - Produces a symmetric `6.0 mm` rigid PETG truss core flanked by twin TPU 95A tread rails (`12.0 mm` total width).
 
 ---
 
-## 3. Exact Slicer Settings (PrusaSlicer / OrcaSlicer / Bambu Studio / Cura)
+## 3. Recommended Slicer Settings
 
-| Setting | PETG (`Z = 0.00–3.00 mm`, Layers 1–15) | TPU 95A (`Z = 3.00–5.40 mm`, Layers 16–27) |
+### Wheels (`mbot2_wheel_*_half.stl`)
+
+| Setting | PETG (`Z = 0.00–3.00 mm`, Layers 1–15) | TPU 95A (`Z = 3.00–6.00 mm`, Layers 16–30) |
 |---|---|---|
 | **Nozzle / Layer Height** | `0.40 mm` nozzle, **`0.20 mm` layer height** | **`0.20 mm` layer height** |
 | **Manual Pause (`M600`)** | Insert Pause / Color Change at **start of Layer 16 (`Z = 3.00 mm`)** | Purge ~50 mm of TPU until extrusion is 100% pure TPU |
-| **Nozzle / Bed Temp** | `235 °C` / `65 °C` *(keep identical across swap!)* | `235–240 °C` / `65 °C` |
-| **Walls / Perimeters** | **`3` perimeters** (`2.4 mm` spokes print 100% solid continuous lines!) | **`2` perimeters** (outer wall first = OFF, inner-to-outer for clean 45° flare) |
-| **Infill** | `20%` Gyroid (hub & rim) | `25%` Gyroid (adds slight elastic shock absorption) |
-| **Supports / Brim** | **None** (`45.0°` max overhang; clean PEI plate needs no brim) | **None** |
-| **Print Speed & Cooling** | Normal PETG (`50–80 mm/s`, fan `30–50%`) | **Slow down to `20–30 mm/s`** (`15 mm/s` + **`0%` fan on Layer 16** for maximum PETG↔TPU chemical weld!) |
+| **Nozzle / Bed Temp** | `235 °C` / `65 °C` *(keep bed temperature identical across swap)* | `235–240 °C` / `65 °C` |
+| **Walls / Perimeters** | **`3` perimeters** (`2.4 mm` spokes print solid continuous lines) | **`2` perimeters** (inner-to-outer wall order for clean `45°` flare) |
+| **Infill** | `20%` Gyroid | `25%` Gyroid |
+| **Supports / Brim** | **None** (`45.0°` max overhang) | **None** |
+| **Speed & Cooling** | `50–80 mm/s`, fan `30–50%` | **`20–30 mm/s`** (`15 mm/s` + **`0%` fan on Layer 16** for stronger PETG↔TPU weld) |
 
-> **Pro tip (OrcaSlicer / PrusaSlicer):** Use a **Height Range Modifier** from `Z = 3.00 mm` to `Z = 5.40 mm` to automatically lower max volumetric speed to `2.5 mm³/s` (TPU-safe) and set fan speed to `0%` on `Z = 3.00–3.20 mm` so you don't have to babysit feed-rate dials after resuming from the pause.
-
----
-
-## 4. Bill of Materials & Assembly (Per Complete Robot = 2 Wheels / 4 Halves)
-
-- **4× printed wheel halves** (`~144 g` total for 2× `204 mm` wheels, or `~155 g` for 2× `220 mm` wheels — ~`115 g` PETG + ~`30 g` TPU 95A).
-- **8× `M4 × 12 mm` (or `M4 × 14 mm`) machine screws** — pass straight through the assembled `6.0 mm` PETG hub into the **existing stock Makeblock mBot2 plastic wheel hubs** (keep the stock hubs mounted on the `180` encoder motor shafts; the `Ø12 mm` center bore clears the stock hub boss and `M2.5` shaft screw!).
-- **12× `M3 × 8 mm` (or `M2.5 × 8 mm`) screws + nuts** (6 per wheel) — clamp the 6 outer rim bosses so the two halves behave as one monolithic `6.0 mm` box-truss.
-- **12× short `5.5 mm` snips of raw `1.75 mm` PETG filament** (6 per wheel) — push into the 6 intermediate-ring `Ø1.95 mm` holes to align Half A & Half B concentrically to `< 0.1 mm` before tightening the screws.
-
-### Assembly Steps
-1. Remove the stock rubber slick tires from the stock mBot2 plastic hubs (leave the plastic hubs bolted to the motors).
-2. Press 6 short (`5.5 mm`) snips of `1.75 mm` filament into Half A's intermediate-ring alignment holes.
-3. Mate Half B **flat `Z = 0` face against Half A's flat `Z = 0` face** over the alignment pins.
-4. Install and snug the **6× `M3 × 8 mm` rim screws + nuts** (don't over-crush PETG).
-5. Bolt the assembled wheel onto the stock Makeblock hub with **4× `M4 × 12 mm` screws** (matching either the `16 mm` square or `32 mm` BCD Makeblock M4 pattern).
-6. **Hardware care:** Because `204–220 mm` wheels exert `~3.2–3.4×` more bending leverage on the stock `180` encoder motor's 9 mm shaft, mount the wheel tight against the stock hub face (no extra spacers) and avoid hard sideways drops.
+### Caster Drop-Spacers (`mbot2_caster_spacer_*.stl`) & Nose-Skid (`mbot2_tpu_nose_skid.stl`)
+- **Spacers (PETG):** Print **as-oriented in the STL** (lying flat on the solid `3.4 mm` rear back-plate so continuous PETG strands run the full `69.75–77.75 mm` bending span, with `0°` top U-slots and `45°` closed bottom gable holes — **zero supports**). Use `0.20 mm` layers, **`4` perimeters**, `25%` Gyroid infill.
+- **Nose-Skid (100% TPU 95A):** Print flat on `Z = 0` (`0.20 mm` layers, `3` perimeters, `20–25%` Gyroid infill, **zero supports**; teardrop M4 holes and eccentric ear bosses stay `≤ 45.0°`).
 
 ---
 
-## 5. Regenerating & Testing
+## 4. Bill of Materials & Assembly
+
+### Complete Wheel Set (2 Wheels = 4 Printed Halves)
+- **Preparation (required):** Remove the stock rubber tires from both stock mBot2 plastic wheel rims before mounting (retaining the stock rubber tires interferes with the printed V-truss spokes). Keep the bare stock plastic rims bolted to the encoder motor shafts.
+- **Filament:** ~`108 g` PETG + ~`47 g` TPU 95A (`204 mm` set) or ~`116 g` PETG + ~`50 g` TPU 95A (`220 mm` set).
+- **8× `M4 × 20 mm` machine screws + 8× `M4` hex nuts + 16× `M4` washers** — the stock mBot2 plastic wheel rim has unthreaded `Ø4.2 mm` clearance holes (`8.0 mm` thick; the central `Ø10.2 mm` STEP feature is a `0.8 mm` recess rather than a locating boss, so the wheel centers on its 4× M4 through-bolts). Through-bolting `6.0 mm` PETG core + `8.0 mm` stock rim (`14.0 mm` grip) requires `M4 × 20 mm` hardware with nuts and washers on the inboard rim face; verify radial runout on the bench as you snug the 4 bolts evenly.
+- **12× `M3 × 10 mm` machine screws + 12× `M3` nuts (+ optional washers)** — clamp the 6 outer rim bosses per wheel (`6.0 mm` PETG core + nut; `5.8 mm` bolt-axis-to-TPU clearance).
+- **4× short `5.5 mm` snips of raw `1.75 mm` filament** (2 per wheel) — press into the **two tight locating holes (`Ø1.85 mm`) on the `90° / 270°` reflection axis**, then flip Half B face-to-face (`Z = 0` to `Z = 0`) across that axis so both tight pins, all 8 M4 holes, and all 6 M3 holes align cleanly (the other 4 pin holes are relieved to `Ø2.15 mm` to avoid print-shrinkage over-constraint).
+
+### Mode 1: Caster Drop-Spacer + Intact Stock Caster & Quad Stack
+- **Top (chassis front flange, `2.0 mm` aluminum + `4.6 mm` PETG = `6.6 mm` grip):** `2× M4 × 12 mm` (or `14 mm`) screws + `2× M4` nuts + washers. To detach, loosen both screws ~1 turn and slide the spacer straight rearward (`-X`) off both parallel `+X` U-slots.
+- **Bottom (intact stock caster bracket `2.0 mm` + quad sensor `7.0 mm` + `4.6 mm` PETG):** The lower quad housing recess provides `3.5 mm` radial head clearance (`Ø7.0 mm` max head — **do NOT place a `Ø9 mm` washer inside the quad recess!**):
+  - **Unshimmed (`13.6 mm` grip):** `2× M4 × 20 mm` **ISO 4762 socket-head cap screws (`Ø7.0 mm` head, no lower washer)** + `2× M4` upper washers + `2× M4` DIN 934 hex nuts inside the open spacer window (`6.4 mm` protrusion for `0.8 mm` washer + `3.2 mm` nut).
+  - **With `2.0 mm` leveling shim (`15.6 mm` grip):** `2× M4 × 25 mm` **ISO 4762 socket-head cap screws (`Ø7.0 mm` head, no lower washer)** + `2× M4` upper washers + `2× M4` hex nuts (`9.4 mm` protrusion).
+
+### Mode 2: Positively Retained TPU Nose-Skid
+- **2× `M4 × 16 mm` machine screws + 2× `M4` DIN 985 nylon-lock nuts (`5.0 mm` height) + 2× `Ø12 mm × 1.0 mm` M4 fender washers** (`5.0 mm` TPU arm + `2.0 mm` aluminum plate + `1.0 mm` fender washer + `5.0 mm` locknut = `13.0 mm`, leaving full nylon-ring engagement). Place the `Ø12 mm` fender washers on the outboard aluminum ear faces to bridge the `Ø8.0 mm` ear holes positively; squeeze the flexible TPU arms gently inward by ~`1.5 mm` per side to snap the `Ø7.7 mm` ear bosses and dual `Ø3.7 mm` anti-rotation bosses into the aluminum ear holes before tightening.
+
+---
+
+## 5. Engineering Caveats & Bench Qualification Notes
+
+- **PETG ↔ TPU adhesion test first:** Chemical adhesion across a manual `M600` pause varies substantially with filament brands, moisture, nozzle temperature, and fan state. Print a small two-material peel coupon and flex-test the bond before high-acceleration trials.
+- **Track width & shaft bending leverage:** Bolting the `6.0 mm` core onto the outboard face of the retained stock plastic rims (`|Y| = 61 mm`) shifts the wheel center planes to `|Y| = 64 mm` (**`128 mm` effective track**, `inboard TPU at |Y| = 58 mm` = `+12.0 mm` clear of aluminum side plates) and increases motor-shaft overhang and lateral leverage (`3.2–3.4×` wheel radius). Avoid hard lateral drops and verify shaft runout on the bench.
+- **Rotational inertia & control retuning:** Printed `204–220 mm` wheels have `~30–38×` higher spin inertia (`0.00054–0.00068 kg·m²` per wheel, before retained stock rim mass) than stock `64.5 mm` wheels. Existing stock-wheel controllers must be retuned; static 2-wheel equilibrium shifts to roughly `52°–56°` nose-up depending on accessories, and self-powered 360° looping (`220 mm` strongest candidate on `R = 0.34–0.38 m` track) remains a simulation target sensitive to rolling resistance and actual drivetrain losses until bench-verified.
+- **Caster leveling & quad calibration:** In `MBOT2.STEP`, the stock roller sits `1.93 mm` above nominal tire ground while the modeled quad sensor sits ~`11.9 mm` above nominal ground. Adding [mbot2_caster_shim_2mm.stl](mbot2_caster_shim_2mm.stl) compensates the `1.93 mm` roller height offset within `0.07 mm`, but also lowers the quad sensor by `2.0 mm` (to ~`9.9 mm`, below Makeblock's `12–13 mm` recommendation). Measure actual assembled pitch and Quad RGB optical height separately on the physical robot before deciding whether to install or scale the shim.
+
+---
+
+## 6. Regenerating & Testing
 
 ```bash
 python3 cad/wheels/generate_petg_tpu_wheel.py --out-dir cad/wheels
+PYTHONPATH=. python3 cad/wheels/generate_accessories.py --out-dir cad/wheels
 PYTHONPATH=. pytest -q tests/test_printable_wheel.py
 ```
