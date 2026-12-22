@@ -7,6 +7,13 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from openmbot.model import mbot2_spec as spec
+from openmbot.model.ball_caster_physics import (
+    BALL_CASTER_CENTER_M,
+    BALL_CASTER_RADIUS_M,
+    HOUSING_COLLISION_BOXES,
+    ball_caster_assembled,
+    ball_caster_links,
+)
 from openmbot.model.mass_properties import ASSEMBLED, LINKS, TENSOR_KEYS
 
 
@@ -130,15 +137,23 @@ def sonar(link):
     element(ranges, "resolution", 0.001)
 
 
-def robot(world, gains, slip, drive_torque, brake_torque, limit_fixtures, damping):
+def robot(world, gains, slip, drive_torque, brake_torque, limit_fixtures, damping,
+          caster_profile="stock"):
+    if caster_profile not in ("stock", "pom25_ball"):
+        raise ValueError(f"Unknown Gazebo caster_profile {caster_profile!r}")
+    links = ball_caster_links() if caster_profile == "pom25_ball" else LINKS
+    assembled = ball_caster_assembled() if caster_profile == "pom25_ball" else ASSEMBLED
     model = element(world, "model", name="openmbot", canonical_link="base_link")
     radius = spec.WHEEL_RADIUS_M
     element(model, "pose", (0, 0, radius + 0.0005, 0, 0, 0))
     chassis = element(model, "link", name="base_link")
-    inertia(chassis, LINKS["base_link"])
+    inertia(chassis, links["base_link"])
     # A thin deck and three envelopes preserve the front/rear strike heights.
     for name, size, x, height in CHASSIS_COLLISIONS:
         shape(chassis, name, box(size), (x, 0, height - radius, 0, 0, 0), friction=0.55)
+    if caster_profile == "pom25_ball":
+        for h_name, h_pos, h_half in HOUSING_COLLISION_BOXES:
+            shape(chassis, h_name, box(tuple(2.0 * s for s in h_half)), (*h_pos, 0, 0, 0), friction=0.45)
     meshdir = Path(__file__).resolve().parents[2] / "ros/openmbot_ros/meshes"
     mesh_visual(chassis, "body", (meshdir / "mbot2_body.dae").as_uri())
     imu = element(sensor(chassis, "imu", "imu", 200, "imu"), "imu")
@@ -162,11 +177,18 @@ def robot(world, gains, slip, drive_torque, brake_torque, limit_fixtures, dampin
             element(contact, "collision", name)
             element(contact, "topic", f"/openmbot/{topic}")
     caster = element(model, "link", name="caster_link")
-    r = spec.CASTER_RADIUS_M
-    element(caster, "pose", (spec.CASTER_X_M, 0, r - radius, 0, 0, 0))
-    inertia(caster, LINKS["caster_link"])
-    shape(caster, "ball", {"sphere": {"radius": r}}, friction=0.5)
-    shape(caster, "ball_visual", {"sphere": {"radius": r}}, color=(0.45, 0.48, 0.52, 1))
+    if caster_profile == "pom25_ball":
+        r = BALL_CASTER_RADIUS_M
+        caster_x = BALL_CASTER_CENTER_M[0]
+        caster_color = (0.94, 0.67, 0.29, 1)
+    else:
+        r = spec.CASTER_RADIUS_M
+        caster_x = spec.CASTER_X_M
+        caster_color = (0.45, 0.48, 0.52, 1)
+    element(caster, "pose", (caster_x, 0, r - radius, 0, 0, 0))
+    inertia(caster, links["caster_link"])
+    shape(caster, "ball", {"sphere": {"radius": r}}, friction=0.45 if caster_profile == "pom25_ball" else 0.5)
+    shape(caster, "ball_visual", {"sphere": {"radius": r}}, color=caster_color)
     joint = element(model, "joint", name="caster_joint", type="ball")
     element(joint, "parent", "base_link")
     element(joint, "child", "caster_link")
@@ -183,12 +205,12 @@ def robot(world, gains, slip, drive_torque, brake_torque, limit_fixtures, dampin
     publisher = plugin(model, "joint-state-publisher", "JointStatePublisher",
                        topic="/openmbot/joints", update_rate=50)
     width = spec.WHEEL_WIDTH_M
-    wheel_load_n = 9.81 * ASSEMBLED.mass_kg * (1 - ASSEMBLED.centroid_m[0] / spec.CASTER_X_M) / 2
+    wheel_load_n = 9.81 * assembled.mass_kg * (1 - assembled.centroid_m[0] / caster_x) / 2
     for side, sign in (("left", 1), ("right", -1)):
         name = f"{side}_wheel"
         link = element(model, "link", name=f"{name}_link")
         element(link, "pose", (0, sign * spec.HALF_TRACK_M, 0, 0, 0, 0))
-        inertia(link, LINKS[name])
+        inertia(link, links[name])
         shape(link, "tire", {"cylinder": {"radius": radius, "length": width}},
               (0, 0, 0, math.pi / 2, 0, 0), friction=0.86)
         mesh_visual(link, "wheel_mesh", (meshdir / "mbot2_wheel.dae").as_uri())

@@ -102,7 +102,7 @@ PYTHONPATH=. pytest -q tests/test_printable_wheel.py
 
 ### Ø25 mm POM Ball Roller Caster for Stock `64.5 mm` Wheels (Gym-Ball & Flat-Floor)
 
-[Section preview](ball_caster_preview.png) · [Measured clearances](ball_caster_specs.json) · [OpenSCAD](mbot2_ball_caster.scad)
+[Section preview](ball_caster_preview.png) · [Measured clearances](ball_caster_specs.json) · [OpenSCAD](mbot2_ball_caster.scad) · [Physics model](../../docs/BALL-CASTER-PHYSICS.md)
 
 Omnidirectional 2-piece bolted PETG clamshell replacing the stock fixed-axis mBot2 roller to eliminate lateral yaw scrub on curved gym balls and flat floors.
 

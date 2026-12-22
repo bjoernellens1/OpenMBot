@@ -14,6 +14,7 @@ from scipy.optimize import least_squares, nnls
 from scipy.spatial.transform import Rotation
 
 from openmbot.model import mbot2_spec as spec
+from openmbot.model.ball_caster_physics import HOUSING_COLLISION_BOXES
 from openmbot.model.mass_properties import ASSEMBLED
 from sim.mujoco.drive import MotorPlant, ShieldDrive
 from sim.mujoco.ball_ribs import TEXTURE_NAME, paint_bands
@@ -71,9 +72,11 @@ class Ball:
         return self.diameter_mm / 2000.
 
 
-def sphere_model(ball, dt=.001, *, visuals=False, paint_ribs=False):
-    """Add a free ball to the stock model without modifying the robot."""
-    stock_xml, assets = stock_model(dt=dt, visuals=visuals, tire_segments=ball.tire_segments)
+def sphere_model(ball, dt=.001, *, visuals=False, paint_ribs=False, caster_profile="stock"):
+    """Add a free ball to the robot model (supports stock, stock_fixed_roller, and pom25_ball casters)."""
+    stock_xml, assets = stock_model(
+        dt=dt, visuals=visuals, tire_segments=ball.tire_segments, caster_profile=caster_profile,
+    )
     root = ET.fromstring(stock_xml)
     world = root.find("worldbody")
     radius = ball.radius
@@ -109,6 +112,12 @@ def sphere_model(ball, dt=.001, *, visuals=False, paint_ribs=False):
         node(pairs, "pair", geom1="ball", geom2=geom, condim=6,
              friction=(friction, friction, .001, .00005, .00005),
              solref=solref)
+    if caster_profile == "pom25_ball":
+        # Add gym-ball contact pairs for the beveled PETG clamshell housing lips to detect PVC indentation drag
+        for h_name, _, _ in HOUSING_COLLISION_BOXES:
+            node(pairs, "pair", geom1="ball", geom2=h_name, condim=4,
+                 friction=(.55, .55, .001, .00005, .00005),
+                 solref=ball.caster_solref or default_solref)
     model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets)
     if paint_ribs:
         paint_bands(model)
