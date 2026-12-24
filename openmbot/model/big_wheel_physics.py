@@ -21,7 +21,8 @@ from dataclasses import dataclass
 import math
 from typing import Mapping
 
-from openmbot.model.mass_properties import LINKS, MassProperties
+from openmbot.model import mbot2_spec as spec
+from openmbot.model.mass_properties import CASTER_ORIGIN, COMPONENTS, LINKS, MassProperties, combine
 
 
 @dataclass(frozen=True)
@@ -134,4 +135,120 @@ def big_wheel_standup_margin(profile: str = "big_204", stall_torque_per_motor_nm
     m_tot = ch.mass_kg + 2.0 * w.wheel_mass_kg
     z_com_rest = com_r * math.cos(phi)
     gain = 1.0 + (ch.mass_kg * w.radius_m * z_com_rest) / (m_tot * w.radius_m * w.radius_m + 2.0 * w.wheel_i_yy_kgm2)
+    return float((2.0 * stall_torque_per_motor_nm * gain) / max(1e-9, grav_tq))
+
+
+# ---------------------------------------------------------------------------
+# Mode 1: 204 / 220 mm PETG+TPU Wheels + PETG Caster Drop-Spacer + Stock Caster
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class CasterSpacerSpec:
+    profile: str
+    drop_m: float
+    mass_kg: float       # FDM PETG mass from cad/wheels/accessories_specs.json
+    mount_x_m: float     # STEP shared mounting datum X = 72.142 mm
+    size_x_m: float      # spacer fore-aft box extent (31.4 mm)
+    size_y_m: float      # spacer lateral box extent (29.0 mm)
+
+
+CASTER_SPACER_SPECS: Mapping[str, CasterSpacerSpec] = {
+    "big_204": CasterSpacerSpec(
+        profile="big_204",
+        drop_m=0.06975,
+        mass_kg=0.0249,
+        mount_x_m=0.072142,
+        size_x_m=0.0314,
+        size_y_m=0.0290,
+    ),
+    "big_220": CasterSpacerSpec(
+        profile="big_220",
+        drop_m=0.07775,
+        mass_kg=0.0268,
+        mount_x_m=0.072142,
+        size_x_m=0.0314,
+        size_y_m=0.0290,
+    ),
+}
+
+
+def big_wheel_mode1_caster_origin(profile: str = "big_204") -> tuple[float, float, float]:
+    """Return Mode-1 dropped stock caster axle origin (exact ground tangent at 0 deg pitch)."""
+    if profile not in BIG_WHEEL_SPECS:
+        raise ValueError(f"Unknown big wheel profile {profile!r}; expected one of {sorted(BIG_WHEEL_SPECS)}")
+    w = BIG_WHEEL_SPECS[profile]
+    return (spec.CASTER_X_M, 0.0, spec.CASTER_RADIUS_M - w.radius_m)
+
+
+def _spacer_mass_props(profile: str) -> MassProperties:
+    sp = CASTER_SPACER_SPECS[profile]
+    z_top = -0.01655  # chassis front flange underside (STEP caster_mount datum)
+    z_center = z_top - 0.5 * sp.drop_m
+    m = sp.mass_kg
+    sx, sy, sz = sp.size_x_m, sp.size_y_m, sp.drop_m
+    ixx = m * (sy * sy + sz * sz) / 12.0
+    iyy = m * (sx * sx + sz * sz) / 12.0
+    izz = m * (sx * sx + sy * sy) / 12.0
+    return MassProperties(m, (sp.mount_x_m, 0.0, z_center), (ixx, iyy, izz, 0.0, 0.0, 0.0))
+
+
+def big_wheel_mode1_links(profile: str = "big_204") -> dict[str, MassProperties]:
+    """Return exact Mode-1 link MassProperties (base_link with drop-spacer + shifted quad/mount + dropped caster_link)."""
+    if profile not in BIG_WHEEL_SPECS:
+        raise ValueError(f"Unknown big wheel profile {profile!r}; expected one of {sorted(BIG_WHEEL_SPECS)}")
+    w = BIG_WHEEL_SPECS[profile]
+    sp = CASTER_SPACER_SPECS[profile]
+    drop = sp.drop_m
+
+    # Start from stock base_link, subtract quad_rgb & caster_mount at stock Z, add them at Z - drop, plus PETG spacer
+    q0 = COMPONENTS["quad_rgb"]
+    m0 = COMPONENTS["caster_mount"]
+    neg_q = MassProperties(-q0.mass_kg, q0.centroid_m, tuple(-v for v in q0.tensor_kg_m2))
+    neg_m = MassProperties(-m0.mass_kg, m0.centroid_m, tuple(-v for v in m0.tensor_kg_m2))
+    q_drop = MassProperties(q0.mass_kg, (q0.centroid_m[0], q0.centroid_m[1], q0.centroid_m[2] - drop), q0.tensor_kg_m2)
+    m_drop = MassProperties(m0.mass_kg, (m0.centroid_m[0], m0.centroid_m[1], m0.centroid_m[2] - drop), m0.tensor_kg_m2)
+
+    # Also shift the CAD roller-vs-proxy residual moment down by drop (mass_properties keeps proxy on caster_link)
+    base_m1 = combine((LINKS["base_link"], neg_q, neg_m, q_drop, m_drop, _spacer_mass_props(profile)))
+
+    c_origin = big_wheel_mode1_caster_origin(profile)
+    c_stock = LINKS["caster_link"]
+    caster_link = MassProperties(c_stock.mass_kg, (0.0, 0.0, 0.0), c_stock.tensor_kg_m2)
+    w_props = MassProperties(
+        w.wheel_mass_kg,
+        (0.0, 0.0, 0.0),
+        (w.wheel_i_lat_kgm2, w.wheel_i_yy_kgm2, w.wheel_i_lat_kgm2, 0.0, 0.0, 0.0),
+    )
+    return {
+        "base_link": base_m1,
+        "left_wheel": w_props,
+        "right_wheel": w_props,
+        "caster_link": caster_link,
+    }
+
+
+def big_wheel_mode1_body_com(profile: str = "big_204") -> MassProperties:
+    """Combined sprung body (base_link + carried dropped caster_link) for exact 2-wheel equilibrium pitch."""
+    lk = big_wheel_mode1_links(profile)
+    c_world = MassProperties(
+        lk["caster_link"].mass_kg,
+        big_wheel_mode1_caster_origin(profile),
+        lk["caster_link"].tensor_kg_m2,
+    )
+    return combine((lk["base_link"], c_world))
+
+
+def big_wheel_mode1_eq_pitch_rad(profile: str = "big_204") -> float:
+    """Exact static 2-wheel inverted-pendulum nose-up equilibrium pitch for Mode 1 (radians)."""
+    body = big_wheel_mode1_body_com(profile)
+    return math.atan2(body.centroid_m[0], body.centroid_m[2])
+
+
+def big_wheel_mode1_popup_margin(profile: str = "big_204", stall_torque_per_motor_nm: float = 0.145) -> float:
+    """Rigid-body motor torque margin (> 1.0) to lift off from level 0 deg 3-wheel caster driving."""
+    w = BIG_WHEEL_SPECS[profile]
+    body = big_wheel_mode1_body_com(profile)
+    grav_tq = body.mass_kg * 9.80665 * body.centroid_m[0]
+    m_tot = body.mass_kg + 2.0 * w.wheel_mass_kg
+    gain = 1.0 + (body.mass_kg * w.radius_m * body.centroid_m[2]) / (m_tot * w.radius_m * w.radius_m + 2.0 * w.wheel_i_yy_kgm2)
     return float((2.0 * stall_torque_per_motor_nm * gain) / max(1e-9, grav_tq))
