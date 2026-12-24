@@ -9,7 +9,7 @@
     "@babel/runtime": "7.28.6",
     "@codemirror/lang-python": "6.2.1",
     "@micropython/micropython-webassembly-pyscript": "1.29.0-6",
-    "@uiw/codemirror-theme-monokai": "4.25.11",
+    "@uiw/codemirror-theme-monokai": "4.25.15",
     "blockly": "13.5.1",
     "codemirror": "6.0.2"
   },
