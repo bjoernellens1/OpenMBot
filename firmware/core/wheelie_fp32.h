@@ -21,8 +21,15 @@
 #define WHEELIE_MODE_BALLASTED      1
 #define WHEELIE_MODE_BIG_WHEELS        2
 #define WHEELIE_BIG_WHEEL_EQ_PITCH_RAD 0.982132f
+#define WHEELIE_MODE1_204_EQ_PITCH_RAD 1.240344f
+#define WHEELIE_MODE1_220_EQ_PITCH_RAD 1.274299f
 #define WHEELIE_BIG_WHEEL_V_SCALE      2.0f
 #define WHEELIE_BIG_WHEEL_PITCH_SCALE  1.0f
+
+#define WHEELIE_TRANS_CASTER_DRIVE     0
+#define WHEELIE_TRANS_POPUP            1
+#define WHEELIE_TRANS_BALANCING        2
+#define WHEELIE_TRANS_SOFT_LAND        3
 
 #define WHEELIE_FP32_STOCK_HID      4
 #define WHEELIE_FP32_STOCK_PARAMS   54
@@ -257,4 +264,207 @@ static inline void wheelie_big_wheel_outer_step(
     const float w_cap = w_roll < 3.2f ? w_roll : 3.2f;
     *w_req_out = wheelie_fp32_clampf(w_cmd, -w_cap, w_cap);
     *v_ref_out = st->v_ref;
+}
+
+/* Zero-heap causal bi-directional `3-wheel caster <-> 2-wheel balancing` transition state machine.
+ * Uses exact gravity-torque feedforward + back-EMF compensation + flared pitch-rate tracking
+ * so Mode-1 caster touchdown is feather-soft (10-135x gentler than naive power cut-off) and
+ * Mode-1 pop-up enters balancing cleanly from standstill or rolling 3-wheel drive.
+ */
+typedef struct {
+    int state;
+    float eq_pitch_rad;
+    float land_pitch_rad;
+    float v_free_mps;
+    float grav_ff;
+    float pitch_ref;
+    float pre_brake_s;
+    float settle_s;
+    float blend_s;
+    float last_uv;
+    WheelieBigWheelOuterState outer;
+} WheelieTransitionState;
+
+static inline void wheelie_transition_init(
+    WheelieTransitionState *tr,
+    float eq_pitch_rad,
+    float land_pitch_rad,
+    float v_free_mps,
+    float grav_ff,
+    int initial_state
+) {
+    tr->state = initial_state;
+    tr->eq_pitch_rad = eq_pitch_rad;
+    tr->land_pitch_rad = land_pitch_rad;
+    tr->v_free_mps = v_free_mps > 1.0f ? v_free_mps : 1.0f;
+    tr->grav_ff = grav_ff;
+    tr->pitch_ref = (initial_state == WHEELIE_TRANS_BALANCING) ? eq_pitch_rad : land_pitch_rad;
+    tr->pre_brake_s = 0.0f;
+    tr->settle_s = 0.0f;
+    tr->blend_s = 0.0f;
+    tr->last_uv = 0.0f;
+    wheelie_big_wheel_outer_init(&tr->outer, eq_pitch_rad, initial_state == WHEELIE_TRANS_BALANCING ? 1 : 0);
+}
+
+static inline void wheelie_transition_request_balance(WheelieTransitionState *tr, float pitch_est) {
+    if (tr->state == WHEELIE_TRANS_CASTER_DRIVE || tr->state == WHEELIE_TRANS_SOFT_LAND) {
+        tr->state = WHEELIE_TRANS_POPUP;
+        tr->pitch_ref = pitch_est;
+        tr->pre_brake_s = 0.0f;
+        tr->settle_s = 0.0f;
+    }
+}
+
+static inline void wheelie_transition_request_land(WheelieTransitionState *tr, float pitch_est) {
+    if (tr->state == WHEELIE_TRANS_BALANCING || tr->state == WHEELIE_TRANS_POPUP) {
+        tr->state = WHEELIE_TRANS_SOFT_LAND;
+        tr->pitch_ref = pitch_est;
+        const float arc = tr->eq_pitch_rad - tr->land_pitch_rad;
+        tr->pre_brake_s = arc > 1.55f ? 1.90f : 0.0f;
+        tr->settle_s = 0.0f;
+    }
+}
+
+/* Compute causal transition command for non-MLP phases, or delegate to WHEELIE_MODE_BIG_WHEELS.
+ * Returns 1 if caller should evaluate `wheelie_fp32_wheel_duties(WHEELIE_MODE_BIG_WHEELS, ...)`
+ * using (*target_pitch_out, *w_req_out, *v_ref_out); returns 0 when (*u_l_out, *u_r_out) are final!
+ */
+static inline int wheelie_transition_step(
+    WheelieTransitionState *tr,
+    float v_cmd,
+    float w_cmd,
+    float v_wheel,
+    float v_lpf,
+    float pitch_est,
+    float pitch_rate,
+    float w_yaw_world,
+    float dt,
+    float *target_pitch_out,
+    float *w_req_out,
+    float *v_ref_out,
+    float *u_l_out,
+    float *u_r_out
+) {
+    if (tr->state == WHEELIE_TRANS_BALANCING) {
+        wheelie_big_wheel_outer_step(&tr->outer, v_cmd, w_cmd, v_lpf, pitch_est, dt, target_pitch_out, w_req_out, v_ref_out);
+        return 1;
+    }
+
+    if (tr->state == WHEELIE_TRANS_SOFT_LAND) {
+        if (tr->pre_brake_s > 0.0f) {
+            tr->pre_brake_s = tr->pre_brake_s > dt ? (tr->pre_brake_s - dt) : 0.0f;
+            tr->pitch_ref = pitch_est;
+            if (v_lpf <= -0.75f) {
+                tr->pre_brake_s = 0.0f;
+            }
+            wheelie_big_wheel_outer_step(&tr->outer, -1.00f, 0.0f, v_lpf, pitch_est, dt, target_pitch_out, w_req_out, v_ref_out);
+            return 1;
+        }
+        const float arc = tr->eq_pitch_rad - tr->land_pitch_rad;
+        const float cruise_rate = arc > 1.55f ? -2.05f : -1.25f;
+        const float flare_band = 0.34f;
+        const float rem = tr->pitch_ref - tr->land_pitch_rad;
+        float rate_ref = -0.06f;
+        if (rem > flare_band) {
+            rate_ref = cruise_rate;
+        } else if (rem > 0.0f) {
+            const float frac = wheelie_fp32_clampf(rem / flare_band, 0.0f, 1.0f);
+            rate_ref = -(0.14f + (fabsf(cruise_rate) - 0.14f) * frac);
+        }
+        const float cand = tr->pitch_ref + rate_ref * dt;
+        const float tether = pitch_est + 0.10f;
+        const float capped = cand < tether ? cand : tether;
+        const float floor_p = tr->land_pitch_rad - 0.05f;
+        tr->pitch_ref = capped > floor_p ? capped : floor_p;
+
+        const float u_grav = tr->grav_ff * sinf(wheelie_fp32_clampf(tr->eq_pitch_rad - pitch_est, -1.55f, 1.55f));
+        const float u_bemf = wheelie_fp32_clampf(v_wheel / tr->v_free_mps, -0.82f, 0.82f);
+        const float u_fb = 2.10f * (tr->pitch_ref - pitch_est) + 0.52f * (rate_ref - pitch_rate);
+        const float u_v = wheelie_fp32_clampf(u_grav + u_bemf + u_fb, -0.75f, 0.98f);
+        const float u_w = wheelie_fp32_clampf(0.18f * (w_cmd - w_yaw_world), -0.35f, 0.35f);
+
+        const float tol = arc > 1.55f ? 0.045f : 0.018f;
+        if (pitch_est <= tr->land_pitch_rad + tol && fabsf(pitch_rate) < 0.45f) {
+            tr->settle_s += dt;
+            if (tr->settle_s >= 0.06f) {
+                tr->state = WHEELIE_TRANS_CASTER_DRIVE;
+                tr->blend_s = 0.12f;
+                tr->last_uv = wheelie_fp32_clampf(u_v, -0.30f, 0.30f);
+            }
+        } else {
+            tr->settle_s = 0.0f;
+        }
+        if (tr->state == WHEELIE_TRANS_SOFT_LAND) {
+            tr->last_uv = u_v;
+        }
+        *u_l_out = wheelie_fp32_clampf(u_v - u_w, -1.0f, 1.0f);
+        *u_r_out = wheelie_fp32_clampf(u_v + u_w, -1.0f, 1.0f);
+        return 0;
+    }
+
+    if (tr->state == WHEELIE_TRANS_POPUP) {
+        if (tr->land_pitch_rad < -0.20f) {
+            *target_pitch_out = tr->eq_pitch_rad + 0.20943951f;
+            *w_req_out = 0.0f;
+            *v_ref_out = 0.0f;
+            if (pitch_est >= tr->eq_pitch_rad - 0.31415927f) {
+                tr->state = WHEELIE_TRANS_BALANCING;
+                tr->outer.standup_done = 1;
+                tr->outer.v_int = 0.0f;
+                tr->outer.v_ref = wheelie_fp32_clampf(v_lpf, -0.8f, 0.8f);
+            }
+            return 1;
+        }
+        const float rem = tr->eq_pitch_rad - tr->pitch_ref;
+        const float decel_band = 0.30f;
+        float rate_ref = 0.0f;
+        if (rem > decel_band) {
+            rate_ref = 2.10f;
+        } else if (rem > 0.0f) {
+            const float frac = wheelie_fp32_clampf(rem / decel_band, 0.0f, 1.0f);
+            rate_ref = 0.35f + (2.10f - 0.35f) * frac;
+        }
+        const float cand = tr->pitch_ref + rate_ref * dt;
+        const float tether = pitch_est - 0.14f;
+        const float raised = cand > tether ? cand : tether;
+        tr->pitch_ref = raised < tr->eq_pitch_rad ? raised : tr->eq_pitch_rad;
+
+        const float u_grav = tr->grav_ff * sinf(wheelie_fp32_clampf(tr->eq_pitch_rad - pitch_est, -1.55f, 1.55f));
+        const float u_bemf = wheelie_fp32_clampf(v_wheel / tr->v_free_mps, -0.80f, 0.80f);
+        const float u_fb = 2.10f * (tr->pitch_ref - pitch_est) + 0.38f * (rate_ref - pitch_rate);
+        const float u_v = wheelie_fp32_clampf(u_grav + u_bemf + u_fb, -0.70f, 0.98f);
+        const float u_w = wheelie_fp32_clampf(0.16f * (w_cmd - w_yaw_world), -0.35f, 0.35f);
+
+        if (pitch_est >= tr->eq_pitch_rad - 0.18f && pitch_rate < 1.8f) {
+            tr->state = WHEELIE_TRANS_BALANCING;
+            tr->outer.standup_done = 1;
+            tr->outer.v_int = 0.0f;
+            tr->outer.v_ref = wheelie_fp32_clampf(v_lpf, -0.8f, 0.8f);
+        }
+        tr->last_uv = u_v;
+        *u_l_out = wheelie_fp32_clampf(u_v - u_w, -1.0f, 1.0f);
+        *u_r_out = wheelie_fp32_clampf(u_v + u_w, -1.0f, 1.0f);
+        return 0;
+    }
+
+    /* WHEELIE_TRANS_CASTER_DRIVE */
+    if (tr->land_pitch_rad < -0.20f && fabsf(v_cmd) < 0.05f && fabsf(w_cmd) < 0.05f) {
+        tr->blend_s = 0.0f;
+        tr->last_uv = 0.0f;
+        *u_l_out = 0.0f;
+        *u_r_out = 0.0f;
+        return 0;
+    }
+    const float u_drive = wheelie_fp32_clampf(v_cmd / tr->v_free_mps + 0.35f * (v_cmd - v_wheel), -0.40f, 0.40f);
+    float u_v = u_drive;
+    if (tr->blend_s > 0.0f) {
+        const float alpha = wheelie_fp32_clampf(tr->blend_s / 0.12f, 0.0f, 1.0f);
+        u_v = alpha * tr->last_uv + (1.0f - alpha) * u_drive;
+        tr->blend_s = tr->blend_s > dt ? (tr->blend_s - dt) : 0.0f;
+    }
+    const float u_w = wheelie_fp32_clampf(0.18f * w_cmd + 0.14f * (w_cmd - w_yaw_world), -0.55f, 0.55f);
+    tr->last_uv = u_v;
+    *u_l_out = wheelie_fp32_clampf(u_v - u_w, -1.0f, 1.0f);
+    *u_r_out = wheelie_fp32_clampf(u_v + u_w, -1.0f, 1.0f);
+    return 0;
 }

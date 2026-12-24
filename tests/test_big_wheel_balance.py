@@ -21,19 +21,29 @@ from firmware.core.wheelie_fp32 import (
     WHEELIE_BIG_WHEEL_PITCH_SCALE,
     WHEELIE_BIG_WHEEL_V_SCALE,
     WHEELIE_IN,
+    WHEELIE_MODE1_204_EQ_PITCH_RAD,
+    WHEELIE_MODE1_220_EQ_PITCH_RAD,
     WHEELIE_MODE_BALLASTED,
     WHEELIE_MODE_BIG_WHEELS,
     WHEELIE_MODE_STOCK,
+    WHEELIE_TRANS_BALANCING,
+    WHEELIE_TRANS_CASTER_DRIVE,
     WheelieBigWheelOuter,
     WheeliePolicyFP32,
     WheelieStateTracker,
+    WheelieTransitionController,
     wheelie_world_yaw_rate,
 )
 from openmbot.model.big_wheel_physics import (
     BIG_WHEEL_SPECS,
+    CASTER_SPACER_SPECS,
     big_wheel_chassis_props,
     big_wheel_eq_pitch_rad,
     big_wheel_links,
+    big_wheel_mode1_caster_origin,
+    big_wheel_mode1_eq_pitch_rad,
+    big_wheel_mode1_links,
+    big_wheel_mode1_popup_margin,
     big_wheel_standup_margin,
 )
 
@@ -58,6 +68,16 @@ def test_big_wheel_cad_physics_and_standup_margin():
         assert links["left_wheel"].mass_kg == pytest.approx(ws.wheel_mass_kg)
         # Stock 2 x 0.145 N*m motors have > 2.0x torque margin to stand up off TPU nose-skid
         assert big_wheel_standup_margin(name) > 2.0
+        # Mode 1 (PETG caster drop-spacer + stock caster): exact ground tangent & > 2.4x popup/braking margin
+        assert name in CASTER_SPACER_SPECS
+        m1_links = big_wheel_mode1_links(name)
+        assert set(m1_links.keys()) == {"base_link", "left_wheel", "right_wheel", "caster_link"}
+        co = big_wheel_mode1_caster_origin(name)
+        assert co[2] == pytest.approx(0.008 - ws.radius_m)
+        assert big_wheel_mode1_popup_margin(name) > 2.4
+
+    assert big_wheel_mode1_eq_pitch_rad("big_204") == pytest.approx(WHEELIE_MODE1_204_EQ_PITCH_RAD, abs=1e-4)
+    assert big_wheel_mode1_eq_pitch_rad("big_220") == pytest.approx(WHEELIE_MODE1_220_EQ_PITCH_RAD, abs=1e-4)
 
 
 def test_big_wheel_mode_budget_outer_loop_and_c99_parity():
@@ -111,6 +131,22 @@ def test_big_wheel_mode_budget_outer_loop_and_c99_parity():
         "        wheelie_big_wheel_outer_step(&st, vc[i], wc[i], vl[i], pe[i], 0.02f,\n"
         "                                     &tp_out[i], &wr_out[i], &vr_out[i]);\n"
         "    }\n"
+        "}\n"
+        "void call_trans_seq(int n, const float *vc, const float *wc, const float *vw, const float *vl,\n"
+        "                    const float *pe, const float *pr, const float *wy, const int *req,\n"
+        "                    int *st_out, int *mlp_out, float *ul_out, float *ur_out) {\n"
+        "    WheelieTransitionState tr;\n"
+        "    wheelie_transition_init(&tr, WHEELIE_MODE1_204_EQ_PITCH_RAD, 0.0f, 3.74f, 0.42f, WHEELIE_TRANS_BALANCING);\n"
+        "    for (int i = 0; i < n; ++i) {\n"
+        "        if (req[i] == 1) wheelie_transition_request_land(&tr, pe[i]);\n"
+        "        if (req[i] == 2) wheelie_transition_request_balance(&tr, pe[i]);\n"
+        "        float tp = 0.0f, wr = 0.0f, vr = 0.0f, ul = 0.0f, ur = 0.0f;\n"
+        "        mlp_out[i] = wheelie_transition_step(&tr, vc[i], wc[i], vw[i], vl[i], pe[i], pr[i], wy[i], 0.02f,\n"
+        "                                             &tp, &wr, &vr, &ul, &ur);\n"
+        "        st_out[i] = tr.state;\n"
+        "        ul_out[i] = mlp_out[i] ? tp : ul;\n"
+        "        ur_out[i] = mlp_out[i] ? wr : ur;\n"
+        "    }\n"
         "}\n",
         encoding="utf-8",
     )
@@ -126,7 +162,9 @@ def test_big_wheel_mode_budget_outer_loop_and_c99_parity():
     so.call_yaw.argtypes = [ctypes.c_float, ctypes.c_float, ctypes.c_float]
     so.call_yaw.restype = ctypes.c_float
     fp = ctypes.POINTER(ctypes.c_float)
+    ip = ctypes.POINTER(ctypes.c_int)
     so.call_outer_seq.argtypes = [ctypes.c_int, fp, fp, fp, fp, ctypes.c_int, fp, fp, fp]
+    so.call_trans_seq.argtypes = [ctypes.c_int, fp, fp, fp, fp, fp, fp, fp, ip, ip, ip, fp, fp]
 
     rng = random.Random(2026)
     c0, c1 = ctypes.c_float(), ctypes.c_float()
@@ -168,6 +206,50 @@ def test_big_wheel_mode_budget_outer_loop_and_c99_parity():
         assert abs(wr_c[i] - wr_p) < 1e-5
         assert abs(vr_c[i] - vr_p) < 1e-5
 
+    # Bit-exact C99 vs Python parity for bi-directional WheelieTransitionState (soft-land -> 3W drive -> pop-up -> 2W)
+    nt = 50
+    t_vc = [0.4 if i < 20 else 0.55 for i in range(nt)]
+    t_wc = [0.2 * math.sin(0.2 * i) for i in range(nt)]
+    t_vw = [0.3 + 0.02 * i for i in range(nt)]
+    t_vl = [0.3 + 0.018 * i for i in range(nt)]
+    t_pe = [
+        WHEELIE_MODE1_204_EQ_PITCH_RAD if i < 5
+        else (max(0.0, WHEELIE_MODE1_204_EQ_PITCH_RAD - 0.09 * (i - 5)) if i < 25
+              else (0.0 if i < 32 else min(WHEELIE_MODE1_204_EQ_PITCH_RAD, 0.11 * (i - 32))))
+        for i in range(nt)
+    ]
+    t_pr = [0.0 if i < 5 else (-0.8 if i < 18 else (0.0 if i < 32 else 1.2)) for i in range(nt)]
+    t_wy = [0.1 * math.cos(0.2 * i) for i in range(nt)]
+    t_req = [1 if i == 5 else (2 if i == 32 else 0) for i in range(nt)]
+    st_c, mlp_c = (ctypes.c_int * nt)(), (ctypes.c_int * nt)()
+    ul_c, ur_c = (ctypes.c_float * nt)(), (ctypes.c_float * nt)()
+    so.call_trans_seq(
+        nt, (ctypes.c_float * nt)(*t_vc), (ctypes.c_float * nt)(*t_wc),
+        (ctypes.c_float * nt)(*t_vw), (ctypes.c_float * nt)(*t_vl),
+        (ctypes.c_float * nt)(*t_pe), (ctypes.c_float * nt)(*t_pr),
+        (ctypes.c_float * nt)(*t_wy), (ctypes.c_int * nt)(*t_req),
+        st_c, mlp_c, ul_c, ur_c,
+    )
+    py_tr = WheelieTransitionController(
+        eq_pitch_rad=WHEELIE_MODE1_204_EQ_PITCH_RAD,
+        land_pitch_rad=0.0, v_free_mps=3.74, grav_ff=0.42, initial_state=WHEELIE_TRANS_BALANCING,
+    )
+    seen_states = set()
+    for i in range(nt):
+        if t_req[i] == 1:
+            py_tr.request_land(t_pe[i])
+        elif t_req[i] == 2:
+            py_tr.request_balance(t_pe[i])
+        use_mlp, tp_p, wr_p, _vr_p, ul_p, ur_p = py_tr.step_cmd(
+            t_vc[i], t_wc[i], t_vw[i], t_vl[i], t_pe[i], t_pr[i], t_wy[i], 0.02,
+        )
+        assert st_c[i] == py_tr.state
+        assert bool(mlp_c[i]) == use_mlp
+        seen_states.add(py_tr.state)
+        assert abs(ul_c[i] - (tp_p if use_mlp else ul_p)) < 1e-5
+        assert abs(ur_c[i] - (wr_p if use_mlp else ur_p)) < 1e-5
+    assert seen_states == {WHEELIE_TRANS_CASTER_DRIVE, 1, WHEELIE_TRANS_BALANCING, 3}
+
 
 def test_big_wheel_mujoco_and_gazebo_sdf_smoke():
     pytest.importorskip("mujoco")
@@ -196,3 +278,15 @@ def test_big_wheel_mujoco_and_gazebo_sdf_smoke():
         assert root.find(".//link[@name='caster_link']") is None
         assert root.find(".//model[@name='front_wall']") is None
         assert root.find(".//model[@name='terrain_ramp_up']") is not None
+
+    # Mode-1 bi-directional smooth transition smoke: soft touchdown is >=5x gentler than naive drop + roundtrip pop-up works
+    trans = pytest.importorskip("sim.gazebo.big_wheel_transitions")
+    naive = trans.run_transition_mujoco("m1_naive_cutoff_drop", "big_204")
+    soft = trans.run_transition_mujoco("m1_soft_land_to_drive", "big_204")
+    rt = trans.run_transition_mujoco("m1_full_roundtrip", "big_204")
+    assert soft["survived_full"] and rt["survived_full"] and rt["popup_ok"] is True
+    assert soft["touchdown_pitch_rate_rps"] < 0.20 * naive["touchdown_pitch_rate_rps"]
+    m1_sdf = Path(tempfile.mkdtemp()) / "m1_204.sdf"
+    m1_tree = trans.build_mode1_gazebo_sdf(m1_sdf, wheel_profile="big_204")
+    assert m1_tree.getroot().find(".//link[@name='caster_link']") is not None
+    assert m1_tree.getroot().find(".//model[@name='front_wall']") is None

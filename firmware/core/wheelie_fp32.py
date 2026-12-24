@@ -23,8 +23,15 @@ WHEELIE_MODE_STOCK = 0
 WHEELIE_MODE_BALLASTED = 1
 WHEELIE_MODE_BIG_WHEELS = 2
 WHEELIE_BIG_WHEEL_EQ_PITCH_RAD = 0.982132
+WHEELIE_MODE1_204_EQ_PITCH_RAD = 1.240344
+WHEELIE_MODE1_220_EQ_PITCH_RAD = 1.274299
 WHEELIE_BIG_WHEEL_V_SCALE = 2.0
 WHEELIE_BIG_WHEEL_PITCH_SCALE = 1.0
+
+WHEELIE_TRANS_CASTER_DRIVE = 0
+WHEELIE_TRANS_POPUP = 1
+WHEELIE_TRANS_BALANCING = 2
+WHEELIE_TRANS_SOFT_LAND = 3
 
 WHEELIE_STOCK_HID = 4
 WHEELIE_BAL_HID = 5
@@ -396,3 +403,168 @@ class WheelieBigWheelOuter:
         w_cap = w_roll if w_roll < 3.2 else 3.2
         w_req = _clamp(w_cmd, -w_cap, w_cap)
         return target_pitch, w_req, self.v_ref
+
+
+class WheelieTransitionController:
+    """Bit-accurate MicroPython/CPython mirror of C99 WheelieTransitionState."""
+
+    __slots__ = (
+        "state",
+        "eq_pitch_rad",
+        "land_pitch_rad",
+        "v_free_mps",
+        "grav_ff",
+        "pitch_ref",
+        "pre_brake_s",
+        "settle_s",
+        "blend_s",
+        "last_uv",
+        "outer",
+    )
+
+    def __init__(
+        self,
+        eq_pitch_rad=WHEELIE_MODE1_204_EQ_PITCH_RAD,
+        land_pitch_rad=0.0,
+        v_free_mps=3.74,
+        grav_ff=0.42,
+        initial_state=WHEELIE_TRANS_CASTER_DRIVE,
+    ):
+        self.state = int(initial_state)
+        self.eq_pitch_rad = float(eq_pitch_rad)
+        self.land_pitch_rad = float(land_pitch_rad)
+        self.v_free_mps = float(v_free_mps) if v_free_mps > 1.0 else 1.0
+        self.grav_ff = float(grav_ff)
+        self.pitch_ref = self.eq_pitch_rad if self.state == WHEELIE_TRANS_BALANCING else self.land_pitch_rad
+        self.pre_brake_s = 0.0
+        self.settle_s = 0.0
+        self.blend_s = 0.0
+        self.last_uv = 0.0
+        self.outer = WheelieBigWheelOuter(
+            eq_pitch_rad=self.eq_pitch_rad,
+            standup_done=(self.state == WHEELIE_TRANS_BALANCING),
+        )
+
+    def request_balance(self, pitch_est):
+        if self.state in (WHEELIE_TRANS_CASTER_DRIVE, WHEELIE_TRANS_SOFT_LAND):
+            self.state = WHEELIE_TRANS_POPUP
+            self.pitch_ref = float(pitch_est)
+            self.pre_brake_s = 0.0
+            self.settle_s = 0.0
+
+    def request_land(self, pitch_est):
+        if self.state in (WHEELIE_TRANS_BALANCING, WHEELIE_TRANS_POPUP):
+            self.state = WHEELIE_TRANS_SOFT_LAND
+            self.pitch_ref = float(pitch_est)
+            arc = self.eq_pitch_rad - self.land_pitch_rad
+            self.pre_brake_s = 1.90 if arc > 1.55 else 0.0
+            self.settle_s = 0.0
+
+    def step_cmd(self, v_cmd, w_cmd, v_wheel, v_lpf, pitch_est, pitch_rate, w_yaw_world, dt=0.02):
+        """Bit-accurate mirror of C99 wheelie_transition_step().
+
+        Returns `(use_mlp, target_pitch, w_req, v_ref, u_l, u_r)`.
+        """
+        if self.state == WHEELIE_TRANS_BALANCING:
+            tp, wr, vr = self.outer.step(v_cmd, w_cmd, v_lpf, pitch_est, dt=dt)
+            return True, tp, wr, vr, 0.0, 0.0
+
+        if self.state == WHEELIE_TRANS_SOFT_LAND:
+            if self.pre_brake_s > 0.0:
+                self.pre_brake_s = (self.pre_brake_s - dt) if self.pre_brake_s > dt else 0.0
+                self.pitch_ref = float(pitch_est)
+                if v_lpf <= -0.75:
+                    self.pre_brake_s = 0.0
+                tp, wr, vr = self.outer.step(-1.00, 0.0, v_lpf, pitch_est, dt=dt)
+                return True, tp, wr, vr, 0.0, 0.0
+
+            arc = self.eq_pitch_rad - self.land_pitch_rad
+            cruise_rate = -2.05 if arc > 1.55 else -1.25
+            flare_band = 0.34
+            rem = self.pitch_ref - self.land_pitch_rad
+            if rem > flare_band:
+                rate_ref = cruise_rate
+            elif rem > 0.0:
+                frac = _clamp(rem / flare_band, 0.0, 1.0)
+                rate_ref = -(0.14 + (abs(cruise_rate) - 0.14) * frac)
+            else:
+                rate_ref = -0.06
+            cand = self.pitch_ref + rate_ref * dt
+            tether = pitch_est + 0.10
+            capped = cand if cand < tether else tether
+            floor_p = self.land_pitch_rad - 0.05
+            self.pitch_ref = capped if capped > floor_p else floor_p
+
+            u_grav = self.grav_ff * math.sin(_clamp(self.eq_pitch_rad - pitch_est, -1.55, 1.55))
+            u_bemf = _clamp(v_wheel / self.v_free_mps, -0.82, 0.82)
+            u_fb = 2.10 * (self.pitch_ref - pitch_est) + 0.52 * (rate_ref - pitch_rate)
+            u_v = _clamp(u_grav + u_bemf + u_fb, -0.75, 0.98)
+            u_w = _clamp(0.18 * (w_cmd - w_yaw_world), -0.35, 0.35)
+
+            tol = 0.045 if arc > 1.55 else 0.018
+            if pitch_est <= self.land_pitch_rad + tol and abs(pitch_rate) < 0.45:
+                self.settle_s += dt
+                if self.settle_s >= 0.06:
+                    self.state = WHEELIE_TRANS_CASTER_DRIVE
+                    self.blend_s = 0.12
+                    self.last_uv = _clamp(u_v, -0.30, 0.30)
+            else:
+                self.settle_s = 0.0
+            if self.state == WHEELIE_TRANS_SOFT_LAND:
+                self.last_uv = u_v
+            return False, 0.0, 0.0, 0.0, _clamp(u_v - u_w, -1.0, 1.0), _clamp(u_v + u_w, -1.0, 1.0)
+
+        if self.state == WHEELIE_TRANS_POPUP:
+            if self.land_pitch_rad < -0.20:
+                tp = self.eq_pitch_rad + 0.20943951
+                if pitch_est >= self.eq_pitch_rad - 0.31415927:
+                    self.state = WHEELIE_TRANS_BALANCING
+                    self.outer.standup_done = True
+                    self.outer.v_int = 0.0
+                    self.outer.v_ref = _clamp(v_lpf, -0.8, 0.8)
+                return True, tp, 0.0, 0.0, 0.0, 0.0
+
+            rem = self.eq_pitch_rad - self.pitch_ref
+            decel_band = 0.30
+            if rem > decel_band:
+                rate_ref = 2.10
+            elif rem > 0.0:
+                frac = _clamp(rem / decel_band, 0.0, 1.0)
+                rate_ref = 0.35 + (2.10 - 0.35) * frac
+            else:
+                rate_ref = 0.0
+            cand = self.pitch_ref + rate_ref * dt
+            tether = pitch_est - 0.14
+            raised = cand if cand > tether else tether
+            self.pitch_ref = raised if raised < self.eq_pitch_rad else self.eq_pitch_rad
+
+            u_grav = self.grav_ff * math.sin(_clamp(self.eq_pitch_rad - pitch_est, -1.55, 1.55))
+            u_bemf = _clamp(v_wheel / self.v_free_mps, -0.80, 0.80)
+            u_fb = 2.10 * (self.pitch_ref - pitch_est) + 0.38 * (rate_ref - pitch_rate)
+            u_v = _clamp(u_grav + u_bemf + u_fb, -0.70, 0.98)
+            u_w = _clamp(0.16 * (w_cmd - w_yaw_world), -0.35, 0.35)
+
+            if pitch_est >= self.eq_pitch_rad - 0.18 and pitch_rate < 1.8:
+                self.state = WHEELIE_TRANS_BALANCING
+                self.outer.standup_done = True
+                self.outer.v_int = 0.0
+                self.outer.v_ref = _clamp(v_lpf, -0.8, 0.8)
+            self.last_uv = u_v
+            return False, 0.0, 0.0, 0.0, _clamp(u_v - u_w, -1.0, 1.0), _clamp(u_v + u_w, -1.0, 1.0)
+
+        # WHEELIE_TRANS_CASTER_DRIVE
+        if self.land_pitch_rad < -0.20 and abs(v_cmd) < 0.05 and abs(w_cmd) < 0.05:
+            self.blend_s = 0.0
+            self.last_uv = 0.0
+            return False, 0.0, 0.0, 0.0, 0.0, 0.0
+
+        u_drive = _clamp(v_cmd / self.v_free_mps + 0.35 * (v_cmd - v_wheel), -0.40, 0.40)
+        if self.blend_s > 0.0:
+            alpha = _clamp(self.blend_s / 0.12, 0.0, 1.0)
+            u_v = alpha * self.last_uv + (1.0 - alpha) * u_drive
+            self.blend_s = (self.blend_s - dt) if self.blend_s > dt else 0.0
+        else:
+            u_v = u_drive
+        u_w = _clamp(0.18 * w_cmd + 0.14 * (w_cmd - w_yaw_world), -0.55, 0.55)
+        self.last_uv = u_v
+        return False, 0.0, 0.0, 0.0, _clamp(u_v - u_w, -1.0, 1.0), _clamp(u_v + u_w, -1.0, 1.0)

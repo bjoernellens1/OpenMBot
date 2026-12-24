@@ -57,13 +57,34 @@ We trained and validated a strictly causal (200 Hz stock 6-axis IMU + 50 Hz whee
 
 ---
 
-## 4. Reproducible Commands
+## 4. Bi-Directional Smooth `2-Wheel Balancing ↔ 3-Wheel Caster` Transitions (Mode 1 Drop-Spacer)
+
+Using **Mode 1** (`204 / 220 mm` wheels + `24.9–26.8 g` PETG caster drop-spacer + intact stock crowned caster & Quad RGB; `openmbot/model/big_wheel_physics.py`), the robot retains level `0°` 3-wheel driving while still achieving full 2-wheel balancing (`+71.07°` / `+73.01°` equilibrium, `+33.4 / +41.4 mm` rear clearance, `2.57× / 2.52×` motor torque margin from `0°`).
+
+Instead of cutting balance power (which drops the nose at `3.3–5.4 rad/s` and slams the caster at `76–91 N`), `wheelie_transition_step` / `WheelieTransitionController` (`0 B` extra `.rodata`, `0 B` heap, `0 B` static DRAM) applies **exact gravity-torque feedforward + back-EMF compensation + flared pitch-rate tracking** (`-1.25 rad/s` descent flaring to `-0.14 rad/s` over the final `19°`) and bumplessly cross-fades into 3-wheel drive once seated:
+
+| Scenario (`204 mm` / `220 mm`) | MuJoCo Survival | MuJoCo Touchdown Rate (`rad/s`) | MuJoCo Peak Caster Force (`N`) | Zero-Shot Gazebo Survival | Zero-Shot Gazebo Touchdown Rate (`rad/s`) |
+|---|---:|---:|---:|---:|---:|
+| Mode 1 Naive Cut-Off Drop *(baseline)* | `100%` / `100%` | `5.42` / `5.05` | `75.8` / `91.1` | `100%` / `100%` | `4.30` / `3.32` |
+| **Mode 1 Soft Touchdown → 3W Drive** | **`100%` / `100%`** | **`0.10` / `0.61`** (`8–54×` softer) | **`28.4` / `37.9`** | **`100%` / `100%`** | **`0.60` / `2.40`** |
+| **Mode 1 Rolling 3W → Pop-Up → 2W** | **`100%` / `100%`** (`2/2` pop) | N/A | N/A | **`100%` / `100%`** (`2/2` pop) | N/A |
+| **Mode 1 Full Round-Trip (`3W→2W→3W`)** | **`100%` / `100%`** (`2/2` pop) | **`0.23` / `0.12`** (`24–42×` softer) | **`34.9` / `25.5`** | **`100%` / `100%`** (`2/2` pop) | **`1.09` / `0.95`** (`3.5–3.9×` softer) |
+
+*(Mode 2 TPU nose-skid soft-park also cuts impact rate `2.5–4.7×` in Gazebo, though touching a non-rolling `μ = 0.75` rubber skid at forward speed can vault the chassis; Mode 1 with the rolling caster drop-spacer is the recommended hardware for seamless `2-wheel ↔ 3-wheel` switching.)*
+
+---
+
+## 5. Reproducible Commands
 
 ```bash
 # Train & evaluate 10-scenario 2-wheel balancing locomotion (MuJoCo + Gazebo Harmonic + MP4 renders)
 PYTHONPATH=. python3 -u -m sim.gazebo.train_big_wheel_locomotion \
   --workers 12 --gens 34 --pop 32 --render-dir /tmp/bw_renders --out /tmp/bw_locomotion.json
 
-# Verify strict C99 bit-exact parity (inner MLP + outer loop + 3D yaw) & MuJoCo/SDF smoke checks
+# Benchmark Mode-1/Mode-2 bi-directional smooth transitions (MuJoCo + Gazebo Harmonic + MP4 renders)
+PYTHONPATH=. python3 -u -m sim.gazebo.big_wheel_transitions \
+  --render-dir /tmp/bw_trans_renders --out /tmp/bw_transitions.json
+
+# Verify strict C99 bit-exact parity (inner MLP + outer loop + 3D yaw + transitions) & MuJoCo/SDF smoke checks
 PYTHONPATH=. pytest -q tests/test_wheelie_fp32.py tests/test_big_wheel_balance.py
 ```
