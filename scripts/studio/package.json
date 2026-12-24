@@ -6,7 +6,7 @@
     "build": "esbuild src/studio.js --bundle --minify --outfile=../web_static/studio/assets/studio.js && node build.mjs"
   },
   "dependencies": {
-    "@babel/runtime": "7.28.6",
+    "@babel/runtime": "7.29.20",
     "@codemirror/lang-python": "6.2.1",
     "@micropython/micropython-webassembly-pyscript": "1.29.0-6",
     "@uiw/codemirror-theme-monokai": "4.25.11",
