@@ -29,3 +29,7 @@ The shared SDK fixture reads a common simulated state through the simulator, a s
 ## Motion evidence
 
 The upstream stock USB bench observed wheel control and an explicit stop. OpenMBot's [simulated F3 fixtures](https://github.com/bjoernellens1/OpenMBot/pull/31) exercise expiry, stop and disarmed reconnect with a fixture-side policy. A stock motion backend needs an independently expiring device-side command and separate stopping evidence. An uploaded CyberPi program using Upload Mode Broadcast is a candidate. Its first verification would be a read-only echo with stock firmware. [Makeblock Upload Mode guide](https://support.makeblock.com/hc/en-us/articles/13068969262359-Program-CyberPi-with-mBlock-5)
+
+### Supervised stock motor pulse
+
+Run `python -m scripts.stock_motor_smoke --port DEVICE` on stock `44.01.011` with the chassis powered, both wheels raised and clear, and an operator at the chassis switch. The tool checks stationary encoders, sends one Makeblock `forward` call at 15 rpm for 0.3 seconds, and records the encoder angles and speed after it returns. Cut chassis power if either wheel keeps running. The tool never repeats the pulse and requests a stop on failure if the session is still open. One successful raised-wheel trial establishes motion and a timed stop with USB connected. Shield expiry, host-loss stopping and floor trials remain separate acceptance work.
